@@ -1627,7 +1627,7 @@ bool MotionCompositionView::followCamera() {
     // view once shown, rather than being shown again every tick.
     pose->pitch = std::clamp(pose->pitch, -motion::editor::Camera::pitchLimit * 180 / std::numbers::pi, motion::editor::Camera::pitchLimit * 180 / std::numbers::pi);
     pose->fov = std::clamp(pose->fov, 1.0, 150.0);
-    if (lastPose.has_value() && pose->near(*lastPose)) { return false; }
+    if (lastPose.has_value() && pose->isCloseTo(*lastPose)) { return false; }
     const auto distance = std::clamp(camera.distance() > 0 ? camera.distance() : 4.0, motion::editor::Camera::minimumDistance, motion::editor::Camera::maximumDistance);
     camera.position = {pose->x, pose->y, pose->z};
     camera.pitch = std::clamp(pose->pitch * std::numbers::pi / 180, -motion::editor::Camera::pitchLimit, motion::editor::Camera::pitchLimit);
