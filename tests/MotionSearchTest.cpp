@@ -319,6 +319,52 @@ public:
             expectEquals(first(index, "replace with file"), juce::String("Replace with file..."));
         }
 
+        beginTest("A value after the words sets what takes one; a time alone goes there");
+        {
+            using motion::search::Kind;
+            using motion::search::Index;
+            expect(Index::splitValue("persistence 0.8") == std::pair<juce::String, juce::String> {"persistence", "0.8"});
+            expect(Index::splitValue("tempo 128 bpm") == std::pair<juce::String, juce::String> {"tempo", "128 bpm"});
+            expect(Index::splitValue("opacity 80%") == std::pair<juce::String, juce::String> {"opacity", "80%"});
+            expect(Index::splitValue("go to 0:10") == std::pair<juce::String, juce::String> {"go to", "0:10"});
+            expect(Index::splitValue("rotation -90") == std::pair<juce::String, juce::String> {"rotation", "-90"});
+            expect(Index::splitValue("meter 6/8").second.isEmpty(), "A meter is a choice's name");
+            expect(Index::splitValue("spin 3d").second.isEmpty());
+            expect(Index::splitValue("s").second.isEmpty());
+
+            Index index;
+            juce::String set;
+            const auto settable = [&](juce::String title, juce::StringArray keywords = {}) {
+                index.entries.push_back(entry(title, Kind::setting, {}, keywords));
+                index.entries.back().setTo = [&set](const juce::String& text) { set = text; return true; };
+            };
+            settable("Persistence", {"trails"});
+            settable("Tempo", {"bpm"});
+            index.entries.push_back(entry("Persistence presets", Kind::action));
+            index.entries.push_back(entry("Canvas", Kind::setting, {}, {"16:9", "9:16"}));
+            index.entries.push_back(entry("Go to time", Kind::action, "Transport", {"seek"}));
+            index.entries.back().setTo = [&set](const juce::String& text) { set = text; return true; };
+            index.entries.back().takesBareValue = true;
+
+            auto found = index.search("persistence 0.8");
+            expectEquals(static_cast<int>(found.results.size()), 1, "Only what takes a value");
+            expectEquals(found.results.front().entry->title, juce::String("Persistence"));
+            expectEquals(found.results.front().typedValue, juce::String("0.8"));
+            expectEquals(index.search("longer trails 2").results.front().entry->title, juce::String("Persistence"), "By another word for it too");
+            expectEquals(index.search("tempo 128 bpm").results.front().typedValue, juce::String("128 bpm"));
+            found = index.search("go to 0:10");
+            expectEquals(found.results.front().entry->title, juce::String("Go to time"));
+            expectEquals(found.results.front().typedValue, juce::String("0:10"));
+            found = index.search("0:10");
+            expect(!found.results.empty() && found.results.back().entry->title == "Go to time" && found.results.back().typedValue == "0:10", "A time alone");
+            found = index.search("9:16");
+            expectEquals(found.results.front().entry->title, juce::String("Canvas"), "What the words find comes before going to a time");
+            expect(found.results.front().typedValue.isEmpty());
+            found = index.search("canvas 16:9");
+            expectEquals(found.results.front().entry->title, juce::String("Canvas"), "Nothing to set: the words as they are");
+            expect(found.results.front().typedValue.isEmpty());
+        }
+
         beginTest("Searches that came to nothing are logged, with what came next, and capped");
         {
             const auto file = juce::File::createTempFile(".jsonl");

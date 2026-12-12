@@ -1079,6 +1079,17 @@ bool MotionPropertyInspector::revealProperty(const std::string& property) {
     return true;
 }
 
+std::vector<motion::ui::ScrubField*> MotionPropertyInspector::fieldsOf(const std::string& property) {
+    std::vector<motion::ui::ScrubField*> found;
+    for (auto& row : rows) {
+        const auto holds = std::any_of(row->fields.begin(), row->fields.end(), [&](const auto& field) { return field->spec.id == property; });
+        if (!holds || row->swatch != nullptr) { continue; }
+        for (auto& field : row->fields) { found.push_back(&field->editor); }
+        break;
+    }
+    return found;
+}
+
 bool MotionPropertyInspector::showsGroup(const juce::String& group) const {
     return std::any_of(rows.begin(), rows.end(), [&](const auto& row) { return row->group == group && row->isVisible(); });
 }

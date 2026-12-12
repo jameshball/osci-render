@@ -54,6 +54,16 @@ public:
         }
     }
     bool isEditing() const { return dragging || editor.isVisible(); }
+    // The value as it reads, with its unit.
+    juce::String text() const { return format(value); }
+    // `typed` as if typed in and Return pressed: one complete edit; false
+    // when it isn't a value this field takes.
+    bool type(const juce::String& typed) {
+        const auto parsed = parse(typed);
+        if (!isEnabled() || !parsed.has_value()) { return false; }
+        commit(spec.clamp(*parsed));
+        return true;
+    }
 
     void paint(juce::Graphics& g) override {
         const auto bounds = getLocalBounds().toFloat();
@@ -141,10 +151,7 @@ public:
             explicit Value(ScrubField& owner) : owner(owner) {}
             bool isReadOnly() const override { return !owner.isEnabled(); }
             juce::String getCurrentValueAsString() const override { return owner.format(owner.value, false); }
-            void setValueAsString(const juce::String& text) override {
-                const auto parsed = owner.parse(text);
-                if (parsed.has_value()) { owner.commit(owner.spec.clamp(*parsed)); }
-            }
+            void setValueAsString(const juce::String& text) override { owner.type(text); }
             ScrubField& owner;
         };
         return std::make_unique<juce::AccessibilityHandler>(*this, juce::AccessibilityRole::editableText, juce::AccessibilityActions(),

@@ -57,6 +57,13 @@ struct Entry {
     std::function<juce::String()> unavailable; // why it can't run now, or empty
     std::function<State()> state;  // asked as it is shown, so always as it is now
     std::function<void()> run;
+    // A value it holds, as its field shows it ("0.50", "120 BPM"), asked as
+    // it is shown; and typing `text` into that field, as one edit, false
+    // when the field doesn't take it.
+    std::function<juce::String()> value;
+    std::function<bool(const juce::String& text)> setTo;
+    // A value typed alone finds it: a time is a place to go.
+    bool takesBareValue = false;
     int relevance = 0;             // extra for what's in front of the user
     // A name (an example, a recent project, an object): found by its own
     // words only, never by another word for them or a near miss.
@@ -73,6 +80,7 @@ struct Result {
     std::vector<int> highlights;   // the title's matched characters
     juce::String via;              // the word that matched when the title didn't
     juce::String unavailable;      // why it can't run now
+    juce::String typedValue;       // a value typed after its words, to set it to
 };
 
 // What a search found, and what to say about it: that a near miss or only
@@ -107,6 +115,86 @@ public:
     // (saying so). An empty query lists the recent ones, then everything
     // by kind.
     Found search(const juce::String& query) const {
+        // A value after the words ("persistence 0.8", "tempo 128 bpm"): what
+        // takes one, found by the words before it, to set it to. A value
+        // alone (a time) goes to what takes one bare, after what it finds.
+        const auto [words, value] = splitValue(query);
+        if (value.isNotEmpty() && words.isNotEmpty()) {
+            auto found = searchWords(words);
+            std::erase_if(found.results, [](const Result& result) { return result.entry->setTo == nullptr; });
+            if (!found.results.empty()) {
+                for (auto& result : found.results) {
+                    result.typedValue = value;
+                }
+                return found;
+            }
+        }
+        auto found = searchWords(query);
+        if (value.isNotEmpty() && words.isEmpty()) {
+            std::vector<Result> bare;
+            for (const auto& entry : entries) {
+                if (entry.takesBareValue && entry.setTo != nullptr) {
+                    auto result = resultFor(entry);
+                    result.typedValue = value;
+                    bare.push_back(std::move(result));
+                }
+            }
+            found.results.insert(found.results.end(), bare.begin(), bare.end());
+            if (found.results.size() == bare.size()) {
+                found.note = {};
+            }
+        }
+        return found;
+    }
+
+    // The query's words before a value typed last, and that value: a number,
+    // with a unit or a percent ("0.8", "80%", "128 bpm", "-90°"), or a time
+    // ("0:10", "1:02.5"). No value: all the words, and none.
+    static std::pair<juce::String, juce::String> splitValue(const juce::String& query) {
+        auto tokens = juce::StringArray::fromTokens(query.trim(), " \t", "");
+        tokens.removeEmptyStrings();
+        if (tokens.isEmpty()) {
+            return {};
+        }
+        auto take = 1;
+        if (tokens.size() >= 2 && isUnit(tokens[tokens.size() - 1]) && isValue(tokens[tokens.size() - 2])) {
+            take = 2;
+        } else if (!isValue(tokens[tokens.size() - 1])) {
+            return {query.trim(), {}};
+        }
+        juce::StringArray value;
+        for (int index = tokens.size() - take; index < tokens.size(); ++index) {
+            value.add(tokens[index]);
+        }
+        tokens.removeRange(tokens.size() - take, take);
+        return {tokens.joinIntoString(" "), value.joinIntoString(" ")};
+    }
+
+private:
+    static juce::String degrees() { return juce::String::fromUTF8("\xc2\xb0"); }
+    static bool isUnit(const juce::String& word) {
+        static const juce::StringArray units {"%", "s", "ms", "f", "bpm", "hz", "khz", "x", "deg", "degrees", "seconds", "frames"};
+        return units.contains(word.toLowerCase()) || word == degrees();
+    }
+    // A number, maybe signed, with a unit straight after it, or a time.
+    static bool isValue(const juce::String& word) {
+        auto number = word.toLowerCase();
+        for (const auto& suffix : {juce::String("%"), degrees(), juce::String("ms"), juce::String("khz"), juce::String("hz"), juce::String("bpm"), juce::String("deg"), juce::String("s"), juce::String("f"), juce::String("x")}) {
+            if (number.endsWith(suffix) && number.length() > suffix.length()) {
+                number = number.dropLastCharacters(suffix.length());
+                break;
+            }
+        }
+        if (number.startsWithChar('-') || number.startsWithChar('+')) {
+            number = number.substring(1);
+        }
+        const auto colons = number.length() - number.removeCharacters(":").length();
+        return number.containsAnyOf("0123456789") && number.containsOnly("0123456789.:") && colons <= 2 && !number.startsWithChar(':') && !number.endsWithChar(':');
+    }
+
+public:
+    // Entries matching the query's words, best first (search, without a value).
+    Found searchWords(const juce::String& query) const {
         Found found;
         const auto typed = wordsOf(query);
         if (typed.isEmpty()) {

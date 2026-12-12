@@ -322,6 +322,9 @@ private:
         const auto state = entry->state != nullptr ? entry->state() : search::State::none;
         if (state == search::State::on || state == search::State::off) { parts.add(state == search::State::on ? "on" : "off"); }
         if (state == search::State::chosen) { parts.add("chosen"); }
+        const auto value = valueOf(*result);
+        if (value.isNotEmpty()) { parts.add(value); }
+        if (result->typedValue.isNotEmpty()) { parts.add("set to " + result->typedValue); }
         if (entry->path.isNotEmpty()) { parts.add(entry->path.replace(search::pathSeparator, ", ")); }
         if (result->unavailable.isNotEmpty()) { parts.add(result->unavailable); }
         return parts.joinIntoString(". ");
@@ -333,6 +336,9 @@ private:
         }
         if (result->unavailable.isNotEmpty()) {
             return "say why";
+        }
+        if (result->typedValue.isNotEmpty()) {
+            return "set";
         }
         const auto* entry = result->entry;
         const auto state = entry->state != nullptr ? entry->state() : search::State::none;
@@ -356,6 +362,8 @@ private:
         }
         return "run";
     }
+    // What it holds now, as its field shows it, when it has one.
+    static juce::String valueOf(const search::Result& result) { return result.entry->value != nullptr ? result.entry->value().trim() : juce::String(); }
     static void announce(const juce::String& text) {
         if (text.isNotEmpty()) { juce::AccessibilityHandler::postAnnouncement(text, juce::AccessibilityHandler::AnnouncementPriority::medium); }
     }
@@ -481,6 +489,28 @@ private:
         if (entry->shortcut.isNotEmpty()) {
             const auto width = search_style::drawKeycap(g, entry->shortcut, area, dimmed ? .5f : 1.0f);
             taken += width + 6;
+            area.removeFromRight(width + 6);
+        }
+        // What it holds now, quiet; with a value typed, what it becomes.
+        const auto value = valueOf(result);
+        if (value.isNotEmpty() || result.typedValue.isNotEmpty()) {
+            juce::AttributedString text;
+            const auto quiet = osci::Colours::textMuted().withMultipliedAlpha(dimmed ? .6f : 1.0f);
+            if (value.isNotEmpty()) {
+                text.append(value, style::caption(), quiet);
+            }
+            if (result.typedValue.isNotEmpty()) {
+                text.append(juce::String::fromUTF8(value.isNotEmpty() ? "  \xe2\x86\x92  " : "\xe2\x86\x92  "), style::caption(), quiet);
+                text.append(result.typedValue, style::title(), osci::Colours::text().withMultipliedAlpha(dimmed ? .5f : 1.0f));
+            }
+            text.setJustification(juce::Justification::centredRight);
+            text.setWordWrap(juce::AttributedString::none);
+            juce::TextLayout layout;
+            layout.createLayout(text, 4000.0f);
+            // At most half the row, so the title stays readable.
+            const auto width = std::min(juce::roundToInt(layout.getWidth()) + 2, area.getWidth() / 2);
+            text.draw(g, area.removeFromRight(width).toFloat().translated(0, 1));
+            taken += width + 8;
         }
         return taken;
     }

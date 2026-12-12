@@ -219,6 +219,52 @@ juce::String sectionOfGroup(const juce::String& group) {
     return "Appearance";
 }
 
+// A field's value as it shows it: an editable label (the tempo, a clip's
+// timing, the playhead's time), a scrub field, or a list's choice.
+juce::String textOf(juce::Component* field) {
+    auto* label = dynamic_cast<juce::Label*>(field);
+    if (label != nullptr) {
+        return label->getText();
+    }
+    auto* scrub = dynamic_cast<motion::ui::ScrubField*>(field);
+    if (scrub != nullptr) {
+        return scrub->text();
+    }
+    auto* combo = dynamic_cast<juce::ComboBox*>(field);
+    return combo != nullptr ? combo->getText() : juce::String();
+}
+
+// Types `text` into a field as the person would, Return and all; false when
+// it can't be typed into or doesn't take it.
+bool typeInto(juce::Component* field, const juce::String& text) {
+    auto* scrub = dynamic_cast<motion::ui::ScrubField*>(field);
+    if (scrub != nullptr) {
+        return scrub->type(text);
+    }
+    auto* label = dynamic_cast<juce::Label*>(field);
+    if (label == nullptr || !label->isEditable() || !label->isEnabled()) {
+        return false;
+    }
+    // What its editor does on opening and on Return, without taking the keys.
+    if (label->onEditorShow != nullptr) {
+        label->onEditorShow();
+    }
+    label->setText(text, juce::sendNotificationSync);
+    return true;
+}
+
+// An entry's value is the field's, and a value typed for it is typed there.
+void showsValueOf(Entry& entry, juce::Component* field, bool typed) {
+    if (field == nullptr) {
+        return;
+    }
+    const juce::Component::SafePointer<juce::Component> safe(field);
+    entry.value = [safe] { return safe != nullptr ? textOf(safe.getComponent()) : juce::String(); };
+    if (typed) {
+        entry.setTo = [safe](const juce::String& text) { return safe != nullptr && typeInto(safe.getComponent(), text); };
+    }
+}
+
 // Whether `menu` (or a submenu) has the item `id` ticked.
 bool tickedIn(const juce::PopupMenu& menu, int id) {
     for (juce::PopupMenu::MenuItemIterator items(menu, true); items.next();) {
@@ -549,7 +595,22 @@ void MotionEditor::runSearchResult(const motion::search::Result& result, bool by
     }
     // The list closes, and the keys go back where they were, once whatever
     // chose it has returned; then it runs, on the window as the user left it.
-    juce::MessageManager::callAsync([owner = juce::Component::SafePointer<MotionEditor>(this), run = entry->run, title = entry->title, state = entry->state, shortcut = entry->shortcut, byMouse] {
+    // A value typed after its words is typed into its field instead.
+    auto run = entry->run;
+    if (result.typedValue.isNotEmpty() && entry->setTo != nullptr) {
+        run = [owner = juce::Component::SafePointer<MotionEditor>(this), setTo = entry->setTo, typed = result.typedValue, title = entry->title] {
+            const auto taken = setTo(typed);
+            if (owner == nullptr) {
+                return;
+            }
+            // A field typed into had the keys a moment: they go back.
+            owner->restoreFocusAfterSearch();
+            if (!taken) {
+                owner->sayAfterSearch(title + " doesn't take " + quoted(typed));
+            }
+        };
+    }
+    juce::MessageManager::callAsync([owner = juce::Component::SafePointer<MotionEditor>(this), run, title = entry->title, state = entry->state, shortcut = entry->shortcut, byMouse] {
         if (owner == nullptr) {
             return;
         }
@@ -932,6 +993,23 @@ void MotionEditor::indexSelection() {
         entry.keywords.addArray(vocabulary::propertyKeywords(row.group));
         if (row.unavailable.isNotEmpty()) {
             entry.unavailable = [reason = row.unavailable] { return reason; };
+        } else {
+            // Its fields' values; a single one takes a typed value.
+            entry.value = [owner, property = row.property] {
+                juce::StringArray texts;
+                if (owner != nullptr) {
+                    for (auto* field : owner->propertyInspector.fieldsOf(property)) {
+                        texts.add(field->text());
+                    }
+                }
+                return texts.joinIntoString(", ");
+            };
+            if (owner != nullptr && propertyInspector.fieldsOf(row.property).size() == 1) {
+                entry.setTo = [owner, property = row.property](const juce::String& text) {
+                    const auto fields = owner != nullptr ? owner->propertyInspector.fieldsOf(property) : std::vector<motion::ui::ScrubField*> {};
+                    return fields.size() == 1 && fields.front()->type(text);
+                };
+            }
         }
         if (suggestedSearchIds.size() < 5 && row.unavailable.isEmpty()) {
             suggestedSearchIds.add(entry.id);
@@ -968,6 +1046,8 @@ void MotionEditor::indexSelection() {
         };
         if (!isClip) {
             entry.unavailable = [] { return juce::String("Select a clip first"); };
+        } else {
+            showsValueOf(entry, findNamed(clipTimingPanel, name), true);
         }
         entries.push_back(std::move(entry));
     }
@@ -987,7 +1067,7 @@ void MotionEditor::indexSelection() {
                 continue;
             }
             const juce::Component::SafePointer<juce::Component> safe(field);
-            entries.push_back({
+            Entry setting {
                 .id = "effect setting:" + card + "/" + field->getTitle(),
                 .title = field->getTitle(),
                 .kind = Kind::property,
@@ -1002,7 +1082,9 @@ void MotionEditor::indexSelection() {
                     editor.propertyInspector.reveal(*safe, std::move(options));
                 }),
                 .relevance = 12,
-            });
+            };
+            showsValueOf(setting, field, true);
+            entries.push_back(std::move(setting));
         }
     }
 
@@ -1241,6 +1323,19 @@ void MotionEditor::indexSettings() {
                 .path = "Scope" + separator + "Picture",
                 .keywords = vocabulary::scopeKeywords(label),
                 .run = inScope([property = std::string(spec.id), label](MotionEditor& editor) { editor.revealForSearch(property, label.toLowerCase()); }),
+                // A typed value is set there, as typed into its field.
+                .setTo = [owner, beam, property = std::string(spec.id)](const juce::String& text) {
+                    if (owner == nullptr) {
+                        return false;
+                    }
+                    owner->goToForSearch(beam, "the Scope's settings", [property, text](MotionEditor& editor) {
+                        const auto fields = editor.propertyInspector.fieldsOf(property);
+                        if (fields.size() != 1 || !fields.front()->type(text)) {
+                            editor.sayAfterSearch("That isn't a value it takes");
+                        }
+                    });
+                    return true;
+                },
             });
         }
     }
@@ -1266,8 +1361,11 @@ void MotionEditor::indexSettings() {
              {"Sample rate", "Composition sample rate", "Format", {"samples", "khz", "flicker", "detail"}},
              {"Beam frequency", "Composition beam frequency", "Format", {"frequency", "hz", "refresh rate", "flicker", "flickering", "redraw"}},
          }) {
-        entries.push_back({.id = "composition:" + juce::String(name), .title = title, .kind = Kind::setting, .path = "Composition" + separator + section, .keywords = words,
-            .run = acting([reveal = revealIn(compositionSettings, name, false)](MotionEditor& editor) { editor.goToForSearch(0, "the composition", reveal); })});
+        Entry entry {.id = "composition:" + juce::String(name), .title = title, .kind = Kind::setting, .path = "Composition" + separator + section, .keywords = words,
+            .run = acting([reveal = revealIn(compositionSettings, name, false)](MotionEditor& editor) { editor.goToForSearch(0, "the composition", reveal); })};
+        // Its value; Duration, a typed field, takes one typed.
+        showsValueOf(entry, findNamed(compositionSettings, name), juce::String(name) == "Composition duration");
+        entries.push_back(std::move(entry));
     }
     entries.push_back({.id = "composition:Project description", .title = "Description", .kind = Kind::setting, .path = "Composition" + separator + "About", .keywords = {"about", "notes", "start screen"},
         .run = acting([reveal = revealIn(propertyInspector, "Project description", false)](MotionEditor& editor) { editor.goToForSearch(0, "the composition", reveal); })});
@@ -1277,8 +1375,28 @@ void MotionEditor::indexSettings() {
         .keywords = {"routing", "channels", "device", "sound outputs", "beam outputs", "beam form", "xy mode", "xyz", "xyrgb", "z input", "laser", "speakers", "stereo",
                       "flip x", "flip y", "invert", "invert x", "invert y", "swap x and y", "swap channels", "polarity", "upside down", "mirrored", "wiring"},
         .run = acting([](MotionEditor& editor) { editor.showOutputPanel(); })});
-    entries.push_back({.id = "setting:tempo", .title = "Tempo", .kind = Kind::setting, .path = "Transport", .keywords = {"bpm", "beats per minute"},
-        .run = acting([](MotionEditor& editor) { editor.tempoValue.showEditor(); }), .relevance = 6});
+    {
+        Entry tempo {.id = "setting:tempo", .title = "Tempo", .kind = Kind::setting, .path = "Transport", .keywords = {"bpm", "beats per minute"},
+            .run = acting([](MotionEditor& editor) { editor.tempoValue.showEditor(); }), .relevance = 6};
+        showsValueOf(tempo, &tempoValue, true);
+        entries.push_back(std::move(tempo));
+    }
+    // Where the playhead is, and a time typed (alone too) to go to: as the
+    // ruler shows it, or minutes and seconds with a colon.
+    {
+        Entry seek {.id = "action:go to time", .title = "Go to time", .kind = Kind::action, .path = "Transport", .keywords = {"seek", "jump to", "playhead", "time", "position"},
+            .run = acting([](MotionEditor& editor) { editor.timeLabel.showEditor(); })};
+        showsValueOf(seek, &timeLabel, true);
+        seek.setTo = [owner](const juce::String& text) {
+            auto typed = text.trim();
+            if (typed.containsChar(':') && !typed.endsWithIgnoreCase("s")) {
+                typed += "s";
+            }
+            return owner != nullptr && typeInto(&owner->timeLabel, typed);
+        };
+        seek.takesBareValue = true;
+        entries.push_back(std::move(seek));
+    }
     entries.push_back({.id = "action:tap tempo", .title = "Tap tempo", .kind = Kind::action, .path = "Transport", .keywords = {"tap", "bpm", "beat"},
         .run = acting([](MotionEditor& editor) { editor.sayAfterSearch("Press Tap, beside the tempo, on the beat four times or more"); })});
     entries.push_back({.id = "action:auto-key", .title = "Auto-key", .kind = Kind::action, .path = "Transport", .keywords = {"record keys", "auto keyframe", "animate mode", "record"},

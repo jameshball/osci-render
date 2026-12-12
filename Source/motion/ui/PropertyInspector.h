@@ -209,6 +209,9 @@ public:
     bool revealProperty(const std::string& property);
     // Whether what it shows has `group` (Position, Colour...) to key.
     bool showsGroup(const juce::String& group) const;
+    // The fields of the row holding `property`, to read and type into as
+    // search does; none for a colour, which its picker sets.
+    std::vector<motion::ui::ScrubField*> fieldsOf(const std::string& property);
 private:
     void toggleKeys(Row& row);
     // Right-clicked, the diamond offers what toggling it doesn't: all its keys gone.
