@@ -60,7 +60,9 @@ public:
         disclosure.setTooltip(group ? juce::String() : "Show or hide key lanes");
         name.setFont(group ? motion::style::title() : motion::style::body());
         if (!name.isBeingEdited()) { name.setText(juce::String(track.name), juce::dontSendNotification); }
-        name.setTooltip("Double-click to rename");
+        // A long name is cut short in the header; its tooltip says it whole,
+        // as a marker's does.
+        name.setTooltip(label + ": double-click to rename");
         name.setName("Track name " + juce::String(track.id));
         mute.setName("Mute track " + juce::String(track.id));
         solo.setName("Solo track " + juce::String(track.id));
