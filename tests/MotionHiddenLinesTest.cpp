@@ -438,12 +438,12 @@ public:
             // The same bulged face, seen from twice as far, needs half the
             // detail; seen by both, it is cut as the nearer needs; seen by
             // neither (both looking away), it is dropped.
-            const auto near = lookingAlongZ();
-            auto far = near;
-            far.eye.position = {0, 0, -2};
-            auto away = near;
-            away.eye.forward = {0, 0, -1};
-            away.eye.right = {-1, 0, 0};
+            const auto nearView = lookingAlongZ();
+            auto farView = nearView;
+            farView.eye.position = {0, 0, -2};
+            auto awayView = nearView;
+            awayView.eye.forward = {0, 0, -1};
+            awayView.eye.right = {-1, 0, 0};
             const auto bulge = [&](const osci::Point& point) { return inScene(osci::Point(point.x, point.y, point.z - .3f * (1 - point.x * point.x) * (1 - point.y * point.y))); };
             const auto dice = [&](std::span<const motion::hidden::DiceView> views) {
                 const auto corner = [&](float x, float y) { const osci::Point point(x, y, 2); return motion::hidden::DiceCorner {point, *bulge(point)}; };
@@ -453,8 +453,8 @@ public:
                 dicer.dice(corner(-1, -1), corner(1, -1), corner(-1, 1), bulge, [&](const auto&, const auto&, const auto&) { ++pieces; });
                 return pieces;
             };
-            const std::array nearOnly {near}, farOnly {far}, neither {away};
-            const std::array both {far, near};
+            const std::array nearOnly {nearView}, farOnly {farView}, neither {awayView};
+            const std::array both {farView, nearView};
             const auto nearPieces = dice(nearOnly), farPieces = dice(farOnly), bothPieces = dice(both);
             expect(farPieces < nearPieces, "a farther view needs fewer pieces (" + juce::String(static_cast<int>(farPieces)) + " against " + juce::String(static_cast<int>(nearPieces)) + ")");
             expectEquals(static_cast<int>(bothPieces), static_cast<int>(nearPieces), "seen by both, it is cut as the nearer needs");

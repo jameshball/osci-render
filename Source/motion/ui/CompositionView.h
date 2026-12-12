@@ -365,7 +365,7 @@ private:
         double x = 0, y = 0, z = 0, pitch = 0, yaw = 0, fov = 0;
         bool operator==(const Pose&) const = default;
         // Equal but for rounding (degrees to radians and back).
-        bool near(const Pose& other) const {
+        bool isCloseTo(const Pose& other) const {
             constexpr double tolerance = 1.0e-9;
             return std::abs(x - other.x) < tolerance && std::abs(y - other.y) < tolerance && std::abs(z - other.z) < tolerance
                 && std::abs(pitch - other.pitch) < tolerance && std::abs(yaw - other.yaw) < tolerance && std::abs(fov - other.fov) < tolerance;

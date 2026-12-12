@@ -28,6 +28,8 @@ platform_build() {
   if [ "$OS" = "mac" ]; then
     cd "$ROOT/Builds/$PLUGIN/MacOSX"
     xcodebuild -configuration Release -parallelizeTargets -jobs $(sysctl -n hw.logicalcpu) || exit 1
+    source "$ROOT/ci/check_macos_minimum.sh"
+    check_macos_minimum "$ROOT/Builds/$PLUGIN/MacOSX/build/Release" "$ROOT/$PLUGIN.jucer" || exit 1
   fi
 
   if [ "$OS" = "linux" ]; then
