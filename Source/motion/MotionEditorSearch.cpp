@@ -1856,6 +1856,8 @@ void MotionEditor::indexGoals() {
     };
     motion::Modulation loudness;
     loudness.waveform = Waveform::soundtrack;
+    auto kick = loudness;
+    kick.band = motion::ModulationBand::bass;
     motion::Modulation jitter;
     jitter.waveform = Waveform::noiseSmooth;
     jitter.rateHz = 4;
@@ -1920,6 +1922,9 @@ void MotionEditor::indexGoals() {
         drive("Beat pulse", synced(Waveform::sine, 1), {{"scale.x", .1, Mode::multiply}, {"scale.y", .1, Mode::multiply}}, "Pulses with every beat", false), clipNeeded);
     goal("pulse", "Pulse to the music", "Music", {"audio reactive", "react to music", "bounce to the music", "sidechain", "loudness"},
         drive("Pulse", loudness, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the soundtrack's loudness", false),
+        !visual ? clipNeeded : !hasSoundtrack ? juce::String("Add a soundtrack first") : juce::String());
+    goal("pulse-kick", "Pulse to the kick", "Music", {"kick", "kick drum", "bass drum", "pulse to the bass", "react to the kick", "thump"},
+        drive("Kick pulse", kick, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the soundtrack's bass", false),
         !visual ? clipNeeded : !hasSoundtrack ? juce::String("Add a soundtrack first") : juce::String());
     // A colour cycle needs a Colour effect to turn: both go in, one step.
     goal("colour-cycle", "Colour cycle", "Look", {"rainbow", "cycle colours", "hue cycle", "colour shift", "color cycle"},

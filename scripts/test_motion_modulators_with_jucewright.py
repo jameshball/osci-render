@@ -180,6 +180,21 @@ try:
     assert (made.get("id"), "position.z") in routes and float(routes[(made.get("id"), "position.z")].get("amount")) > 0, routes.keys()
     lfo = next(m for m in tree.iter("modulator") if m.get("name") == "LFO 1")
     assert (lfo.get("id"), "position.x") in routes and (lfo.get("id"), "position.y") in routes, routes.keys()
+    # The random one becomes a loudness that follows the bass, renamed for it.
+    step("modulator tab for bands", "click", "--name", "Modulators", "--class", "osci::TabBar::Tab", "--exact")
+    step("random card", "click", "--name", "Random 1", "--exact")
+    step("loudness shape", "click", "--name", "Shape Audio loudness", "--exact")
+    wait_undo("Change modulator")
+    tree = json.loads(command("snapshot", "--json", "--full"))
+    bands = first(tree, lambda node: node.get("componentName") == "Soundtrack band")["bounds"]
+    step("bass band", "click-xy", bands["x"] + bands["w"] * 3 // 8, bands["y"] + bands["h"] // 2)
+    command("wait-for-locator", "--name", "Bass 1", "--exact", "--timeout-ms", 5000)
+    library = first(json.loads(command("snapshot", "--json", "--full")), lambda node: node.get("class") == "MotionModulatorLibrary")["bounds"]
+    step("scroll to bands", "wheel", library["x"] + library["w"] // 2, library["y"] + library["h"] // 2, "--dy", "-0.6")
+    step("bands screenshot", "screenshot", "--file", session.artifact_dir / "bands.png")
+    tree = saved()
+    bass = next(m for m in tree.iter("modulator") if m.get("name") == "Bass 1")
+    assert bass.get("waveform") == "6" and bass.get("band") == "1", ET.tostring(bass)
     print("Shared modulators, routing, links and spatial path passed.", flush=True)
 finally:
     session.stop_app()

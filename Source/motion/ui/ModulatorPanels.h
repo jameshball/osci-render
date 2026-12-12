@@ -65,13 +65,17 @@ inline void paintModulatorShape(juce::Graphics& g, const Modulator& modulator, j
     juce::Path path;
     const auto point = [&](double x, double y) { return juce::Point<float>(area.getX() + static_cast<float>(x) * area.getWidth(), area.getCentreY() - static_cast<float>(y) * area.getHeight() * .5f); };
     if (modulator.shape.waveform == ModulationWaveform::soundtrack) {
-        // Loudness: a level that follows the music.
+        // Loudness: a level that follows the music, slower for the bass and
+        // quicker for the highs.
         Modulation shape;
         shape.waveform = ModulationWaveform::noiseSmooth;
         shape.seed = 7;
-        for (int step = 0; step <= 48; ++step) {
-            const auto x = step / 48.0;
-            const auto y = -.9 + 1.7 * std::abs(shape.atCycles(x * 6)) * (.6 + .4 * std::sin(x * 3.1));
+        constexpr std::array<double, 4> bumps {6, 3.5, 8, 13};
+        const auto cycles = bumps[static_cast<std::size_t>(modulator.shape.band)];
+        const auto steps = static_cast<int>(std::ceil(cycles * 8));
+        for (int step = 0; step <= steps; ++step) {
+            const auto x = static_cast<double>(step) / steps;
+            const auto y = -.9 + 1.7 * std::abs(shape.atCycles(x * cycles)) * (.6 + .4 * std::sin(x * 3.1));
             if (step == 0) { path.startNewSubPath(point(x, y)); } else { path.lineTo(point(x, y)); }
         }
     } else {
@@ -97,7 +101,9 @@ inline void paintModulatorShape(juce::Graphics& g, const Modulator& modulator, j
 }
 
 inline juce::String modulatorKindName(const Modulator& modulator) {
-    if (modulator.shape.waveform == ModulationWaveform::soundtrack) { return "Loudness"; }
+    if (modulator.shape.waveform == ModulationWaveform::soundtrack) {
+        return modulator.shape.band == ModulationBand::all ? juce::String("Loudness") : juce::String(modulationBandNames[static_cast<std::size_t>(modulator.shape.band)]);
+    }
     if (modulator.shape.waveform == ModulationWaveform::noiseSmooth || modulator.shape.waveform == ModulationWaveform::noiseHold) { return "Random"; }
     return "LFO";
 }
@@ -167,8 +173,10 @@ private:
     };
     const motion::Modulator* current() const;
     static std::size_t kindIndex(const motion::Modulator& modulator);
-    // Changing the kind renames a modulator that still has its default name.
     void setKind(std::size_t index);
+    // Changing the kind or band renames a modulator that still has its
+    // default name ("Loudness 2" becomes "Bass 2").
+    void reshape(const std::function<void(motion::Modulator&)>& update);
     void change(const std::function<void(motion::Modulator&)>& update);
     void bind(motion::ui::LabelledScrub& row, std::function<void(motion::Modulator&, double)> apply);
     void report(const juce::Result& result) {
@@ -197,7 +205,9 @@ private:
     motion::style::Disclosure more {"More modulator settings"};
     bool showMore = false;
     motion::ui::Chip hertz {"Hz"}, beatsChip {"Beats"};
-    juce::Label name, routesTitle, routesHint;
+    // Which part of the soundtrack a loudness modulator follows.
+    motion::ui::SegmentedControl band {"Soundtrack band", juce::StringArray(motion::modulationBandNames.data(), static_cast<int>(motion::modulationBandNames.size()))};
+    juce::Label name, routesTitle, routesHint, bandLabel;
     motion::ui::LabelledScrub rate, phase, seed;
     std::vector<std::unique_ptr<Card>> cards;
     std::vector<std::unique_ptr<motion::ui::RouteRow>> routes;

@@ -139,6 +139,13 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
         content.addAndMakeVisible(chip);
     }
     beatsChip.setTooltip("Beats per cycle, following the tempo");
+    bandLabel.setText("Band", juce::dontSendNotification);
+    bandLabel.setFont(motion::style::caption());
+    bandLabel.setColour(juce::Label::textColourId, osci::Colours::textMuted());
+    content.addAndMakeVisible(bandLabel);
+    band.setTooltip("Which part of the soundtrack it follows: all of it, the bass (kick, bass line), the mids (vocals, snare) or the highs (hi-hats, cymbals)");
+    band.onChange = [this](int index) { reshape([index](auto& modulator) { modulator.shape.band = static_cast<motion::ModulationBand>(index); }); };
+    content.addAndMakeVisible(band);
     rate.setup(content, "Rate", "Modulator rate", motion::ui::rateHzSpec);
     phase.setup(content, "Phase", "Modulator phase", motion::ui::phaseSpec);
     seed.setup(content, "Seed", "Modulator seed", motion::ui::seedSpec);
@@ -184,7 +191,8 @@ void MotionModulatorLibrary::refresh() {
     }
     for (auto& card : cards) { card->setSelected(card->id() == selected); }
     const auto* modulator = current();
-    const auto oscillator = modulator != nullptr && modulator->shape.waveform != motion::ModulationWaveform::soundtrack;
+    const auto soundtrack = modulator != nullptr && modulator->shape.waveform == motion::ModulationWaveform::soundtrack;
+    const auto oscillator = modulator != nullptr && !soundtrack;
     const auto noise = oscillator && (modulator->shape.waveform == motion::ModulationWaveform::noiseHold || modulator->shape.waveform == motion::ModulationWaveform::noiseSmooth);
     name.setVisible(modulator != nullptr);
     remove.setVisible(modulator != nullptr);
@@ -197,6 +205,8 @@ void MotionModulatorLibrary::refresh() {
     rate.setVisible(oscillator);
     phase.setVisible(oscillator && showMore);
     seed.setVisible(noise && showMore);
+    bandLabel.setVisible(soundtrack);
+    band.setVisible(soundtrack);
     if (modulator != nullptr) {
         if (!name.isBeingEdited()) { name.setText(juce::String(modulator->name), juce::dontSendNotification); }
         for (std::size_t index = 0; index < shapes.size(); ++index) { shapes[index]->setToggleState(kindIndex(*modulator) == index, juce::dontSendNotification); }
@@ -206,6 +216,7 @@ void MotionModulatorLibrary::refresh() {
         rate.field.setValue(modulator->shape.tempoSync ? modulator->shape.beatsPerCycle : modulator->shape.rateHz);
         phase.field.setValue(modulator->shape.phase * 360.0);
         seed.field.setValue(modulator->shape.seed);
+        band.setSelected(static_cast<int>(modulator->shape.band));
     }
     showRoutes();
     resized();
@@ -243,6 +254,14 @@ void MotionModulatorLibrary::resized() {
         }
         previewArea = area.removeFromTop(44);
         area.removeFromTop(motion::style::padding);
+        if (band.isVisible()) {
+            // Its label on a line above, as Rate's, so the four choices get
+            // the width.
+            bandLabel.setBounds(area.removeFromTop(18));
+            area.removeFromTop(2);
+            band.setBounds(area.removeFromTop(motion::style::controlHeight));
+            area.removeFromTop(motion::style::gap);
+        }
         if (rate.field.isVisible()) {
             // The clock's unit sits on the label line; the value gets the width.
             auto heading = area.removeFromTop(18);
@@ -328,12 +347,16 @@ std::size_t MotionModulatorLibrary::kindIndex(const motion::Modulator& modulator
 }
 
 void MotionModulatorLibrary::setKind(std::size_t index) {
+    const auto waveform = kinds()[index].waveform;
+    reshape([waveform](auto& modulator) { modulator.shape.waveform = waveform; });
+}
+
+void MotionModulatorLibrary::reshape(const std::function<void(motion::Modulator&)>& update) {
     const auto* modulator = current();
     if (modulator == nullptr) { return; }
-    const auto& kind = kinds()[index];
     const auto oldBase = motion::ui::modulatorKindName(*modulator).toStdString();
     change([&](auto& edited) {
-        edited.shape.waveform = kind.waveform;
+        update(edited);
         if (edited.name.rfind(oldBase + " ", 0) == 0) { edited.name = motion::ui::modulatorKindName(edited).toStdString() + edited.name.substr(oldBase.size()); }
     });
 }

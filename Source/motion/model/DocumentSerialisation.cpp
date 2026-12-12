@@ -301,6 +301,7 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
         item->setAttribute("tempoSync", modulator.shape.tempoSync);
         item->setAttribute("beatsPerCycle", exactNumber(modulator.shape.beatsPerCycle));
         item->setAttribute("seed", juce::String(static_cast<juce::int64>(modulator.shape.seed)));
+        if (modulator.shape.band != ModulationBand::all) { item->setAttribute("band", static_cast<int>(modulator.shape.band)); }
     }
     for (const auto& route : state.routes) {
         auto* item = xml.createNewChildElement("route");
@@ -631,6 +632,7 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         modulator.shape.tempoSync = tempoSync == 1;
         modulator.shape.beatsPerCycle = item->getDoubleAttribute("beatsPerCycle", 1);
         modulator.shape.seed = static_cast<std::uint32_t>(std::clamp<juce::int64>(seed, 0, std::numeric_limits<std::uint32_t>::max()));
+        modulator.shape.band = static_cast<ModulationBand>(item->getIntAttribute("band", 0));
         if (!identity.has_value() || tempoSync < 0 || tempoSync > 1 || !modulator.valid()) {
             notes.note("Modulator that isn't valid", juce::String(modulator.name));
             continue;

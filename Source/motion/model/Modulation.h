@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -9,6 +10,10 @@
 
 namespace motion {
 enum class ModulationWaveform { sine, triangle, saw, square, noiseSmooth, noiseHold, soundtrack };
+// Which part of the soundtrack a soundtrack modulator follows: all of it, or
+// its lows (kick, bass), middle (vocals, snare) or highs (hi-hats, cymbals).
+enum class ModulationBand { all, bass, mids, highs };
+inline constexpr std::array<const char*, 4> modulationBandNames {"All", "Bass", "Mids", "Highs"};
 
 // The composition's soundtrack loudness, 0..1, sampled on a fixed grid. Built
 // once per prepared composition and read by soundtrack modulators, in project
@@ -25,6 +30,9 @@ struct SoundtrackEnvelope {
         return values[index] * (1 - fraction) + values[index + 1] * fraction;
     }
 };
+// The soundtrack's envelope for each band, by ModulationBand (null where none
+// was built).
+using SoundtrackEnvelopes = std::array<std::shared_ptr<const SoundtrackEnvelope>, modulationBandNames.size()>;
 enum class ModulationMode { add, multiply };
 
 // A modulator's wave and clock: how it moves from -1 to 1 over time (the
@@ -36,10 +44,12 @@ struct Modulation {
     bool tempoSync = false;
     double beatsPerCycle = 1;
     std::uint32_t seed = 0;
+    ModulationBand band = ModulationBand::all;
 
     bool operator==(const Modulation&) const = default;
     bool valid() const {
         return static_cast<int>(waveform) >= 0 && static_cast<int>(waveform) <= 6
+            && static_cast<int>(band) >= 0 && static_cast<int>(band) <= static_cast<int>(ModulationBand::highs)
             && std::isfinite(rateHz) && rateHz >= 0.001 && rateHz <= 1000
             && std::isfinite(phase) && phase >= 0 && phase <= 1
             && std::isfinite(beatsPerCycle) && beatsPerCycle >= 0.0625 && beatsPerCycle <= 64;

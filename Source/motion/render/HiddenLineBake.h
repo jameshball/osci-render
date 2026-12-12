@@ -85,10 +85,10 @@ public:
         bool operator==(const Settings&) const = default;
     };
     Settings settings;
-    // The soundtrack's loudness as the composition that made the bake built
-    // it (null when it built none), which its workers' compositions share
-    // rather than each build again.
-    std::shared_ptr<const SoundtrackEnvelope> loudness;
+    // The soundtrack's loudness by band as the composition that made the bake
+    // built it (null where it built none), which its workers' compositions
+    // share rather than each build again.
+    SoundtrackEnvelopes loudness;
 
     double frameRate() const { return rate; }
     std::size_t frameCount() const { return count; }

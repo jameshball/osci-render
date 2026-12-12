@@ -80,15 +80,15 @@ inline hidden::Reach scopeReach(int width = 1, int height = 1) { return hidden::
 inline hidden::Reach squareScope() { return scopeReach(); }
 
 struct PreparedComposition {
-    // `sharedLoudness`: the project's soundtrack loudness, already built (a
-    // bake's, for its workers), so it is not built again.
-    explicit PreparedComposition(const Project& project, double destinationSampleRate = 48000, const std::atomic<bool>* cancel = nullptr, CompositionPurpose purpose = CompositionPurpose::signal, hidden::Reach reach = squareScope(), std::shared_ptr<const SoundtrackEnvelope> sharedLoudness = nullptr) : duration(project.duration), sampleRate(destinationSampleRate), scope(project.scope), soundtrack(project, cancel), hiddenLineReach(reach), loudness(std::move(sharedLoudness)), effects(prepareEffects(project.effects)) {
+    // `sharedLoudness`: the project's soundtrack loudness by band, as far as
+    // already built (a bake's, for its workers), so it is not built again.
+    explicit PreparedComposition(const Project& project, double destinationSampleRate = 48000, const std::atomic<bool>* cancel = nullptr, CompositionPurpose purpose = CompositionPurpose::signal, hidden::Reach reach = squareScope(), SoundtrackEnvelopes sharedLoudness = {}) : duration(project.duration), sampleRate(destinationSampleRate), scope(project.scope), soundtrack(project, cancel), hiddenLineReach(reach), loudness(std::move(sharedLoudness)), effects(prepareEffects(project.effects)) {
         if (!soundtrack.preparationError.empty()) { preparationError = soundtrack.preparationError; return; }
         // Editor geometry is rebuilt during drags; loudness modulation only
         // matters to the signal (and what bakes it), so the envelope is built
         // there alone.
-        PreparedDrivers drivers([this, cancel, purpose]() -> std::shared_ptr<const SoundtrackEnvelope> {
-            return purpose != CompositionPurpose::editorGeometry ? loudnessEnvelope(cancel) : nullptr;
+        PreparedDrivers drivers([this, cancel, purpose](ModulationBand band) -> std::shared_ptr<const SoundtrackEnvelope> {
+            return purpose != CompositionPurpose::editorGeometry ? loudnessEnvelope(band, cancel) : nullptr;
         });
         const ClipTiming mainClock(0, project.duration);
         drivers.driveEffects(effects, project.effects, project, mainClock);
@@ -494,8 +494,20 @@ public:
 private:
     // Loudness at 240 Hz: rectified peak per bin, then a fast-attack /
     // slow-release follower, normalised to the loudest moment of the piece.
-    std::shared_ptr<const SoundtrackEnvelope> loudnessEnvelope(const std::atomic<bool>* cancel) {
-        if (loudness != nullptr || loudnessBuilt) { return loudness; }
+    // The bands are built together, the first time one is asked for.
+    std::shared_ptr<const SoundtrackEnvelope> loudnessEnvelope(ModulationBand band, const std::atomic<bool>* cancel) {
+        const auto index = static_cast<std::size_t>(band);
+        if (loudness[index] != nullptr) { return loudness[index]; }
+        if (band != ModulationBand::all) {
+            if (bandsBuilt) { return nullptr; }
+            bandsBuilt = true;
+            const auto bands = soundtrackBandEnvelopes(duration, [this](double time) { return soundtrack.sample(time); }, cancel);
+            for (std::size_t each = 1; each < bands.size(); ++each) {
+                if (loudness[each] == nullptr) { loudness[each] = bands[each]; }
+            }
+            return loudness[index];
+        }
+        if (loudnessBuilt) { return nullptr; }
         loudnessBuilt = true;
         auto envelope = std::make_shared<SoundtrackEnvelope>();
         const auto bins = static_cast<std::size_t>(std::ceil(std::max(0.0, duration) * envelope->rate)) + 2;
@@ -514,11 +526,11 @@ private:
             loudest = std::max(loudest, follower);
         }
         if (loudest > 0) { for (auto& value : envelope->values) { value /= loudest; } }
-        loudness = std::move(envelope);
-        return loudness;
+        loudness[index] = std::move(envelope);
+        return loudness[index];
     }
-    std::shared_ptr<const SoundtrackEnvelope> loudness;
-    bool loudnessBuilt = false;
+    SoundtrackEnvelopes loudness;
+    bool loudnessBuilt = false, bandsBuilt = false;
     struct PreparedCameraCut {
         double start, end;
         std::size_t cameraIndex;

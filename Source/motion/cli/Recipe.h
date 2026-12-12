@@ -43,7 +43,8 @@ namespace motion::cli {
 //   "modulators": [{"name": "Spin", "waveform": "saw", "rate": 0.125, "phase": 0.5,
 //                   "routes": [{"to": "Box", "property": "rotation.y", "amount": 180}]}]
 // A modulator with "waveform": "soundtrack" follows the soundtrack's loudness
-// (0 to 1), and "scope" drives the Scope's beam (intensity, glow...).
+// (0 to 1), or with "band": "bass", "mids" or "highs" that band's, and
+// "scope" drives the Scope's beam (intensity, glow...).
 // More, object by object:
 //   {"name": "Title", "text": "Title", "typography": {"family": "", "bold": true, "align": "centre",
 //    "tracking": 0.05, "animation": "rise", "characterDelay": 0.05, "characterDuration": 0.4, "hold": 30}}
@@ -297,6 +298,12 @@ private:
         modulator.shape.waveform = found->second;
         modulator.shape.rateHz = number(settings, "rate", 1);
         modulator.shape.phase = number(settings, "phase", 0);
+        const auto band = settings["band"].toString();
+        if (band.isNotEmpty()) {
+            const auto named = std::find_if(modulationBandNames.begin(), modulationBandNames.end(), [&](const char* name) { return band.equalsIgnoreCase(name); });
+            if (named == modulationBandNames.end()) { return juce::Result::fail("A band is all, bass, mids or highs, not \"" + band + "\"."); }
+            modulator.shape.band = static_cast<ModulationBand>(named - modulationBandNames.begin());
+        }
         if (!modulator.shape.valid()) { return juce::Result::fail("Its rate is 0.001-1000 Hz and its phase 0-1 of a cycle."); }
         const auto* routes = settings["routes"].getArray();
         if (routes == nullptr || routes->isEmpty()) { return juce::Result::fail("A modulator needs \"routes\" to drive."); }

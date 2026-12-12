@@ -98,6 +98,31 @@ public:
             const auto* link = motion::findPropertyCurve(loaded, f.second, "red");
             expect(link != nullptr && link->link == f.document.project().tracks[1].clips[0].properties.at("red").link);
         }
+        beginTest("A soundtrack modulator's band survives save and reload, and All is the default");
+        {
+            Fixture f; f.initialise();
+            motion::Modulator kick, whole;
+            kick.name = "Kick";
+            kick.shape.waveform = motion::ModulationWaveform::soundtrack;
+            kick.shape.band = motion::ModulationBand::bass;
+            whole.name = "Whole";
+            whole.shape.waveform = motion::ModulationWaveform::soundtrack;
+            motion::Id first = 0, second = 0;
+            expect(f.document.addModulator(kick, first).wasOk());
+            expect(f.document.addModulator(whole, second).wasOk());
+            const auto xml = f.document.save();
+            motion::Project loaded;
+            const auto result = motion::Document::prepareLoad(xml, loaded);
+            expect(result.wasOk(), result.getErrorMessage());
+            expect(loaded.modulators == f.document.project().modulators);
+            expect(loaded.modulators.size() == 2 && loaded.modulators[0].shape.band == motion::ModulationBand::bass && loaded.modulators[1].shape.band == motion::ModulationBand::all);
+            // All, the default, isn't written, so files without bands read as before.
+            const auto text = xml.toString();
+            expect(text.contains("band=\"1\"") && !text.contains("band=\"0\""));
+            auto invalid = kick;
+            invalid.shape.band = static_cast<motion::ModulationBand>(9);
+            expect(!invalid.valid());
+        }
         beginTest("Deleting a clip prunes the routes and links that referred to it");
         {
             Fixture f; f.initialise();

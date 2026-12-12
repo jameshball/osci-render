@@ -3,6 +3,8 @@
 #include "../model/PreparedAudio.h"
 #include "../model/CompositionExpansion.h"
 #include "../model/PropertySpecs.h"
+#include "../model/Modulation.h"
+#include <atomic>
 
 namespace motion {
 // Built with each prepared composition, off the audio thread. Sampling owns no
@@ -97,4 +99,82 @@ private:
     };
     std::vector<ClipSource> clips;
 };
+
+// The soundtrack's loudness in the bass, mids and highs, on the 240 Hz grid
+// and with the follower of its overall loudness. The mix is read at 24 kHz
+// and split by second-order filters (bass below 150 Hz, mids 300 Hz to
+// 2.5 kHz, highs above 5 kHz); a band's level is its RMS over the last 25 ms,
+// which steadies a bass note's cycles, normalised to the band's own loudest
+// moment so a quiet band still moves. One pass makes all three; `sample`
+// gives the mix at a project time. All null if cancelled.
+template <typename Sampler>
+SoundtrackEnvelopes soundtrackBandEnvelopes(double duration, const Sampler& sample, const std::atomic<bool>* cancel = nullptr) {
+    struct Biquad {
+        double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+        static Biquad make(double frequency, double rate, bool high) {
+            const auto omega = 2 * std::numbers::pi * frequency / rate;
+            // Butterworth: Q is 1/sqrt(2), so alpha = sin / (2Q) = sin / sqrt(2).
+            const auto cosine = std::cos(omega), alpha = std::sin(omega) / std::numbers::sqrt2;
+            const auto a0 = 1 + alpha;
+            Biquad filter;
+            filter.b0 = (high ? 1 + cosine : 1 - cosine) / 2 / a0;
+            filter.b1 = (high ? -(1 + cosine) : 1 - cosine) / a0;
+            filter.b2 = filter.b0;
+            filter.a1 = -2 * cosine / a0;
+            filter.a2 = (1 - alpha) / a0;
+            return filter;
+        }
+        double process(double input) {
+            const auto output = b0 * input + z1;
+            z1 = b1 * input - a1 * output + z2;
+            z2 = b2 * input - a2 * output;
+            return output;
+        }
+    };
+    constexpr double rate = 240, analysisRate = 24000;
+    constexpr int perBin = static_cast<int>(analysisRate / rate), windowBins = 6;
+    constexpr std::size_t bandCount = 3;
+    std::array<std::array<Biquad, 2>, bandCount> filters {{
+        {Biquad::make(150, analysisRate, false), Biquad::make(150, analysisRate, false)},
+        {Biquad::make(300, analysisRate, true), Biquad::make(2500, analysisRate, false)},
+        {Biquad::make(5000, analysisRate, true), Biquad::make(5000, analysisRate, true)}}};
+    std::array<std::shared_ptr<SoundtrackEnvelope>, bandCount> envelopes;
+    const auto bins = static_cast<std::size_t>(std::ceil(std::max(0.0, duration) * rate)) + 2;
+    for (auto& envelope : envelopes) {
+        envelope = std::make_shared<SoundtrackEnvelope>();
+        envelope->rate = rate;
+        envelope->values.assign(bins, 0.0f);
+    }
+    std::array<std::array<double, windowBins>, bandCount> recent {};
+    std::array<float, bandCount> follower {}, loudest {};
+    for (std::size_t bin = 0; bin < bins; ++bin) {
+        if ((bin & 1023) == 0 && cancel != nullptr && cancel->load(std::memory_order_relaxed)) { return {}; }
+        std::array<double, bandCount> energy {};
+        for (int step = 0; step < perBin; ++step) {
+            const auto mix = sample((static_cast<double>(bin) * perBin + step) / analysisRate);
+            const auto mono = (static_cast<double>(mix.left) + static_cast<double>(mix.right)) / 2;
+            for (std::size_t band = 0; band < bandCount; ++band) {
+                const auto filtered = filters[band][1].process(filters[band][0].process(mono));
+                energy[band] += filtered * filtered;
+            }
+        }
+        for (std::size_t band = 0; band < bandCount; ++band) {
+            recent[band][bin % windowBins] = energy[band];
+            double total = 0;
+            for (const auto value : recent[band]) { total += value; }
+            const auto level = static_cast<float>(std::sqrt(total / (perBin * windowBins)));
+            follower[band] = level > follower[band] ? follower[band] + (level - follower[band]) * .6f : follower[band] * .93f;
+            envelopes[band]->values[bin] = follower[band];
+            loudest[band] = std::max(loudest[band], follower[band]);
+        }
+    }
+    SoundtrackEnvelopes result;
+    for (std::size_t band = 0; band < bandCount; ++band) {
+        if (loudest[band] > 0) {
+            for (auto& value : envelopes[band]->values) { value /= loudest[band]; }
+        }
+        result[band + 1] = std::move(envelopes[band]);
+    }
+    return result;
+}
 }

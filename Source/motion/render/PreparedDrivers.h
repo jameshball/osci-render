@@ -13,7 +13,8 @@ namespace motion {
 // copies. Preparation-thread only; the attached drivers are immutable.
 class PreparedDrivers {
 public:
-    using Loudness = std::function<std::shared_ptr<const SoundtrackEnvelope>()>;
+    // The soundtrack's envelope for a band, built when first asked for.
+    using Loudness = std::function<std::shared_ptr<const SoundtrackEnvelope>(ModulationBand)>;
     explicit PreparedDrivers(Loudness loudness) : loudness(std::move(loudness)) {}
 
     // `scopeClock` maps project seconds to the scope's own seconds.
@@ -123,7 +124,7 @@ private:
         prepared->shape = modulator->shape;
         prepared->bpm = scope.bpm;
         if (scope.tempoChanges != nullptr) { prepared->tempo = scope.tempo(); }
-        if (modulator->shape.waveform == ModulationWaveform::soundtrack && loudness) { prepared->soundtrack = loudness(); }
+        if (modulator->shape.waveform == ModulationWaveform::soundtrack && loudness) { prepared->soundtrack = loudness(modulator->shape.band); }
         std::shared_ptr<const PreparedModulator> result = std::move(prepared);
         cache.emplace(id, result);
         return result;
