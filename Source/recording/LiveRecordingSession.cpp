@@ -17,7 +17,10 @@ public:
     }
 
     bool finish() override {
-        return process.close();
+        // FFmpeg still has to drain its encoder and write the file's index after the
+        // pipe closes; a long take on a slow machine needs more than the default 5 s,
+        // and killing it loses the whole recording.
+        return process.close(30000);
     }
 
 private:

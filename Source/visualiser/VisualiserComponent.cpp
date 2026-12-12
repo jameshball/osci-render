@@ -544,7 +544,8 @@ void VisualiserComponent::setRecording(bool recording) {
         setPaused(false);
         stopwatch.start();
     } else if (stillRecording) {
-        recordingFailurePending.store(false);
+        // A failure mid-take already shows its own message once it stops the recording.
+        const bool failureAlreadyReported = recordingFailurePending.exchange(false);
         juce::Component::SafePointer<VisualiserComponent> safeThis(this);
         const auto result = recordingController.stopAndChooseExport(
             audioProcessor.getLastOpenedDirectory(), editor.appName,
@@ -570,6 +571,10 @@ void VisualiserComponent::setRecording(bool recording) {
             settings.setTransparencyControlEnabled(true);
             setBlockOnAudioThread(false);
             resized();
+            juce::Logger::writeToLog("Recording stop failed: " + result.message);
+            if (!failureAlreadyReported) {
+                osci::showOverlayMessage(*this, "Recording Error", result.message);
+            }
             return;
         }
     }
