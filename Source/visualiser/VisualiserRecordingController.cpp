@@ -1,4 +1,5 @@
 #include "VisualiserRecordingController.h"
+#include "../JucewrightAutomation.h"
 
 VisualiserRecordingController::VisualiserRecordingController(const juce::File& ffmpegExecutable)
 #if OSCI_PREMIUM
@@ -87,7 +88,7 @@ LiveRecordingResult VisualiserRecordingController::start(RecordingSettings& sett
     return session.start(sessionConfiguration);
 }
 
-LiveRecordingResult VisualiserRecordingController::stopAndChooseExport(const juce::File& destinationDirectory, const juce::String& fileNamePrefix, ExportCompletion completion) {
+LiveRecordingResult VisualiserRecordingController::stopAndChooseExport(const juce::File& destinationDirectory, const juce::String& fileNamePrefix, juce::Component* dialogParent, ExportCompletion completion) {
     if (!session.isRecording()) {
         return { false, "There is no active recording to stop." };
     }
@@ -116,7 +117,7 @@ LiveRecordingResult VisualiserRecordingController::stopAndChooseExport(const juc
 
     const auto timestamp = juce::Time::getCurrentTime().formatted("%Y-%m-%d_%H-%M-%S");
     const auto suggestedFile = destinationDirectory.getChildFile(fileNamePrefix + "_" + timestamp + "." + extension);
-    chooser = std::make_unique<juce::FileChooser>("Save recording", suggestedFile, "*." + extension);
+    chooser = osci::makeFileChooser("Save recording", suggestedFile, "*." + extension, dialogParent);
     const auto flags = juce::FileBrowserComponent::saveMode
                      | juce::FileBrowserComponent::canSelectFiles
                      | juce::FileBrowserComponent::warnAboutOverwriting;

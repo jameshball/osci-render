@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "JucewrightAutomation.h"
 #include "parser/FileFormatRegistry.h"
 
 #include <cmath>
@@ -399,7 +400,7 @@ void OscirenderAudioProcessorEditor::exportFile(int index) {
     const juce::String extension = fileName.fromLastOccurrenceOf(".", true, false);
     const juce::String wildcard = extension.isNotEmpty() ? "*" + extension : "*";
     const juce::File suggestedFile = audioProcessor.getLastOpenedDirectory().getChildFile(fileName);
-    chooser = std::make_unique<juce::FileChooser>("Export file", suggestedFile, wildcard);
+    chooser = osci::makeFileChooser("Export file", suggestedFile, wildcard, this);
     const int flags = juce::FileBrowserComponent::saveMode
         | juce::FileBrowserComponent::canSelectFiles
         | juce::FileBrowserComponent::warnAboutOverwriting;

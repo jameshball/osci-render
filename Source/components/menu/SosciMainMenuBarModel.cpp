@@ -1,4 +1,5 @@
 #include "SosciMainMenuBarModel.h"
+#include "../../JucewrightAutomation.h"
 
 #include "../../SosciPluginEditor.h"
 #include "../../SosciPluginProcessor.h"
@@ -77,7 +78,7 @@ void SosciMainMenuBarModel::resetMenuItems() {
     };
 
     addMenuItem(fileMenu, "Open Audio File", [&]() {
-        fileChooser = std::make_unique<juce::FileChooser>("Open Audio File", processor.getLastOpenedDirectory(), "*.wav;*.aiff;*.flac;*.ogg;*.mp3");
+        fileChooser = osci::makeFileChooser("Open Audio File", processor.getLastOpenedDirectory(), "*.wav;*.aiff;*.flac;*.ogg;*.mp3", &editor);
         auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
         fileChooser->launchAsync(flags, [&](const juce::FileChooser& chooser) {
             auto file = chooser.getResult();

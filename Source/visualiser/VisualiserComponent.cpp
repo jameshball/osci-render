@@ -548,7 +548,7 @@ void VisualiserComponent::setRecording(bool recording) {
         const bool failureAlreadyReported = recordingFailurePending.exchange(false);
         juce::Component::SafePointer<VisualiserComponent> safeThis(this);
         const auto result = recordingController.stopAndChooseExport(
-            audioProcessor.getLastOpenedDirectory(), editor.appName,
+            audioProcessor.getLastOpenedDirectory(), editor.appName, getTopLevelComponent(),
             [safeThis](RecordingExportResult exportResult, juce::File destination) {
                 if (safeThis == nullptr) {
                     return;

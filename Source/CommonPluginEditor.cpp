@@ -1,4 +1,5 @@
 #include "CommonPluginProcessor.h"
+#include "JucewrightAutomation.h"
 #include "CommonPluginEditor.h"
 #include "components/OfflineRenderOverlay.h"
 #include "components/OverlayDialogHelpers.h"
@@ -431,7 +432,7 @@ void CommonPluginEditor::openProject(const juce::File& file) {
 }
 
 void CommonPluginEditor::openProject() {
-    chooser = std::make_unique<juce::FileChooser>("Load " + appName + " Project", audioProcessor.getLastOpenedDirectory(), "*." + projectFileType);
+    chooser = osci::makeFileChooser("Load " + appName + " Project", audioProcessor.getLastOpenedDirectory(), "*." + projectFileType, this);
     auto flags = juce::FileBrowserComponent::openMode |
         juce::FileBrowserComponent::canSelectFiles;
 
@@ -476,7 +477,7 @@ void CommonPluginEditor::saveProjectAs() {
             start = start.getChildFile(named + "." + projectFileType);
         }
     }
-    chooser = std::make_unique<juce::FileChooser>("Save " + appName + " Project", start, "*." + projectFileType);
+    chooser = osci::makeFileChooser("Save " + appName + " Project", start, "*." + projectFileType, this);
     auto flags = juce::FileBrowserComponent::saveMode;
 
     juce::Component::SafePointer<CommonPluginEditor> safeThis(this);
@@ -587,10 +588,7 @@ void CommonPluginEditor::renderAudioFileToVideo() {
     offlineRenderLog.started();
 
     // Step 1: choose input audio file
-    chooser = std::make_unique<juce::FileChooser>(
-        "Choose an input audio file",
-        audioProcessor.getLastOpenedDirectory(),
-        osci::files::audioWildcard());
+    chooser = osci::makeFileChooser("Choose an input audio file", audioProcessor.getLastOpenedDirectory(), osci::files::audioWildcard(), this);
 
     auto openFlags = juce::FileBrowserComponent::openMode |
         juce::FileBrowserComponent::canSelectFiles;
@@ -626,7 +624,7 @@ void CommonPluginEditor::renderAudioFileToVideo() {
             const auto& ext = encodingConfiguration.fileExtension;
             const auto suggestedOutput = inputFile.getParentDirectory().getChildFile(inputFile.getFileNameWithoutExtension() + "." + ext);
 
-            safeThis->chooser = std::make_unique<juce::FileChooser>("Choose an output video file", suggestedOutput, "*." + ext);
+            safeThis->chooser = osci::makeFileChooser("Choose an output video file", suggestedOutput, "*." + ext, safeThis.getComponent());
 
             auto saveFlags = juce::FileBrowserComponent::saveMode |
                 juce::FileBrowserComponent::canSelectFiles |
