@@ -1425,12 +1425,12 @@ private:
         }
         expectEquals(lit, 1000);
         const auto target = motion::findPropertyTarget(project, inner.id);
-        expect(target.has_value() && target->isGroup && !target->isEffect && !target->camera);
+        expect(target.has_value() && target->kind == motion::TargetKind::group);
         if (target.has_value()) {
             expectEquals(target->localTime(3), 3.0);
         }
         const auto effectTarget = motion::findPropertyTarget(project, innerEffect.id);
-        expect(effectTarget.has_value() && effectTarget->isEffect && effectTarget->localTime(3) == 3);
+        expect(effectTarget.has_value() && effectTarget->kind == motion::TargetKind::effect && effectTarget->localTime(3) == 3);
         expect(motion::findEffectOwner(project, inner.id) == &project.groups[1].effects);
         expect(motion::findEffect(project, innerEffect.id) == &project.groups[1].effects[0]);
 
@@ -2157,12 +2157,12 @@ private:
         const auto output = composition.projectPoint(world, 3);
         expectWithinAbsoluteError(output.x, static_cast<float>((expectedWorldX + 0.1 * clipY) * 4 / (4 - world.z)), 0.00001f);
         const auto clipTarget = motion::findPropertyTarget(project, skew.id);
-        expect(clipTarget.has_value() && clipTarget->isEffect && !clipTarget->camera);
+        expect(clipTarget.has_value() && clipTarget->kind == motion::TargetKind::effect);
         if (clipTarget.has_value()) {
             expectEquals(clipTarget->localTime(3), local);
         }
         const auto trackTarget = motion::findPropertyTarget(project, trackSkew.id);
-        expect(trackTarget.has_value() && trackTarget->isEffect);
+        expect(trackTarget.has_value() && trackTarget->kind == motion::TargetKind::effect);
         if (trackTarget.has_value()) {
             expectEquals(trackTarget->localTime(3), 3.0);
         }

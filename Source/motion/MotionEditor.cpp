@@ -1040,7 +1040,7 @@ void MotionEditor::refreshInspector() {
     }
     const auto& project = processor.document.project();
     const auto target = motion::findPropertyTarget(project, selection);
-    const bool editable = target.has_value() && !target->isEffect;
+    const bool editable = target.has_value() && target->kind != motion::TargetKind::effect;
     // Effects belong to visual clips, groups, tracks and the composition;
     // with nothing selected Properties shows the composition's.
     std::optional<motion::Id> owner;
@@ -1052,7 +1052,7 @@ void MotionEditor::refreshInspector() {
     } else if (track != project.tracks.end()) {
         if (track->kind == motion::TrackKind::visual) { owner = selection; }
         heading = std::pair<juce::String, juce::String>(juce::String(track->name), "Track");
-    } else if (editable && !target->camera && !target->beam && !target->isAudio) {
+    } else if (editable && (target->kind == motion::TargetKind::clip || target->kind == motion::TargetKind::group)) {
         owner = selection;
     }
     propertyInspector.setHeading(heading);
@@ -1226,8 +1226,7 @@ void MotionEditor::refreshCurveList() {
         curveEditor.setContextCurves({});
         return;
     }
-    const auto kind = target->camera ? "Camera" : target->isEffect ? "Effect" : target->isGroup ? "Group" : target->beam ? "Scope" : target->isAudio ? "Audio" : "Clip";
-    curveList.setOwner(kind, juce::String(target->name.data(), target->name.size()));
+    curveList.setOwner(motion::kindName(target->kind), juce::String(target->name.data(), target->name.size()));
     std::vector<MotionCurveList::Channel> channels;
     std::map<std::string, juce::Colour> colours;
     for (const auto& name : curveProperties) {

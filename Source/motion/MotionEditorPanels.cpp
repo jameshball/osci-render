@@ -380,7 +380,7 @@ void MotionEditor::setUpProperties() {
     for (auto* editing : {&propertyInspector.editing, &effectStack.editing}) {
         editing->onPropertySelected = [this](motion::Id id, const std::string& property) {
             const auto found = motion::findPropertyTarget(processor.document.project(), id);
-            selectCurveTarget(id, property, found.has_value() && found->camera, true);
+            selectCurveTarget(id, property, found.has_value() && found->kind == motion::TargetKind::camera, true);
         };
         editing->onKeyTimeEdited = [this] { composition.retainSelectedKeyAfterEdit(); };
     }

@@ -110,7 +110,7 @@ void MotionPropertyInspector::setSelectionCount(std::size_t count) {
 
 void MotionPropertyInspector::refresh() {
     const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    const bool editable = found.has_value() && !found->isEffect;
+    const bool editable = found.has_value() && found->kind != motion::TargetKind::effect;
 
     specList.clear();
     if (editable) {
@@ -164,7 +164,7 @@ void MotionPropertyInspector::refresh() {
     const auto specs = std::span<const motion::PropertySpec>(specList);
     const auto modes = currentModes();
     motionModes = modes.has_value();
-    auto signature = editable ? juce::String(static_cast<int>(found->camera)) + juce::String(static_cast<int>(found->beam)) + juce::String(static_cast<int>(found->isAudio)) + juce::String(static_cast<int>(motionModes)) : juce::String();
+    auto signature = editable ? juce::String(static_cast<int>(found->kind)) + juce::String(static_cast<int>(motionModes)) : juce::String();
     // Every spec, not only how many: two Lua clips can read different sliders,
     // and each fractal has its own default depth.
     for (const auto& spec : specList) {
@@ -199,15 +199,15 @@ void MotionPropertyInspector::refresh() {
         const juce::String base = path ? "One smooth path through the keyed positions, at constant speed." : "Rotate along the shortest arc, free of gimbal lock.";
         row->mode->setTooltip(row->misaligned ? "Paused: X, Y and Z no longer share key times. Click to key every axis at each key time." : base + " Keys all three axes together.");
     }
-    title.setEditable(false, editable && found->camera);
-    title.setTooltip(editable && found->camera ? "Double-click to rename" : juce::String());
+    title.setEditable(false, editable && found->kind == motion::TargetKind::camera);
+    title.setTooltip(editable && found->kind == motion::TargetKind::camera ? "Double-click to rename" : juce::String());
     // With nothing to name, the panel's own name, quietly.
     const auto unnamed = !editable && !heading.has_value();
     title.setColour(juce::Label::textColourId, unnamed ? osci::Colours::textMuted() : osci::Colours::text());
     if (!title.isBeingEdited()) { title.setText(editable ? juce::String(found->name.data(), found->name.size()) : heading.has_value() ? heading->first : juce::String("Properties"), juce::dontSendNotification); }
     // With several clips selected the header says so; edits apply to the
     // one named.
-    auto kindText = !editable ? (heading.has_value() ? heading->second : juce::String()) : found->beam ? juce::String() : found->camera ? "Camera" : found->isGroup ? "Group" : found->isAudio ? "Audio" : sourceKind(target);
+    auto kindText = !editable ? (heading.has_value() ? heading->second : juce::String()) : found->kind == motion::TargetKind::scope ? juce::String() : found->kind == motion::TargetKind::clip ? sourceKind(target) : juce::String(motion::kindName(found->kind));
     // Never the same word twice: a camera named Camera is just Camera.
     if (kindText.equalsIgnoreCase(title.getText().trim())) { kindText.clear(); }
     const auto shownKind = editable && selectionCount > 1 ? "Editing 1 of " + juce::String(selectionCount) : kindText;
@@ -223,7 +223,7 @@ void MotionPropertyInspector::refresh() {
 
 void MotionPropertyInspector::refreshValues() {
     const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    if (!found.has_value() || found->isEffect) { return; }
+    if (!found.has_value() || found->kind == motion::TargetKind::effect) { return; }
     const auto time = editing.editTime(*found);
     for (auto& row : rows) {
         const auto shown = editing.state(target, propertiesOf(*row));

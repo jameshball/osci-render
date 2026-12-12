@@ -129,7 +129,7 @@ juce::Result Document::pasteClips(const std::vector<CopiedClip>& clips, double t
 juce::Result Document::pasteKeys(Id clipId, const std::vector<CopiedKey>& keys, double time) {
     if (keys.empty()) { return juce::Result::fail("The clipboard has no keys."); }
     const auto target = findPropertyTarget(project(), clipId);
-    if (!target.has_value() || target->isEffect) { return juce::Result::fail("Select a clip, group or camera to paste keys onto."); }
+    if (!target.has_value() || target->kind == TargetKind::effect) { return juce::Result::fail("Select a clip, group or camera to paste keys onto."); }
     if (target->locked) { return juce::Result::fail("Unlock the track before pasting keys."); }
     const auto changed = tryEdit(keys.size() > 1 ? "Paste keys" : "Paste key", [&](Project& updated) {
         const auto found = findPropertyTarget(updated, clipId);

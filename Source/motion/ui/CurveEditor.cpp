@@ -1132,7 +1132,7 @@ std::vector<std::pair<std::string, juce::Colour>> MotionCurveEditor::siblings(co
     std::vector<std::pair<std::string, juce::Colour>> result;
     const auto specs = motion::propertySpecs(target);
     const auto* current = motion::findPropertySpec(specs, propertyName);
-    if (current == nullptr || target.isEffect) { return result; }
+    if (current == nullptr || target.kind == motion::TargetKind::effect) { return result; }
     for (const auto& spec : specs) {
         if (spec.group != current->group || spec.id == current->id || target.curve(std::string(spec.id)) == nullptr || hiddenCurves.contains(std::string(spec.id))) { continue; }
         result.emplace_back(std::string(spec.id), motion::style::axisColour(spec.axis, motion::style::axisZ()));
@@ -1141,7 +1141,7 @@ std::vector<std::pair<std::string, juce::Colour>> MotionCurveEditor::siblings(co
 }
 
 juce::Colour MotionCurveEditor::primaryColour(const motion::PropertyTarget& target) const {
-    const auto* spec = target.isEffect ? nullptr : motion::findPropertySpec(motion::propertySpecs(target), propertyName);
+    const auto* spec = target.kind == motion::TargetKind::effect ? nullptr : motion::findPropertySpec(motion::propertySpecs(target), propertyName);
     return motion::style::axisColour(spec != nullptr ? spec->axis : std::string_view());
 }
 

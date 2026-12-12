@@ -30,7 +30,7 @@ public:
             Fixture f; f.initialise();
             expect(f.beam() == motion::beamIdentity);
             const auto target = motion::findPropertyTarget(f.document.project(), f.beam());
-            expect(target.has_value() && target->beam && !target->camera);
+            expect(target.has_value() && target->kind == motion::TargetKind::scope);
             expect(motion::propertySpecs(*target).size() == motion::beamPropertySpecs.size());
             // Owns the parameters, which a processor normally does.
             OfflineVisualiserParameters offline;

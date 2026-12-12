@@ -868,7 +868,7 @@ void MotionEditor::buildSearchIndex() {
     indexGoals();
     // For a clip, what's done to it rather than the rows Properties shows
     // beside the list anyway.
-    const auto clipSelected = target.has_value() && !target->isGroup && !target->camera && !target->beam && motion::findClip(project, selection) != nullptr;
+    const auto clipSelected = target.has_value() && (target->kind == motion::TargetKind::clip || target->kind == motion::TargetKind::audio) && motion::findClip(project, selection) != nullptr;
     if (clipSelected) {
         suggestedSearchIds = {"menu:Clip/Split at playhead", "menu:Clip/Duplicate", "menu:Clip/Key/Position", "goal:fade-in", "goal:spin", "track:Rename", "menu:Clip/Show key lanes"};
     } else if (selectionIsCamera()) {
@@ -1024,7 +1024,7 @@ void MotionEditor::indexSelection() {
     }
 
     // Its timing: greyed, saying why, when it isn't a clip.
-    const auto isClip = target.has_value() && !target->isGroup && !target->camera && !target->beam && findNamed(clipTimingPanel, "Clip speed") != nullptr;
+    const auto isClip = target.has_value() && (target->kind == motion::TargetKind::clip || target->kind == motion::TargetKind::audio) && findNamed(clipTimingPanel, "Clip speed") != nullptr;
     for (const auto& [title, name, words] : std::initializer_list<std::tuple<const char*, const char*, juce::StringArray>> {
              {"Start", "Clip start", {"in point", "begin", "clip"}},
              {"Duration", "Clip duration", {"length", "how long", "trim", "clip"}},
@@ -1725,7 +1725,7 @@ void MotionEditor::indexGoals() {
     };
     const auto& project = processor.document.project();
     const auto target = motion::findPropertyTarget(project, selection);
-    const auto visual = target.has_value() && !target->isGroup && !target->camera && !target->beam && !target->isAudio && !target->isEffect;
+    const auto visual = target.has_value() && target->kind == motion::TargetKind::clip;
     const auto hasSoundtrack = std::any_of(project.tracks.begin(), project.tracks.end(), [](const auto& track) { return track.kind == motion::TrackKind::audio && !track.clips.empty(); });
     auto& entries = searchIndex.entries;
     // Goals lead the rows they go to; one for a clip waits, greyed, for one.

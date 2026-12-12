@@ -39,8 +39,8 @@ int main() {
     const auto object = motion::findPropertyTarget(readOnly, 10);
     const auto view = motion::findPropertyTarget(readOnly, 20);
     static_assert(std::is_same_v<decltype(object->curve("position.x")), const motion::Curve*>);
-    check(object.has_value() && !object->camera && object->localTime(10) == 7, "object target preserves trimmed/stretched content time");
-    check(view.has_value() && view->camera && view->start == 0 && view->duration == 120 && view->localTime(10) == 10, "camera target uses full project time");
+    check(object.has_value() && object->kind == motion::TargetKind::clip && object->localTime(10) == 7, "object target preserves trimmed/stretched content time");
+    check(view.has_value() && view->kind == motion::TargetKind::camera && view->start == 0 && view->duration == 120 && view->localTime(10) == 10, "camera target uses full project time");
     check(view->name == "Wide" && view->properties == &project.cameras[0].properties, "camera target borrows its name and map");
     check(!motion::findPropertyTarget(readOnly, 0) && !motion::findPropertyTarget(readOnly, 999), "missing identities are rejected");
     check(motion::findPropertyCurve(readOnly, 20, "unknown") == nullptr, "missing properties do not grow maps");
@@ -63,8 +63,8 @@ int main() {
     const auto localTarget = motion::findPropertyTarget(readOnly, 30);
     const auto trackTarget = motion::findPropertyTarget(readOnly, 31);
     const auto globalTarget = motion::findPropertyTarget(readOnly, 32);
-    check(localTarget->isEffect && !localTarget->camera && localTarget->localTime(10) == 7, "clip effects inherit slip/stretch clocks");
-    check(trackTarget->isEffect && globalTarget->isEffect && trackTarget->localTime(10) == 10 && globalTarget->localTime(10) == 10, "track and composition effects use project time");
+    check(localTarget->kind == motion::TargetKind::effect && localTarget->localTime(10) == 7, "clip effects inherit slip/stretch clocks");
+    check(trackTarget->kind == motion::TargetKind::effect && globalTarget->kind == motion::TargetKind::effect && trackTarget->localTime(10) == 10 && globalTarget->localTime(10) == 10, "track and composition effects use project time");
     check(motion::findEffectOwner(project, 10) == &project.tracks[0].clips[0].effects, "clip effect ownership lookup");
     check(motion::findEffectOwner(project, 1) == &project.tracks[0].effects, "track effect ownership lookup");
     check(motion::findEffectOwner(project, 0) == &project.effects, "composition effect ownership lookup");
@@ -94,8 +94,8 @@ int main() {
     project.tracks.change(0).group = 51;
     check(motion::validGroupHierarchy(project), "nested group references are valid");
     const auto groupTarget = motion::findPropertyTarget(readOnly, 51);
-    check(groupTarget->isGroup && !groupTarget->isEffect && groupTarget->localTime(10) == 10, "group curves use project time");
-    check(motion::findPropertyTarget(readOnly, 52)->isEffect, "group effects are graph targets");
+    check(groupTarget->kind == motion::TargetKind::group && groupTarget->localTime(10) == 10, "group curves use project time");
+    check(motion::findPropertyTarget(readOnly, 52)->kind == motion::TargetKind::effect, "group effects are graph targets");
     check(motion::findEffectOwner(project, 51) == &project.groups[1].effects, "group effect owner lookup");
     project.groups[0].solo = true;
     check(motion::trackIsAudible(project, project.tracks[0]), "ancestor solo includes descendants");

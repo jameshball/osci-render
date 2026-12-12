@@ -10,9 +10,12 @@
 namespace motion {
 template <typename Map>
 std::span<const PropertySpec> propertySpecs(const BasicPropertyTarget<Map>& target) {
-    if (target.beam) { return beamPropertySpecs; }
-    if (target.camera) { return cameraPropertySpecs; }
-    if (target.isAudio) { return audioPropertySpecs; }
+    switch (target.kind) {
+        case TargetKind::scope: return beamPropertySpecs;
+        case TargetKind::camera: return cameraPropertySpecs;
+        case TargetKind::audio: return audioPropertySpecs;
+        case TargetKind::clip: case TargetKind::group: case TargetKind::effect: return objectInspectorSpecs;
+    }
     return objectInspectorSpecs;
 }
 
@@ -133,7 +136,7 @@ Curve* ensurePropertyCurve(ProjectType& project, Id id, std::string_view propert
     auto target = findPropertyTarget(project, id);
     if (!target.has_value() || target->properties == nullptr) { return nullptr; }
     auto* curve = target->curve(property);
-    if (curve != nullptr || target->isEffect) { return curve; }
+    if (curve != nullptr || target->kind == TargetKind::effect) { return curve; }
     auto* spec = findPropertySpec(propertySpecs(*target), property);
     if (spec == nullptr) { spec = generatorSpec(project, id, property); }
     if (spec == nullptr) { return nullptr; }

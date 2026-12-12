@@ -9,6 +9,21 @@
 
 namespace motion {
 
+// What a property target is: each kind has its own properties and clock.
+enum class TargetKind { clip, audio, group, effect, camera, scope };
+
+inline const char* kindName(TargetKind kind) {
+    switch (kind) {
+        case TargetKind::clip: return "Clip";
+        case TargetKind::audio: return "Audio";
+        case TargetKind::group: return "Group";
+        case TargetKind::effect: return "Effect";
+        case TargetKind::camera: return "Camera";
+        case TargetKind::scope: return "Scope";
+    }
+    return "";
+}
+
 // A borrowed view, valid until its project's tracks/cameras/properties change.
 // Resolve again for each mutation; neither names nor property maps are copied.
 template <typename Map>
@@ -20,14 +35,11 @@ struct BasicPropertyTarget {
     double offset = 0.0;
     double rate = 1.0;
     Map* properties = nullptr;
-    bool camera = false;
-    bool isEffect = false;
-    bool isGroup = false;
-    bool isAudio = false;
+    // Cameras, groups, effects off a clip and the Scope's picture run in
+    // project time; a clip and its effects in the clip's.
+    TargetKind kind = TargetKind::clip;
     // A musical clip under a tempo map follows the beats exactly.
     std::optional<ClipTiming::BeatWarp> warp;
-    // The Scope's picture (Project only), in project time like a camera.
-    bool beam = false;
     // On a locked track: shown, but not edited.
     bool locked = false;
 
@@ -62,16 +74,16 @@ auto findPropertyTarget(ProjectType& project, Id id) -> std::optional<BasicPrope
     }
     for (auto& effect : project.effects) {
         if (effect.id == id) {
-            return Target { .id = effect.id, .name = effect.name, .duration = project.duration, .properties = &effect.properties, .isEffect = true };
+            return Target { .id = effect.id, .name = effect.name, .duration = project.duration, .properties = &effect.properties, .kind = TargetKind::effect };
         }
     }
     for (auto& group : project.groups) {
         if (group.id == id) {
-            return Target { .id = group.id, .name = group.name, .duration = project.duration, .properties = &group.properties, .isGroup = true };
+            return Target { .id = group.id, .name = group.name, .duration = project.duration, .properties = &group.properties, .kind = TargetKind::group };
         }
         for (auto& effect : group.effects) {
             if (effect.id == id) {
-                return Target { .id = effect.id, .name = effect.name, .duration = project.duration, .properties = &effect.properties, .isEffect = true };
+                return Target { .id = effect.id, .name = effect.name, .duration = project.duration, .properties = &effect.properties, .kind = TargetKind::effect };
             }
         }
     }
@@ -85,7 +97,7 @@ auto findPropertyTarget(ProjectType& project, Id id) -> std::optional<BasicPrope
         auto& track = itemAt(project.tracks, index);
         for (auto& effect : track.effects) {
             if (effect.id == id) {
-                return Target { .id = effect.id, .name = effect.name, .duration = project.duration, .properties = &effect.properties, .isEffect = true, .locked = track.locked };
+                return Target { .id = effect.id, .name = effect.name, .duration = project.duration, .properties = &effect.properties, .kind = TargetKind::effect, .locked = track.locked };
             }
         }
         for (auto& clip : track.clips) {
@@ -95,18 +107,18 @@ auto findPropertyTarget(ProjectType& project, Id id) -> std::optional<BasicPrope
             const auto timing = clip.timing(project.tempo());
             const auto owner = effect != clip.effects.end();
             return Target { .id = owner ? effect->id : clip.id, .name = owner ? std::string_view(effect->name) : std::string_view(clip.name), .start = timing.start, .duration = timing.duration(),
-                            .offset = timing.offset, .rate = timing.rate, .properties = owner ? &effect->properties : &clip.properties, .isEffect = owner, .isAudio = !owner && track.kind == TrackKind::audio,
+                            .offset = timing.offset, .rate = timing.rate, .properties = owner ? &effect->properties : &clip.properties, .kind = owner ? TargetKind::effect : track.kind == TrackKind::audio ? TargetKind::audio : TargetKind::clip,
                             .warp = timing.warp, .locked = track.locked };
         }
     }
     for (auto& camera : project.cameras) {
         if (camera.id == id) {
-            return Target { .id = camera.id, .name = camera.name, .duration = project.duration, .properties = &camera.properties, .camera = true };
+            return Target { .id = camera.id, .name = camera.name, .duration = project.duration, .properties = &camera.properties, .kind = TargetKind::camera };
         }
     }
     if constexpr (requires { project.beam; }) {
         if (project.beam.id == id) {
-            return Target { .id = project.beam.id, .name = "Scope", .duration = project.duration, .properties = &project.beam.properties, .beam = true };
+            return Target { .id = project.beam.id, .name = "Scope", .duration = project.duration, .properties = &project.beam.properties, .kind = TargetKind::scope };
         }
     }
     return std::nullopt;

@@ -43,7 +43,7 @@ bool isDriven(const CompositionType& composition, Id target, std::string_view pr
 template <typename CompositionType>
 bool drivableProperty(const CompositionType& composition, Id target, const std::string& property) {
     const auto found = findPropertyTarget(composition, target);
-    return found.has_value() && !found->isAudio && found->curve(property) != nullptr;
+    return found.has_value() && found->kind != TargetKind::audio && found->curve(property) != nullptr;
 }
 
 // The same rule for many references at once: every owner's properties by
