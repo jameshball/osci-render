@@ -1,5 +1,10 @@
 #include "JuceHeader.h"
 
+#if JUCE_LINUX
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 namespace
 {
     juce::String toBase64Url (const juce::MemoryBlock& bytes)
@@ -150,6 +155,51 @@ public:
     {
         juce::MessageManager::getInstance();
         installTestVerifier();
+
+        beginTest("An installed update says how to start using it");
+        {
+            expectEquals(osci::UpdateRestart::installedDetail("osci-motion", "0.1.3.0", true, false), juce::String("Version 0.1.3.0 is installed. Restart to use it."));
+            expectEquals(osci::UpdateRestart::installedDetail("osci-motion", "0.1.3.0", false, false), juce::String("Version 0.1.3.0 is installed. Restart osci-motion to use it."));
+            expectEquals(osci::UpdateRestart::installedDetail("osci-render", "2.9.9.12", false, true), juce::String("Version 2.9.9.12 is installed. Restart your plugin host to use it."));
+            // The tests build no plugins, as osci-motion doesn't.
+            expect(!osci::UpdateRestart::productHasPlugins());
+            // Only the app on Linux restarts itself, and only into a file that's there.
+            expect(!osci::UpdateRestart::available(juce::File()));
+#if !JUCE_LINUX
+            expect(!osci::UpdateRestart::launchAfterExit(juce::File::getSpecialLocation(juce::File::currentExecutableFile), 1));
+#endif
+        }
+
+#if JUCE_LINUX
+        beginTest("Restarting into an update starts it only once the old process has gone");
+        {
+            const auto directory = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("osci-restart-test", {}, false);
+            expect(directory.createDirectory().wasOk());
+            const auto started = directory.getChildFile("started");
+            const auto app = directory.getChildFile("app.sh");
+            expect(app.replaceWithText("#!/bin/sh\ntouch '" + started.getFullPathName() + "'\n", false, false, "\n"));
+            expect(app.setExecutePermission(true));
+            // The old app: here a child that quits after a second, left
+            // unreaped, as a parent that never waits leaves it.
+            const auto old = fork();
+            if (old == 0) {
+                usleep(1000000);
+                _exit(0);
+            }
+            expect(old > 0);
+            expect(osci::UpdateRestart::launchAfterExit(app, static_cast<int>(old), 10));
+            juce::Thread::sleep(400);
+            expect(!started.exists(), "not while the old one runs");
+            for (int wait = 0; wait < 50 && !started.exists(); ++wait) {
+                juce::Thread::sleep(100);
+            }
+            expect(started.existsAsFile(), "once it has quit, even before it's reaped");
+            int status = 0;
+            waitpid(old, &status, 0);
+            expect(!osci::UpdateRestart::launchAfterExit(directory.getChildFile("missing"), static_cast<int>(old)));
+            expect(directory.deleteRecursively());
+        }
+#endif
 
         beginTest("Download cleanup preserves recent, pending and unrelated files");
         {
