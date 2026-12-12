@@ -61,9 +61,12 @@ public:
         beginTest("An SVG nested thousands deep is refused, not read until a thread's stack runs out");
         {
             // Parsed as an import does: on a worker thread, with its usual stack.
-            const auto parse = [](int depth) {
-                const auto svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">" + juce::String::repeatedString("<g>", depth)
+            const auto nested = [](int depth) {
+                return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">" + juce::String::repeatedString("<g>", depth)
                     + "<path d=\"M10 10L90 30\"/>" + juce::String::repeatedString("</g>", depth) + "</svg>";
+            };
+            const auto parse = [&](int depth) {
+                const auto svg = nested(depth);
                 struct Worker final : juce::Thread {
                     explicit Worker(juce::String text) : juce::Thread("SVG import"), svg(std::move(text)) {}
                     void run() override { count = SvgParser(svg).draw().size(); }
@@ -75,7 +78,10 @@ public:
                 return worker.count;
             };
             // The one line, or the cross drawn when the SVG can't be loaded.
-            expectEquals(static_cast<int>(parse(200)), 1);
+            // JUCE's SVG parser takes 128 levels: the svg, 126 groups and the path.
+            expectEquals(static_cast<int>(parse(126)), 1);
+            expect(SvgParser::readable(nested(126)));
+            expect(!SvgParser::readable(nested(127)));
             expectEquals(static_cast<int>(parse(5000)), 2);
             // osci-motion says so itself: refused, it is not loaded and draws nothing.
             const auto deep = "<svg>" + juce::String::repeatedString("<g>", 5000) + juce::String::repeatedString("</g>", 5000) + "</svg>";
