@@ -20,7 +20,7 @@ if [ "$OS" = "mac" ]; then
   lipo "$INSTALLER_BINARY" -verify_arch arm64
   lipo "$INSTALLER_BINARY" -verify_arch x86_64
   source "$ROOT/ci/check_macos_minimum.sh"
-  check_macos_minimum "$ROOT/Builds/$APP/MacOSX/build/Release"
+  check_macos_minimum "$ROOT/Builds/$APP/MacOSX/build/Release" "$ROOT/$APP.jucer"
 fi
 
 if [ "$OS" = "linux" ]; then

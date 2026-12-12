@@ -1,12 +1,23 @@
 #!/bin/bash -e
 # Fails if any Intel Mac binary under the given folder needs a newer macOS than
-# the products support. Apple Silicon slices always need macOS 11, so only the
-# x86_64 slice carries the real minimum. A new JUCE release or Xcode can raise
-# the default deployment target silently; this keeps it from reaching users.
-SUPPORTED_MACOS="10.13"
+# the product's .jucer promises (its macOSDeploymentTarget). Apple Silicon slices
+# always need macOS 11, so only the x86_64 slice carries the real minimum. A new
+# JUCE release or Xcode can raise the default deployment target silently; this
+# keeps that from reaching users of a product that supports older macOS.
 
 check_macos_minimum() {
   local folder="$1"
+  local jucer="$2"
+  local supported
+  supported=$(grep -o 'macOSDeploymentTarget="[^"]*"' "$jucer" | cut -d'"' -f2 | sort -u)
+  if [ -z "$supported" ]; then
+    echo "$(basename "$jucer") sets no macOS deployment target, so there is no minimum to hold it to"
+    return 0
+  fi
+  if [ "$(echo "$supported" | wc -l)" -ne 1 ]; then
+    echo "::error::$(basename "$jucer") sets different macOS deployment targets: $(echo $supported)"
+    return 1
+  fi
   local checked=0
   while IFS= read -r -d '' binary; do
     if ! lipo "$binary" -verify_arch x86_64 2>/dev/null; then
@@ -14,8 +25,8 @@ check_macos_minimum() {
     fi
     local minimum
     minimum=$(vtool -arch x86_64 -show-build "$binary" | awk '$1 == "minos" || $1 == "version" { print $2 }' | head -1)
-    if [ "$minimum" != "$SUPPORTED_MACOS" ]; then
-      echo "::error::$binary needs macOS ${minimum:-unknown}; the products support macOS $SUPPORTED_MACOS"
+    if [ "$minimum" != "$supported" ]; then
+      echo "::error::$binary needs macOS ${minimum:-unknown}; $(basename "$jucer") supports macOS $supported"
       return 1
     fi
     checked=$((checked + 1))
@@ -24,5 +35,5 @@ check_macos_minimum() {
     echo "::error::No Intel Mac binaries found under $folder to check"
     return 1
   fi
-  echo "macOS minimum is $SUPPORTED_MACOS for $checked Intel binaries under $folder"
+  echo "macOS minimum is $supported for $checked Intel binaries under $folder"
 }
