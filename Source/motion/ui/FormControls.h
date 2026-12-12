@@ -27,9 +27,8 @@ public:
     int preferredWidth() const {
         // Segments are equal, each as wide as the widest label needs.
         auto widest = 0;
-        const auto font = compact ? style::caption() : style::body();
-        for (const auto& label : labels) { widest = std::max(widest, juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(font, label)))); }
-        return labels.size() * (widest + 2 * (compact ? segmentPadding / 2 + 2 : segmentPadding)) + 2 * inset;
+        for (int index = 0; index < labels.size(); ++index) { widest = std::max(widest, labelWidth(index)); }
+        return labels.size() * (widest + 2 * padding()) + 2 * inset;
     }
 
     void paint(juce::Graphics& g) override {
@@ -55,7 +54,7 @@ public:
             g.setFont(compact ? style::caption() : style::body());
             const auto alpha = !isEnabled() ? (index == selected ? .5f : .25f) : index == selected ? 1.0f : index == hover ? .9f : .62f;
             g.setColour(osci::Colours::text().withAlpha(alpha));
-            g.drawText(labels[index], segment, juce::Justification::centred, false);
+            g.drawText(labels[index], segment, juce::Justification::centred, true);
         }
         if (hasKeyboardFocus(false)) {
             g.setColour(style::accent().withAlpha(.6f));
@@ -96,11 +95,34 @@ public:
 
 private:
     static constexpr int inset = 2, segmentPadding = 12;
+    int padding() const { return compact ? segmentPadding / 2 + 2 : segmentPadding; }
+    int labelWidth(int index) const {
+        const auto font = compact ? style::caption() : style::body();
+        return juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(font, labels[index])));
+    }
+    // Where segment `index` ends, as a share of the inner width. Equal
+    // segments while every label fits in one; narrower than that, each label
+    // gets its own width plus an equal share of what's left, so a long label
+    // ("Fit to screen") isn't cut while a short one has room to spare.
+    float segmentEnd(int index) const {
+        const auto count = labels.size();
+        auto widest = 0, total = 0;
+        for (int each = 0; each < count; ++each) {
+            widest = std::max(widest, labelWidth(each));
+            total += labelWidth(each);
+        }
+        const auto inner = static_cast<float>(getWidth() - 2 * inset);
+        if (inner / static_cast<float>(count) >= static_cast<float>(widest + 2 * padding()) || inner <= static_cast<float>(total)) {
+            return inner * static_cast<float>(index + 1) / static_cast<float>(count);
+        }
+        auto before = 0;
+        for (int each = 0; each <= index; ++each) { before += labelWidth(each); }
+        return static_cast<float>(before) + (inner - static_cast<float>(total)) * static_cast<float>(index + 1) / static_cast<float>(count);
+    }
     juce::Rectangle<int> segmentBounds(int index) const {
         const auto area = getLocalBounds().reduced(inset);
-        const auto width = static_cast<float>(area.getWidth()) / static_cast<float>(labels.size());
-        const auto left = area.getX() + juce::roundToInt(width * static_cast<float>(index));
-        const auto right = area.getX() + juce::roundToInt(width * static_cast<float>(index + 1));
+        const auto left = area.getX() + (index == 0 ? 0 : juce::roundToInt(segmentEnd(index - 1)));
+        const auto right = area.getX() + juce::roundToInt(segmentEnd(index));
         return {left, area.getY(), right - left, area.getHeight()};
     }
     int segmentAt(int x) const {
