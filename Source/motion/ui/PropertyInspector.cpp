@@ -634,7 +634,6 @@ double MotionPropertyInspector::baseValue(const motion::PropertyTarget& found, s
 
 bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, double time) {
     bool changed = false;
-    outOfPlay.clear();
     const auto wasAvailable = advancedAvailable;
     advancedAvailable = false;
     const auto& project = processor.document.project();
@@ -661,9 +660,6 @@ bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, 
         // Hatching's rows only while it hatches, or is keyed or driven to.
         const auto hatched = amount > 0 || moves != motion::ui::TileGrid::Moves::no;
         advancedAvailable = hatched;
-        for (const auto& row : rows) {
-            if (!hatched && row->section == "Shading" && !row->fields.empty()) { outOfPlay[std::string(row->fields.front()->spec.id)] = "Choose Hatching in Shading first"; }
-        }
         const auto shown = hatched && advanced.getToggleState();
         for (auto& row : rows) {
             if (row->section != "Shading" || row->isVisible() == shown) { continue; }
@@ -684,26 +680,19 @@ bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, 
         presetTiles->setLocked(found.locked);
     }
     if (surfaceTiles == nullptr) { return changed || wasAvailable != advancedAvailable; }
-    // Whether a property is in play: on, or keyed or driven to be.
-    const auto live = [&](std::string_view property) { return valueOf(property) > 0 || movesOf(property) != motion::ui::TileGrid::Moves::no; };
     for (std::size_t index = 0; index < surfaceStyles.size(); ++index) {
         const auto value = valueOf(surfaceStyles[index].property);
         surfaceTiles->setState(index, value > 0, partly(value), movesOf(surfaceStyles[index].property));
     }
     surfaceTiles->setLocked(found.locked);
-    bool patterned = false;
-    for (auto index = motion::patternsIndex; index < motion::patternsIndex + motion::patternCount; ++index) { patterned = patterned || live(motion::objectPropertySpecs[index].id); }
     for (auto& row : rows) {
         if (row->section != "Surface" || row->fields.empty()) { continue; }
         // Mirror always shows: it is no style, but how much it reflects.
-        const auto property = row->fields.front()->spec.id;
-        const auto noiseMotion = property == "noisePhase" || property == "noiseFlow";
         // Every style's amount is there to mix styles, the tiles picking one,
-        // and how solid it is, to fade between wireframe and solid.
-        const auto style = property == "solid" || std::any_of(surfaceStyles.begin(), surfaceStyles.end(), [&](const auto& candidate) { return candidate.property == property; });
-        const auto inPlay = style || (property == "fillDetail" ? patterned : noiseMotion ? live("noise") || valueOf(property) != 0 : live(property));
+        // and how solid it is, to fade between wireframe and solid; the
+        // pattern's detail and the noise's motion wait on what they shape.
+        const auto inPlay = !motion::waitsOn(project, found, row->fields.front()->spec.id, time).has_value();
         if (isAdvanced(*row)) { advancedAvailable = advancedAvailable || inPlay; }
-        if (isAdvanced(*row) && !inPlay) { outOfPlay[std::string(property)] = noiseMotion ? "Turn on Noise first" : "Turn on a pattern first"; }
         const auto shown = !isAdvanced(*row) || (inPlay && advanced.getToggleState());
         if (row->isVisible() != shown) {
             row->setVisible(shown);
@@ -884,13 +873,15 @@ void MotionPropertyInspector::openColourPicker(Row& row) {
 
 std::vector<MotionPropertyInspector::SearchableRow> MotionPropertyInspector::searchableRows() const {
     std::vector<SearchableRow> found;
+    const auto& project = processor.document.project();
+    const auto shown = motion::findPropertyTarget(project, target);
     for (const auto& row : rows) {
         if (row->fields.empty()) { continue; }
         SearchableRow made {std::string(row->fields.front()->spec.id), row->group, row->section, {}, isAdvanced(*row), {}, target, {}};
         // A colour's channels are set by its picker, not typed.
         if (row->swatch == nullptr) { made.properties = propertiesOf(*row); }
-        const auto out = outOfPlay.find(made.property);
-        if (out != outOfPlay.end()) { made.unavailable = out->second; }
+        const auto waits = shown.has_value() ? motion::waitsOn(project, *shown, made.property, editing.editTime(*shown)) : std::nullopt;
+        if (waits.has_value()) { made.unavailable = juce::String(waits->data(), waits->size()); }
         for (const auto& field : row->fields) { made.labels.addIfNotAlreadyThere(juce::String(field->spec.label.data(), field->spec.label.size())); }
         // Folded under Advanced, or there only while in use.
         if (row->isVisible() || made.advanced) { found.push_back(std::move(made)); }

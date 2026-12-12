@@ -141,8 +141,6 @@ private:
     // away until asked for; shown only when opening it would show some.
     motion::style::Disclosure advanced {"Advanced settings", "Advanced", "Advanced"};
     bool advancedAvailable = false;
-    // Advanced rows not in play now, and what would bring them in.
-    std::map<std::string, juce::String> outOfPlay;
     // A row of those numbers (Mirror is no style, and always shows).
     static bool isAdvanced(const Row& row);
     // Puts the tiles in step with the target at `time`, and shows the

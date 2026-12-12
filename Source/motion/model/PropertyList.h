@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Document.h"
+#include "ModulationGraph.h"
 #include "PropertySchema.h"
 #include <vector>
 
@@ -93,5 +94,30 @@ inline std::vector<ListedProperty> propertiesOf(const Project& project, Id id, b
     }
     listed.insert(listed.end(), rest.begin(), rest.end());
     return listed;
+}
+
+// Why a surface or shading setting does nothing yet, if it doesn't: a
+// pattern's detail waits on a pattern, the noise's motion on Noise, hatch
+// detail on Hatching. A property counts once it is away from 0, keyed or
+// driven, at `time` in the target's own time.
+inline std::optional<std::string_view> waitsOn(const Project& project, const PropertyTarget& target, std::string_view property, double time) {
+    const auto live = [&](std::string_view id) {
+        if (isDriven(project, target.id, id)) { return true; }
+        const auto* curve = target.curve(id);
+        return curve != nullptr && (curve->animated() || curve->evaluateBase(time) != 0);
+    };
+    if (property == "hatchDetail") {
+        return live("hatching") ? std::nullopt : std::optional<std::string_view>("Choose Hatching in Shading first");
+    }
+    if (property == "fillDetail") {
+        for (auto index = patternsIndex; index < patternsIndex + patternCount; ++index) {
+            if (live(objectPropertySpecs[index].id)) { return std::nullopt; }
+        }
+        return "Turn on a pattern first";
+    }
+    if (property == "noisePhase" || property == "noiseFlow") {
+        return live("noise") || live(property) ? std::nullopt : std::optional<std::string_view>("Turn on Noise first");
+    }
+    return std::nullopt;
 }
 }

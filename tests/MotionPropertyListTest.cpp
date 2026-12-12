@@ -11,7 +11,7 @@ public:
 
     // A generator's clip on a track of its own, with a Bulge effect when
     // `effect` is set; returns the clip's id.
-    static motion::Id addGenerator(motion::Project& project, const char* kind, motion::Id id, motion::Id effect = 0) {
+    static motion::Id addGenerator(motion::Project& project, const char* kind, motion::Id id, motion::Id effect = 0, std::initializer_list<std::pair<const char*, double>> properties = {}) {
         auto asset = std::make_shared<motion::Asset>();
         asset->id = id;
         asset->name = motion::findGenerator(kind)->name.data();
@@ -22,6 +22,7 @@ public:
         project.assets.push_back(asset);
         auto clip = motion::Document::makeClip(id + 1, *asset, 0);
         clip.duration = 2;
+        for (const auto& [name, value] : properties) { clip.properties[name] = motion::Curve(value); }
         if (effect != 0) { clip.effects.push_back(motion::makeEffect(effect, *motion::effectDefinition("bulge"))); }
         motion::Track track;
         track.id = id + 2;
@@ -73,6 +74,25 @@ public:
         expectEquals(static_cast<int>(scope.size()), static_cast<int>(motion::beamPropertySpecs.size()));
         expect(scope.front().section == "Picture");
         expect(motion::propertiesOf(project, 999999, true).empty());
+
+        beginTest("A pattern's detail waits on a pattern, the noise's motion on Noise, hatch detail on Hatching");
+        const auto waits = [&](motion::Id id, std::string_view property) {
+            return motion::waitsOn(project, *motion::findPropertyTarget(std::as_const(project), id), property, 0).has_value();
+        };
+        expect(waits(sphere, "fillDetail") && waits(sphere, "noisePhase") && waits(sphere, "noiseFlow"));
+        expect(!waits(sphere, "edges") && !waits(sphere, "spiral") && !waits(sphere, "reflects"), "styles and Mirror never wait");
+        const auto spiralled = addGenerator(project, "sphere", 400, 0, {{"spiral", 50}});
+        expect(!waits(spiralled, "fillDetail") && waits(spiralled, "noisePhase"));
+        const auto noisy = addGenerator(project, "sphere", 500, 0, {{"noise", 30}});
+        expect(!waits(noisy, "noisePhase") && !waits(noisy, "noiseFlow") && !waits(noisy, "fillDetail"));
+        const auto flowing = addGenerator(project, "sphere", 600, 0, {{"noiseFlow", 1}});
+        expect(!waits(flowing, "noiseFlow"), "a flow already set counts");
+        motion::Camera camera;
+        camera.id = 700;
+        project.cameras.push_back(camera);
+        expect(waits(700, "hatchDetail") && !waits(700, "hatching"));
+        project.cameras.back().properties["hatching"] = motion::Curve(40.0);
+        expect(!waits(700, "hatchDetail"));
     }
 };
 
