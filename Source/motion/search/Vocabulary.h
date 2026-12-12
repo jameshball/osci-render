@@ -231,6 +231,7 @@ inline juce::StringArray effectAliases(const juce::String& id) {
         {"spiralCrush", {"spiral bit crush"}},
         {"kaleidoscope", {"symmetry", "mandala", "radial", "segments", "mirror copies"}},
         {"duplicator", {"copies", "clone", "repeat", "array", "radial array", "duplicate shape"}},
+        {"delay", {"echo", "echoes", "echo trail", "motion trail", "ghosting", "onion skin"}},
         {"colour", {"hue shift", "tint"}},
         {"ripple", {"distort", "water"}},
         {"swirl", {"distort", "twirl"}},

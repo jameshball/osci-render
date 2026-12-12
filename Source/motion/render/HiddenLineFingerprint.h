@@ -55,9 +55,12 @@ public:
             const auto* drawing = clip.source != nullptr ? clip.source->drawingAt(frame) : nullptr;
             const auto* points = clip.source != nullptr ? clip.source->pointFrames() : nullptr;
             add(drawing != nullptr ? static_cast<double>(drawing->serial()) : -2.0 - static_cast<double>(frame), points != nullptr ? static_cast<double>(points->serial()) : 0.0);
-            addStage(clip, time);
-            for (const auto& ancestor : clip.ancestors) { addStage(ancestor, time); }
-            addEffects(clip.rootEffects, time);
+            // A copy Delay makes is posed as the clip was a moment before.
+            const auto drawn = clip.drawnAt(time);
+            add(clip.echoBrightness(time));
+            addStage(clip, drawn);
+            for (const auto& ancestor : clip.ancestors) { addStage(ancestor, drawn); }
+            addEffects(clip.rootEffects, drawn);
         }
     }
     bool operator==(const Fingerprint& other) const { return values == other.values; }

@@ -23,12 +23,12 @@ struct EffectParameterDefinition {
 // What an effect does to each point; prepared effects switch on it.
 // Moving, turning and sizing are an object's own transform, perspective a
 // camera's and a wobble a modulator's, so none is an effect.
-// Kaleidoscope and Duplicator draw what they are on more than once: copies,
-// each placed differently (new kinds go at the end, as baked frames are
-// fingerprinted by them).
-enum class EffectKind { skew, swirl, bulge, ripple, vortex, colour, bitCrush, twist, polygon, spiralCrush, kaleidoscope, duplicator };
+// Kaleidoscope, Duplicator and Delay draw what they are on more than once:
+// copies, each placed differently, or for Delay as it was a moment before
+// (new kinds go at the end, as baked frames are fingerprinted by them).
+enum class EffectKind { skew, swirl, bulge, ripple, vortex, colour, bitCrush, twist, polygon, spiralCrush, kaleidoscope, duplicator, delay };
 
-inline bool makesCopies(EffectKind kind) { return kind == EffectKind::kaleidoscope || kind == EffectKind::duplicator; }
+inline bool makesCopies(EffectKind kind) { return kind == EffectKind::kaleidoscope || kind == EffectKind::duplicator || kind == EffectKind::delay; }
 
 // The most copies one of them makes (a parameter's top), and the most of one
 // clip all of them make together.
@@ -56,7 +56,11 @@ inline const std::vector<EffectDefinition>& effectCatalog() {
         // radius (every other mirrored), kept within its own wedge.
         { EffectKind::kaleidoscope, "kaleidoscope", "Kaleidoscope", {{"strength", "Strength", 1, 0, 1}, {"segments", "Segments", 6, 1, 12, 0}, {"mirror", "Flip alternate", 1, 0, 1}, {"spread", "Spread", 0.4, 0, 1}, {"clip", "Crop to wedge", 1, 0, 1}, {"turn", "Rotation", 0, 0, 1}} },
         // Copies around a circle, each smaller and pushed out towards it.
-        { EffectKind::duplicator, "duplicator", "Duplicator", {{"strength", "Strength", 1, 0, 1}, {"copies", "Copies", 3, 2, 12, 0}, {"spread", "Spread", 0.4, 0, 1}, {"turn", "Rotation", 0, 0, 1}} }
+        { EffectKind::duplicator, "duplicator", "Duplicator", {{"strength", "Strength", 1, 0, 1}, {"copies", "Copies", 3, 2, 12, 0}, {"spread", "Spread", 0.4, 0, 1}, {"turn", "Rotation", 0, 0, 1}} },
+        // Copies of the whole object as it was moments before, each further
+        // back by Spacing and fainter by Fade: a trail on the oscilloscope
+        // itself, where Persistence only lingers on the screen.
+        { EffectKind::delay, "delay", "Delay", {{"strength", "Strength", 1, 0, 1}, {"copies", "Copies", 4, 2, 12, 0}, {"spacing", "Spacing", 0.1, 0.01, 1, 2, " s"}, {"fade", "Fade", 0.3, 0, 1}} }
     };
     return catalog;
 }

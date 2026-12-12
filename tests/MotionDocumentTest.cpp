@@ -690,6 +690,60 @@ public:
             expect(!both.hasCompositionEffects(), "the composition's effects go with each clip");
         }
 
+        beginTest("Delay draws a clip as it was moments before, each copy further back and fainter");
+        {
+            auto delayed = document.project();
+            auto& clip = delayed.tracks.change(0).clips[0];
+            clip.properties = motion::defaultProperties(motion::objectPropertySpecs);
+            clip.properties["position.x"].setKeyValue(0, -0.5);
+            clip.properties["position.x"].setKeyValue(1, 0.5);
+            auto delay = motion::makeEffect(710, *motion::effectDefinition("delay"));
+            delay.properties["copies"] = motion::Curve(3);
+            delay.properties["spacing"] = motion::Curve(0.2);
+            delay.properties["fade"] = motion::Curve(0.5);
+            clip.effects = {delay};
+            motion::PreparedComposition trail(delayed);
+            expectEquals(static_cast<int>(trail.clips.size()), 3);
+            const auto& now = trail.clips[0];
+            const auto start = now.start;
+            const osci::Point origin(0, 0, 0, 1, 1, 1);
+            const auto at = start + 0.6;
+            for (int copy = 0; copy < 3; ++copy) {
+                const auto& made = trail.clips[static_cast<std::size_t>(copy)];
+                expect(made.active(at) && made.visible(at), "each copy draws once the clip has played for longer than it is behind");
+                const auto drawn = made.processPoint(origin, at);
+                const auto then = now.processPoint(origin, at - 0.2 * copy);
+                expectWithinAbsoluteError(drawn.x, then.x, 1.0e-5f, "copy " + juce::String(copy) + " is where the clip was " + juce::String(0.2 * copy) + " s before");
+                expectWithinAbsoluteError(drawn.r, then.r * std::pow(0.5f, static_cast<float>(copy)), 1.0e-5f, "each copy is half as bright as the one before");
+            }
+            expect(trail.clips[1].processPoint(origin, at).x < now.processPoint(origin, at).x, "the copies trail behind where it moves");
+            expect(!trail.clips[1].active(start + 0.1), "a copy draws nothing before the clip has played for as long as it is behind");
+            expect(trail.clips[2].active(now.end + 0.3) && !now.active(now.end + 0.3), "the trail lingers after the clip ends");
+            // At no strength, or fading out completely, only the clip itself draws.
+            delay.properties["strength"] = motion::Curve(0);
+            clip.effects = {delay};
+            motion::PreparedComposition off(delayed);
+            expect(off.clips[0].visible(at) && !off.clips[1].visible(at));
+            delay.properties["strength"] = motion::Curve(1);
+            delay.properties["fade"] = motion::Curve(1);
+            clip.effects = {delay};
+            motion::PreparedComposition faded(delayed);
+            expect(faded.clips[0].visible(at) && !faded.clips[1].visible(at));
+            // A clip's own effects are keyed in its own time: on a clip that
+            // starts 2 s in, copies keyed to grow from 2 to 3 over its first
+            // second are 2 at its start, whatever the main time.
+            clip.start += 2;
+            delay.properties["fade"] = motion::Curve(0.5);
+            delay.properties["copies"] = motion::Curve(2);
+            delay.properties["copies"].setKeyValue(0, 2);
+            delay.properties["copies"].setKeyValue(1, 3);
+            clip.effects = {delay};
+            motion::PreparedComposition keyed(delayed);
+            const auto later = keyed.clips[0].start;
+            expectWithinAbsoluteError(later, start + 2, 1.0e-9);
+            expect(!keyed.clips[2].visible(later + 0.1) && keyed.clips[2].visible(later + 0.99), "the third copy draws once the clip's own keys reach it");
+        }
+
         beginTest("A damaged project opens with what can be used, and says what was left out");
         auto invalid = std::make_unique<juce::XmlElement>(xml);
         invalid->setAttribute("duration", -1);

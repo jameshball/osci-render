@@ -161,6 +161,8 @@ struct PreparedEffect {
             case Kind::spiralCrush: output = spiralCrush(input, values[1], values[2], values[3], values[4]); break;
             case Kind::kaleidoscope: output = copies::kaleidoscope(input, copy, parameters.segment, values[2], values[3], values[4]); break;
             case Kind::duplicator: output = copies::duplicate(input, parameters.place, values[2]); break;
+            // Its copies differ in time, not place (see lagAt).
+            case Kind::delay: break;
         }
         output = ((1 - strength) * input + strength * output).withColour(
             input.r + strength * (output.r - input.r), input.g + strength * (output.g - input.g), input.b + strength * (output.b - input.b));
@@ -176,6 +178,19 @@ struct PreparedEffect {
         if (!makesCopies()) { return 1; }
         const auto& parameters = cached.at(time, [&] { return parametersAt(time); });
         return parameters.active ? std::clamp(static_cast<int>(std::round(parameters.values[1])), 1, maximumCopies) : 1;
+    }
+    // For Delay, how far back in time its copy is drawn at a time (Strength
+    // draws the copies closer together), and how bright it is then: each copy
+    // fainter than the one before by Fade.
+    double lagAt(double time) const {
+        if (kind != Kind::delay || copy == 0) { return 0; }
+        const auto& parameters = cached.at(time, [&] { return parametersAt(time); });
+        return parameters.active ? copy * parameters.values[2] * parameters.values[0] : 0.0;
+    }
+    double fadeAt(double time) const {
+        if (kind != Kind::delay || copy == 0) { return 1; }
+        const auto& parameters = cached.at(time, [&] { return parametersAt(time); });
+        return parameters.active ? std::pow(1 - parameters.values[3], copy) : 1.0;
     }
     // Whether its copy draws at a time: those past the count it makes then don't.
     bool shows(double time) const { return !makesCopies() || copy < copiesAt(time); }

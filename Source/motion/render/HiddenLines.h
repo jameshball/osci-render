@@ -28,8 +28,10 @@ inline bool bends(const PreparedEffect& effect) {
     switch (effect.kind) {
         case EffectKind::colour:
         case EffectKind::skew:
-        // Each copy is the shape made smaller and moved.
+        // Each copy is the shape made smaller and moved, or for Delay, drawn
+        // as it was a moment before.
         case EffectKind::duplicator:
+        case EffectKind::delay:
             return false;
         default:
             return true;

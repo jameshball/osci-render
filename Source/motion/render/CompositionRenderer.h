@@ -274,6 +274,7 @@ struct PreparedComposition {
                     effect.copy = remaining % counts[which];
                     remaining /= counts[which];
                     ++which;
+                    made.delayed = made.delayed || (effect.kind == EffectKind::delay && effect.copy > 0);
                 });
                 clips.push_back(std::move(made));
             }

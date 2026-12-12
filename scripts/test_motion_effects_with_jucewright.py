@@ -105,6 +105,13 @@ try:
     step("undo removal", "click", "--name", "Undo", "--exact")
     command("wait-for-locator", "--component-name", "Effect ripplePhase", "--exact")
     step("effects final screenshot", "screenshot", "--file", session.artifact_dir / "effects-final.png")
+    # Delay, found by what people call it, on the composition beside Ripple.
+    step("search echo", "fill", "--component-name", "Search effects", "--exact", "echo")
+    command("wait-for-locator", "--name", "Delay effect", "--exact", "--timeout-ms", 5000)
+    step("add delay", "click", tile("Delay")["ref"], "--click-count", 2)
+    wait_undo("Add Delay")
+    command("wait-for-locator", "--component-name", "Effect spacing", "--exact")
+    step("delay screenshot", "screenshot", "--file", session.artifact_dir / "delay.png")
     print("Motion scoped effects smoke passed", flush=True)
 finally:
     session.stop_app()
