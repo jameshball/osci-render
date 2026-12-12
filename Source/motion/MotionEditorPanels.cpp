@@ -382,9 +382,15 @@ void MotionEditor::setUpProperties() {
             const auto found = motion::findPropertyTarget(processor.document.project(), id);
             selectCurveTarget(id, property, found.has_value() && found->camera, true);
         };
-        editing->selectedKeyTime = [this](motion::Id id) { return composition.selectedKeyContentTime(id); };
         editing->onKeyTimeEdited = [this] { composition.retainSelectedKeyAfterEdit(); };
     }
+    propertyInspector.editing.selectedKeyTime = [this](motion::Id id) { return composition.selectedKeyContentTime(id); };
+    // A clip's effects run on its clock: a key selected on its path is where they key too.
+    effectStack.editing.selectedKeyTime = [this](motion::Id) {
+        const auto owner = effectStack.effectOwner();
+        const auto onClip = owner.has_value() && motion::findClip(processor.document.project(), *owner) != nullptr;
+        return onClip ? composition.selectedKeyContentTime(*owner) : std::nullopt;
+    };
     effectStack.onModulate = [this](motion::Id id, const std::string& property) { modulate(id, property, false); };
     effectStack.onShowOwner = [this](motion::Id id) { select(id); };
     propertyInspector.onRouteModulator = [this](motion::Id modulator, motion::Id target, std::vector<std::string> properties) {
