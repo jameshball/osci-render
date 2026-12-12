@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The Colour row's swatch opens a picker: dragging in it changes red, green
-and blue together as one undo step, and the swatch follows."""
+and blue together as one undo step, and the swatch follows. Cmd+S pressed in
+the picker saves and leaves it open; Cmd+Z closes it and undoes, as a click
+on Undo does."""
 import json
 import struct
 import subprocess
@@ -67,8 +69,15 @@ project = session.artifact_dir / "colour.osci-motion"
 project.write_bytes(struct.pack("<II", 0x21324356, len(xml)) + xml + b"\0")
 
 
-def saved_colour():
-    step("save", "press", "command + s", "--class", "MotionEditor")
+def picker_open():
+    found = find(lambda n: n.get("componentName") == "Colour picker")
+    return found is not None and found.get("visible", True)
+
+
+def saved_colour(*target):
+    # The keys go where the keyboard is: the picker's own field while it is
+    # open, as a real key press would.
+    step("save", "press", "command + s", *(target or ("--class", "MotionEditor")))
     data = project.read_bytes()
     tree = ET.fromstring(data[8:8 + struct.unpack("<I", data[4:8])[0]]).find("composition")
     saved = next(c for c in tree.iter("clip") if c.get("id") == "3")
@@ -96,13 +105,20 @@ try:
     session.wait_for_undo("Change colour")
     step("pick saturation", "drag-xy", x + 10 + 100, y + 10 + 68, x + 10 + 199, y + 11, "--steps", 8, "--target", picker_window)
     step("picked", "screenshot", "--file", session.artifact_dir / "colour-picked.png", "--scale", 2)
-    red, green, blue = saved_colour()
+    in_picker = ("--name", "Colour hex", "--exact", "--class", "juce::TextEditor")
+    red, green, blue = saved_colour(*in_picker)
     assert blue > 0.95 and red < 0.1 and green < 0.1, (red, green, blue)
+    assert picker_open(), "saving closed the colour picker"
     # One undo step per drag: undoing the saturation drag keeps the hue.
-    step("undo saturation", "click", "--name", "Undo", "--exact")
+    # Cmd+Z in the picker (nothing typed in its field) closes it and undoes.
+    step("undo saturation", "press", "command + z", *in_picker)
     session.wait_for_undo("Change colour")
+    assert not picker_open(), "Cmd+Z left the colour picker open"
     red, green, blue = saved_colour()
     assert blue > red and blue > green, (red, green, blue)
+    # A click on Undo with the picker open closes it and undoes too.
+    step("reopen picker", "click", "--name", "Colour swatch", "--exact")
+    command("wait-for-locator", "--name", "Colour picker", "--exact")
     step("undo hue", "click", "--name", "Undo", "--exact")
     assert saved_colour() == [0.2, 1.0, 0.35]
     print("Motion colour picker passed", flush=True)

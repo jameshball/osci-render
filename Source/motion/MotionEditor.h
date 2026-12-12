@@ -547,6 +547,17 @@ private:
     };
     std::optional<QueuedTextAnimation> queuedTextAnimation;
     juce::Component::SafePointer<juce::CallOutBox> popover;
+    // A popover's window passes on the keys nothing in it used, for the
+    // shortcuts that work behind it (behindPopover).
+    struct PopoverKeys final : juce::KeyListener {
+        explicit PopoverKeys(MotionEditor& owner) : editor(owner) {}
+        bool keyPressed(const juce::KeyPress& key, juce::Component*) override { return editor.popoverKeyPressed(key); }
+        MotionEditor& editor;
+    };
+    PopoverKeys popoverKeys {*this};
+    bool popoverKeyPressed(const juce::KeyPress& key);
+    // The window's shortcuts, once no focused view used the key.
+    bool runShortcut(const juce::KeyPress& key);
     // The Scope filling the window (its full-screen control or Escape).
     bool scopeFullScreen = false;
     void setScopeFullScreen(bool value);

@@ -2,6 +2,7 @@
 #include "OutputChannels.h"
 #include "ui/BeamOverload.h"
 #include "ui/MenuIcons.h"
+#include "ui/PopoverKeys.h"
 #include "ui/StartScreen.h"
 #include "../components/AboutComponent.h"
 #include <cstdlib>
@@ -410,6 +411,7 @@ MotionEditor::~MotionEditor() {
     if (exportState != nullptr) { exportState->cancelled.store(true); }
     exports.removeAllJobs(true, -1);
     menuBar.setModel(nullptr);
+    if (popover != nullptr) { popover->removeKeyListener(&popoverKeys); }
     setLookAndFeel(nullptr);
 }
 
@@ -421,7 +423,9 @@ void MotionEditor::showPopover(std::unique_ptr<juce::Component> content, juce::R
     // In the editor itself, as everything else it shows.
     auto& box = osci::launchCallOut(std::move(content), *this, anchor, available);
     box.setArrowSize(9.0f);
+    if (popover != nullptr) { popover->removeKeyListener(&popoverKeys); }
     popover = &box;
+    box.addKeyListener(&popoverKeys);
     // Escape in a field closes the popover, as it does anywhere else in it.
     std::vector<juce::TextEditor*> fields;
     for (auto* child : panel->getChildren()) {
@@ -1084,11 +1088,28 @@ bool MotionEditor::keyPressed(const juce::KeyPress& key) {
     // has been answered, so it holds nothing back.
     const auto sheetUp = std::any_of(activeOverlays.begin(), activeOverlays.end(), [](const auto& overlay) { return !overlay->isDismissing(); });
     if (sheetUp) { return true; }
-    // A popover's keys are its own; what it doesn't use goes to the window,
-    // so saving and undoing work as the buttons do while one is open (the
-    // colour picker edits live; a popover that applies on closing notices a
-    // project changed under it).
-    if (popover != nullptr) { return false; }
+    if (popover != nullptr) { return popoverKeyPressed(key); }
+    return runShortcut(key);
+}
+
+bool MotionEditor::popoverKeyPressed(const juce::KeyPress& key) {
+    const auto rule = motion::ui::behindPopover(key);
+    if (rule == motion::ui::BehindPopover::waits) { return false; }
+    if (rule == motion::ui::BehindPopover::closesFirst) {
+        // At once, as a click outside it does, so what runs next has the
+        // window's keyboard and mouse to itself.
+        auto* box = popover.getComponent();
+        popover = nullptr;
+        if (box != nullptr) {
+            box->removeKeyListener(&popoverKeys);
+            if (box->isCurrentlyModal(false)) { box->exitModalState(0); }
+            box->setVisible(false);
+        }
+    }
+    return runShortcut(key);
+}
+
+bool MotionEditor::runShortcut(const juce::KeyPress& key) {
     if (scopeFullScreen && key == juce::KeyPress::escapeKey) {
         setScopeFullScreen(false);
         return true;
