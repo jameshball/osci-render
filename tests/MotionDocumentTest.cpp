@@ -973,7 +973,7 @@ private:
         track.id = 9901;
         track.kind = motion::TrackKind::audio;
         auto clip = motion::Document::makeClip(9902, *asset, 2 / rate);
-        clip.properties["gain"] = motion::Curve(0.5);
+        clip.properties["gain"] = motion::Curve(20 * std::log10(0.5));
         clip.properties["pan"] = motion::Curve(0.5);
         track.clips.push_back(clip);
         project.tracks.push_back(track);
@@ -1199,10 +1199,10 @@ private:
         auto clip = motion::Document::makeClip(9002, *audio, 1);
         expectEquals(clip.duration, audio->audio->duration());
         expectEquals(static_cast<int>(clip.properties.size()), 2);
-        expectEquals(clip.properties.at("gain").base, 1.0);
+        expectEquals(clip.properties.at("gain").base, 0.0);
         expectEquals(clip.properties.at("pan").base, 0.0);
-        clip.properties["gain"].setKey({ 0, 0.5, motion::Interpolation::linear });
-        clip.properties["gain"].setKey({ clip.duration, 1 });
+        clip.properties["gain"].setKey({ 0, -6, motion::Interpolation::linear });
+        clip.properties["gain"].setKey({ clip.duration, 0 });
         clip.properties["pan"] = motion::Curve(-0.25);
         clip.offset = 0.0001;
         clip.rate = 1.5;
@@ -1254,7 +1254,7 @@ private:
         auto badGain = xml;
         for (auto* row : badGain.getChildWithTagNameIterator("track")) {
             if (row->getStringAttribute("kind") == "audio") {
-                row->getChildByName("clip")->getChildByName("property")->setAttribute("base", 5);
+                row->getChildByName("clip")->getChildByName("property")->setAttribute("base", 20);
             }
         }
         leftOut(badGain);

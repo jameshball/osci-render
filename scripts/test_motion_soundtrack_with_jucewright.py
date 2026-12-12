@@ -75,7 +75,7 @@ try:
     wait_undo("Import audio")
     command("wait-for-locator", "--name", "Property inspector", "--exact")
     gain = find(snapshot(), lambda node: node.get("componentName") == "gain" and node.get("visible"))
-    if gain is None or float(gain["value"]) != 1:
+    if gain is None or float(gain["value"]) != 0:
         raise RuntimeError("Audio gain inspector missing or incorrect")
     step("reject audio onto visual lane", "drag", "--class", "MotionTimelineView", "--position", "264,108", "--dx", 0, "--dy", -40)
     wait_undo("Import audio")
@@ -87,11 +87,11 @@ try:
     step("key soundtrack gain", "click", "--name", "Key gain", "--exact")
     wait_undo("Key gain")
     gain = find(snapshot(), lambda node: node.get("componentName") == "gain" and node.get("visible"))
-    step("edit soundtrack gain", "set-value", gain["ref"], "1.25")
+    step("edit soundtrack gain", "set-value", gain["ref"], "-3")
     wait_undo("Change Gain")
     step("undo gain change", "click", "--name", "Undo", "--exact")
     gain = find(snapshot(), lambda node: node.get("componentName") == "gain" and node.get("visible"))
-    if float(gain["value"]) != 1:
+    if float(gain["value"]) != 0:
         raise RuntimeError("Audio gain undo failed")
     step("show gain graph", "click", "--name", "Graph", "--class", "osci::TabBar::Tab", "--exact")
     step("gain graph screenshot", "screenshot", "--file", session.artifact_dir / "soundtrack-gain.png")

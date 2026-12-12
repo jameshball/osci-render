@@ -12,6 +12,9 @@ public:
     static constexpr const PropertySpec& gainSpec = audioPropertySpecs[0];
     static constexpr const PropertySpec& panSpec = audioPropertySpecs[1];
     static_assert(gainSpec.id == "gain" && panSpec.id == "pan");
+    // Gain is in dB, as a mixer's fader: its keys, curve and modulation add
+    // in dB. Its floor is silence.
+    static double decibelsToGain(double decibels) { return decibels <= gainSpec.minimum ? 0.0 : std::pow(10.0, decibels / 20.0); }
 
     template <typename ProjectType>
     explicit PreparedSoundtrack(const ProjectType& project, const std::atomic<bool>* cancel = nullptr) {
@@ -66,7 +69,7 @@ public:
                 const auto gainValue = stage.gain.evaluate(stageTime);
                 const auto panValue = stage.pan.evaluate(stageTime);
                 if (!std::isfinite(gainValue) || !std::isfinite(panValue)) { leftGain = rightGain = 0; break; }
-                const auto gain = gainSpec.clamp(gainValue);
+                const auto gain = decibelsToGain(gainSpec.clamp(gainValue));
                 const auto pan = panSpec.clamp(panValue);
                 leftGain *= gain * (pan > 0 ? 1.0 - pan : 1.0);
                 rightGain *= gain * (pan < 0 ? 1.0 + pan : 1.0);

@@ -46,7 +46,7 @@ def create_fixture(destination):
             ET.SubElement(clip, "property", name=channel, base="1" if channel == color else "0")
     track = ET.SubElement(composition, "track", id="4", name="Stereo reference", kind="audio")
     clip = ET.SubElement(track, "clip", id="13", asset="2", name="220 Hz left / 440 Hz right", start="0", duration=str(duration), offset="0", rate="1")
-    ET.SubElement(clip, "property", name="gain", base="1")
+    ET.SubElement(clip, "property", name="gain", base="0")
     ET.SubElement(clip, "property", name="pan", base="0")
     ET.SubElement(composition, "camera", id="5", name="Output camera")
     for clip in composition.findall("track/clip"):

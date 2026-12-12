@@ -125,8 +125,10 @@ consteval bool samePropertiesOnce(const std::array<PropertySpec, size>& a, const
 }
 static_assert(samePropertiesOnce(objectPropertySpecs, objectInspectorSpecs), "Properties shows every object property, once");
 
+// A sound clip's gain is in dB (-60, its floor, is silent); pan is -1 (left)
+// to 1 (right).
 inline constexpr auto audioPropertySpecs = std::to_array<PropertySpec>({
-    {"gain", "Gain", "Gain", "", 0, 4, 1, .01, 2, ""},
+    {"gain", "Gain", "Gain", "", -60, 12, 0, .1, 1, " dB"},
     {"pan", "Pan", "Pan", "", -1, 1, 0, .01, 2, ""},
 });
 

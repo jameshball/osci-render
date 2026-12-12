@@ -663,7 +663,7 @@ public:
             audio->id = 99; audio->name = "Beat"; audio->audio = motion::PreparedAudio::fromPlanar(8000, channels).audio;
             layers.assets.push_back(audio);
             motion::Clip sound; sound.id = 98; sound.asset = 99; sound.duration = 3;
-            sound.properties["gain"] = motion::Curve(1); sound.properties["pan"] = motion::Curve(0);
+            sound.properties["gain"] = motion::Curve(0); sound.properties["pan"] = motion::Curve(0);
             motion::Track track; track.id = 97; track.kind = motion::TrackKind::audio; track.clips = {sound};
             layers.tracks.push_back(track);
             const motion::PreparedComposition composition(layers, 48000);
