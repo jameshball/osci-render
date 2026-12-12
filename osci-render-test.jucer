@@ -240,6 +240,8 @@
             file="tests/LfoStressTest.cpp"/>
       <FILE id="ModDis" name="ModulationDisplayTests.cpp" compile="1" resource="0"
             file="tests/ModulationDisplayTests.cpp"/>
+      <FILE id="FreeSc" name="FreeSidechainTest.cpp" compile="1" resource="0"
+            file="tests/FreeSidechainTest.cpp"/>
       <FILE id="BqShut" name="BlockingQueueTests.cpp" compile="1" resource="0"
             file="tests/BlockingQueueTests.cpp"/>
       <FILE id="LuaCor" name="LuaCorrectnessTests.cpp" compile="1" resource="0"
