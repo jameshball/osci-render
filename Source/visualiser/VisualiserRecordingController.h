@@ -28,10 +28,16 @@ public:
     juce::String getFailureMessage() const { return session.getFailureMessage(); }
 
 private:
+    struct FinishedTake {
+        LiveRecordingArtifacts artifacts;
+        juce::String failure;
+    };
+
     std::unique_ptr<FFmpegEncoderManager> encoderManager;
     LiveRecordingSession session;
     RecordingExporter exporter;
     juce::ThreadPool exportThreadPool { juce::ThreadPool::Options().withNumberOfThreads(1).withThreadName("Recording Export") };
     VisualiserRenderSize renderSize;
     std::unique_ptr<juce::FileChooser> chooser;
+    std::atomic<bool> finishing { false };
 };

@@ -26,6 +26,9 @@ bool VisualiserRecordingController::wantsVideo(RecordingSettings& settings) cons
 }
 
 LiveRecordingResult VisualiserRecordingController::start(RecordingSettings& settings, double sampleRate) {
+    if (finishing.load()) {
+        return { false, "The last recording is still being saved. Try again in a moment." };
+    }
 #if OSCI_PREMIUM
     const bool captureVideo = settings.recordingVideo();
     const auto encodingConfiguration = settings.createVideoEncodingConfiguration();
@@ -90,19 +93,34 @@ LiveRecordingResult VisualiserRecordingController::stopAndChooseExport(const juc
     }
 
     jassert(completion != nullptr);
-    auto artifacts = std::make_shared<LiveRecordingArtifacts>(session.finish());
-    if (session.hasFailed()) {
-        return { false, session.getFailureMessage() };
+    // Capture stops now, but FFmpeg can take minutes to finish the file at slow presets,
+    // so it finishes on the export thread while the save dialog is open. The single
+    // export thread runs the save job after it.
+    session.stopCapture();
+    const auto extension = session.getOutputFileExtension();
+    const bool failedDuringTake = session.hasFailed();
+    const auto failureDuringTake = session.getFailureMessage();
+    auto take = std::make_shared<FinishedTake>();
+    finishing.store(true);
+    exportThreadPool.addJob([this, take] {
+        auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
+        take->artifacts = session.finish([job] { return job != nullptr && job->shouldExit(); });
+        if (session.hasFailed()) {
+            take->failure = session.getFailureMessage();
+        }
+        finishing.store(false);
+    });
+    if (failedDuringTake) {
+        return { false, failureDuringTake };
     }
 
-    const auto extension = artifacts->getOutputFileExtension();
     const auto timestamp = juce::Time::getCurrentTime().formatted("%Y-%m-%d_%H-%M-%S");
     const auto suggestedFile = destinationDirectory.getChildFile(fileNamePrefix + "_" + timestamp + "." + extension);
     chooser = std::make_unique<juce::FileChooser>("Save recording", suggestedFile, "*." + extension);
     const auto flags = juce::FileBrowserComponent::saveMode
                      | juce::FileBrowserComponent::canSelectFiles
                      | juce::FileBrowserComponent::warnAboutOverwriting;
-    chooser->launchAsync(flags, [this, artifacts, extension, completion = std::move(completion)](const juce::FileChooser& fileChooser) {
+    chooser->launchAsync(flags, [this, take, extension, completion = std::move(completion)](const juce::FileChooser& fileChooser) {
         auto destination = fileChooser.getResult();
         if (destination == juce::File()) {
             return;
@@ -110,8 +128,9 @@ LiveRecordingResult VisualiserRecordingController::stopAndChooseExport(const juc
         if (!destination.hasFileExtension(extension)) {
             destination = destination.withFileExtension(extension);
         }
-        exportThreadPool.addJob([this, artifacts, destination, completion = std::move(completion)] {
-            auto result = exporter.exportRecording(*artifacts, destination);
+        exportThreadPool.addJob([this, take, destination, completion = std::move(completion)] {
+            auto result = take->failure.isNotEmpty() ? RecordingExportResult { false, take->failure, true }
+                                                     : exporter.exportRecording(take->artifacts, destination);
             juce::MessageManager::callAsync([result = std::move(result), destination, completion = std::move(completion)]() mutable {
                 if (completion != nullptr) {
                     completion(std::move(result), std::move(destination));
@@ -123,7 +142,9 @@ LiveRecordingResult VisualiserRecordingController::stopAndChooseExport(const juc
 }
 
 void VisualiserRecordingController::discard() {
-    session.finish();
+    // Interrupts a take still finishing in the background before the session is touched here.
+    exportThreadPool.removeAllJobs(true, -1);
+    session.finish([] { return true; });
 }
 
 LiveRecordingSession::VideoFrame VisualiserRecordingController::acquireVideoFrame(VisualiserRenderSize renderedSize) {

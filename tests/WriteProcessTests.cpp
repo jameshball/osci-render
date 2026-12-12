@@ -70,6 +70,20 @@ public:
         expect(!process.isRunning());
         expect(process.close(0));
 
+        beginTest("Closing without a limit waits for a child that finishes slowly after EOF");
+        expect(process.start(slowFinishCommand()));
+        const auto slowStart = juce::Time::getMillisecondCounterHiRes();
+        expect(process.close(-1));
+        expect(juce::Time::getMillisecondCounterHiRes() - slowStart >= 900.0);
+        expect(!process.isRunning());
+
+        beginTest("Closing without a limit stops the child once asked to abort");
+        expect(process.start(nonReadingCommand()));
+        const auto abortStart = juce::Time::getMillisecondCounterHiRes();
+        expect(!process.close(-1, [abortStart] { return juce::Time::getMillisecondCounterHiRes() - abortStart > 100.0; }));
+        expect(juce::Time::getMillisecondCounterHiRes() - abortStart < 1500.0);
+        expect(!process.isRunning());
+
 #if JUCE_WINDOWS
         beginTest("A GUI host without console handles can launch a writer");
         const auto savedOutput = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -108,6 +122,15 @@ private:
         return "ping -n 31 127.0.0.1 > nul";
 #else
         return "sleep 30 & wait";
+#endif
+    }
+
+    // Reads to EOF, then keeps working for about 1.5 s before exiting cleanly.
+    static juce::String slowFinishCommand() {
+#if JUCE_WINDOWS
+        return "more > nul & ping -n 3 127.0.0.1 > nul";
+#else
+        return "cat > /dev/null; sleep 1.5";
 #endif
     }
 

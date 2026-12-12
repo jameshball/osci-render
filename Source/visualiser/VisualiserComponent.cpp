@@ -553,6 +553,11 @@ void VisualiserComponent::setRecording(bool recording) {
                 if (safeThis == nullptr) {
                     return;
                 }
+                if (!exportResult && exportResult.recordingFailed) {
+                    juce::Logger::writeToLog("Recording failed while finishing: " + exportResult.message);
+                    osci::showOverlayMessage(*safeThis.getComponent(), "Recording Error", exportResult.message);
+                    return;
+                }
                 if (!exportResult) {
                     if (exportResult.message.isNotEmpty()) {
                         juce::Logger::writeToLog("Recording export failed: " + exportResult.message.substring(0, 500));

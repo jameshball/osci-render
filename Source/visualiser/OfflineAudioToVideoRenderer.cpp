@@ -582,7 +582,9 @@ OfflineAudioToVideoRendererComponent::Result OfflineAudioToVideoRendererComponen
         }
     }
 
-    if (!ffmpegProcess.close(shouldCancel() ? 0 : 5000) && !shouldCancel() && result.errorMessage.isEmpty()) {
+    // FFmpeg still drains its encoder and writes the file's index after the pipe
+    // closes; slow presets can take minutes, so wait for it unless cancelled.
+    if (!ffmpegProcess.close(-1, shouldCancel) && !shouldCancel() && result.errorMessage.isEmpty()) {
         result.errorMessage = "FFmpeg could not finish writing the video file.";
     }
     result.cancelled = result.cancelled || shouldCancel();
