@@ -111,6 +111,7 @@ private:
             bool dimmed = false; // its effect is off
             void paint(juce::Graphics& g) override;
             void resized() override;
+            motion::style::PropertyGrid grid() const;
         };
         // The pointer over the effect or anything in it shows its remove button.
         struct Hover final : juce::MouseListener {

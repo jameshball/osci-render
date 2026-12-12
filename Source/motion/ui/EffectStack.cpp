@@ -265,7 +265,9 @@ void MotionEffectStack::Card::update() {
 }
 
 void MotionEffectStack::Card::resized() {
-    auto area = getLocalBounds().reduced(inset, 0);
+    // Names start inside the outline; fields and keys run to its right edge,
+    // in the same columns as Properties' rows above.
+    auto area = getLocalBounds().withTrimmedLeft(inset);
     // The header starts where the rows' names do, as a section's heading.
     auto header = area.removeFromTop(headerHeight);
     fold = header.removeFromLeft(12).toFloat();
@@ -298,15 +300,25 @@ void MotionEffectStack::Card::paint(juce::Graphics& g) {
     g.drawText(name, nameArea, juce::Justification::centredLeft, true);
 }
 
+// Properties' grid for the card's whole width, in the row's own coordinates
+// (it starts `inset` in).
+motion::style::PropertyGrid MotionEffectStack::Card::Row::grid() const {
+    motion::style::PropertyGrid shifted(getWidth() + inset);
+    shifted.value -= inset;
+    shifted.modulate -= inset;
+    shifted.keys -= inset;
+    return shifted;
+}
+
 void MotionEffectStack::Card::Row::paint(juce::Graphics& g) {
-    const motion::style::PropertyGrid grid(getWidth());
+    const auto grid = this->grid();
     g.setFont(motion::style::caption());
     g.setColour(osci::Colours::textMuted().withMultipliedAlpha(dimmed ? .6f : 1.0f));
     g.drawText(label, getLocalBounds().withRight(grid.value - motion::style::gap), juce::Justification::centredLeft, true);
 }
 
 void MotionEffectStack::Card::Row::resized() {
-    const motion::style::PropertyGrid grid(getWidth());
+    const auto grid = this->grid();
     const auto line = getLocalBounds();
     layoutGutter(line, grid);
     field.setBounds(line.withX(grid.value).withWidth(grid.column));
