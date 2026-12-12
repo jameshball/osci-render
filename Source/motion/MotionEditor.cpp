@@ -1165,32 +1165,13 @@ void MotionEditor::selectCurveTarget(motion::Id id, const std::string& property,
         nothingToGraph();
         return;
     }
-    const auto* definition = effect == nullptr ? nullptr : motion::effectDefinition(effect->type);
     const auto target = motion::findPropertyTarget(processor.document.project(), id);
     std::size_t selectedIndex = 0;
-    const auto add = [&](std::string_view name) {
-        if (property == name) { selectedIndex = curveProperties.size(); }
-        curveProperties.emplace_back(name);
-    };
-    if (definition != nullptr) {
-        for (const auto& parameter : definition->parameters) { add(parameter.id); }
-    } else {
-        // A generator's own numbers first, as Properties lists them.
-        const auto* generator = motion::generatorFor(processor.document.project(), id);
-        if (generator != nullptr) {
-            for (const auto& spec : generator->parameters) { add(spec.id); }
-        }
-        const auto surface = motion::hasSurface(processor.document.project(), id);
-        for (const auto& spec : motion::propertySpecs(*target)) {
-            if (motion::hasProperty(generator, spec.id, surface)) { add(spec.id); }
-        }
-        // A Lua clip's slider curves, and an L-system's depth, are graphable once they exist.
-        for (const auto& spec : motion::luaSliderSpecs) {
-            if (target->properties != nullptr && target->properties->contains(spec.id)) { add(spec.id); }
-        }
-        for (const auto& spec : motion::fractalPropertySpecs) {
-            if (target->properties != nullptr && target->properties->contains(spec.id)) { add(spec.id); }
-        }
+    // Everything Properties lists, and those it leaves out until used.
+    const auto& document = processor.document;
+    for (const auto& listed : motion::propertiesOf(document.project(), id, motion::projectHasLight(document.mainProject()))) {
+        if (property == listed.spec.id) { selectedIndex = curveProperties.size(); }
+        curveProperties.emplace_back(listed.spec.id);
     }
     if (curveProperties.empty()) {
         nothingToGraph();

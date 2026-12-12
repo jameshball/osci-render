@@ -11,7 +11,7 @@
 
 #include "../MotionProcessor.h"
 #include "ScrubField.h"
-#include "../model/PropertySchema.h"
+#include "../model/PropertyList.h"
 #include "../model/SpatialMotion.h"
 #include "../model/Drawing.h"
 
@@ -148,21 +148,10 @@ private:
     // Puts the tiles in step with the target at `time`, and shows the
     // Surface rows that are on; true when which show changed.
     bool refreshTiles(const motion::PropertyTarget& found, double time);
-    // Which heading a property group sits under.
-    juce::String sectionOf(const motion::PropertySpec& spec) const;
-    // A generator's own number.
-    bool isGeneratorSpec(const motion::PropertySpec& spec) const;
-    // What makes it, which opens the page with no heading of its own: a
-    // generator's numbers (and a light's colour), a fractal's depth, a
-    // script's sliders.
-    bool isMakingSpec(const motion::PropertySpec& spec) const;
-    // Whether the project has a light, so that being lit by lights means
-    // something.
-    bool projectHasLight() const;
 
     // Whether a property is driven, by a modulator or a link.
     bool isDriven(std::string_view property) const;
-    void build(std::span<const motion::PropertySpec> specs);
+    void build();
     void layoutContent();
 
     // A property's value at `time` before its drivers: its curve's, or its default.
@@ -208,11 +197,6 @@ private:
     // What a clip shows, named by its source rather than "Object"; a
     // generator's by the generator (Sphere, Point light).
     juce::String sourceKind(motion::Id clip) const;
-    // Sliders a Lua clip's script reads (slider_a ...), plus any it already
-    // animates. Their curves are created on first edit.
-    std::vector<motion::PropertySpec> luaSliders() const;
-    // An L-system clip's depth, at the depth its source was imported at.
-    std::optional<motion::PropertySpec> fractalDepthSpec() const;
     // What generates the target clip, whose parameters open its page.
     const motion::GeneratorDefinition* targetGenerator() const;
     // (spatial path, quaternion rotation) of the target clip or group.
@@ -243,7 +227,9 @@ private:
     std::optional<std::pair<juce::String, juce::String>> heading;
     std::size_t selectionCount = 1;
     std::function<int()> leadHeight;
-    std::vector<motion::PropertySpec> specList;
+    // The target's properties as shown: those that do something here, and
+    // any others in use.
+    std::vector<motion::ListedProperty> listed;
     motion::Id target = 0;
     // Rows shown only while in use that have been shown for `keptFor`.
     std::set<std::string> keptRows;

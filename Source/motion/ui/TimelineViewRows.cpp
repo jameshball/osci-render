@@ -298,25 +298,7 @@ void MotionTimelineView::addEffectLanes(std::vector<Row>& lanes, const std::vect
     }
 }
 
-const std::vector<motion::PropertySpec>& MotionTimelineView::laneSpecs(motion::TrackKind kind) {
-    static const auto audio = std::vector<motion::PropertySpec>(motion::audioPropertySpecs.begin(), motion::audioPropertySpecs.end());
-    static const auto visual = [] {
-        std::vector<motion::PropertySpec> specs(motion::objectPropertySpecs.begin(), motion::objectPropertySpecs.end());
-        specs.insert(specs.end(), motion::luaSliderSpecs.begin(), motion::luaSliderSpecs.end());
-        specs.insert(specs.end(), motion::fractalPropertySpecs.begin(), motion::fractalPropertySpecs.end());
-        // Every generator's parameters, each name once.
-        for (const auto& generator : motion::generatorDefinitions) {
-            for (const auto& spec : generator.parameters) {
-                if (motion::findPropertySpec(specs, spec.id) == nullptr) { specs.push_back(spec); }
-            }
-        }
-        return specs;
-    }();
-    return kind == motion::TrackKind::audio ? audio : visual;
-}
-
 bool MotionTimelineView::hasLanes(const motion::Track& track) {
-    const auto& specs = laneSpecs(track.kind);
     const auto keyed = [](const motion::EffectInstance& effect) {
         const auto* definition = motion::effectDefinition(effect.type);
         return definition != nullptr && std::any_of(definition->parameters.begin(), definition->parameters.end(), [&effect](const auto& parameter) {
@@ -325,9 +307,7 @@ bool MotionTimelineView::hasLanes(const motion::Track& track) {
         });
     };
     for (const auto& clip : track.clips) {
-        for (const auto& [name, curve] : clip.properties) {
-            if (curve.animated() && motion::findPropertySpec(specs, name) != nullptr) { return true; }
-        }
+        if (std::any_of(clip.properties.begin(), clip.properties.end(), [](const auto& entry) { return entry.second.animated(); })) { return true; }
         if (std::any_of(clip.effects.begin(), clip.effects.end(), keyed)) { return true; }
     }
     return std::any_of(track.effects.begin(), track.effects.end(), keyed);
@@ -335,7 +315,15 @@ bool MotionTimelineView::hasLanes(const motion::Track& track) {
 
 std::vector<MotionTimelineView::Row> MotionTimelineView::trackLanes(const motion::Project& project, const motion::Track& track) {
     std::vector<Row> lanes;
-    for (const auto& spec : laneSpecs(track.kind)) {
+    // What the clips key, in the order Properties lists it.
+    std::vector<motion::PropertySpec> keyedSpecs;
+    for (const auto& clip : track.clips) {
+        if (std::none_of(clip.properties.begin(), clip.properties.end(), [](const auto& entry) { return entry.second.animated(); })) { continue; }
+        for (const auto& listed : motion::propertiesOf(project, clip.id, true)) {
+            if (std::none_of(keyedSpecs.begin(), keyedSpecs.end(), [&](const auto& spec) { return spec.id == listed.spec.id; })) { keyedSpecs.push_back(listed.spec); }
+        }
+    }
+    for (const auto& spec : keyedSpecs) {
         const std::string id(spec.id);
         // Shown while a clip keys it; every clip with it can take a key there.
         Row lane;

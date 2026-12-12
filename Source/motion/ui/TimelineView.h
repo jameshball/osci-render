@@ -14,7 +14,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "../model/CompositionGraph.h"
-#include "../model/PropertySchema.h"
+#include "../model/PropertyList.h"
 #include "../model/KeyEasing.h"
 #include "BeamShares.h"
 #include "MotionIcons.h"
@@ -618,9 +618,6 @@ private:
     static std::vector<Row> compositionLanes(const motion::Project& project);
     // Whether a track has any key lanes to show (trackLanes' rows, unbuilt).
     static bool hasLanes(const motion::Track& track);
-    // The properties a track's lanes can show, in schema order: every kind's
-    // object properties, or an audio track's.
-    static const std::vector<motion::PropertySpec>& laneSpecs(motion::TrackKind kind);
     void rebuildRows() const;
     // Row heights: lanes are fixed; tracks use their own height or the
     // default; groups use the default.

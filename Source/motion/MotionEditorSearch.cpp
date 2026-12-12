@@ -1475,12 +1475,11 @@ void MotionEditor::indexObjects() {
             if (clip.id == selection || track.kind != motion::TrackKind::visual) {
                 continue;
             }
-            const auto* generator = motion::generatorFor(project, clip.id);
             std::set<juce::String> done;
-            for (const auto& spec : motion::objectInspectorSpecs) {
+            for (const auto& [spec, section, makes, relevant] : motion::propertiesOf(project, clip.id, true)) {
                 const auto group = juce::String(spec.group.data(), spec.group.size());
-                const auto wanted = group == "Position" || group == "Rotation" || group == "Scale" || group == "Anchor" || group == "Colour" || group == "Opacity";
-                if (!wanted || done.contains(group) || !motion::hasProperty(generator, spec.id)) {
+                const auto wanted = section == "Transform" || group == "Colour" || group == "Opacity";
+                if (!wanted || !relevant || done.contains(group)) {
                     continue;
                 }
                 done.insert(group);

@@ -591,6 +591,8 @@
               compile="0" resource="0" file="Source/motion/model/PreparedPointFrames.h"/>
         <FILE id="MotPreparedSource" name="PreparedSource.h" compile="0" resource="0"
               file="Source/motion/model/PreparedSource.h"/>
+        <FILE id="MotmodelPropertyListh" name="PropertyList.h" compile="0"
+              resource="0" file="Source/motion/model/PropertyList.h"/>
         <FILE id="MotmodelPropertySchemah" name="PropertySchema.h" compile="0"
               resource="0" file="Source/motion/model/PropertySchema.h"/>
         <FILE id="MotmodelPropertySpecsh" name="PropertySpecs.h" compile="0"

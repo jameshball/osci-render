@@ -190,6 +190,32 @@ inline constexpr auto beamPropertySpecs = std::to_array<PropertySpec>({
 
 inline constexpr auto beamFrequencyIndex = specIndex(beamPropertySpecs, "frequency");
 
+// The heading each group of properties sits under in Properties. A
+// generator's own numbers, a Lua script's sliders and an L-system's depth sit
+// under what makes the clip; the Scope's under Picture.
+inline constexpr auto propertySections = std::to_array<std::pair<std::string_view, std::string_view>>({
+    {"Position", "Transform"}, {"Rotation", "Transform"}, {"Scale", "Transform"}, {"Anchor", "Transform"}, {"Field of view", "Lens"},
+    {"Colour", "Appearance"}, {"Opacity", "Appearance"}, {"Lit by lights", "Appearance"}, {"Beam share", "Appearance"},
+    {"Solid", "Surface"}, {"Edges", "Surface"}, {"Outline", "Surface"}, {"Spiral", "Surface"}, {"Noise", "Surface"}, {"Slices", "Surface"}, {"Rings", "Surface"},
+    {"Fill detail", "Surface"}, {"Noise phase", "Surface"}, {"Noise flow", "Surface"}, {"Mirror", "Surface"},
+    {"Hatching", "Shading"}, {"Hatch detail", "Shading"},
+    {"Gain", "Audio"}, {"Pan", "Audio"},
+});
+inline constexpr std::string_view sectionOfGroup(std::string_view group) {
+    for (const auto& [named, section] : propertySections) {
+        if (named == group) { return section; }
+    }
+    return {};
+}
+template <std::size_t size>
+consteval bool everyGroupHasSection(const std::array<PropertySpec, size>& specs) {
+    for (const auto& spec : specs) {
+        if (sectionOfGroup(spec.group).empty()) { return false; }
+    }
+    return true;
+}
+static_assert(everyGroupHasSection(objectPropertySpecs) && everyGroupHasSection(cameraPropertySpecs) && everyGroupHasSection(audioPropertySpecs), "every property sits under a heading");
+
 // Every list's properties are named, each differently.
 template <std::size_t size>
 consteval bool namedOnce(const std::array<PropertySpec, size>& specs) {

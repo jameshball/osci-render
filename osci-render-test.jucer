@@ -20,6 +20,8 @@
             resource="0" file="tests/MotionBeamRendererTest.cpp"/>
       <FILE id="MotionClipboardT" name="MotionClipboardTest.cpp" compile="1"
             resource="0" file="tests/MotionClipboardTest.cpp"/>
+      <FILE id="MotionPropListT" name="MotionPropertyListTest.cpp" compile="1"
+            resource="0" file="tests/MotionPropertyListTest.cpp"/>
       <FILE id="MotionPropEditT" name="MotionPropertyEditingTest.cpp" compile="1"
             resource="0" file="tests/MotionPropertyEditingTest.cpp"/>
       <FILE id="MotionSearchT" name="MotionSearchTest.cpp" compile="1"
