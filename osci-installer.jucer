@@ -143,8 +143,8 @@
     <XCODE_MAC targetFolder="Builds/osci-installer/MacOSX" smallIcon="Z3g78i"
                bigIcon="Z3g78i">
       <CONFIGURATIONS>
-        <CONFIGURATION isDebug="1" name="Debug" targetName="osci-installer"/>
-        <CONFIGURATION isDebug="0" name="Release" targetName="osci-installer"/>
+        <CONFIGURATION macOSDeploymentTarget="10.13" isDebug="1" name="Debug" targetName="osci-installer"/>
+        <CONFIGURATION macOSDeploymentTarget="10.13" isDebug="0" name="Release" targetName="osci-installer"/>
       </CONFIGURATIONS>
       <MODULEPATHS>
         <MODULEPATH id="juce_animation" path="../../../JUCE/modules"/>

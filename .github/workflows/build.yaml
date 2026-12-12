@@ -105,10 +105,12 @@ jobs:
           python ci/publish_release.py --prepare-only --product "${{ matrix.project }}" --semver "${{ steps.version.outputs.version }}" --release-manifest ci/release.json
 
       # macOS specific: setup Xcode and import certificates (skipped in EARLY_MEGA_TEST)
+      # Pinned to Xcode 26: Xcode 27 refuses deployment targets below macOS 12, and these
+      # products (and the installer) still support macOS 10.13 on Intel Macs.
       - uses: maxim-lobanov/setup-xcode@v1
         if: matrix.os == 'macos-latest'
         with:
-          xcode-version: latest
+          xcode-version: '26'
 
       - name: Import application certificates
         if: matrix.os == 'macos-latest'
