@@ -339,16 +339,8 @@ void MotionModulatorLibrary::setKind(std::size_t index) {
 }
 
 void MotionModulatorLibrary::add(motion::ModulationWaveform waveform) {
-    motion::Modulator modulator;
-    modulator.shape.waveform = waveform;
-    const auto base = motion::ui::modulatorKindName(modulator).toStdString();
-    const auto& existing = processor.document.project().modulators;
-    for (int number = 1;; ++number) {
-        modulator.name = base + " " + std::to_string(number);
-        if (std::none_of(existing.begin(), existing.end(), [&modulator](const auto& item) { return item.name == modulator.name; })) { break; }
-    }
     motion::Id id = 0;
-    const auto result = processor.document.addModulator(modulator, id);
+    const auto result = processor.document.addModulator(motion::ui::newModulator(processor.document.project(), waveform), id);
     report(result);
     if (result.wasOk()) { selected = id; }
     refresh();
@@ -410,9 +402,15 @@ void MotionModulatorLibrary::Content::paint(juce::Graphics& g) {
 
 MotionRoutingPanel::MotionRoutingPanel(MotionProcessor& owner) : processor(owner) {
     setName("Property routing");
+    modulate.setButtonText("Modulate...");
+    modulate.setName("Modulate property");
+    modulate.setTitle("Modulate property");
+    modulate.setTooltip("Drive this with a new modulator, or one you have");
+    modulate.onClick = [this] { showModulateMenu(); };
     link.setButtonText("Link to...");
     link.setName("Link property");
     link.setTitle("Link property");
+    link.setTooltip("Make this follow another property");
     link.onClick = [this] { showLinkMenu(); };
     unlink.setButtonText("Unlink");
     unlink.setName("Unlink property");
@@ -443,7 +441,7 @@ MotionRoutingPanel::MotionRoutingPanel(MotionProcessor& owner) : processor(owner
     bindLink(scale, [](auto& value, double number) { value.scale = number; });
     bindLink(offset, [](auto& value, double number) { value.offset = number; });
     bindLink(delay, [](auto& value, double number) { value.delay = number; });
-    for (auto* component : std::initializer_list<juce::Component*> {&link, &unlink, &linkSource}) { addAndMakeVisible(component); }
+    for (auto* component : std::initializer_list<juce::Component*> {&modulate, &link, &unlink, &linkSource}) { addAndMakeVisible(component); }
     processor.document.addChangeListener(this);
     refresh();
 }
@@ -465,8 +463,10 @@ void MotionRoutingPanel::refresh() {
     }
     motion::ui::RouteRow::showAll(rows, *this, shown, processor.document, [this](const juce::Result& result) { report(result); });
     const auto drivable = motion::drivableProperty(project, targetId, propertyName);
-    link.setEnabled(drivable);
-    link.setVisible(targetId != 0);
+    for (auto* button : {&modulate, &link}) {
+        button->setEnabled(drivable);
+        button->setVisible(targetId != 0);
+    }
     const auto linked = curve != nullptr && curve->link.has_value();
     unlink.setVisible(linked);
     linkSource.setVisible(linked);
@@ -486,8 +486,8 @@ void MotionRoutingPanel::refresh() {
 int MotionRoutingPanel::preferredHeight() const {
     auto height = headerHeight + motion::style::gap + static_cast<int>(rows.size()) * (motion::ui::RouteRow::height + motion::style::gap);
     height += motion::style::controlHeight + motion::style::gap;
-    if (linkSource.isVisible()) { height += 20 + 3 * (motion::style::controlHeight + motion::style::gap); }
-    if (rows.empty() && !linkSource.isVisible()) { height += 48; }
+    if (linkSource.isVisible()) { height += 4 * (motion::style::controlHeight + motion::style::gap); }
+    if (rows.empty() && !linkSource.isVisible()) { height += 36; }
     return height + motion::style::padding;
 }
 
@@ -498,12 +498,17 @@ void MotionRoutingPanel::resized() {
         row->setBounds(area.removeFromTop(motion::ui::RouteRow::height));
         area.removeFromTop(motion::style::gap);
     }
-    auto header = area.removeFromTop(motion::style::controlHeight);
+    auto buttons = area.removeFromTop(motion::style::controlHeight);
     area.removeFromTop(motion::style::gap);
-    if (unlink.isVisible()) { unlink.setBounds(header.removeFromRight(64)); header.removeFromRight(motion::style::gap); }
-    link.setBounds(header);
+    modulate.setBounds(buttons.removeFromLeft((buttons.getWidth() - motion::style::gap) / 2));
+    buttons.removeFromLeft(motion::style::gap);
+    link.setBounds(buttons);
     if (linkSource.isVisible()) {
-        linkSource.setBounds(area.removeFromTop(20));
+        auto source = area.removeFromTop(motion::style::controlHeight);
+        area.removeFromTop(motion::style::gap);
+        unlink.setBounds(source.removeFromRight(64));
+        source.removeFromRight(motion::style::gap);
+        linkSource.setBounds(source);
         scale.layout(area);
         offset.layout(area);
         delay.layout(area);
@@ -523,9 +528,46 @@ void MotionRoutingPanel::paint(juce::Graphics& g) {
     if (targetId != 0 && rows.empty() && !linkSource.isVisible()) {
         g.setColour(osci::Colours::textMuted());
         g.setFont(motion::style::caption());
-        g.drawFittedText("Drag a modulator onto this property in Properties to drive it, or link it to another property.",
-            getLocalBounds().withTrimmedTop(link.getBottom() + motion::style::gap).reduced(10, 0).removeFromTop(48), juce::Justification::topLeft, 3);
+        g.drawFittedText("Modulators can also be dragged onto Properties from the Modulators tab.",
+            getLocalBounds().withTrimmedTop(link.getBottom() + motion::style::gap).reduced(8, 0).removeFromTop(36), juce::Justification::topLeft, 2, 1.0f);
     }
+}
+
+// A new modulator of a kind, driving the property (its settings then shown),
+// or one the project has.
+void MotionRoutingPanel::showModulateMenu() {
+    const auto& project = processor.document.project();
+    using motion::ModulationWaveform;
+    static constexpr std::array<std::pair<const char*, ModulationWaveform>, 3> kinds {{
+        {"New LFO", ModulationWaveform::sine}, {"New random", ModulationWaveform::noiseSmooth}, {"New audio loudness", ModulationWaveform::soundtrack}}};
+    juce::PopupMenu menu;
+    for (std::size_t index = 0; index < kinds.size(); ++index) { menu.addItem(static_cast<int>(index) + 1, kinds[index].first); }
+    std::vector<motion::Id> existing;
+    for (const auto& modulator : project.modulators) {
+        if (existing.empty()) { menu.addSectionHeader("Existing"); }
+        existing.push_back(modulator.id);
+        const auto drives = std::any_of(project.routes.begin(), project.routes.end(), [&](const auto& route) {
+            return route.modulator == modulator.id && route.target == targetId && route.property == propertyName;
+        });
+        menu.addItem(static_cast<int>(kinds.size() + existing.size()), juce::String(modulator.name), !drives, drives);
+    }
+    const auto id = targetId;
+    const auto property = propertyName;
+    motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(&modulate), [this, id, property, existing](int result) {
+        if (result <= 0) { return; }
+        auto& document = processor.document;
+        if (result > static_cast<int>(kinds.size())) {
+            const auto index = static_cast<std::size_t>(result) - kinds.size() - 1;
+            if (index < existing.size()) { report(document.routeModulator(existing[index], id, {property})); }
+            return;
+        }
+        const auto modulator = motion::ui::newModulator(document.project(), kinds[static_cast<std::size_t>(result) - 1].second);
+        const motion::ModulationRoute route {0, 0, id, property, motion::Document::routeAmount(document.project(), id, property), motion::ModulationMode::add};
+        motion::Id made = 0;
+        const auto added = document.addRoutedModulator(modulator, route, made);
+        report(added);
+        if (added.wasOk() && onShowModulator) { onShowModulator(made); }
+    });
 }
 
 void MotionRoutingPanel::showLinkMenu() {

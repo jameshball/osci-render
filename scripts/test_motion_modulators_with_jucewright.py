@@ -159,6 +159,27 @@ try:
     step("undo delete", "click", "--name", "Undo", "--exact")
     tree = saved()
     assert tree.find("modulator") is not None and tree.find("route") is not None
+    # From the Graph's Routing column: a new random modulator driving the
+    # leader's Z, its settings then shown; then the LFO it already has, on X.
+    step("choose position z", "click", "--name", "Curve Position Z", "--exact")
+    step("routing empty", "screenshot", "--file", session.artifact_dir / "routing-empty.png")
+    step("modulate menu", "click", "--name", "Modulate property", "--exact")
+    step("menu screenshot", "screenshot", "--file", session.artifact_dir / "modulate-menu.png")
+    step("new random", "click", "--name", "New random", "--role", "menuItem", "--exact")
+    wait_undo("Route new modulator")
+    command("wait-for-locator", "--name", "Route amount Random 1", "--exact", "--timeout-ms", 5000)
+    step("new random screenshot", "screenshot", "--file", session.artifact_dir / "modulate-new.png")
+    step("choose position x again", "click", "--name", "Curve Position X", "--exact")
+    step("modulate menu again", "click", "--name", "Modulate property", "--exact")
+    step("existing lfo", "click", "--name", "LFO 1", "--role", "menuItem", "--exact")
+    wait_undo("Route modulator")
+    tree = saved()
+    made = next(m for m in tree.iter("modulator") if m.get("name") == "Random 1")
+    assert made.get("waveform") == "4", ET.tostring(made)
+    routes = {(r.get("modulator"), r.get("property")): r for r in tree.iter("route")}
+    assert (made.get("id"), "position.z") in routes and float(routes[(made.get("id"), "position.z")].get("amount")) > 0, routes.keys()
+    lfo = next(m for m in tree.iter("modulator") if m.get("name") == "LFO 1")
+    assert (lfo.get("id"), "position.x") in routes and (lfo.get("id"), "position.y") in routes, routes.keys()
     print("Shared modulators, routing, links and spatial path passed.", flush=True)
 finally:
     session.stop_app()

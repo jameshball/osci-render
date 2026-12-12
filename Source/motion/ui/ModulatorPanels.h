@@ -101,6 +101,18 @@ inline juce::String modulatorKindName(const Modulator& modulator) {
     if (modulator.shape.waveform == ModulationWaveform::noiseSmooth || modulator.shape.waveform == ModulationWaveform::noiseHold) { return "Random"; }
     return "LFO";
 }
+
+// A new modulator of `waveform`, named for its kind and numbered past the
+// project's others ("LFO 2").
+inline Modulator newModulator(const Project& project, ModulationWaveform waveform) {
+    Modulator modulator;
+    modulator.shape.waveform = waveform;
+    const auto base = modulatorKindName(modulator).toStdString();
+    for (int number = 1;; ++number) {
+        modulator.name = base + " " + std::to_string(number);
+        if (std::none_of(project.modulators.begin(), project.modulators.end(), [&modulator](const auto& item) { return item.name == modulator.name; })) { return modulator; }
+    }
+}
 }
 
 // Library tab: the composition's shared modulators as cards, the selected one
@@ -200,6 +212,8 @@ public:
     ~MotionRoutingPanel() override { processor.document.removeChangeListener(this); }
 
     std::function<void(const juce::String&)> onError;
+    // A modulator made here, to show its settings.
+    std::function<void(motion::Id)> onShowModulator;
 
     void setTarget(motion::Id id, std::string property);
     void refresh();
@@ -208,6 +222,7 @@ public:
     void paint(juce::Graphics& g) override;
 
 private:
+    void showModulateMenu();
     void showLinkMenu();
     void report(const juce::Result& result) {
         if (result.failed() && onError) { onError(result.getErrorMessage()); }
@@ -221,7 +236,7 @@ private:
     MotionProcessor& processor;
     motion::Id targetId = 0;
     std::string propertyName;
-    juce::TextButton link, unlink;
+    juce::TextButton modulate, link, unlink;
     juce::Label linkSource;
     motion::ui::LabelledScrub scale, offset, delay;
     std::vector<std::unique_ptr<motion::ui::RouteRow>> rows;
