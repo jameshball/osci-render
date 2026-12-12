@@ -446,7 +446,13 @@ private:
     void indexSettings();
     void indexObjects();
     void indexTools();
+    // The right-click menus of what is selected (its clip, track, group,
+    // source and effects), as they would show.
+    void indexContext();
     void indexGoals();
+    // A right-click menu's items, found under `path` and run as the menu runs
+    // them, but for those the menus or keys already give.
+    void addContextEntries(const juce::PopupMenu& menu, const juce::String& path, std::function<void(int)> choose, std::function<bool(int)> ticked = {});
     // A menu's items, and its submenus', as entries found under `path`;
     // `choose` runs an item that has an id rather than an action;
     // `ticked` says whether an item (by id) is ticked now; `unavailable`:

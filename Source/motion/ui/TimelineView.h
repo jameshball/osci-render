@@ -514,6 +514,14 @@ public:
     void createCompositionFromSelection();
     // Puts these tracks (or groups) in a new group, in one undo step.
     void groupTracks(const std::vector<motion::Id>& ids);
+    // The right-click menus of a clip, a track and a group, and what choosing
+    // an item of each does: shown on a right-click, and searched.
+    juce::PopupMenu clipMenu(motion::Id id);
+    void clipMenuChosen(motion::Id id, int result);
+    juce::PopupMenu trackMenu(motion::Id id) const;
+    void trackMenuChosen(motion::Id id, int result);
+    juce::PopupMenu groupMenu(motion::Id id) const;
+    void groupMenuChosen(motion::Id id, int result);
 private:
     void pickTrack(motion::Id id, juce::ModifierKeys mods);
     // Shows or hides a track's (or the composition's) key lanes.

@@ -303,6 +303,22 @@ public:
             expectEquals(first(index, "add keyframe"), juce::String("Keyframe rotation"));
         }
 
+        beginTest("Effects on clips and right-click actions are found by their words");
+        {
+            using motion::search::Kind;
+            namespace vocabulary = motion::search::vocabulary;
+            motion::search::Index index;
+            index.entries.push_back(entry("Add Bulge effect", Kind::add, "Effects", {"effect"}));
+            index.entries.push_back(entry("Bulge effect", Kind::object, "On Road", {"effect"}));
+            index.entries.back().literal = true;
+            index.entries.push_back(entry("Remove Bulge effect", Kind::action, juce::String::fromUTF8("Road › Bulge effect"), {"right-click"}));
+            index.entries.push_back(entry("Replace with file...", Kind::action, juce::String::fromUTF8("Source › Title.txt"), {"right-click"}));
+            index.entries.push_back(entry("Import source...", Kind::action, "File", vocabulary::menuKeywords("Import source...")));
+            expectEquals(first(index, "where did my bulge go"), juce::String("Bulge effect"), "The effect itself before adding another");
+            expectEquals(first(index, "remove bulge"), juce::String("Remove Bulge effect"));
+            expectEquals(first(index, "replace with file"), juce::String("Replace with file..."));
+        }
+
         beginTest("Searches that came to nothing are logged, with what came next, and capped");
         {
             const auto file = juce::File::createTempFile(".jsonl");

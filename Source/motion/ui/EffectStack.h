@@ -62,6 +62,14 @@ public:
     void addEffect(const std::string& type, int index = -1);
     // What an added effect goes on: none for a camera, the Scope or audio.
     std::optional<motion::Id> effectOwner() const { return owner; }
+    // An effect's right-click menu, and what choosing an item of it does:
+    // shown on a right-click on its header, and searched.
+    juce::PopupMenu effectMenu(motion::Id id) const;
+    void effectMenuChosen(motion::Id id, int result);
+    // The effects shown, in order, with their cards' names ("Bulge effect").
+    std::vector<std::pair<motion::Id, juce::String>> listedEffects() const;
+    // Unfolds effect `id`'s card and scrolls it into view; false when it isn't shown.
+    bool revealEffect(motion::Id id);
 
 private:
     static constexpr int chipHeight = 22, dropZoneHeight = 36;

@@ -43,6 +43,12 @@ public:
     void selectAsset(motion::Id id);
     // Selected, scrolled to and marked: "Show in Sources".
     void revealAsset(motion::Id id);
+    // A source's right-click menu, and what choosing an item of it does:
+    // shown on a right-click in the list, and searched.
+    juce::PopupMenu sourceMenu(motion::Id id) const;
+    void sourceMenuChosen(motion::Id id, int result);
+    // The source picked in the list, or 0.
+    motion::Id selectedSource() const;
 
 
     void updateStatus();

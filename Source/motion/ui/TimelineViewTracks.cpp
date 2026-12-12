@@ -22,8 +22,11 @@ void MotionTimelineView::createGroup(motion::Id trackId, motion::Id parent) {
 }
 
 void MotionTimelineView::showGroupMenu(motion::Id id) {
-    const auto* group = motion::findGroup(processor.document.project(), id);
-    if (group == nullptr) { return; }
+    if (motion::findGroup(processor.document.project(), id) == nullptr) { return; }
+    motion::ui::showDocumentMenu(groupMenu(id), *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) { groupMenuChosen(id, result); });
+}
+
+juce::PopupMenu MotionTimelineView::groupMenu(motion::Id) const {
     juce::PopupMenu menu;
     menu.addItem(1, "Edit group");
     menu.addItem(2, "Add track to group");
@@ -31,28 +34,30 @@ void MotionTimelineView::showGroupMenu(motion::Id id) {
     menu.addSeparator();
     menu.addItem(motion::style::menuItem("Ungroup", 5, "Cmd+Shift+G"));
     menu.addItem(4, "Delete group and its tracks");
-    motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) {
-        if (motion::findGroup(processor.document.project(), id) == nullptr) { return; }
-        cancelClipGesture();
-        if (result == 1) { selectClip(id); return; }
-        if (result == 3) { createGroup(0, id); return; }
-        if (result == 2) {
-            motion::Track track;
-            track.id = processor.document.newId();
-            track.group = id;
-            track.name = "New track";
-            processor.document.edit("Add track", [track](motion::Project& project) { project.tracks.push_back(track); });
-        } else if (result == 4) {
-            deleteTracks({id});
-            return;
-        } else if (result == 5) {
-            juce::String lost;
-            if (!report(processor.document.ungroup({id}, lost))) { return; }
-            collapsedGroups.erase(id);
-            if (lost.isNotEmpty() && onNotice) { onNotice(lost + " Undo to keep them."); }
-        }
-        refreshTracks();
-    });
+    return menu;
+}
+
+void MotionTimelineView::groupMenuChosen(motion::Id id, int result) {
+    if (motion::findGroup(processor.document.project(), id) == nullptr) { return; }
+    cancelClipGesture();
+    if (result == 1) { selectClip(id); return; }
+    if (result == 3) { createGroup(0, id); return; }
+    if (result == 2) {
+        motion::Track track;
+        track.id = processor.document.newId();
+        track.group = id;
+        track.name = "New track";
+        processor.document.edit("Add track", [track](motion::Project& project) { project.tracks.push_back(track); });
+    } else if (result == 4) {
+        deleteTracks({id});
+        return;
+    } else if (result == 5) {
+        juce::String lost;
+        if (!report(processor.document.ungroup({id}, lost))) { return; }
+        collapsedGroups.erase(id);
+        if (lost.isNotEmpty() && onNotice) { onNotice(lost + " Undo to keep them."); }
+    }
+    refreshTracks();
 }
 
 void MotionTimelineView::showTrackMenu(motion::Id id) {
@@ -71,18 +76,24 @@ void MotionTimelineView::showTrackMenu(motion::Id id) {
     }
     if (motion::findGroup(processor.document.project(), id) != nullptr) { showGroupMenu(id); return; }
     const auto& tracks = processor.document.project().tracks;
+    if (std::none_of(tracks.begin(), tracks.end(), [id](const auto& track) { return track.id == id; })) { return; }
+    motion::ui::showDocumentMenu(trackMenu(id), *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) { trackMenuChosen(id, result); });
+}
+
+juce::PopupMenu MotionTimelineView::trackMenu(motion::Id id) const {
+    const auto& tracks = processor.document.project().tracks;
     const auto found = std::find_if(tracks.begin(), tracks.end(), [id](const auto& track) { return track.id == id; });
-    if (found == tracks.end()) { return; }
     juce::PopupMenu menu;
+    if (found == tracks.end()) { return menu; }
     menu.addItem(1, "Move track up", std::any_of(tracks.begin(), found, [&](const auto& track) { return track.group == found->group; }));
     menu.addItem(2, "Move track down", std::any_of(found + 1, tracks.end(), [&](const auto& track) { return track.group == found->group; }));
     menu.addItem(motion::style::menuItem("Group track", 4, "Cmd+G"));
-    std::vector<motion::Id> groups { 0 };
     juce::PopupMenu destinations;
     destinations.addItem(100, "Root", true, found->group == 0);
+    // Each group after Root, in the project's order (trackMenuChosen reads them so).
+    int destination = 101;
     for (const auto& group : processor.document.project().groups) {
-        groups.push_back(group.id);
-        destinations.addItem(100 + static_cast<int>(groups.size()) - 1, juce::String(group.name), true, found->group == group.id);
+        destinations.addItem(destination++, juce::String(group.name), true, found->group == group.id);
     }
     menu.addSubMenu("Move to group", destinations);
     juce::PopupMenu labels;
@@ -98,41 +109,45 @@ void MotionTimelineView::showTrackMenu(motion::Id id) {
     menu.addSubMenu("Label colour", labels);
     menu.addSeparator();
     menu.addItem(motion::style::menuItem("Delete track", 3, "Delete"));
-    motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id, groups](int result) {
-        cancelClipGesture();
-        const auto& current = processor.document.project().tracks;
-        const auto track = std::find_if(current.begin(), current.end(), [id](const auto& item) { return item.id == id; });
-        if (track == current.end()) { return; }
-        const auto index = static_cast<int>(track - current.begin());
-        if (result == 4) {
-            selectedTracks.clear();
-            groupTracks({id});
-            return;
-        }
-        if (result >= 300 && result < 300 + static_cast<int>(motion::style::trackLabels().size())) {
-            const auto label = result - 300;
-            processor.document.tryEdit("Change label colour", [id, label](motion::Project& project) {
-                auto* track = project.tracks.changeById(id);
-                if (track == nullptr || track->label == label) { return false; }
-                track->label = label;
-                return true;
-            });
-            return;
-        }
-        if (result >= 100 && result - 100 < static_cast<int>(groups.size())) {
-            placeTrack(id, index, groups[result - 100]);
-        } else if (result == 3) {
-            deleteTracks({id});
-        } else {
-            const auto direction = result == 1 ? -1 : 1;
-            for (int candidate = index + direction; candidate >= 0 && candidate < static_cast<int>(current.size()); candidate += direction) {
-                if (current[candidate].group == track->group) {
-                    placeTrack(id, candidate + (direction > 0 ? 1 : 0), track->group);
-                    break;
-                }
+    return menu;
+}
+
+void MotionTimelineView::trackMenuChosen(motion::Id id, int result) {
+    std::vector<motion::Id> groups { 0 };
+    for (const auto& group : processor.document.project().groups) { groups.push_back(group.id); }
+    cancelClipGesture();
+    const auto& current = processor.document.project().tracks;
+    const auto track = std::find_if(current.begin(), current.end(), [id](const auto& item) { return item.id == id; });
+    if (track == current.end()) { return; }
+    const auto index = static_cast<int>(track - current.begin());
+    if (result == 4) {
+        selectedTracks.clear();
+        groupTracks({id});
+        return;
+    }
+    if (result >= 300 && result < 300 + static_cast<int>(motion::style::trackLabels().size())) {
+        const auto label = result - 300;
+        processor.document.tryEdit("Change label colour", [id, label](motion::Project& project) {
+            auto* track = project.tracks.changeById(id);
+            if (track == nullptr || track->label == label) { return false; }
+            track->label = label;
+            return true;
+        });
+        return;
+    }
+    if (result >= 100 && result - 100 < static_cast<int>(groups.size())) {
+        placeTrack(id, index, groups[result - 100]);
+    } else if (result == 3) {
+        deleteTracks({id});
+    } else {
+        const auto direction = result == 1 ? -1 : 1;
+        for (int candidate = index + direction; candidate >= 0 && candidate < static_cast<int>(current.size()); candidate += direction) {
+            if (current[candidate].group == track->group) {
+                placeTrack(id, candidate + (direction > 0 ? 1 : 0), track->group);
+                break;
             }
         }
-    });
+    }
 }
 
 void MotionTimelineView::toggleLock(motion::Id id) {

@@ -481,19 +481,49 @@ void MotionEffectStack::setEnabled(motion::Id id, bool value) {
 }
 
 void MotionEffectStack::showMenu(motion::Id id) {
-    const auto found = std::find(listed.begin(), listed.end(), id);
-    if (found == listed.end()) { return; }
-    const auto index = static_cast<int>(found - listed.begin());
+    if (std::find(listed.begin(), listed.end(), id) == listed.end()) { return; }
+    motion::ui::showDocumentMenu(effectMenu(id), *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) { effectMenuChosen(id, result); });
+}
+
+juce::PopupMenu MotionEffectStack::effectMenu(motion::Id id) const {
     juce::PopupMenu menu;
+    const auto found = std::find(listed.begin(), listed.end(), id);
+    if (found == listed.end()) { return menu; }
+    const auto index = static_cast<int>(found - listed.begin());
     menu.addItem(2, "Move up", index > 0);
     menu.addItem(3, "Move down", index + 1 < static_cast<int>(listed.size()));
     menu.addSeparator();
     menu.addItem(4, "Remove effect");
-    motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id, index](int result) {
-        if (result == 2) { move(id, index - 1); }
-        if (result == 3) { move(id, index + 2); }
-        if (result == 4) { remove(id); }
-    });
+    return menu;
+}
+
+void MotionEffectStack::effectMenuChosen(motion::Id id, int result) {
+    const auto found = std::find(listed.begin(), listed.end(), id);
+    if (found == listed.end()) { return; }
+    const auto index = static_cast<int>(found - listed.begin());
+    if (result == 2) { move(id, index - 1); }
+    if (result == 3) { move(id, index + 2); }
+    if (result == 4) { remove(id); }
+}
+
+std::vector<std::pair<motion::Id, juce::String>> MotionEffectStack::listedEffects() const {
+    std::vector<std::pair<motion::Id, juce::String>> effects;
+    for (const auto& card : cards) { effects.emplace_back(card->getEffectId(), card->getName()); }
+    return effects;
+}
+
+bool MotionEffectStack::revealEffect(motion::Id id) {
+    for (auto& card : cards) {
+        if (card->getEffectId() != id) { continue; }
+        if (folded.erase(id) > 0) {
+            card->update();
+            resized();
+            if (onHeightChanged) { onHeightChanged(); }
+        }
+        if (onReveal) { onReveal(*card); }
+        return true;
+    }
+    return false;
 }
 
 void MotionEffectStack::remove(motion::Id id) {

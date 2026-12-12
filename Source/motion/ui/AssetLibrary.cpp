@@ -458,11 +458,19 @@ void MotionAssetLibrary::listBoxItemClicked(int row, const juce::MouseEvent& eve
 void MotionAssetLibrary::showSourceMenu(int row) {
     list.selectRow(row);
     const auto id = assetId(row);
+    motion::ui::showDocumentMenu(sourceMenu(id), *this, document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) { sourceMenuChosen(id, result); });
+}
+
+juce::PopupMenu MotionAssetLibrary::sourceMenu(motion::Id id) const {
     const auto uses = document.assetUses(id);
     juce::PopupMenu menu;
     menu.addItem(1, "Insert at playhead");
     // What its edit button does, as the first thing to change.
-    const auto label = editLabel(row);
+    int row = -1;
+    for (int candidate = 0; candidate < static_cast<int>(assets.size()); ++candidate) {
+        if (assetId(candidate) == id) { row = candidate; }
+    }
+    const auto label = row >= 0 ? editLabel(row) : juce::String();
     if (label.isNotEmpty()) { menu.addItem(8, label); }
     menu.addItem(2, "Rename...");
     menu.addItem(6, "Replace with file...");
@@ -470,24 +478,31 @@ void MotionAssetLibrary::showSourceMenu(int row) {
     menu.addSeparator();
     menu.addItem(4, uses == 0 ? "Remove source" : "Remove source (in use)", uses == 0);
     menu.addItem(5, "Remove all unused sources");
-    motion::ui::showDocumentMenu(menu, *this, document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) {
-        if (result == 1 && onInsert) { onInsert(id); }
-        if (result == 2) { beginRename(id); }
-        if (result == 6 && onReplace) { onReplace(id); }
-        if (result == 8) {
-            for (int candidate = 0; candidate < static_cast<int>(assets.size()); ++candidate) {
-                if (assetId(candidate) == id) { editRow(candidate); }
-            }
+    return menu;
+}
+
+void MotionAssetLibrary::sourceMenuChosen(motion::Id id, int result) {
+    if (result == 1 && onInsert) { onInsert(id); }
+    if (result == 2) { beginRename(id); }
+    if (result == 6 && onReplace) { onReplace(id); }
+    if (result == 8) {
+        for (int candidate = 0; candidate < static_cast<int>(assets.size()); ++candidate) {
+            if (assetId(candidate) == id) { editRow(candidate); }
         }
-        if (result == 3 && onSelectUses) { onSelectUses(id); }
-        if (result == 4 || result == 5) {
-            int removed = 0;
-            const auto outcome = document.removeUnusedAssets(result == 4 ? std::vector<motion::Id>{id} : std::vector<motion::Id>{}, removed);
-            if (onMessage) {
-                onMessage(outcome.failed() ? outcome.getErrorMessage() : "Removed " + juce::String(removed) + (removed == 1 ? " unused source." : " unused sources."), outcome.failed());
-            }
+    }
+    if (result == 3 && onSelectUses) { onSelectUses(id); }
+    if (result == 4 || result == 5) {
+        int removed = 0;
+        const auto outcome = document.removeUnusedAssets(result == 4 ? std::vector<motion::Id>{id} : std::vector<motion::Id>{}, removed);
+        if (onMessage) {
+            onMessage(outcome.failed() ? outcome.getErrorMessage() : "Removed " + juce::String(removed) + (removed == 1 ? " unused source." : " unused sources."), outcome.failed());
         }
-    });
+    }
+}
+
+motion::Id MotionAssetLibrary::selectedSource() const {
+    const auto row = list.getSelectedRow();
+    return validAssetRow(row) ? assetId(row) : 0;
 }
 
 void MotionAssetLibrary::beginRename(motion::Id id) {

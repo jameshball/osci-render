@@ -72,6 +72,17 @@ juce::String titleIn(const juce::String& path, const juce::String& text) {
     if (path == "Timing" && (text == "Seconds" || text == "Frames" || text.startsWith("Bars"))) {
         return "Show time in " + text.toLowerCase().replace(" / ", " and ");
     }
+    // Right-click menus': a track's label and group, a light's preset, an
+    // effect's own moves, a source's name.
+    if (submenu == "Label colour" || submenu == "Move to group" || submenu == "Light preset") {
+        return submenu + ": " + text;
+    }
+    if (submenu.endsWith(" effect") && (text == "Remove effect" || text.startsWith("Move "))) {
+        return text == "Remove effect" ? "Remove " + submenu : "Move " + submenu + text.fromFirstOccurrenceOf("Move", false, false);
+    }
+    if (path.startsWith("Source" + separator) && text == "Rename...") {
+        return "Rename source...";
+    }
     return text;
 }
 
@@ -90,6 +101,9 @@ juce::String familyIn(const juce::String& path, const juce::String& title) {
     if (title.startsWith("Show time in") || title.startsWith("Beat grid") || title.startsWith("Interface size") || title.startsWith("View from") || title.startsWith("Export beam")) {
         return title.upToLastOccurrenceOf(" ", false, false);
     }
+    if (title.startsWith("Label colour:") || title.startsWith("Move to group:") || title.startsWith("Light preset:")) {
+        return title.upToFirstOccurrenceOf(":", false, false);
+    }
     return {};
 }
 
@@ -97,7 +111,7 @@ juce::String familyIn(const juce::String& path, const juce::String& title) {
 // a switch (on or off).
 enum class Choosing { neither, choice, toggle };
 Choosing choosingOf(const juce::String& title, const juce::String& path) {
-    if (title.startsWith("Show time in") || title.startsWith("Beat grid") || title.startsWith("Interface size")) {
+    if (title.startsWith("Show time in") || title.startsWith("Beat grid") || title.startsWith("Interface size") || title.startsWith("Label colour:") || title.startsWith("Move to group:")) {
         return Choosing::choice;
     }
     static const juce::StringArray toggles {"Snap to grid", "Follow playhead", "Full screen", "Draw for screen capture (OBS)"};
@@ -141,7 +155,7 @@ juce::String stableName(const juce::String& title, const juce::String& text) {
 // An id worth remembering in another session: not an object's, which
 // another project numbers differently.
 bool lastsBetweenProjects(const juce::String& id) {
-    for (const auto* prefix : {"object:", "object property:", "tile:", "effect setting:", "track:"}) {
+    for (const auto* prefix : {"object:", "object property:", "tile:", "effect setting:", "track:", "context:", "effect instance:"}) {
         if (id.startsWith(prefix)) {
             return false;
         }
@@ -783,6 +797,7 @@ void MotionEditor::buildSearchIndex() {
     indexSettings();
     indexObjects();
     indexTools();
+    indexContext();
     indexGoals();
     // For a clip, what's done to it rather than the rows Properties shows
     // beside the list anyway.
@@ -1376,6 +1391,34 @@ void MotionEditor::indexObjects() {
             }),
             .literal = true});
     }
+    // Every effect in the project, by what it is on: going to one selects
+    // that and shows the effect in Properties.
+    const auto addEffects = [&](const std::vector<motion::EffectInstance>& effects, motion::Id on, const juce::String& onName) {
+        for (const auto& effect : effects) {
+            const auto name = juce::String(effect.name) + " effect";
+            auto keywords = vocabulary::effectAliases(juce::String(effect.type));
+            keywords.add("effect");
+            entries.push_back({.id = "effect instance:" + juce::String(effect.id), .title = name, .kind = Kind::object, .path = "On " + onName, .keywords = keywords,
+                .run = acting([on, id = effect.id, what = onName + "'s " + name.toLowerCase()](MotionEditor& editor) {
+                    editor.goToForSearch(on, what, [id, what](MotionEditor& shown) {
+                        if (!shown.effectStack.revealEffect(id)) {
+                            shown.sayAfterSearch("Properties doesn't show " + what);
+                        }
+                    });
+                }),
+                .literal = true, .family = "effect instance"});
+        }
+    };
+    addEffects(project.effects, 0, "the composition");
+    for (const auto& group : project.groups) {
+        addEffects(group.effects, group.id, juce::String(group.name));
+    }
+    for (const auto& track : project.tracks) {
+        addEffects(track.effects, track.id, juce::String(track.name));
+        for (const auto& clip : track.clips) {
+            addEffects(clip.effects, clip.id, juce::String(clip.name));
+        }
+    }
     // Properties nothing in the project has: found, with what to do.
     for (const auto* group : {"Position", "Rotation", "Scale", "Colour", "Opacity"}) {
         if (selectedGroups.contains(group) || groupsSomewhere.contains(group)) {
@@ -1457,6 +1500,86 @@ void MotionEditor::indexTools() {
         .keywords = {"syphon", "spout", "stream", "obs", "send"}, .state = toggled(scopeTools.textureOutput), .run = click(scopeTools.textureOutput)});
     for (auto* tool : std::initializer_list<juce::Button*> {&scopeTools.popout, &scopeTools.fullScreen}) {
         entries.push_back({.id = "scope:" + tool->getName(), .title = tool->getName(), .kind = Kind::action, .path = "Scope", .run = click(*tool)});
+    }
+}
+
+void MotionEditor::addContextEntries(const juce::PopupMenu& menu, const juce::String& path, std::function<void(int)> choose, std::function<bool(int)> ticked) {
+    auto& entries = searchIndex.entries;
+    const auto before = static_cast<std::ptrdiff_t>(entries.size());
+    std::set<juce::String> titles, keys;
+    for (const auto& entry : entries) {
+        titles.insert(entry.title.toLowerCase());
+        if (entry.shortcut.isNotEmpty()) {
+            keys.insert(entry.shortcut);
+        }
+    }
+    addMenuEntries(menu, path, std::move(choose), std::move(ticked));
+    // What the menus or keys already give is found there.
+    entries.erase(std::remove_if(entries.begin() + before, entries.end(), [&](const Entry& entry) {
+        return titles.contains(entry.title.toLowerCase()) || (entry.shortcut.isNotEmpty() && keys.contains(entry.shortcut));
+    }), entries.end());
+    for (auto entry = entries.begin() + before; entry != entries.end(); ++entry) {
+        entry->id = "context:" + entry->id.fromFirstOccurrenceOf("menu:", false, false);
+        entry->keywords.add("right-click");
+        entry->relevance += 8;
+    }
+}
+
+void MotionEditor::indexContext() {
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    const auto& project = processor.document.project();
+    // The selected clip's menu, as a right-click on it shows it.
+    const auto* clip = motion::findClip(project, selection);
+    if (clip != nullptr) {
+        addContextEntries(timeline.clipMenu(selection), "Clip" + separator + juce::String(clip->name), [owner, id = selection](int result) {
+            if (owner != nullptr) {
+                owner->timeline.clipMenuChosen(id, result);
+            }
+        });
+    }
+    // Its track's, or the selected track's or group's.
+    for (const auto& track : project.tracks) {
+        const auto holds = std::any_of(track.clips.begin(), track.clips.end(), [this](const auto& candidate) { return candidate.id == selection; });
+        if (track.id != selection && !holds) {
+            continue;
+        }
+        addContextEntries(timeline.trackMenu(track.id), "Track" + separator + juce::String(track.name), [owner, id = track.id](int result) {
+            if (owner != nullptr) {
+                owner->timeline.trackMenuChosen(id, result);
+            }
+        }, [owner, id = track.id](int item) { return owner != nullptr && tickedIn(owner->timeline.trackMenu(id), item); });
+    }
+    const auto* group = motion::findGroup(project, selection);
+    if (group != nullptr) {
+        addContextEntries(timeline.groupMenu(group->id), "Group" + separator + juce::String(group->name), [owner, id = group->id](int result) {
+            if (owner != nullptr) {
+                owner->timeline.groupMenuChosen(id, result);
+            }
+        });
+    }
+    // The selected clip's source, or the one picked in Sources, shown there
+    // as it is acted on.
+    const auto source = clip != nullptr ? clip->asset : assetLibrary.selectedSource();
+    for (const auto& asset : project.assets) {
+        if (asset == nullptr || asset->id != source || source == 0) {
+            continue;
+        }
+        addContextEntries(assetLibrary.sourceMenu(source), "Source" + separator + asset->name, [owner, source](int result) {
+            if (owner != nullptr) {
+                owner->libraryTabs.setSelectedIndex(0);
+                owner->assetLibrary.revealAsset(source);
+                owner->assetLibrary.sourceMenuChosen(source, result);
+            }
+        });
+    }
+    // Each effect Properties shows: its moves and removal.
+    const auto on = selectedSearchName.isNotEmpty() ? selectedSearchName : juce::String("Composition");
+    for (const auto& [id, name] : effectStack.listedEffects()) {
+        addContextEntries(effectStack.effectMenu(id), on + separator + name, [owner, id](int result) {
+            if (owner != nullptr) {
+                owner->effectStack.effectMenuChosen(id, result);
+            }
+        });
     }
 }
 

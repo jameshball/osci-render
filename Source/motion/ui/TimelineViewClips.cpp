@@ -575,6 +575,10 @@ void MotionTimelineView::duplicateClip(motion::Id id) {
 }
 
 void MotionTimelineView::showClipMenu(motion::Id id) {
+    motion::ui::showDocumentMenu(clipMenu(id), *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) { clipMenuChosen(id, result); });
+}
+
+juce::PopupMenu MotionTimelineView::clipMenu(motion::Id id) {
     juce::PopupMenu menu;
     const auto many = selectedClips.size() > 1;
     motion::Id asset = 0, definition = 0;
@@ -619,35 +623,37 @@ void MotionTimelineView::showClipMenu(motion::Id id) {
     menu.addSeparator();
     menu.addItem(motion::style::menuItem("Make composition", 4, "Cmd+Shift+C").setEnabled(!locked && !selectedClips.empty()));
     if (definition != 0) { menu.addItem(5, "Open composition"); menu.addItem(6, "Make composition unique", !locked); }
-    motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) {
-        if (result >= 39 && result < 40 + static_cast<int>(motion::lightPresets.size())) {
-            applyLightPreset(id, result == 39 ? std::nullopt : std::optional(motion::lightPresets[static_cast<std::size_t>(result - 40)]));
-        } else if (result >= 20 && result < 24 && onCommand) {
-            const std::array<const char*, 4> names {"Cut", "Copy", "Paste", "Split at playhead"};
-            onCommand(names[static_cast<std::size_t>(result - 20)]);
-        } else if (result == 1) {
-            duplicateClip(id);
-        } else if (result == 2 && onTimingRequested) {
-            onTimingRequested(id);
-        } else if (result == 3 && onMakeUnique) {
-            onMakeUnique(id);
-        } else if (result == 4) {
-            createCompositionFromSelection();
-        } else if (result == 5 && onEnterComposition) {
-            onEnterComposition(id);
-        } else if (result == 7 || result == 8) {
-            deleteSelectedClips(result == 8);
-        } else if (result == 9 && onLoopSelection) {
-            onLoopSelection();
-        } else if (result == 10 && onRevealSource) {
-            const auto* shown = motion::findClip(processor.document.project(), id);
-            if (shown != nullptr) { onRevealSource(shown->asset); }
-        } else if (result == 6) {
-            motion::Id definitionId = 0;
-            report(processor.document.makeCompositionUnique(id, definitionId));
-            refreshTracks();
-        }
-    });
+    return menu;
+}
+
+void MotionTimelineView::clipMenuChosen(motion::Id id, int result) {
+    if (result >= 39 && result < 40 + static_cast<int>(motion::lightPresets.size())) {
+        applyLightPreset(id, result == 39 ? std::nullopt : std::optional(motion::lightPresets[static_cast<std::size_t>(result - 40)]));
+    } else if (result >= 20 && result < 24 && onCommand) {
+        const std::array<const char*, 4> names {"Cut", "Copy", "Paste", "Split at playhead"};
+        onCommand(names[static_cast<std::size_t>(result - 20)]);
+    } else if (result == 1) {
+        duplicateClip(id);
+    } else if (result == 2 && onTimingRequested) {
+        onTimingRequested(id);
+    } else if (result == 3 && onMakeUnique) {
+        onMakeUnique(id);
+    } else if (result == 4) {
+        createCompositionFromSelection();
+    } else if (result == 5 && onEnterComposition) {
+        onEnterComposition(id);
+    } else if (result == 7 || result == 8) {
+        deleteSelectedClips(result == 8);
+    } else if (result == 9 && onLoopSelection) {
+        onLoopSelection();
+    } else if (result == 10 && onRevealSource) {
+        const auto* shown = motion::findClip(processor.document.project(), id);
+        if (shown != nullptr) { onRevealSource(shown->asset); }
+    } else if (result == 6) {
+        motion::Id definitionId = 0;
+        report(processor.document.makeCompositionUnique(id, definitionId));
+        refreshTracks();
+    }
 }
 
 void MotionTimelineView::applyLightPreset(motion::Id id, std::optional<motion::LightPreset> preset) {
