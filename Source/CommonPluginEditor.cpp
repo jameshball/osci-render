@@ -690,8 +690,21 @@ bool CommonPluginEditor::startOfflineVideoRender(const juce::File& inputSignal, 
         return false;
     }
     const auto safeThis = juce::Component::SafePointer<CommonPluginEditor>(this);
-    // Ensure FFmpeg exists. If it doesn't, this will prompt the user to download it.
-    if (!audioProcessor.ensureFFmpegExists()) {
+    // Ensure FFmpeg exists. If it doesn't, this prompts the user to download it,
+    // and the render starts once the download finishes instead of being dropped.
+    // A working FFmpeg calls onSuccess straight away too, so retry only once deferred.
+    auto deferred = std::make_shared<bool>(false);
+    auto retry = [safeThis, deferred, inputSignal, muxAudio, outputFile, encodingConfiguration, initialRenderMode, completionGuard, succeeded, beam] {
+        if (!*deferred || safeThis == nullptr) {
+            return;
+        }
+        offlineRenderLog.event("FFmpeg downloaded", "retrying render");
+        safeThis->startOfflineVideoRender(inputSignal, muxAudio, outputFile, encodingConfiguration, initialRenderMode, [completionGuard, succeeded](bool ok) {
+            *succeeded = ok;
+        }, beam);
+    };
+    if (!audioProcessor.ensureFFmpegExists(nullptr, retry)) {
+        *deferred = true;
         offlineRenderLog.event("render deferred", "FFmpeg unavailable");
         return false;
     }
