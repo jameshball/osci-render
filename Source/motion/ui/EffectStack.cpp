@@ -1,24 +1,8 @@
 #include "EffectStack.h"
-#include "../model/KeyEdit.h"
-
-namespace {
-// The nearest key after (or before) a time, never the key at it.
-std::optional<double> neighbourKey(const motion::Curve& curve, double time, bool forward) {
-    const auto& keys = curve.keyframes();
-    const auto apart = [time](const auto& key) { return !motion::sameTime(key.time, time); };
-    if (forward) {
-        const auto found = std::find_if(keys.begin(), keys.end(), [&](const auto& key) { return key.time > time && apart(key); });
-        return found == keys.end() ? std::nullopt : std::optional<double>(found->time);
-    }
-    const auto found = std::find_if(keys.rbegin(), keys.rend(), [&](const auto& key) { return key.time < time && apart(key); });
-    return found == keys.rend() ? std::nullopt : std::optional<double>(found->time);
-}
-}
 
 void MotionEffectStack::setOwner(std::optional<motion::Id> value, motion::Id clip) {
     if (value != owner || clip != context) {
-        cancelGesture();
-        cancelledGesture = false;
+        editing.cancel();
         owner = value;
         context = clip;
     }
@@ -58,8 +42,7 @@ void MotionEffectStack::refresh() {
         }
     }
     if (ids != listed || owner != listedOwner) {
-        cancelGesture();
-        cancelledGesture = false;
+        editing.cancel();
         listed = ids;
         listedOwner = owner;
         cards.clear();
@@ -212,40 +195,25 @@ MotionEffectStack::Card::Card(MotionEffectStack& owner, motion::Id effectId) : s
         row->key.setTitle(row->key.getName());
         row->modulate.setName("Modulate effect " + juce::String(parameter.id));
         row->modulate.setTooltip("Modulate " + juce::String(parameter.name).toLowerCase() + " in the Graph");
-        const auto property = parameter.id;
-        row->field.onBegin = [this, property] { stack.beginGesture(id, property); };
-        row->field.onChange = [this, property](double value) { stack.setValue(id, property, value); };
-        row->field.onEnd = [this] { stack.finishGesture(); };
-        row->field.onCancel = [this] { stack.cancelGesture(); update(); };
-        row->field.onCommit = [this, property](double value) { stack.commitValue(id, property, value); };
-        row->key.onClick = [this, property] { stack.toggleKey(id, property); };
+        // Edited as a property's row is: undo says "Change Strength", keys
+        // "Key strength", menus "Reset strength".
+        const auto property = std::string(parameter.id);
+        const auto change = "Change " + juce::String(parameter.name);
+        const auto what = juce::String(parameter.name).toLowerCase();
+        auto& editing = stack.editing;
+        row->field.onBegin = [this, &editing, property] { editing.begin(id, property); };
+        row->field.onChange = [&editing, property](double value) { editing.preview({{property, value}}); };
+        row->field.onEnd = [&editing, change] { editing.end(change); };
+        row->field.onCancel = [this, &editing] { editing.cancel(); update(); };
+        row->field.onCommit = [this, &editing, property, change](double value) { editing.commit(id, {{property, value}}, change); };
+        row->key.onClick = [this, &editing, property, what] { editing.toggleKeys(id, {property}, what); };
         row->modulate.onClick = [this, property] { if (stack.onModulate) { stack.onModulate(id, property); } };
-        row->previous.onClick = [this, property] { jump(property, false); };
-        row->next.onClick = [this, property] { jump(property, true); };
-        // Reset, from the diamond's menu or a right-click on the row.
-        const auto defaultValue = parameter.defaultValue;
-        const auto name = juce::String(parameter.name).toLowerCase();
-        // As a property's row has it: Reset (when there is anything to
-        // reset) and removing its keyframes.
-        const auto menu = [this, property, defaultValue, name, raw = row.get()](bool atPointer) {
-            const motion::Curve* curve = nullptr;
-            const auto* effect = motion::findEffect(stack.processor.document.project(), id);
-            if (effect != nullptr) {
-                const auto found = effect->properties.find(std::string(property));
-                if (found != effect->properties.end()) { curve = &found->second; }
-            }
-            const auto animated = curve != nullptr && curve->animated();
-            const auto changed = curve != nullptr && (animated || std::abs(curve->base - defaultValue) > 1.0e-9);
-            juce::PopupMenu items;
-            items.addItem(1, "Reset " + name, changed);
-            items.addItem(2, "Remove " + name + " keyframes", animated);
-            auto options = juce::PopupMenu::Options().withTargetComponent(&raw->key);
-            if (atPointer) { options = options.withMousePosition(); }
-            motion::ui::showDocumentMenu(items, raw->key, stack.processor.document, options, [this, property, defaultValue, name](int result) {
-                auto& document = stack.processor.document;
-                if (result == 1) { document.resetProperties(id, {{std::string(property), defaultValue}}, name); }
-                if (result == 2) { document.removeKeyframes(id, {std::string(property)}, stack.processor.position.load(), name); }
-            });
+        row->previous.onClick = [this, &editing, property] { editing.jump(id, {property}, false); };
+        row->next.onClick = [this, &editing, property] { editing.jump(id, {property}, true); };
+        // Reset and removing its keyframes, from the diamond's menu or a
+        // right-click on the row.
+        const auto menu = [this, &editing, defaults = motion::ui::PropertyEditing::Values {{property, parameter.defaultValue}}, what, raw = row.get()](bool atPointer) {
+            editing.showMenu(raw->key, atPointer, id, defaults, what);
         };
         row->key.onPopupMenu = [menu] { menu(false); };
         row->onContextMenu = [menu] { menu(true); };
@@ -283,30 +251,17 @@ void MotionEffectStack::Card::update() {
         row->field.setEnabled(!target->locked);
         row->key.setEnabled(!target->locked);
     }
-    const auto local = target->localTime(stack.frameTime());
     for (auto& row : rows) {
-        const auto* curve = target->curve(row->id);
-        if (curve == nullptr) { continue; }
-        if (!row->field.isEditing()) { row->field.setValue(curve->evaluateBase(local)); }
-        const bool keyed = curve->hasKeyAt(local);
-        row->showState(keyed ? motion::ui::KeyframeButton::State::keyed : (curve->animated() ? motion::ui::KeyframeButton::State::animated : motion::ui::KeyframeButton::State::unanimated), id);
-        const auto driven = stack.isDriven(id, row->id);
-        row->field.setAccent(driven ? std::optional<juce::Colour>(motion::style::result()) : std::nullopt);
-        row->modulate.setToggleState(driven, juce::dontSendNotification);
-        const auto animated = curve->animated();
-        row->previous.setVisible(animated);
-        row->next.setVisible(animated);
-        row->previous.setEnabled(neighbourKey(*curve, local, false).has_value());
-        row->next.setEnabled(neighbourKey(*curve, local, true).has_value());
+        const auto shown = stack.editing.state(id, {row->id});
+        if (!row->field.isEditing()) { row->field.setValue(stack.editing.value(id, row->id, row->field.getValue())); }
+        row->showState(shown.key, id);
+        row->field.setAccent(shown.driven ? std::optional<juce::Colour>(motion::style::result()) : std::nullopt);
+        row->modulate.setToggleState(shown.driven, juce::dontSendNotification);
+        row->previous.setVisible(shown.animated);
+        row->next.setVisible(shown.animated);
+        row->previous.setEnabled(shown.earlier);
+        row->next.setEnabled(shown.later);
     }
-}
-
-void MotionEffectStack::Card::jump(const std::string& property, bool forward) {
-    const auto target = motion::findPropertyTarget(stack.processor.document.project(), id);
-    const auto* curve = target.has_value() ? target->curve(property) : nullptr;
-    if (curve == nullptr || target->rate == 0) { return; }
-    const auto best = neighbourKey(*curve, target->localTime(stack.frameTime()), forward);
-    if (best.has_value()) { stack.processor.seek(std::clamp(target->projectTime(*best), 0.0, stack.processor.document.project().duration)); }
 }
 
 void MotionEffectStack::Card::resized() {
@@ -376,13 +331,6 @@ void MotionEffectStack::Card::mouseDrag(const juce::MouseEvent& event) {
     if (event.getMouseDownY() >= headerHeight || event.getDistanceFromDragStart() < 4) { return; }
     auto* container = juce::DragAndDropContainer::findParentDragContainerFor(this);
     if (container != nullptr && !container->isDragAndDropActive()) { container->startDragging("motion-effect-instance:" + juce::String(id), this); }
-}
-
-bool MotionEffectStack::isDriven(motion::Id effect, const std::string& property) const {
-    const auto& project = processor.document.project();
-    if (std::any_of(project.routes.begin(), project.routes.end(), [&](const auto& route) { return route.target == effect && route.property == property; })) { return true; }
-    const auto* curve = motion::findPropertyCurve(project, effect, property);
-    return curve != nullptr && curve->link.has_value();
 }
 
 void MotionEffectStack::refreshStages() {
@@ -527,7 +475,7 @@ bool MotionEffectStack::revealEffect(motion::Id id) {
 }
 
 void MotionEffectStack::remove(motion::Id id) {
-    cancelGesture();
+    editing.cancel();
     if (locked(id)) { return; }
     processor.document.tryEdit("Remove effect", [id](motion::Project& project) {
         auto* list = motion::findEffectList(project, id);
@@ -541,7 +489,7 @@ void MotionEffectStack::remove(motion::Id id) {
 void MotionEffectStack::move(motion::Id id, int index) {
     if (!owner.has_value()) { return; }
     const auto target = *owner;
-    cancelGesture();
+    editing.cancel();
     if (locked(id) || locked(target)) { return; }
     processor.document.tryEdit("Move effect", [id, target, index](motion::Project& project) {
         auto* destination = motion::findEffectOwner(project, target);
@@ -561,81 +509,4 @@ void MotionEffectStack::move(motion::Id id, int index) {
         return true;
     });
     refresh();
-}
-
-void MotionEffectStack::toggleKey(motion::Id id, const std::string& property) {
-    cancelGesture();
-    if (locked(id)) { return; }
-    const auto target = motion::findPropertyTarget(processor.document.project(), id);
-    const auto* curve = target.has_value() ? target->curve(property) : nullptr;
-    if (curve == nullptr) { return; }
-    const auto local = target->localTime(frameTime());
-    const bool keyed = curve->hasKeyAt(local);
-    // Named for the parameter: "Key strength", "Remove strength key".
-    juce::String what(property);
-    const auto* effect = motion::findEffect(processor.document.project(), id);
-    const auto* definition = effect != nullptr ? motion::effectDefinition(effect->type) : nullptr;
-    if (definition != nullptr) {
-        for (const auto& parameter : definition->parameters) {
-            if (parameter.id == property) { what = juce::String(parameter.name).toLowerCase(); }
-        }
-    }
-    processor.document.edit(keyed ? "Remove " + what + " key" : "Key " + what, [id, property, local, keyed](motion::Project& project) {
-        auto* changed = motion::findPropertyCurve(project, id, property);
-        if (changed != nullptr) { motion::keyedit::setKeyed(*changed, local, !keyed); }
-    });
-    if (onPropertySelected) { onPropertySelected(id, property); }
-}
-
-void MotionEffectStack::beginGesture(motion::Id id, const std::string& property) {
-    cancelGesture();
-    cancelledGesture = false;
-    gesture.begin();
-    gestureTime = frameTime();
-    if (onPropertySelected) { onPropertySelected(id, property); }
-}
-
-void MotionEffectStack::setValue(motion::Id id, const std::string& property, double value) {
-    if (cancelledGesture || locked(id)) { return; }
-    if (gesture.stale()) { gesture.reset(); cancelledGesture = true; return; }
-    const auto time = gesture.active() ? gestureTime : frameTime();
-    const auto target = motion::findPropertyTarget(processor.document.project(), id);
-    const auto* curve = target.has_value() ? target->curve(property) : nullptr;
-    if (curve == nullptr) { return; }
-    const auto local = target->localTime(time);
-    const auto* effect = motion::findEffect(processor.document.project(), id);
-    const auto* definition = effect == nullptr ? nullptr : motion::effectDefinition(effect->type);
-    if (definition == nullptr || !std::isfinite(value)) { return; }
-    for (const auto& parameter : definition->parameters) {
-        if (parameter.id == property) { value = std::clamp(value, parameter.min, parameter.max); }
-    }
-    if (!gesture.active() && value == curve->evaluateBase(local)) { return; }
-    const auto operation = [id, property, value, local](motion::Project& project) {
-        auto* changed = motion::findPropertyCurve(project, id, property);
-        if (changed == nullptr) { return; }
-        motion::keyedit::setValue(*changed, local, value);
-    };
-    if (gesture.active()) {
-        const auto previous = motion::findPropertyTarget(gesture.start(), id);
-        const auto* original = previous.has_value() ? previous->curve(property) : nullptr;
-        gesture.preview(operation, original != nullptr && original->evaluateBase(local) != value);
-    } else {
-        processor.document.editCoalesced("Change effect parameter", "effect:" + juce::String(id) + ":" + juce::String(property), operation);
-    }
-}
-
-void MotionEffectStack::commitValue(motion::Id id, const std::string& property, double value) {
-    cancelledGesture = false;
-    setValue(id, property, value);
-}
-
-void MotionEffectStack::finishGesture() {
-    cancelledGesture = false;
-    gesture.commit("Change effect parameter");
-}
-
-void MotionEffectStack::cancelGesture() {
-    if (!gesture.active()) { return; }
-    cancelledGesture = true;
-    gesture.cancel();
 }

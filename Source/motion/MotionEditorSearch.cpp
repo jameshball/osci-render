@@ -994,20 +994,17 @@ void MotionEditor::indexSelection() {
         if (row.unavailable.isNotEmpty()) {
             entry.unavailable = [reason = row.unavailable] { return reason; };
         } else {
-            // Its fields' values; a single one takes a typed value.
-            entry.value = [owner, property = row.property] {
+            // Its values as its fields show them; a single one takes a typed value.
+            entry.value = [owner, id = row.target, properties = row.properties] {
                 juce::StringArray texts;
-                if (owner != nullptr) {
-                    for (auto* field : owner->propertyInspector.fieldsOf(property)) {
-                        texts.add(field->text());
-                    }
+                for (const auto& property : properties) {
+                    texts.add(owner != nullptr ? owner->propertyInspector.editing.text(id, property) : juce::String());
                 }
                 return texts.joinIntoString(", ");
             };
-            if (owner != nullptr && propertyInspector.fieldsOf(row.property).size() == 1) {
-                entry.setTo = [owner, property = row.property](const juce::String& text) {
-                    const auto fields = owner != nullptr ? owner->propertyInspector.fieldsOf(property) : std::vector<motion::ui::ScrubField*> {};
-                    return fields.size() == 1 && fields.front()->type(text);
+            if (row.properties.size() == 1) {
+                entry.setTo = [owner, id = row.target, property = row.properties.front()](const juce::String& text) {
+                    return owner != nullptr && owner->propertyInspector.editing.type(id, property, text);
                 };
             }
         }
@@ -1323,19 +1320,10 @@ void MotionEditor::indexSettings() {
                 .path = "Scope" + separator + "Picture",
                 .keywords = vocabulary::scopeKeywords(label),
                 .run = inScope([property = std::string(spec.id), label](MotionEditor& editor) { editor.revealForSearch(property, label.toLowerCase()); }),
-                // A typed value is set there, as typed into its field.
-                .setTo = [owner, beam, property = std::string(spec.id)](const juce::String& text) {
-                    if (owner == nullptr) {
-                        return false;
-                    }
-                    owner->goToForSearch(beam, "the Scope's settings", [property, text](MotionEditor& editor) {
-                        const auto fields = editor.propertyInspector.fieldsOf(property);
-                        if (fields.size() != 1 || !fields.front()->type(text)) {
-                            editor.sayAfterSearch("That isn't a value it takes");
-                        }
-                    });
-                    return true;
-                },
+                // Its value, and a typed one set as its field would take it,
+                // without leaving what is selected.
+                .value = [owner, beam, property = std::string(spec.id)] { return owner != nullptr ? owner->propertyInspector.editing.text(beam, property) : juce::String(); },
+                .setTo = [owner, beam, property = std::string(spec.id)](const juce::String& text) { return owner != nullptr && owner->propertyInspector.editing.type(beam, property, text); },
             });
         }
     }

@@ -103,8 +103,11 @@ try:
     field("lit", present=False)
     # White, so a light's colour is what it is drawn in.
     for channel in ("red", "green", "blue"):
+        # A channel already at 1 records no step.
+        already = str(field(channel).get("value") or "").strip() in ("1.00", "1.000", "1")
         step("white " + channel, "set-value", field(channel)["ref"], "1")
-        session.wait_for_undo("Change " + channel.capitalize())
+        if not already:
+            session.wait_for_undo("Change " + channel.capitalize())
     time.sleep(1)
     unlit, unlit_colour = scope_colour("unlit.png")
     if unlit < 50:

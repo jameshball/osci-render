@@ -115,9 +115,15 @@ std::optional<PropertySpec> specFor(const ProjectType& project, Id target, std::
     const auto found = findPropertyTarget(project, target);
     const auto* spec = found.has_value() ? findPropertySpec(propertySpecs(*found), property) : nullptr;
     if (spec == nullptr) { spec = findPropertySpec(luaSliderSpecs, property); }
-    if (spec == nullptr) { spec = findPropertySpec(fractalPropertySpecs, property); }
     if (spec == nullptr) { spec = generatorSpec(project, target, property); }
-    return spec != nullptr ? std::optional<PropertySpec>(*spec) : std::nullopt;
+    if (spec != nullptr) { return *spec; }
+    // An L-system's depth defaults to the one its source was imported at.
+    spec = findPropertySpec(fractalPropertySpecs, property);
+    if (spec == nullptr) { return std::nullopt; }
+    auto depth = *spec;
+    const auto asset = clipAsset(project, target);
+    if (asset != nullptr) { depth.defaultValue = asset->fractalDepth; }
+    return depth;
 }
 
 // A property's curve, made at its default when the project never stored it
@@ -131,6 +137,19 @@ Curve* ensurePropertyCurve(ProjectType& project, Id id, std::string_view propert
     auto* spec = findPropertySpec(propertySpecs(*target), property);
     if (spec == nullptr) { spec = generatorSpec(project, id, property); }
     if (spec == nullptr) { return nullptr; }
+    return &target->properties->emplace(std::string(property), Curve(spec->defaultValue)).first->second;
+}
+
+// A property's curve to edit, made at its default when the project never
+// stored it: a Lua slider's and an L-system's depth too, which a clip only
+// stores once edited.
+template <typename ProjectType>
+Curve* editableCurve(ProjectType& project, Id id, std::string_view property) {
+    auto* curve = ensurePropertyCurve(project, id, property);
+    if (curve != nullptr || (!property.starts_with("slider.") && !property.starts_with("fractal."))) { return curve; }
+    auto target = findPropertyTarget(project, id);
+    const auto spec = specFor(project, id, property);
+    if (!target.has_value() || target->properties == nullptr || !spec.has_value()) { return nullptr; }
     return &target->properties->emplace(std::string(property), Curve(spec->defaultValue)).first->second;
 }
 

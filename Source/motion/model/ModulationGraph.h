@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PropertyTarget.h"
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <set>
@@ -26,6 +27,15 @@ void forEachPropertyMap(CompositionType& composition, Visitor&& visit) {
 template <typename CompositionType>
 bool hasPropertyCurve(const CompositionType& composition, Id target, const std::string& property) {
     return findPropertyCurve(composition, target, property) != nullptr;
+}
+
+// Whether something besides its own keys moves a property: a modulator's
+// route, or a link to another property.
+template <typename CompositionType>
+bool isDriven(const CompositionType& composition, Id target, std::string_view property) {
+    const auto* curve = findPropertyCurve(composition, target, property);
+    if (curve != nullptr && curve->link.has_value()) { return true; }
+    return std::any_of(composition.routes.begin(), composition.routes.end(), [&](const auto& route) { return route.target == target && route.property == property; });
 }
 
 // Visual properties (Lua sliders included: their bakes follow them) can be

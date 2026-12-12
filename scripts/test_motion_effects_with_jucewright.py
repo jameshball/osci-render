@@ -69,7 +69,7 @@ try:
          target["x"] + 244, target["y"] + 68, "--steps", 20)
     wait_undo("Add Swirl")
     step("set effect amount", "set-value", "--component-name", "Effect swirl", "--exact", "0.22")
-    wait_undo("Change effect parameter")
+    wait_undo("Change Swirl")
     step("key effect amount", "click", "--name", "Key effect swirl", "--exact")
     wait_undo("Key swirl")
     step("open effect graph", "click", "--name", "Graph", "--class", "osci::TabBar::Tab", "--exact")

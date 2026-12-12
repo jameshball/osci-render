@@ -1,0 +1,161 @@
+#include <JuceHeader.h>
+#include "../Source/motion/model/Document.h"
+#include "../Source/motion/ui/PropertyEditing.h"
+
+// One way to edit a property, for Properties' rows, effects' parameters and
+// search alike: where an edit lands, one undo step a gesture, and what shows.
+class MotionPropertyEditingTest : public juce::UnitTest {
+public:
+    MotionPropertyEditingTest() : juce::UnitTest("Motion property editing", "Motion") {}
+
+    struct Fixture {
+        static constexpr motion::Id clip = 20, effect = 30;
+        juce::UndoManager undo;
+        motion::Document document {undo};
+        double playhead = 0;
+        std::optional<double> selected;
+        std::vector<double> seeks;
+        motion::ui::PropertyEditing editing {document, [this] { return playhead; }, [this](double time) { seeks.push_back(time); }};
+
+        Fixture() {
+            motion::Project project;
+            project.duration = 10;
+            project.frameRate = 10;
+            auto asset = std::make_shared<motion::Asset>();
+            asset->id = 1;
+            asset->name = "Square.svg";
+            asset->extension = ".svg";
+            project.assets.push_back(asset);
+            motion::Track track;
+            track.id = 10;
+            auto made = motion::Document::makeClip(clip, *asset, 0);
+            made.duration = 8;
+            made.properties["position.x"].setKey({1, -1});
+            made.properties["position.x"].setKey({3, 1});
+            made.effects.push_back(motion::makeEffect(effect, *motion::effectDefinition("bulge")));
+            track.insert(made, project.tempo());
+            project.tracks.push_back(track);
+            motion::Modulator lfo;
+            lfo.id = 40;
+            project.modulators.push_back(lfo);
+            project.routes.push_back({41, 40, effect, "strength", .5, motion::ModulationMode::add});
+            document.reset(project);
+            editing.selectedKeyTime = [this](motion::Id) { return selected; };
+        }
+        const motion::Curve& curve(motion::Id id, const std::string& property) const { return *motion::findPropertyCurve(document.project(), id, property); }
+    };
+
+    void runTest() override {
+        beginTest("Edits land on the playhead's frame, or on a selected key");
+        {
+            Fixture f;
+            f.playhead = 2.04;
+            const auto target = motion::findPropertyTarget(f.document.project(), Fixture::clip);
+            expectWithinAbsoluteError(f.editing.editTime(*target), 2.0, 1.0e-9, "the playhead's nearest frame");
+            f.selected = 3.0;
+            expectWithinAbsoluteError(f.editing.editTime(*target), 3.0, 1.0e-9, "a selected key's time wins");
+            f.editing.commit(Fixture::clip, {{"position.x", .5}}, "Change Position X");
+            expect(f.curve(Fixture::clip, "position.x").hasKeyAt(3.0) && std::abs(f.curve(Fixture::clip, "position.x").evaluateBase(3.0) - .5) < 1.0e-9, "the selected key takes the value");
+        }
+
+        beginTest("A drag is one named undo step; returned to its start, none");
+        {
+            Fixture f;
+            f.editing.begin(Fixture::effect, "strength");
+            for (const auto value : {.2, .3, .4}) { f.editing.preview({{"strength", value}}); }
+            expectWithinAbsoluteError(f.curve(Fixture::effect, "strength").base, .4, 1.0e-9, "shown as it moves");
+            f.editing.end("Change Strength");
+            expect(f.undo.getUndoDescription() == "Change Strength");
+            f.undo.undo();
+            expect(!f.undo.canUndo(), "one step for the whole drag");
+
+            const auto initial = f.curve(Fixture::effect, "strength").base;
+            f.editing.begin(Fixture::effect, "strength");
+            f.editing.preview({{"strength", .9}});
+            f.editing.preview({{"strength", initial}});
+            f.editing.end("Change Strength");
+            expect(!f.undo.canUndo(), "a drag back where it began records nothing");
+        }
+
+        beginTest("A cancelled drag puts the value back and records nothing");
+        {
+            Fixture f;
+            const auto initial = f.curve(Fixture::effect, "strength").base;
+            f.editing.begin(Fixture::effect, "strength");
+            f.editing.preview({{"strength", .9}});
+            f.editing.cancel();
+            expectWithinAbsoluteError(f.curve(Fixture::effect, "strength").base, initial, 1.0e-9);
+            expect(!f.undo.canUndo());
+        }
+
+        beginTest("Typed values take the field's unit; the same value again records nothing");
+        {
+            Fixture f;
+            expect(f.editing.type(Fixture::clip, "opacity", "50%"), "a percentage with its sign");
+            expectWithinAbsoluteError(f.curve(Fixture::clip, "opacity").base, 50.0, 1.0e-9);
+            expect(f.undo.getUndoDescription() == "Change Opacity");
+            f.undo.clearUndoHistory();
+            expect(f.editing.type(Fixture::clip, "opacity", "50"));
+            expect(!f.undo.canUndo(), "no step for an unchanged value");
+            expect(!f.editing.type(Fixture::clip, "opacity", "half"), "not a value it takes");
+            expect(f.editing.text(Fixture::clip, "opacity") == "50%");
+        }
+
+        beginTest("Keys toggle at the edit time, named for one key or several");
+        {
+            Fixture f;
+            f.playhead = 1;
+            auto state = f.editing.state(Fixture::clip, {"position.x"});
+            expect(state.key == motion::ui::KeyframeButton::State::keyed && !state.earlier && state.later);
+            f.editing.toggleKeys(Fixture::clip, {"position.x"}, "position x");
+            expect(f.undo.getUndoDescription() == "Remove position x key");
+            expect(!f.curve(Fixture::clip, "position.x").hasKeyAt(1));
+            f.editing.toggleKeys(Fixture::clip, {"position.x", "position.y"}, "position");
+            expect(f.undo.getUndoDescription() == "Key position");
+            f.editing.toggleKeys(Fixture::clip, {"position.x", "position.y"}, "position");
+            expect(f.undo.getUndoDescription() == "Remove position keys");
+        }
+
+        beginTest("Stepping between keys skips the one at the edit time");
+        {
+            Fixture f;
+            f.playhead = 1;
+            f.editing.jump(Fixture::clip, {"position.x"}, true);
+            f.editing.jump(Fixture::clip, {"position.x"}, false);
+            expect(f.seeks.size() == 1 && std::abs(f.seeks.front() - 3) < 1.0e-9, "on to the next; nothing before the first");
+            f.playhead = 2;
+            auto state = f.editing.state(Fixture::clip, {"position.x"});
+            expect(state.key == motion::ui::KeyframeButton::State::animated && state.earlier && state.later, "between keys");
+        }
+
+        beginTest("Driven: by a route or a link");
+        {
+            Fixture f;
+            expect(f.editing.state(Fixture::effect, {"strength"}).driven, "routed");
+            expect(!f.editing.state(Fixture::clip, {"position.y"}).driven);
+            f.document.edit("Link", [](motion::Project& project) {
+                motion::findPropertyCurve(project, Fixture::clip, "position.y")->link = motion::PropertyLink {Fixture::clip, "position.x"};
+            });
+            expect(f.editing.state(Fixture::clip, {"position.x", "position.y"}).driven, "linked");
+        }
+
+        beginTest("Reset and locked targets");
+        {
+            Fixture f;
+            f.document.resetProperties(Fixture::clip, {{"position.x", 0.0}}, "position x");
+            expect(f.undo.getUndoDescription() == "Reset position x");
+            expect(!f.curve(Fixture::clip, "position.x").animated());
+            f.document.edit("Lock", [](motion::Project& project) { project.tracks.change(0).locked = true; });
+            f.undo.clearUndoHistory();
+            expect(!f.editing.type(Fixture::clip, "opacity", "20"), "a locked track takes no typed value");
+            f.editing.begin(Fixture::clip, "opacity");
+            f.editing.preview({{"opacity", 20}});
+            f.editing.end("Change Opacity");
+            f.editing.toggleKeys(Fixture::clip, {"opacity"}, "opacity");
+            expect(!f.undo.canUndo(), "nor drags nor keys");
+            expect(f.editing.state(Fixture::clip, {"opacity"}).locked);
+        }
+    }
+};
+
+static MotionPropertyEditingTest motionPropertyEditingTest;

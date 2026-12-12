@@ -1,7 +1,7 @@
 #pragma once
 
 #include "MotionStyle.h"
-#include "PreviewGesture.h"
+#include "PropertyEditing.h"
 #include "DocumentMenu.h"
 #include "MotionIcons.h"
 #include "ScrubField.h"
@@ -24,11 +24,13 @@
 // dragging their header. Other stages with effects are listed as chips.
 class MotionEffectStack final : public juce::Component, public juce::DragAndDropTarget {
 public:
-    explicit MotionEffectStack(MotionProcessor& ownerProcessor) : processor(ownerProcessor) { setName("Effects"); }
-    ~MotionEffectStack() override { cancelGesture(); }
+    explicit MotionEffectStack(MotionProcessor& ownerProcessor)
+        : editing(ownerProcessor.document, [this] { return processor.position.load(); }, [this](double time) { processor.seek(time); }), processor(ownerProcessor) { setName("Effects"); }
+    ~MotionEffectStack() override { editing.cancel(); }
 
-    // Selecting a parameter (to graph it) and jumping to another stage.
-    std::function<void(motion::Id, std::string)> onPropertySelected;
+    // How a parameter edits, as a property's row does (its owner says what
+    // an edit selects and where a selected key is).
+    motion::ui::PropertyEditing editing;
     // A parameter's modulate glyph: its curve, opened in the Graph.
     std::function<void(motion::Id, const std::string&)> onModulate;
     std::function<void(motion::Id)> onShowOwner;
@@ -100,7 +102,6 @@ private:
         // The header and rows sit this far inside the card's outline.
         static constexpr int inset = motion::style::padding;
         bool folded() const { return stack.folded.contains(id); }
-        void jump(const std::string& property, bool forward);
         // A parameter, drawn as a property's row: its name, muted, then its
         // value in the grid's last column, beside its keys.
         struct Row final : motion::ui::PropertyRow {
@@ -131,8 +132,6 @@ private:
     };
     // Cards folded to their header (view state, kept while the editor is open).
     std::set<motion::Id> folded;
-    // Driven by a route or a link, like Properties' lilac fields.
-    bool isDriven(motion::Id effect, const std::string& property) const;
 
     // Chips for the other stages of the selection that have effects.
     void refreshStages();
@@ -140,7 +139,6 @@ private:
     void stepCards();
     void settleCards();
     int insertionIndex(int y) const;
-    double frameTime() const { return processor.document.project().frameTime(processor.position.load()); }
     // Whether an effect, or what owns effects, is on a locked track: shown, not edited.
     bool locked(motion::Id id) const;
     void setEnabled(motion::Id id, bool value);
@@ -148,14 +146,6 @@ private:
     void remove(motion::Id id);
     // Moves an effect to insertion point `index` here, possibly from another stage.
     void move(motion::Id id, int index);
-    void toggleKey(motion::Id id, const std::string& property);
-    void beginGesture(motion::Id id, const std::string& property);
-    void setValue(motion::Id id, const std::string& property, double value);
-    // A value typed or stepped in: never part of a scrub, so one Escaped
-    // before doesn't swallow it.
-    void commitValue(motion::Id id, const std::string& property, double value);
-    void finishGesture();
-    void cancelGesture();
 
     MotionProcessor& processor;
     std::optional<motion::Id> owner;
@@ -166,11 +156,9 @@ private:
     std::vector<std::unique_ptr<Card>> cards;
     std::vector<std::pair<juce::String, motion::Id>> listedStages;
     std::vector<std::unique_ptr<motion::ui::Chip>> stages;
-    motion::ui::PreviewGesture gesture {processor.document};
-    double gestureTime = 0;
     std::vector<float> cardShift;
     int dragged = -1, gapIndex = -1, gapHeight = 0;
     juce::TimedCallback cardAnimation {[this] { stepCards(); }};
     juce::Rectangle<int> dropZone, stagesCaption;
-    bool cancelledGesture = false, dragActive = false, dropHover = false;
+    bool dragActive = false, dropHover = false;
 };

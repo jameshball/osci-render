@@ -34,7 +34,8 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 23> sectionO
 }};
 }
 
-MotionPropertyInspector::MotionPropertyInspector(MotionProcessor& owner) : processor(owner) {
+MotionPropertyInspector::MotionPropertyInspector(MotionProcessor& owner)
+    : editing(owner.document, [this] { return processor.position.load(); }, [this](double time) { processor.seek(time); }), processor(owner) {
     setName("Property inspector");
     viewport.setViewedComponent(&content, false);
     motion::style::fadeScrolling(viewport);
@@ -96,7 +97,7 @@ void MotionPropertyInspector::setTarget(motion::Id id) {
     if (id != target) {
         title.hideEditor(true);
         target = id;
-        cancelGesture();
+        editing.cancel();
     }
     refresh();
 }
@@ -110,7 +111,7 @@ void MotionPropertyInspector::setSelectionCount(std::size_t count) {
 void MotionPropertyInspector::refresh() {
     const auto found = motion::findPropertyTarget(processor.document.project(), target);
     const bool editable = found.has_value() && !found->isEffect;
-    if (gesture.stale()) { cancelGesture(); }
+
     specList.clear();
     if (editable) {
         const auto* generator = targetGenerator();
@@ -119,11 +120,10 @@ void MotionPropertyInspector::refresh() {
         const auto surface = motion::hasSurface(processor.document.project(), target);
         const auto live = motion::drawsLive(processor.document.project(), target);
         const auto light = generator != nullptr && generator->category == motion::GeneratorCategory::light;
-        const auto routed = routedProperties();
         // In use: away from its default, keyed, or driven.
         const auto inUse = [&](const motion::PropertySpec& spec) {
             const std::string id(spec.id);
-            if (isDriven(*found, routed, id)) { return true; }
+            if (isDriven(id)) { return true; }
             const auto* curve = found->curve(id);
             return curve != nullptr && (curve->animated() || std::abs(curve->evaluateBase(0) - spec.defaultValue) > 1.0e-9);
         };
@@ -224,42 +224,28 @@ void MotionPropertyInspector::refresh() {
 void MotionPropertyInspector::refreshValues() {
     const auto found = motion::findPropertyTarget(processor.document.project(), target);
     if (!found.has_value() || found->isEffect) { return; }
-    const auto time = keyTime(*found);
-    const auto routed = routedProperties();
+    const auto time = editing.editTime(*found);
     for (auto& row : rows) {
-        bool allKeyed = true, anyAnimated = false, modulated = false, earlier = false, later = false;
+        const auto shown = editing.state(target, propertiesOf(*row));
         for (auto& field : row->fields) {
             const auto property = std::string(field->spec.id);
-            const auto* curve = found->curve(property);
-            const auto driven = isDriven(*found, routed, property);
-            modulated = modulated || driven;
             // A driven value says so down its left edge, in the Graph's lilac.
-            field->editor.setAccent(driven ? std::optional<juce::Colour>(motion::style::result()) : std::nullopt);
+            field->editor.setAccent(isDriven(property) ? std::optional<juce::Colour>(motion::style::result()) : std::nullopt);
             // A property the project never stored shows its default.
-            if (curve == nullptr) { field->editor.setValue(field->spec.defaultValue); continue; }
-            field->editor.setValue(curve->evaluateBase(time));
-            anyAnimated = anyAnimated || curve->animated();
-            allKeyed = allKeyed && curve->hasKeyAt(time);
-            // Keys are in time order: the first and last say whether any is before or after.
-            const auto& keys = curve->keyframes();
-            if (!keys.empty()) {
-                earlier = earlier || keys.front().time < time - 1.0e-9;
-                later = later || keys.back().time > time + 1.0e-9;
-            }
+            field->editor.setValue(editing.value(target, property, field->spec.defaultValue));
+            // A locked track's values show but do not edit.
+            field->editor.setEnabled(!shown.locked);
         }
-        // A locked track's values show but do not edit.
-        for (auto& field : row->fields) { field->editor.setEnabled(!found->locked); }
-        row->key.setEnabled(!found->locked);
-        if (row->swatch != nullptr) { row->swatch->setEnabled(!found->locked); }
-        if (row->mode != nullptr) { row->mode->setEnabled(!found->locked); }
-        row->showState(allKeyed && anyAnimated ? motion::ui::KeyframeButton::State::keyed
-            : (anyAnimated ? motion::ui::KeyframeButton::State::animated : motion::ui::KeyframeButton::State::unanimated), target);
+        row->key.setEnabled(!shown.locked);
+        if (row->swatch != nullptr) { row->swatch->setEnabled(!shown.locked); }
+        if (row->mode != nullptr) { row->mode->setEnabled(!shown.locked); }
+        row->showState(shown.key, target);
         // Key navigation shows only once there are keys, lit towards them.
-        row->previous.setVisible(anyAnimated);
-        row->next.setVisible(anyAnimated);
-        row->previous.setEnabled(earlier);
-        row->next.setEnabled(later);
-        row->modulate.setToggleState(modulated, juce::dontSendNotification);
+        row->previous.setVisible(shown.animated);
+        row->next.setVisible(shown.animated);
+        row->previous.setEnabled(shown.earlier);
+        row->next.setEnabled(shown.later);
+        row->modulate.setToggleState(shown.driven, juce::dontSendNotification);
         if (row->group == "Beam share") {
             const auto share = beamShare ? beamShare(target) : std::nullopt;
             const auto note = !share.has_value() ? juce::String() : *share > .999 ? juce::String("all of the beam")
@@ -502,22 +488,8 @@ juce::String MotionPropertyInspector::sectionOf(const motion::PropertySpec& spec
     return "Picture";
 }
 
-bool MotionPropertyInspector::isModulated(const std::string& property) const {
-    const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    return found.has_value() && isDriven(*found, routedProperties(), property);
-}
-
-std::vector<std::string> MotionPropertyInspector::routedProperties() const {
-    std::vector<std::string> routed;
-    for (const auto& route : processor.document.project().routes) {
-        if (route.target == target) { routed.push_back(route.property); }
-    }
-    return routed;
-}
-
-bool MotionPropertyInspector::isDriven(const motion::PropertyTarget& found, const std::vector<std::string>& routed, const std::string& property) {
-    const auto* curve = found.curve(property);
-    return (curve != nullptr && curve->link.has_value()) || std::find(routed.begin(), routed.end(), property) != routed.end();
+bool MotionPropertyInspector::isDriven(std::string_view property) const {
+    return motion::isDriven(processor.document.project(), target, property);
 }
 
 void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs) {
@@ -546,13 +518,13 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
                 auto property = std::string(raw->fields.front()->spec.id);
                 for (const auto& field : raw->fields) {
                     const auto id = std::string(field->spec.id);
-                    if (isModulated(id)) { property = id; break; }
+                    if (isDriven(id)) { property = id; break; }
                 }
                 onModulate(target, property);
             };
-            row->key.onClick = [this, raw] { toggleKeys(*raw); };
-            row->key.onPopupMenu = [this, raw] { showKeyMenu(*raw); };
-            row->onContextMenu = [this, raw] { showKeyMenu(*raw, true); };
+            row->key.onClick = [this, raw] { editing.toggleKeys(target, propertiesOf(*raw), raw->group.toLowerCase()); };
+            row->key.onPopupMenu = [this, raw] { editing.showMenu(raw->key, false, target, defaultsOf(*raw), raw->group.toLowerCase()); };
+            row->onContextMenu = [this, raw] { editing.showMenu(raw->key, true, target, defaultsOf(*raw), raw->group.toLowerCase()); };
             if (motionModes && (row->group == "Position" || row->group == "Rotation")) {
                 const bool path = row->group == "Position";
                 row->mode = std::make_unique<motion::ui::Chip>(path ? "Spatial path" : "Quaternion rotation", path ? motion::icons::Icon::path : motion::icons::Icon::rotate);
@@ -596,8 +568,8 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
                 row->swatch->onClick = [this, raw] { openColourPicker(*raw); };
                 row->addAndMakeVisible(*row->swatch);
             }
-            row->previous.onClick = [this, raw] { jumpToKey(*raw, false); };
-            row->next.onClick = [this, raw] { jumpToKey(*raw, true); };
+            row->previous.onClick = [this, raw] { editing.jump(target, propertiesOf(*raw), false); };
+            row->next.onClick = [this, raw] { editing.jump(target, propertiesOf(*raw), true); };
             content.addAndMakeVisible(*row);
             rows.push_back(std::move(row));
         }
@@ -617,11 +589,11 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
         const std::string property(spec.id);
         // Undo names the property: "Undo Change Position X".
         const auto change = "Change " + juce::String(spec.label.data(), spec.label.size());
-        editor.onBegin = [this, property] { beginGesture(property); };
-        editor.onChange = [this, property](double value) { previewValue(property, value); };
-        editor.onEnd = [this, change] { endGesture(change); };
-        editor.onCancel = [this] { cancelGesture(); refresh(); };
-        editor.onCommit = [this, property, change](double value) { commitValue(property, value, change); };
+        editor.onBegin = [this, property] { editing.begin(target, property); };
+        editor.onChange = [this, property](double value) { editing.preview(edited(property, value)); };
+        editor.onEnd = [this, change] { editing.end(change); refresh(); };
+        editor.onCancel = [this] { editing.cancel(); refresh(); };
+        editor.onCommit = [this, property, change](double value) { editing.commit(target, edited(property, value), change); };
         // A modulator dropped here drives this axis; on the row, all of them.
         editor.getProperties().set("routeProperties", juce::String(property));
         auto& routes = rows.back()->getProperties();
@@ -680,7 +652,7 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
             // reads; Shift-click (or Advanced's rows) combines them.
             const std::string property(surfaceStyles[index].property);
             const auto on = surfaceTiles->tile(index).getToggleState();
-            const auto time = keyTime(*found);
+            const auto time = editing.editTime(*found);
             const auto name = surfaceTiles->nameOf(index);
             const auto combining = juce::ModifierKeys::currentModifiers.isShiftDown();
             std::vector<std::string> others;
@@ -695,18 +667,15 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
                 label = keyed ? "Key " + name + (on ? " off" : " on") : (on ? "Turn off " : "Turn on ") + name;
             } else if (on && others.empty()) {
                 // Already its only style: the click just shows its curve.
-                if (onPropertySelected) { onPropertySelected(target, property); }
+                if (editing.onPropertySelected) { editing.onPropertySelected(target, property); }
                 return;
             } else {
                 label = "Draw as " + name;
             }
-            const auto value = combining && on ? 0.0 : 100.0;
-            processor.document.edit(label, [&](motion::Project& project) {
-                apply(project, property, value, time);
-                for (const auto& other : others) { apply(project, other, 0.0, time); }
-            });
-            if (onPropertySelected) { onPropertySelected(target, property); }
-            if (onKeyTimeEdited) { onKeyTimeEdited(); }
+            motion::ui::PropertyEditing::Values values {{property, combining && on ? 0.0 : 100.0}};
+            for (const auto& other : others) { values.push_back({other, 0.0}); }
+            editing.set(target, values, label);
+            if (editing.onPropertySelected) { editing.onPropertySelected(target, property); }
         };
         content.addAndMakeVisible(*surfaceTiles);
     }
@@ -743,13 +712,12 @@ bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, 
     const auto wasAvailable = advancedAvailable;
     advancedAvailable = false;
     const auto& project = processor.document.project();
-    const auto routed = routedProperties();
     const auto valueOf = [&](std::string_view property) { return baseValue(found, property, time); };
     // How a property's value moves: driven by a modulator or a link, keyed, or neither.
     const auto movesOf = [&](std::string_view property) {
         using Moves = motion::ui::TileGrid::Moves;
         const std::string id(property);
-        if (isDriven(found, routed, id)) { return Moves::driven; }
+        if (isDriven(id)) { return Moves::driven; }
         const auto* curve = found.curve(id);
         return curve != nullptr && curve->animated() ? Moves::keyed : Moves::no;
     };
@@ -925,80 +893,42 @@ void MotionPropertyInspector::layoutContent() {
     content.repaint();
 }
 
-double MotionPropertyInspector::keyTime(const motion::PropertyTarget& found) const {
-    if (selectedKeyTime) {
-        const auto selected = selectedKeyTime(found.id);
-        if (selected.has_value()) { return *selected; }
-    }
-    return found.localTime(processor.document.project().frameTime(processor.position.load()));
-}
-
-void MotionPropertyInspector::apply(motion::Project& project, const std::string& property, double value, double time) const {
-    auto* curve = motion::ensurePropertyCurve(project, target, property);
-    if (curve == nullptr) { curve = createSlider(project, property); }
-    if (curve == nullptr) { return; }
-    motion::keyedit::setValue(*curve, time, value);
-}
-
 bool MotionPropertyInspector::scaleLinked() const {
     return processor.globalSettings.getBool("linkScale", false);
 }
 
-void MotionPropertyInspector::applyEdit(motion::Project& project, const std::string& property, double value, double time) const {
-    const auto found = scaleLinked() && property.starts_with("scale.") ? motion::findPropertyTarget(std::as_const(project), target) : std::nullopt;
-    if (!found.has_value()) {
-        apply(project, property, value, time);
-        return;
-    }
+motion::ui::PropertyEditing::Values MotionPropertyInspector::edited(const std::string& property, double value) const {
+    const auto found = scaleLinked() && property.starts_with("scale.") ? motion::findPropertyTarget(editing.basis(), target) : std::nullopt;
+    if (!found.has_value()) { return {{property, value}}; }
     // From the values before the edit, so a drag keeps the proportions it started with.
+    const auto time = editing.editTime(*found);
     const auto from = baseValue(*found, property, time);
-    std::vector<std::pair<std::string, double>> values;
+    motion::ui::PropertyEditing::Values values;
     for (const auto* axis : {"scale.x", "scale.y", "scale.z"}) {
         if (std::none_of(specList.begin(), specList.end(), [&](const auto& spec) { return spec.id == axis; })) { continue; }
         const auto other = baseValue(*found, axis, time);
         values.emplace_back(axis, axis == property ? value : std::abs(from) > 1.0e-12 ? other * value / from : value);
     }
-    for (const auto& [axis, next] : values) { apply(project, axis, next, time); }
+    return values;
 }
 
-void MotionPropertyInspector::beginGesture(const std::string& property) {
-    const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    if (!found.has_value() || found->locked) { return; }
-    gesture.begin();
-    gestureTarget = target;
-    gestureTime = keyTime(*found);
-    if (onPropertySelected) { onPropertySelected(target, property); }
+std::vector<std::string> MotionPropertyInspector::propertiesOf(const Row& row) {
+    std::vector<std::string> properties;
+    for (const auto& field : row.fields) { properties.emplace_back(field->spec.id); }
+    return properties;
 }
 
-void MotionPropertyInspector::previewValue(const std::string& property, double value) {
-    if (!gesture.active() || gestureTarget != target) { return; }
-    // The project changed under the drag (an undo, a finished import): the
-    // drag ends rather than rebuild from what it started on.
-    if (gesture.stale()) {
-        gesture.reset();
-        return;
-    }
-    gesture.preview([&](motion::Project& project) { applyEdit(project, property, value, gestureTime); });
-}
-
-void MotionPropertyInspector::endGesture(const juce::String& name) {
-    if (gesture.commit(name) && onKeyTimeEdited) { onKeyTimeEdited(); }
-    refresh();
-}
-
-void MotionPropertyInspector::cancelGesture() {
-    gesture.cancel();
+motion::ui::PropertyEditing::Values MotionPropertyInspector::defaultsOf(const Row& row) {
+    motion::ui::PropertyEditing::Values defaults;
+    for (const auto& field : row.fields) { defaults.emplace_back(field->spec.id, field->spec.defaultValue); }
+    return defaults;
 }
 
 void MotionPropertyInspector::addChoiceTiles(std::unique_ptr<motion::ui::TileGrid>& slot, const juce::String& title, const char* property, std::vector<motion::ui::TileGrid::Choice> choices, std::array<juce::String, 2> undoLabels) {
     slot = std::make_unique<motion::ui::TileGrid>(title, std::move(choices), 2, motion::ui::TileGrid::Look::chips, true);
     slot->onClick = [this, &slot, property, undoLabels](std::size_t index) {
         if (slot->tile(index).getToggleState()) { return; }
-        const auto found = motion::findPropertyTarget(processor.document.project(), target);
-        if (!found.has_value() || found->locked) { return; }
-        const auto time = keyTime(*found);
-        processor.document.edit(undoLabels[index], [&](motion::Project& project) { apply(project, property, index == 0 ? 0.0 : 100.0, time); });
-        if (onKeyTimeEdited) { onKeyTimeEdited(); }
+        editing.set(target, {{property, index == 0 ? 0.0 : 100.0}}, undoLabels[index]);
     };
     content.addAndMakeVisible(*slot);
 }
@@ -1016,42 +946,23 @@ osci::ColourPicker::Rgb MotionPropertyInspector::colourOf(const Row& row) {
 void MotionPropertyInspector::openColourPicker(Row& row) {
     if (row.swatch == nullptr || !onShowPopover) { return; }
     auto picker = std::make_unique<osci::ColourPicker>(colourOf(row));
-    picker->onBegin = [this] { beginGesture("red"); };
-    picker->onChange = [this](osci::ColourPicker::Rgb rgb) {
-        if (!gesture.active() || gestureTarget != target) { return; }
-        if (gesture.stale()) {
-            gesture.reset();
-            return;
-        }
-        gesture.preview([&](motion::Project& project) {
-            for (const auto& [property, value] : std::initializer_list<std::pair<const char*, double>> {{"red", rgb[0]}, {"green", rgb[1]}, {"blue", rgb[2]}}) {
-                apply(project, property, value, gestureTime);
-            }
-        });
+    picker->onBegin = [this] { editing.begin(target, "red"); };
+    picker->onChange = [this](osci::ColourPicker::Rgb rgb) { editing.preview({{"red", rgb[0]}, {"green", rgb[1]}, {"blue", rgb[2]}}); };
+    picker->onEnd = [this] {
+        editing.end("Change colour");
+        refresh();
     };
-    picker->onEnd = [this] { endGesture("Change colour"); };
     // Beside the whole row, so its red, green and blue stay in view.
     onShowPopover(std::move(picker), row);
-}
-
-void MotionPropertyInspector::commitValue(const std::string& property, double value, const juce::String& label) {
-    const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    if (!found.has_value() || found->locked) {
-        refresh();
-        return;
-    }
-    const auto time = keyTime(*found);
-    // Arrow-key steps in a row are one undo step.
-    processor.document.editCoalesced(label, "property:" + juce::String(target) + ":" + juce::String(property), [&](motion::Project& project) { applyEdit(project, property, value, time); });
-    if (onPropertySelected) { onPropertySelected(target, property); }
-    if (onKeyTimeEdited) { onKeyTimeEdited(); }
 }
 
 std::vector<MotionPropertyInspector::SearchableRow> MotionPropertyInspector::searchableRows() const {
     std::vector<SearchableRow> found;
     for (const auto& row : rows) {
         if (row->fields.empty()) { continue; }
-        SearchableRow made {std::string(row->fields.front()->spec.id), row->group, row->section, {}, isAdvanced(*row), {}};
+        SearchableRow made {std::string(row->fields.front()->spec.id), row->group, row->section, {}, isAdvanced(*row), {}, target, {}};
+        // A colour's channels are set by its picker, not typed.
+        if (row->swatch == nullptr) { made.properties = propertiesOf(*row); }
         const auto out = outOfPlay.find(made.property);
         if (out != outOfPlay.end()) { made.unavailable = out->second; }
         for (const auto& field : row->fields) { made.labels.addIfNotAlreadyThere(juce::String(field->spec.label.data(), field->spec.label.size())); }
@@ -1079,17 +990,6 @@ bool MotionPropertyInspector::revealProperty(const std::string& property) {
     return true;
 }
 
-std::vector<motion::ui::ScrubField*> MotionPropertyInspector::fieldsOf(const std::string& property) {
-    std::vector<motion::ui::ScrubField*> found;
-    for (auto& row : rows) {
-        const auto holds = std::any_of(row->fields.begin(), row->fields.end(), [&](const auto& field) { return field->spec.id == property; });
-        if (!holds || row->swatch != nullptr) { continue; }
-        for (auto& field : row->fields) { found.push_back(&field->editor); }
-        break;
-    }
-    return found;
-}
-
 bool MotionPropertyInspector::showsGroup(const juce::String& group) const {
     return std::any_of(rows.begin(), rows.end(), [&](const auto& row) { return row->group == group && row->isVisible(); });
 }
@@ -1097,89 +997,11 @@ bool MotionPropertyInspector::showsGroup(const juce::String& group) const {
 bool MotionPropertyInspector::toggleGroupKeys(const juce::String& group) {
     for (auto& row : rows) {
         if (row->group == group && row->isVisible()) {
-            toggleKeys(*row);
+            editing.toggleKeys(target, propertiesOf(*row), row->group.toLowerCase());
             return true;
         }
     }
     return false;
-}
-
-void MotionPropertyInspector::toggleKeys(Row& row) {
-    const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    if (!found.has_value() || found->locked) { return; }
-    const auto time = keyTime(*found);
-    bool allKeyed = true;
-    for (auto& field : row.fields) {
-        const auto* curve = found->curve(std::string(field->spec.id));
-        allKeyed = allKeyed && curve != nullptr && curve->hasKeyAt(time);
-    }
-    // Named as its button is: "Key position", "Remove position keys".
-    const auto what = row.group.toLowerCase();
-    processor.document.edit(allKeyed ? "Remove " + what + " keys" : "Key " + what, [&](motion::Project& project) {
-        for (auto& field : row.fields) {
-            auto* curve = motion::findPropertyCurve(project, target, std::string(field->spec.id));
-            if (curve == nullptr) { curve = createSlider(project, std::string(field->spec.id)); }
-            if (curve == nullptr) { continue; }
-            motion::keyedit::setKeyed(*curve, time, !allKeyed);
-        }
-    });
-    if (!row.fields.empty() && onPropertySelected) { onPropertySelected(target, std::string(row.fields.front()->spec.id)); }
-    if (onKeyTimeEdited) { onKeyTimeEdited(); }
-}
-
-// The row's menu: Reset (to its defaults, keys gone), and removing its
-// keyframes (the value at the playhead kept).
-void MotionPropertyInspector::showKeyMenu(Row& row, bool atPointer) {
-    const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    if (!found.has_value()) { return; }
-    std::vector<std::string> properties;
-    std::vector<std::pair<std::string, double>> defaults;
-    bool animated = false, changed = false, driven = false;
-    const auto routed = routedProperties();
-    for (auto& field : row.fields) {
-        properties.emplace_back(field->spec.id);
-        // The field's own default: a fractal's depth is its source's.
-        defaults.emplace_back(field->spec.id, field->spec.defaultValue);
-        const auto* curve = found->curve(properties.back());
-        animated = animated || (curve != nullptr && curve->animated());
-        changed = changed || (curve != nullptr && (curve->animated() || std::abs(curve->base - field->spec.defaultValue) > 1.0e-9));
-        driven = driven || isDriven(*found, routed, properties.back());
-    }
-    const auto what = row.group.toLowerCase();
-    juce::PopupMenu menu;
-    menu.addItem(2, "Reset " + what, changed && !found->locked);
-    menu.addItem(1, "Remove " + what + " keyframes", animated && !found->locked);
-    // Reset keeps what drives it: said, so a value still moving isn't a surprise.
-    if (driven) {
-        menu.addSeparator();
-        menu.addItem(3, "Modulation stays (remove it in the Graph)", false);
-    }
-    const juce::Component::SafePointer<MotionPropertyInspector> owner(this);
-    auto options = juce::PopupMenu::Options().withTargetComponent(&row.key);
-    if (atPointer) { options = options.withMousePosition(); }
-    motion::ui::showDocumentMenu(menu, row.key, processor.document, options, [owner, id = target, properties, defaults, what](int result) {
-        if (owner == nullptr) { return; }
-        if (result == 1) { owner->processor.document.removeKeyframes(id, properties, owner->processor.position.load(), what); }
-        if (result == 2) { owner->processor.document.resetProperties(id, defaults, what); }
-    });
-}
-
-void MotionPropertyInspector::jumpToKey(Row& row, bool forward) {
-    const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    if (!found.has_value() || found->rate == 0) { return; }
-    const auto now = keyTime(*found);
-    std::optional<double> best;
-    for (auto& field : row.fields) {
-        const auto* curve = found->curve(std::string(field->spec.id));
-        if (curve == nullptr) { continue; }
-        for (const auto& key : curve->keyframes()) {
-            const bool candidate = forward ? key.time > now + 1.0e-6 : key.time < now - 1.0e-6;
-            if (candidate && (!best.has_value() || (forward ? key.time < *best : key.time > *best))) { best = key.time; }
-        }
-    }
-    if (!best.has_value()) { return; }
-    const auto projectTime = found->projectTime(*best);
-    processor.seek(std::clamp(projectTime, 0.0, processor.document.project().duration));
 }
 
 juce::String MotionPropertyInspector::sourceKind(motion::Id clip) const {
@@ -1223,19 +1045,6 @@ std::optional<motion::PropertySpec> MotionPropertyInspector::fractalDepthSpec() 
 
 const motion::GeneratorDefinition* MotionPropertyInspector::targetGenerator() const {
     return motion::generatorFor(processor.document.project(), target);
-}
-
-motion::Curve* MotionPropertyInspector::createSlider(motion::Project& project, const std::string& property) const {
-    if (property.starts_with("generator.") || property.starts_with("light.")) { return motion::ensurePropertyCurve(project, target, property); }
-    if (!property.starts_with("slider.") && !property.starts_with("fractal.")) { return nullptr; }
-    auto found = motion::findPropertyTarget(project, target);
-    if (!found.has_value() || found->properties == nullptr) { return nullptr; }
-    // A depth not yet stored is the one the source was imported at.
-    if (property.starts_with("fractal.") && !found->properties->contains(property)) {
-        const auto depth = fractalDepthSpec();
-        return &found->properties->emplace(property, motion::Curve(depth.has_value() ? depth->defaultValue : 3)).first->second;
-    }
-    return &(*found->properties)[property];
 }
 
 std::optional<std::pair<bool, bool>> MotionPropertyInspector::currentModes() const {

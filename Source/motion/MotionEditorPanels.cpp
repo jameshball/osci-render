@@ -375,7 +375,16 @@ void MotionEditor::showAddSourceMenu() {
 }
 
 void MotionEditor::setUpProperties() {
-    effectStack.onPropertySelected = [this](motion::Id id, std::string property) { selectCurveTarget(id, property, false, true); };
+    // Properties' rows and effects' parameters edit alike: what they edit
+    // shows in the Graph, at a selected motion-path key when there is one.
+    for (auto* editing : {&propertyInspector.editing, &effectStack.editing}) {
+        editing->onPropertySelected = [this](motion::Id id, const std::string& property) {
+            const auto found = motion::findPropertyTarget(processor.document.project(), id);
+            selectCurveTarget(id, property, found.has_value() && found->camera, true);
+        };
+        editing->selectedKeyTime = [this](motion::Id id) { return composition.selectedKeyContentTime(id); };
+        editing->onKeyTimeEdited = [this] { composition.retainSelectedKeyAfterEdit(); };
+    }
     effectStack.onModulate = [this](motion::Id id, const std::string& property) { modulate(id, property, false); };
     effectStack.onShowOwner = [this](motion::Id id) { select(id); };
     propertyInspector.onRouteModulator = [this](motion::Id modulator, motion::Id target, std::vector<std::string> properties) {
@@ -443,7 +452,6 @@ void MotionEditor::setUpProperties() {
     };
     // The owner's effects follow its properties.
     propertyInspector.setTrail(&effectStack, [this] { return effectStack.preferredHeight(); }, "Effects");
-    propertyInspector.onPropertySelected = [this](motion::Id id, const std::string& property) { selectCurveTarget(id, property, selectionIsCamera(), true); };
     propertyInspector.onModulate = [this](motion::Id id, const std::string& property) { modulate(id, property, selectionIsCamera()); };
     propertyInspector.onRename = [this](motion::Id id, const juce::String& text) {
         processor.document.tryEdit("Rename camera", [id, name = text.toStdString()](motion::Project& project) {
@@ -453,8 +461,6 @@ void MotionEditor::setUpProperties() {
             return false;
         });
     };
-    propertyInspector.selectedKeyTime = [this](motion::Id id) { return composition.selectedKeyContentTime(id); };
-    propertyInspector.onKeyTimeEdited = [this] { composition.retainSelectedKeyAfterEdit(); };
     propertyInspector.onShowPopover = [this](std::unique_ptr<juce::Component> content, juce::Component& anchor) { showPopover(std::move(content), getLocalArea(&anchor, anchor.getLocalBounds()), Placement::left); };
 }
 

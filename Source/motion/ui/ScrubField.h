@@ -188,13 +188,8 @@ private:
         const auto quantum = std::pow(10.0, -spec.decimals);
         return std::round(raw / quantum) * quantum;
     }
-    std::optional<double> parse(const juce::String& text) const { return notation.parse ? notation.parse(text) : parseNumber(text, "°"); }
-    juce::String format(double number, bool withUnit = true) const {
-        if (notation.format) { return notation.format(number); }
-        auto text = juce::String(number, spec.decimals);
-        if (text == "-" + juce::String(0.0, spec.decimals)) { text = text.substring(1); }
-        return withUnit ? text + juce::String(juce::CharPointer_UTF8(spec.unit.data()), spec.unit.size()) : text;
-    }
+    std::optional<double> parse(const juce::String& text) const { return notation.parse ? notation.parse(text) : parseValue(spec, text); }
+    juce::String format(double number, bool withUnit = true) const { return notation.format ? notation.format(number) : formatValue(spec, number, withUnit); }
 
     motion::PropertySpec spec {"", "", "", "", -motion::unbounded, motion::unbounded, 0, .01, 2, ""};
     juce::TextEditor editor;

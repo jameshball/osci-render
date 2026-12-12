@@ -1200,8 +1200,7 @@ void MotionEditor::selectCurveTarget(motion::Id id, const std::string& property,
     // Opening a new target shows its first animated channel unless one was asked for.
     const auto animated = [&](const std::string& name) {
         const auto* curve = target.has_value() ? target->curve(name) : nullptr;
-        const auto routed = std::any_of(processor.document.project().routes.begin(), processor.document.project().routes.end(), [&](const auto& route) { return route.target == id && route.property == name; });
-        return routed || (curve != nullptr && (!curve->keyframes().empty() || curve->link.has_value()));
+        return motion::isDriven(processor.document.project(), id, name) || (curve != nullptr && !curve->keyframes().empty());
     };
     if (!chosen && previousTarget != id && !animated(curveProperties[selectedIndex])) {
         const auto found = std::find_if(curveProperties.begin(), curveProperties.end(), animated);
@@ -1240,8 +1239,7 @@ void MotionEditor::refreshCurveList() {
         channel.colour = motion::style::axisColour(spec.has_value() ? spec->axis : std::string_view());
         const auto* curve = target->curve(name);
         channel.keyed = curve != nullptr && !curve->keyframes().empty();
-        const auto routed = std::any_of(project.routes.begin(), project.routes.end(), [&](const auto& route) { return route.target == curveTarget && route.property == name; });
-        channel.driven = routed || (curve != nullptr && curve->link.has_value());
+        channel.driven = motion::isDriven(project, curveTarget, name);
         colours[name] = channel.colour;
         channels.push_back(std::move(channel));
     }

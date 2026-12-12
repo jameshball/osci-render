@@ -756,6 +756,8 @@
               resource="0" file="Source/motion/ui/PopoverKeys.h"/>
         <FILE id="MotuiPreviewGestureh" name="PreviewGesture.h" compile="0"
               resource="0" file="Source/motion/ui/PreviewGesture.h"/>
+        <FILE id="MotuiPropertyEditingh" name="PropertyEditing.h" compile="0"
+              resource="0" file="Source/motion/ui/PropertyEditing.h"/>
         <FILE id="MotuiPropertyInspectorcpp" name="PropertyInspector.cpp" compile="1"
               resource="0" file="Source/motion/ui/PropertyInspector.cpp"/>
         <FILE id="MotuiPropertyInspectorh" name="PropertyInspector.h" compile="0"
