@@ -282,6 +282,22 @@ void MotionEditor::setUpSearch() {
     addAndMakeVisible(searchField);
     searchIndex.recent = juce::StringArray::fromLines(processor.globalSettings.getString("motion.search.recent"));
     searchIndex.recent.removeEmptyStrings();
+    searchMisses.setFile(searchMissFile(processor));
+}
+
+juce::File MotionEditor::searchMissFile(MotionProcessor& owner) {
+    return owner.globalSettings.getFile().getSiblingFile("osci-motion search misses.jsonl");
+}
+
+void MotionEditor::followSearchMiss() {
+    const auto now = juce::Time::getCurrentTime();
+    if (!searchMisses.waiting(now) || processor.document.revision() == searchMissRevision) {
+        return;
+    }
+    const auto step = processor.getUndoManager().getUndoDescription();
+    if (step.isNotEmpty()) {
+        searchMisses.followed(step, "edit", now);
+    }
 }
 
 juce::String MotionEditor::searchBlocked() {
@@ -361,6 +377,20 @@ void MotionEditor::closeSearch(bool byMouse) {
         });
     }
     searchPopup.reset();
+    // Closed with nothing run: the words that found nothing to run, and the
+    // words searched last.
+    if (!searchRan) {
+        const auto now = juce::Time::getCurrentTime();
+        if (searchDeadEnd.isNotEmpty() && searchDeadEnd != searchLastWords) {
+            searchMisses.missed(searchDeadEnd, searchDeadEndResults, 0, now);
+        }
+        if (searchLastWords.isNotEmpty()) {
+            searchMisses.missed(searchLastWords, searchLastResults, searchLastRunnable, now);
+        }
+        searchMissRevision = processor.document.revision();
+    }
+    searchRan = false;
+    searchDeadEnd = searchLastWords = {};
     if (searchField.text().isNotEmpty()) {
         searchField.setText({}, false);
     }
@@ -376,6 +406,7 @@ void MotionEditor::refreshSearch() {
     searchedText = query;
     std::vector<Group> groups;
     juce::String note;
+    bool nothingFound = false;
     if (motion::search::Index::wordsOf(query).isEmpty()) {
         // Browsing: the last few picked, what suits the selection, then what
         // can run, by kind: one of a family at most (they are found by
@@ -435,6 +466,7 @@ void MotionEditor::refreshSearch() {
         }
         if (found.results.empty()) {
             // Never a dead end: ways on.
+            nothingFound = true;
             Group ways {"Nothing matches " + quoted(query.trim()) + ". Try", {}};
             note = "Or say it another way: one word for what to change";
             for (const auto* id : {"place:library:Effects", "menu:File/Import source...", "place:library:Sources", "menu:Help/Keyboard shortcuts..."}) {
@@ -448,6 +480,24 @@ void MotionEditor::refreshSearch() {
             groups.push_back(std::move(ways));
         } else {
             groups.push_back({{}, std::move(found.results)});
+        }
+    }
+    // The words and what they found, for the miss log.
+    if (motion::search::Index::wordsOf(query).size() > 0) {
+        searchLastWords = query.trim();
+        searchLastResults = searchLastRunnable = 0;
+        for (const auto& group : groups) {
+            for (const auto& result : group.results) {
+                ++searchLastResults;
+                searchLastRunnable += result.unavailable.isEmpty() ? 1 : 0;
+            }
+        }
+        if (nothingFound) {
+            searchLastResults = searchLastRunnable = 0;
+        }
+        if (searchLastRunnable == 0) {
+            searchDeadEnd = searchLastWords;
+            searchDeadEndResults = searchLastResults;
         }
     }
     searchPopup->results.setGroups(std::move(groups), query, note);
@@ -469,6 +519,15 @@ void MotionEditor::runSearchResult(const motion::search::Result& result, bool by
             searchPopup->results.setNote(blocked);
         }
         return;
+    }
+    // What was run after words that found nothing, or soon after a miss.
+    searchRan = true;
+    {
+        const auto now = juce::Time::getCurrentTime();
+        if (searchDeadEnd.isNotEmpty()) {
+            searchMisses.missed(searchDeadEnd, searchDeadEndResults, 0, now);
+        }
+        searchMisses.followed(entry->title, "search", now);
     }
     if (lastsBetweenProjects(entry->id)) {
         searchIndex.used(entry->id);

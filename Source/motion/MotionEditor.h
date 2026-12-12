@@ -33,6 +33,7 @@
 #include "ui/CompositionPanel.h"
 #include "ui/ScopeTransport.h"
 #include "ui/SearchBox.h"
+#include "search/MissLog.h"
 #include <deque>
 #include <variant>
 
@@ -400,6 +401,19 @@ private:
     // A refresh waiting for the typing to pause.
     bool searchRefreshPending = false;
     juce::String searchedText;
+    // Searches that came to nothing, kept on this computer, with what was
+    // done next: the last words searched (Escape clears them before it
+    // closes) and what they found, the last words that found nothing to run,
+    // and whether a result was run.
+    motion::search::MissLog searchMisses;
+    juce::String searchLastWords, searchDeadEnd;
+    int searchLastResults = 0, searchLastRunnable = 0, searchDeadEndResults = 0;
+    bool searchRan = false;
+    // The project as a miss left it, so the next edit counts as what came next.
+    std::uint64_t searchMissRevision = 0;
+    void followSearchMiss();
+    // Where the miss log is kept: beside the app's other settings.
+    static juce::File searchMissFile(MotionProcessor& owner);
     void setUpSearch();
     // Focuses the field (with `query`, if given) and lists what matches.
     void openSearch(const juce::String& query = {});

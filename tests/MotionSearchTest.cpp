@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "../Source/motion/search/SearchIndex.h"
 #include "../Source/motion/search/Vocabulary.h"
+#include "../Source/motion/search/MissLog.h"
 
 class MotionSearchTest : public juce::UnitTest {
 public:
@@ -300,6 +301,40 @@ public:
             expectEquals(first(index, "longer trails"), juce::String("Persistence"));
             expectEquals(first(index, "export for my laser"), juce::String("Export beam XYRGB (5 ch)..."));
             expectEquals(first(index, "add keyframe"), juce::String("Keyframe rotation"));
+        }
+
+        beginTest("Searches that came to nothing are logged, with what came next, and capped");
+        {
+            const auto file = juce::File::createTempFile(".jsonl");
+            motion::search::MissLog log;
+            log.setFile(file);
+            const auto start = juce::Time(2026, 11, 12, 10, 0, 0, 0, false);
+            log.missed("make it wobble", 0, 0, start);
+            expect(log.waiting(start + juce::RelativeTime::seconds(5)));
+            log.followed("Add Sine modulator", "search", start + juce::RelativeTime::seconds(12));
+            expect(!log.waiting(start + juce::RelativeTime::seconds(13)), "Heard once");
+            auto lines = log.read();
+            expectEquals(lines.size(), 1);
+            auto entry = juce::JSON::parse(lines[0]);
+            expectEquals(entry["query"].toString(), juce::String("make it wobble"));
+            expectEquals(static_cast<int>(entry["results"]), 0);
+            expectEquals(entry["next"].toString(), juce::String("Add Sine modulator"));
+            expectEquals(entry["nextFrom"].toString(), juce::String("search"));
+            expectEquals(static_cast<double>(entry["after"]), 12.0);
+
+            log.missed("kaleidoscope trails", 3, 1, start + juce::RelativeTime::minutes(1));
+            log.followed("Change persistence", "edit", start + juce::RelativeTime::minutes(2));
+            entry = juce::JSON::parse(log.read()[1]);
+            expect(entry["next"].isVoid(), "Too late to count as what came next");
+            expectEquals(static_cast<int>(entry["runnable"]), 1);
+
+            for (int index = 0; index < motion::search::MissLog::mostEntries + 20; ++index) {
+                log.missed("query " + juce::String(index), 0, 0, start);
+            }
+            lines = log.read();
+            expectEquals(lines.size(), motion::search::MissLog::mostEntries);
+            expectEquals(juce::JSON::parse(lines[lines.size() - 1])["query"].toString(), juce::String("query ") + juce::String(motion::search::MissLog::mostEntries + 19));
+            file.deleteFile();
         }
 
         beginTest("Synonyms expand from a typed start");

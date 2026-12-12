@@ -269,6 +269,14 @@ void MotionEditor::setUpMenus() {
         menus.addMenuItem(helpMenu, "Show app settings file", [] { CommonAudioProcessor::getAppSettingsFile().revealToUser(); });
     }
     menus.addMenuItem(helpMenu, "Show global settings file", [this] { processor.globalSettings.getFile().revealToUser(); });
+    // Searches that found nothing, kept on this computer only.
+    menus.addMenuItem(helpMenu, "Show search log", [this] {
+        const auto log = searchMissFile(processor);
+        if (!log.existsAsFile()) {
+            log.create();
+        }
+        log.revealToUser();
+    });
     menus.endSubMenu(helpMenu);
     initialiseMenuBar(menus);
     menuBar.setLookAndFeel(&motionLookAndFeel);
@@ -581,6 +589,7 @@ void MotionEditor::timerCallback() {
         });
     }
     refreshUndo();
+    followSearchMiss();
     if (textPreviewDue > 0 && juce::Time::getMillisecondCounterHiRes() >= textPreviewDue) {
         if (newTextOpen) {
             updateNewText();
