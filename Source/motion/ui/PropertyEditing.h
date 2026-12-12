@@ -118,10 +118,16 @@ public:
         if (onPropertySelected) { onPropertySelected(target, values.front().first); }
         if (onKeyTimeEdited) { onKeyTimeEdited(); }
     }
-    // A property's value as its field shows it ("0.50", "-6.0 dB").
+    // A property's value as its field shows it ("0.50", "-6.0 dB"); and how
+    // `typed` would read once taken, empty when it isn't a value it takes.
     juce::String text(Id target, std::string_view property) const {
         const auto spec = specFor(document.project(), target, property);
         return spec.has_value() ? formatValue(*spec, value(target, property, spec->defaultValue)) : juce::String();
+    }
+    juce::String reading(Id target, std::string_view property, const juce::String& typed) const {
+        const auto spec = specFor(document.project(), target, property);
+        const auto parsed = spec.has_value() ? parseValue(*spec, typed) : std::nullopt;
+        return parsed.has_value() ? formatValue(*spec, spec->clamp(*parsed)) : juce::String();
     }
     // `typed` into `property` as its field would take it; false when it
     // isn't a value it takes, or the target is locked.

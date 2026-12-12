@@ -62,6 +62,9 @@ struct Entry {
     // when the field doesn't take it.
     std::function<juce::String()> value;
     std::function<bool(const juce::String& text)> setTo;
+    // How a typed value reads once set ("90" as "90 BPM"); empty when it
+    // isn't one it takes, or it can't say.
+    std::function<juce::String(const juce::String& text)> reading;
     // A value typed alone finds it: a time is a place to go.
     bool takesBareValue = false;
     int relevance = 0;             // extra for what's in front of the user

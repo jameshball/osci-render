@@ -263,6 +263,12 @@ void showsValueOf(Entry& entry, juce::Component* field, bool typed) {
     if (typed) {
         entry.setTo = [safe](const juce::String& text) { return safe != nullptr && typeInto(safe.getComponent(), text); };
     }
+    if (typed && dynamic_cast<motion::ui::ScrubField*>(field) != nullptr) {
+        entry.reading = [safe](const juce::String& text) {
+            const auto* scrub = dynamic_cast<motion::ui::ScrubField*>(safe.getComponent());
+            return scrub != nullptr ? scrub->reading(text) : juce::String();
+        };
+    }
 }
 
 // Whether `menu` (or a submenu) has the item `id` ticked.
@@ -1006,6 +1012,9 @@ void MotionEditor::indexSelection() {
                 entry.setTo = [owner, id = row.target, property = row.properties.front()](const juce::String& text) {
                     return owner != nullptr && owner->propertyInspector.editing.type(id, property, text);
                 };
+                entry.reading = [owner, id = row.target, property = row.properties.front()](const juce::String& text) {
+                    return owner != nullptr ? owner->propertyInspector.editing.reading(id, property, text) : juce::String();
+                };
             }
         }
         if (suggestedSearchIds.size() < 5 && row.unavailable.isEmpty()) {
@@ -1324,6 +1333,7 @@ void MotionEditor::indexSettings() {
                 // without leaving what is selected.
                 .value = [owner, beam, property = std::string(spec.id)] { return owner != nullptr ? owner->propertyInspector.editing.text(beam, property) : juce::String(); },
                 .setTo = [owner, beam, property = std::string(spec.id)](const juce::String& text) { return owner != nullptr && owner->propertyInspector.editing.type(beam, property, text); },
+                .reading = [owner, beam, property = std::string(spec.id)](const juce::String& text) { return owner != nullptr ? owner->propertyInspector.editing.reading(beam, property, text) : juce::String(); },
             });
         }
     }
@@ -1367,6 +1377,10 @@ void MotionEditor::indexSettings() {
         Entry tempo {.id = "setting:tempo", .title = "Tempo", .kind = Kind::setting, .path = "Transport", .keywords = {"bpm", "beats per minute"},
             .run = acting([](MotionEditor& editor) { editor.tempoValue.showEditor(); }), .relevance = 6};
         showsValueOf(tempo, &tempoValue, true);
+        tempo.reading = [](const juce::String& text) {
+            const auto typed = motion::ui::parseNumber(text, "BPM");
+            return typed.has_value() && *typed >= 1 && *typed <= 1000 ? motion::style::bpm(*typed) : juce::String();
+        };
         entries.push_back(std::move(tempo));
     }
     // Where the playhead is, and a time typed (alone too) to go to: as the
@@ -1375,12 +1389,23 @@ void MotionEditor::indexSettings() {
         Entry seek {.id = "action:go to time", .title = "Go to time", .kind = Kind::action, .path = "Transport", .keywords = {"seek", "jump to", "playhead", "time", "position"},
             .run = acting([](MotionEditor& editor) { editor.timeLabel.showEditor(); })};
         showsValueOf(seek, &timeLabel, true);
-        seek.setTo = [owner](const juce::String& text) {
+        // Minutes and seconds with a colon are seconds.
+        const auto asTyped = [](const juce::String& text) {
             auto typed = text.trim();
             if (typed.containsChar(':') && !typed.endsWithIgnoreCase("s")) {
                 typed += "s";
             }
-            return owner != nullptr && typeInto(&owner->timeLabel, typed);
+            return typed;
+        };
+        seek.setTo = [owner, asTyped](const juce::String& text) { return owner != nullptr && typeInto(&owner->timeLabel, asTyped(text)); };
+        seek.reading = [owner, asTyped](const juce::String& text) {
+            if (owner == nullptr) {
+                return juce::String();
+            }
+            const auto& project = owner->processor.document.project();
+            const auto grid = project.timeGrid();
+            const auto time = grid.parsePosition(asTyped(text).toStdString());
+            return time.has_value() && *time <= project.duration ? juce::String(grid.positionLabel(*time)) : juce::String();
         };
         seek.takesBareValue = true;
         entries.push_back(std::move(seek));

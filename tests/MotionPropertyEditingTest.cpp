@@ -99,6 +99,7 @@ public:
             expect(!f.undo.canUndo(), "no step for an unchanged value");
             expect(!f.editing.type(Fixture::clip, "opacity", "half"), "not a value it takes");
             expect(f.editing.text(Fixture::clip, "opacity") == "50%");
+            expect(f.editing.reading(Fixture::clip, "opacity", "250") == "100%", "clamped as the field clamps");
         }
 
         beginTest("Keys toggle at the edit time, named for one key or several");

@@ -501,7 +501,8 @@ private:
             }
             if (result.typedValue.isNotEmpty()) {
                 text.append(juce::String::fromUTF8(value.isNotEmpty() ? "  \xe2\x86\x92  " : "\xe2\x86\x92  "), style::caption(), quiet);
-                text.append(result.typedValue, style::title(), osci::Colours::text().withMultipliedAlpha(dimmed ? .5f : 1.0f));
+                const auto reading = entry->reading != nullptr ? entry->reading(result.typedValue) : juce::String();
+                text.append(reading.isNotEmpty() ? reading : result.typedValue, style::title(), osci::Colours::text().withMultipliedAlpha(dimmed ? .5f : 1.0f));
             }
             text.setJustification(juce::Justification::centredRight);
             text.setWordWrap(juce::AttributedString::none);

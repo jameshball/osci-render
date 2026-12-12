@@ -54,8 +54,13 @@ public:
         }
     }
     bool isEditing() const { return dragging || editor.isVisible(); }
-    // The value as it reads, with its unit.
+    // The value as it reads, with its unit; and how `typed` would read once
+    // taken, empty when it isn't a value this field takes.
     juce::String text() const { return format(value); }
+    juce::String reading(const juce::String& typed) const {
+        const auto parsed = parse(typed);
+        return parsed.has_value() ? format(spec.clamp(*parsed)) : juce::String();
+    }
     // `typed` as if typed in and Return pressed: one complete edit; false
     // when it isn't a value this field takes.
     bool type(const juce::String& typed) {
