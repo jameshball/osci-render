@@ -286,7 +286,7 @@ private:
         const auto rate = document.project().frameRate;
         const auto frame = rate > 0 ? 1.0 / rate : 1.0 / 60.0;
         if (!value.has_value()) {
-            if (onError) { onError("Enter a length like the ruler shows (" + juce::String(grid.durationLabel(0, document.project().duration)) + "), or seconds with s."); }
+            if (onError) { onError("Couldn't read \"" + length.getText().trim() + "\" as a length. Type one like " + juce::String(grid.durationLabel(0, document.project().duration)) + ", or seconds with s"); }
         } else if (*value < frame - 1.0e-9 || *value > 24 * 3600) {
             if (onError) { onError("Enter a length from one frame (" + juce::String(frame, 3) + " s) to 24 hours."); }
         } else if (*value < lastClip - 1.0e-9) {

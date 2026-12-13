@@ -89,7 +89,6 @@ void MotionEditor::resized() {
     outputButton.setBounds(statusArea.removeFromRight(std::clamp(outputButton.idealWidth(), 160, 280)).reduced(0, 1));
     statusArea.removeFromRight(8);
     statusBar.setBounds(statusArea);
-    layoutAlert();
     area.removeFromBottom(2);
     workspaceHeight = area.getHeight();
     timelineBounds = area.removeFromBottom(std::clamp(juce::roundToInt(workspaceHeight * timelineFraction), 240, workspaceHeight - 370));
@@ -217,13 +216,6 @@ void MotionEditor::resized() {
     }
 }
 
-// Centred over the foot of the window, just above the status bar.
-void MotionEditor::layoutAlert() {
-    const auto width = alert.widthFor(std::min(560, getWidth() - 32));
-    const auto height = alert.heightFor(width);
-    alert.setBounds((getWidth() - width) / 2, statusBar.getY() - height - 10, width, height);
-}
-
 void MotionEditor::paintOverChildren(juce::Graphics& graphics) {
     if (scopeFullScreen) { return; }
     // Every panel has the same rounded corners, whatever its content paints.
@@ -231,7 +223,6 @@ void MotionEditor::paintOverChildren(juce::Graphics& graphics) {
     juce::Graphics::ScopedSaveState state(graphics);
     // Dialogs sit above the panels, so the corners stay off them.
     for (const auto& overlay : activeOverlays) { graphics.excludeClipRegion(overlay->getPanelBounds() + overlay->getPosition()); }
-    if (alert.isVisible()) { graphics.excludeClipRegion(alert.getBounds()); }
     graphics.setColour(osci::Colours::veryDark());
     for (const auto& panel : {libraryBounds, viewportBounds, scope, inspectorBounds, timelineBounds}) {
         if (panel.isEmpty()) { continue; }

@@ -111,14 +111,6 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     // The interface size chosen last: the window was saved at it.
     const auto size = static_cast<float>(processor.globalSettings.getDouble("interfaceSize", 1.0));
     if (std::abs(size - 1.0f) > .001f) { setInterfaceSize(size, false); }
-    addChildComponent(alert);
-    alert.onLayout = [this] { layoutAlert(); };
-    statusBar.onAlert = [this](const juce::String& text, MotionStatusBar::Kind kind, const juce::String& label, std::function<void()> act) {
-        // Acting from the alert settles the status line as well.
-        auto acted = act ? std::function<void()>([this, act] { statusBar.clear(); act(); }) : std::function<void()>();
-        alert.show(text, kind == MotionStatusBar::Kind::error, label, std::move(acted));
-    };
-    statusBar.onDismissed = [this] { alert.dismissAlert(); };
     sliderBakes.onStatus = [this](const juce::String& text, bool error) {
         statusBar.show(text, error ? MotionStatusBar::Kind::error : MotionStatusBar::Kind::notice);
         // A failed bake abandons an export that waited for it.

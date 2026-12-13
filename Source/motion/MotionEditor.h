@@ -661,8 +661,6 @@ private:
     MotionPropertyInspector propertyInspector;
     MotionStatusBar statusBar;
     // Errors and warnings, raised above the status bar so they're seen.
-    MotionStatusAlert alert;
-    void layoutAlert();
     // When a frame was last simplified to fit the beam's time.
     double overloadSeenAt = -1.0e9;
     motion::Id selection = 0;

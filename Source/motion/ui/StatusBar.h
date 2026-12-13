@@ -3,7 +3,8 @@
 #include "MotionStyle.h"
 
 // One quiet line at the foot of the window: the latest message on the left
-// (errors stay until dismissed, notices fade after a few seconds), with a
+// (errors stay until dismissed, notices fade after a few seconds; a problem
+// flashes its pill as it arrives, the one place it is said), with a
 // button to act on it when there is something to do, and live beam
 // statistics on the right, led by a small red mark while frames are more
 // than the beam has time to draw.
@@ -14,10 +15,7 @@ public:
     MotionStatusBar() {
         setName("Status bar");
         dismiss.setIconPadding(2);
-        dismiss.onClick = [this] {
-            clear();
-            if (onDismissed) { onDismissed(); }
-        };
+        dismiss.onClick = [this] { clear(); };
         addChildComponent(dismiss);
         message.setName("Status message");
         message.setFont(motion::style::caption());
@@ -39,7 +37,7 @@ public:
         action.onClick = [this] {
             auto act = std::move(onAction);
             // A task's action (Cancel) leaves its line until the task ends.
-            if (task) {
+            if (task && !interrupted) {
                 action.setVisible(false);
                 resized();
             } else {
@@ -73,11 +71,16 @@ public:
     // `actionLabel` and `act`, when given: a button after the message that
     // does what it suggests, and clears it.
     void show(const juce::String& text, Kind kind = Kind::error, const juce::String& actionLabel = {}, std::function<void()> act = {}) {
-        // Something went wrong or needs a choice: raised where it is seen too.
-        if (kind != Kind::notice && text.isNotEmpty() && onAlert) { onAlert(text, kind, actionLabel, act); }
-        if (task) {
+        const auto problem = kind != Kind::notice && text.isNotEmpty();
+        // A notice waits behind a task; a problem shows at once, and the
+        // task's line comes back when it goes.
+        if (task && !problem) {
             held = {text, kind, actionLabel, std::move(act), false};
             return;
+        }
+        if (task && !interrupted) {
+            interrupted = true;
+            taskLine = {message.getText(), Kind::notice, action.getButtonText(), std::move(onAction), true};
         }
         if (text.isEmpty()) { clear(); return; }
         current = kind;
@@ -90,6 +93,14 @@ public:
         dismiss.setVisible(true);
         // A notice with something to do waits longer for it.
         if (kind == Kind::notice) { startTimer(action.isVisible() ? 15000 : 6000); } else { stopTimer(); }
+        // Bright as it arrives, again for a repeat, then its resting tint:
+        // what catches the eye from the corner.
+        if (problem) {
+            flashStart = motion::style::animationClock();
+            if (!frames.has_value()) { frames.emplace(this, [this] { flashStep(); }); }
+        } else {
+            frames.reset();
+        }
         resized();
         repaint();
     }
@@ -121,7 +132,12 @@ public:
     }
     // The task's line as it goes on ("Exporting name.wav · 42%").
     void updateTask(const juce::String& text) {
-        if (!task || message.getText() == text) { return; }
+        if (!task) { return; }
+        if (interrupted) {
+            taskLine.text = text;
+            return;
+        }
+        if (message.getText() == text) { return; }
         message.setText(text, juce::dontSendNotification);
         resized();
         repaint();
@@ -129,6 +145,13 @@ public:
     void endTask() {
         if (!task) { return; }
         task = false;
+        // A problem shown over it stays.
+        if (interrupted) {
+            interrupted = false;
+            taskLine = {};
+            held = {};
+            return;
+        }
         auto next = std::move(held);
         held = {};
         clear();
@@ -139,17 +162,16 @@ public:
             show(next.text, next.kind, next.actionLabel, std::move(next.act));
         }
     }
-    // An error or a warning shown: `act` (when given) is its action.
-    std::function<void(const juce::String&, Kind, const juce::String&, std::function<void()>)> onAlert;
-    // The line dismissed by hand.
-    std::function<void()> onDismissed;
     void clear() {
-        // During a task, what is cleared is any message waiting behind it.
+        // During a task, what is cleared is any message waiting behind it,
+        // or a problem shown over it.
         if (task) {
             held = {};
+            if (interrupted) { resumeTask(); }
             return;
         }
         stopTimer();
+        frames.reset();
         message.setText({}, juce::dontSendNotification);
         message.setTooltip({});
         dismiss.setVisible(false);
@@ -158,7 +180,7 @@ public:
         repaint();
     }
     // The latest message; during a task, the one waiting behind it.
-    juce::String text() const { return task ? held.text : message.getText(); }
+    juce::String text() const { return task && !interrupted ? held.text : message.getText(); }
     // The rates on the right were clicked: where they are set.
     std::function<void()> onStatisticsClicked;
     void mouseUp(const juce::MouseEvent& event) override {
@@ -190,7 +212,7 @@ public:
         }
         if (message.getText().isEmpty() || current == Kind::notice) { return; }
         const auto colour = current == Kind::error ? osci::Colours::danger() : osci::Colours::warning();
-        g.setColour(colour.withAlpha(.12f));
+        g.setColour(colour.withAlpha(problemFill()));
         g.fillRoundedRectangle(pill.toFloat(), pill.getHeight() * .5f);
         g.setColour(colour);
         g.fillEllipse(juce::Rectangle<float>(6, 6).withCentre({static_cast<float>(pill.getX()) + 10.0f, static_cast<float>(pill.getCentreY())}));
@@ -232,6 +254,43 @@ public:
 
 private:
     void timerCallback() override { clear(); }
+    // A problem's pill: its peak held for 250 ms, then easing to the resting
+    // tint over 550 ms. An error's peak is stronger, as red is darker than
+    // orange, so the two flash equally bright.
+    static constexpr double flashHold = 250, flashSettle = 550;
+    float problemFill() const {
+        constexpr float rest = .12f;
+        const auto peak = current == Kind::error ? .65f : .45f;
+        if (!frames.has_value()) { return rest; }
+        const auto elapsed = motion::style::animationClock() - flashStart;
+        if (elapsed < flashHold) { return peak; }
+        static const auto ease = juce::Easings::createEaseOut();
+        const auto progress = static_cast<float>(std::min(1.0, (elapsed - flashHold) / flashSettle));
+        return juce::jmap(ease(progress), peak, rest);
+    }
+    void flashStep() {
+        repaint(pill);
+        if (motion::style::animationClock() - flashStart >= flashHold + flashSettle) { frames.reset(); }
+    }
+    // The task's line again, as it was when a problem showed over it.
+    void resumeTask() {
+        interrupted = false;
+        stopTimer();
+        frames.reset();
+        auto line = std::move(taskLine);
+        taskLine = {};
+        current = Kind::notice;
+        message.setText(line.text, juce::dontSendNotification);
+        message.setTooltip({});
+        message.setColour(juce::Label::textColourId, osci::Colours::textMuted());
+        dismiss.setVisible(false);
+        onAction = std::move(line.act);
+        action.setButtonText(line.actionLabel);
+        action.setTitle(line.actionLabel);
+        action.setVisible(line.actionLabel.isNotEmpty() && onAction != nullptr);
+        resized();
+        repaint();
+    }
 
     juce::Label message, stats;
     juce::String statsDetails;
@@ -249,102 +308,10 @@ private:
     };
     bool task = false;
     Held held;
+    // A problem shown over a task, and the task's line to come back to.
+    bool interrupted = false;
+    Held taskLine;
+    double flashStart = 0;
+    std::optional<juce::VBlankAttachment> frames;
 };
 
-// An error or a warning, raised over the window above the status bar so it is
-// not missed: what happened, a button to act on it when there is one, and a
-// close button. It goes after a while (longer for more to read); the status
-// bar keeps the line.
-class MotionStatusAlert final : public juce::Component, private juce::Timer {
-public:
-    MotionStatusAlert() {
-        setName("Alert");
-        setAlwaysOnTop(true);
-        message.setFont(motion::style::body());
-        message.setColour(juce::Label::textColourId, osci::Colours::text());
-        message.setJustificationType(juce::Justification::centredLeft);
-        message.setMinimumHorizontalScale(1.0f);
-        message.setInterceptsMouseClicks(false, false);
-        addAndMakeVisible(message);
-        action.getProperties().set(motion::style::captionButton, true);
-        action.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-        action.setColour(juce::TextButton::textColourOffId, motion::style::accent());
-        action.setMouseCursor(juce::MouseCursor::PointingHandCursor);
-        action.onClick = [this] {
-            auto act = std::move(onAction);
-            dismissAlert();
-            if (act) { act(); }
-        };
-        addChildComponent(action);
-        close.setIconPadding(2);
-        close.onClick = [this] { dismissAlert(); };
-        addAndMakeVisible(close);
-    }
-
-    void show(const juce::String& text, bool error, const juce::String& actionLabel, std::function<void()> act) {
-        message.setText(text, juce::dontSendNotification);
-        isError = error;
-        onAction = std::move(act);
-        action.setButtonText(actionLabel);
-        action.setVisible(actionLabel.isNotEmpty() && onAction != nullptr);
-        startTimer(juce::jlimit(6000, 20000, text.length() * 70 + 4000));
-        // Placed for its text first: the fade ends where it starts.
-        if (onLayout) { onLayout(); }
-        if (!isVisible()) {
-            setAlpha(0.0f);
-            setVisible(true);
-            juce::Desktop::getInstance().getAnimator().animateComponent(this, getBounds(), 1.0f, 140, false, 1.0, 0.0);
-        }
-        toFront(false);
-        repaint();
-    }
-    void dismissAlert() {
-        stopTimer();
-        onAction = nullptr;
-        if (isVisible()) { juce::Desktop::getInstance().getAnimator().fadeOut(this, 160); }
-    }
-    // Asks its owner to place it, once its height for the text is known.
-    std::function<void()> onLayout;
-    // As wide as its text on one line needs, up to `maximum`.
-    int widthFor(int maximum) const {
-        const auto text = juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(motion::style::body(), message.getText())));
-        return std::clamp(text + 4 + (maximum - textRoom(maximum)), std::min(280, maximum), maximum);
-    }
-    int heightFor(int width) const {
-        const auto textWidth = std::max(80, textRoom(width));
-        juce::AttributedString text;
-        text.append(message.getText(), motion::style::body());
-        juce::TextLayout layout;
-        layout.createLayout(text, static_cast<float>(textWidth));
-        return std::max(44, static_cast<int>(std::ceil(layout.getHeight())) + 24);
-    }
-    void paint(juce::Graphics& g) override {
-        const auto bounds = getLocalBounds().toFloat();
-        motion::style::fillFloatingPanel(g, bounds, motion::style::popoverSurface());
-        const auto colour = isError ? osci::Colours::danger() : osci::Colours::warning();
-        g.setColour(colour);
-        g.fillRoundedRectangle(bounds.withWidth(4.0f).reduced(0, 8).translated(8, 0), 2.0f);
-        g.setColour(colour.withAlpha(.5f));
-        g.drawRoundedRectangle(bounds.reduced(.5f), motion::style::radiusPanel, 1.0f);
-    }
-    void resized() override {
-        auto area = getLocalBounds().reduced(12, 8);
-        area.removeFromLeft(textInset - 12);
-        close.setBounds(area.removeFromRight(20).withSizeKeepingCentre(14, 14));
-        if (action.isVisible()) { action.setBounds(area.removeFromRight(actionWidth()).withSizeKeepingCentre(actionWidth(), 24)); }
-        message.setBounds(area.withTrimmedRight(8));
-    }
-
-private:
-    static constexpr int textInset = 22;
-    // What is left for the text in an alert `width` wide (see resized).
-    int textRoom(int width) const { return width - 24 - (textInset - 12) - 20 - (action.isVisible() ? actionWidth() : 0) - 8; }
-    int actionWidth() const { return juce::roundToInt(juce::TextLayout::getStringWidth(motion::style::caption(), action.getButtonText())) + 20; }
-    void timerCallback() override { dismissAlert(); }
-
-    juce::Label message;
-    juce::TextButton action;
-    osci::CloseButton close {"Dismiss alert"};
-    std::function<void()> onAction;
-    bool isError = true;
-};

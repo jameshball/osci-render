@@ -26,6 +26,8 @@
             resource="0" file="tests/MotionPropertyEditingTest.cpp"/>
       <FILE id="MotionSearchT" name="MotionSearchTest.cpp" compile="1"
             resource="0" file="tests/MotionSearchTest.cpp"/>
+      <FILE id="MotionStatusBarT" name="MotionStatusBarTest.cpp" compile="1"
+            resource="0" file="tests/MotionStatusBarTest.cpp"/>
       <FILE id="MotionModulatorsT" name="MotionModulatorsTest.cpp" compile="1"
             resource="0" file="tests/MotionModulatorsTest.cpp"/>
       <FILE id="MotionSpatialT" name="MotionSpatialTest.cpp" compile="1"
