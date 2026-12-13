@@ -164,7 +164,7 @@ public:
                 entry("Free look", Kind::action, "Scene"),
                 entry("Look through camera", Kind::action, "Scene"),
                 entry("Loop playback", Kind::action, "Transport"),
-                entry("Beam frequency", Kind::setting, "Composition", {"hz", "refresh"}),
+                entry("Frequency", Kind::setting, juce::String::fromUTF8("Scope › Picture"), {"beam frequency", "hz", "refresh"}),
                 entry("Play slower", Kind::action, "Transport"),
                 entry("Play faster", Kind::action, "Transport"),
                 entry("Glow", Kind::setting, juce::String::fromUTF8("Scope › Picture")),
@@ -176,7 +176,7 @@ public:
             };
             expect(finds(index, "loop", "Loop playback"));
             expect(!finds(index, "loop", "Free look") && !finds(index, "loop", "Look through camera"), "No near misses beside a real match");
-            expect(!finds(index, "loop", "Beam frequency"));
+            expect(!finds(index, "loop", "Frequency"));
             expectEquals(first(index, "glow"), juce::String("Glow"));
             expect(!finds(index, "glow", "Play slower"));
             expect(!finds(index, "rate", "Play slower"), "Rate is no word for speed");

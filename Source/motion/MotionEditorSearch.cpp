@@ -1297,7 +1297,6 @@ void MotionEditor::indexSettings() {
     addChoices(compositionSettings, "Composition canvas", "Canvas", "Composition" + separator + "Format");
     addChoices(compositionSettings, "Composition frame rate", "Frame rate", "Composition" + separator + "Timing");
     addChoices(compositionSettings, "Composition sample rate", "Sample rate", "Composition" + separator + "Format");
-    addChoices(compositionSettings, "Composition beam frequency", "Beam frequency", "Composition" + separator + "Format");
     addChoices(compositionSettings, "Composition meter", "Meter", "Composition" + separator + "Timing");
     addChoices(scopePanel, "Scope overlay", "Scope overlay", "Scope" + separator + "Display");
     addChoices(scopePanel, "Scope kind", "Scope", "Scope" + separator + "Display");
@@ -1316,10 +1315,6 @@ void MotionEditor::indexSettings() {
     if (selection != beam) {
         for (const auto& spec : motion::beamPropertySpecs) {
             const auto label = juce::String(spec.label.data(), spec.label.size());
-            // The beam's frequency is the composition's (Beam frequency).
-            if (label == "Frequency") {
-                continue;
-            }
             entries.push_back({
                 .id = "scope:" + juce::String(spec.id.data(), spec.id.size()),
                 .title = label,
@@ -1361,7 +1356,6 @@ void MotionEditor::indexSettings() {
              {"Meter", "Composition meter", "Timing", {"time signature", "beats per bar"}},
              {"Canvas", "Composition canvas", "Format", {"size", "aspect", "square", "landscape", "portrait", "resolution", "vertical", "9:16", "16:9", "instagram", "reels"}},
              {"Sample rate", "Composition sample rate", "Format", {"samples", "khz", "flicker", "detail"}},
-             {"Beam frequency", "Composition beam frequency", "Format", {"frequency", "hz", "refresh rate", "flicker", "flickering", "redraw"}},
          }) {
         Entry entry {.id = "composition:" + juce::String(name), .title = title, .kind = Kind::setting, .path = "Composition" + separator + section, .keywords = words,
             .run = acting([reveal = revealIn(compositionSettings, name, false)](MotionEditor& editor) { editor.goToForSearch(0, "the composition", reveal); })};

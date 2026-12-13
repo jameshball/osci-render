@@ -128,7 +128,8 @@ private:
 // With nothing selected, Properties shows the composition's own settings in
 // the same two-column rows as a clip's timing: its Timing (how long it runs,
 // its frame rate and meter), then the project's Format (the canvas it is
-// drawn and exported at, its sample rate and beam frequency). The project's
+// drawn and exported at, and its sample rate). The beam's frequency is the
+// Scope's, where it can be keyed like its other settings. The project's
 // description follows the composition's effects (about()).
 class MotionCompositionPanel final : public juce::Component {
 public:
@@ -138,11 +139,14 @@ public:
         motion::style::inspector::styleHeading(formatTitle, "Format");
         addAndMakeVisible(timingTitle);
         addAndMakeVisible(formatTitle);
-        const std::array<const char*, 3> timingLabels {"Duration", "Frames", "Meter"}, formatLabels {"Canvas", "Samples", "Frequency"};
+        const std::array<const char*, 3> timingLabels {"Duration", "Frames", "Meter"};
+        const std::array<const char*, 2> formatLabels {"Canvas", "Samples"};
         for (std::size_t index = 0; index < timingCaptions.size(); ++index) {
             motion::style::inspector::styleCaption(timingCaptions[index], timingLabels[index]);
-            motion::style::inspector::styleCaption(formatCaptions[index], formatLabels[index]);
             addAndMakeVisible(timingCaptions[index]);
+        }
+        for (std::size_t index = 0; index < formatCaptions.size(); ++index) {
+            motion::style::inspector::styleCaption(formatCaptions[index], formatLabels[index]);
             addAndMakeVisible(formatCaptions[index]);
         }
         length.setName("Composition duration");
@@ -159,14 +163,7 @@ public:
         for (std::size_t index = 0; index < rateNames.size(); ++index) { frameRate.addItem(rateNames[index], static_cast<int>(index) + 1); }
         meter.setName("Composition meter");
         for (const auto beats : {2, 3, 4, 5, 6, 7}) { meter.addItem(juce::String(beats) + "/4", beats); }
-        // How many times a second the beam draws the picture (the Scope's
-        // Frequency, which can be keyed there): a few in its list, or any typed.
-        beam.setName("Composition beam frequency");
-        beam.setTitle("Frequency");
-        beam.setTooltip("How many times a second the beam draws the picture, whatever the frame rate (at 60 fps and 120 Hz each frame is drawn twice). Below 45 Hz a scope's picture flickers; higher draws each picture with fewer points. Key or modulate it in the Scope's properties.");
-        for (std::size_t index = 0; index < frequencies.size(); ++index) { beam.addItem(motion::style::hertz(frequencies[index]), static_cast<int>(index) + 1); }
-        beam.setEditableText(true);
-        frameRate.setTooltip("Frames per second: choose one or type any rate. How often the picture changes; Frequency is how often it is drawn");
+        frameRate.setTooltip("Frames per second: choose one or type any rate. How often the picture changes; the Scope's Frequency is how often it is drawn");
         // Any rate can be typed (23.976, 12, 90...), not only the list's.
         frameRate.setEditableText(true);
         // The project's canvas: the presets, or any size from its popover.
@@ -180,13 +177,12 @@ public:
         }
         canvas.addSeparator();
         canvas.addItem("Custom...", 1);
-        for (auto* combo : {&frameRate, &meter, &beam, &canvas}) {
+        for (auto* combo : {&frameRate, &meter, &canvas}) {
             motion::style::styleField(*combo);
             addAndMakeVisible(*combo);
         }
         frameRate.onChange = [this] { if (!updating) { applyFrameRate(); } };
         meter.onChange = [this] { if (!updating) { applyMeter(); } };
-        beam.onChange = [this] { if (!updating) { applyBeam(); } };
         canvas.onChange = [this] { if (!updating) { applyCanvas(); } };
         // What the project is drawn and exported at: the beam's time to draw.
         sampleRate.setName("Composition sample rate");
@@ -206,8 +202,6 @@ public:
     // The rates a project can be drawn at, from what audio runs at to four
     // times 192 kHz.
     static constexpr std::array<double, 8> sampleRates {44100, 48000, 88200, 96000, 176400, 192000, 384000, 768000};
-    // Where the beam's frequency is set, for the status bar's rates to lead to.
-    juce::Component& beamField() { return beam; }
     // The project's description, which MotionEditor shows after the effects.
     MotionProjectAbout& about() { return aboutSection; }
     // The canvas can't change while a video exports at it.
@@ -223,8 +217,8 @@ public:
         if (!shown) {
             return 0;
         }
-        // Timing and Format each have two rows.
-        return 2 * motion::composition::headingBlock + 4 * motion::style::inspector::row + motion::composition::sectionGap + motion::composition::ruleGap + 10;
+        // Timing has two rows, Format one.
+        return 2 * motion::composition::headingBlock + 3 * motion::style::inspector::row + motion::composition::sectionGap + motion::composition::ruleGap + 10;
     }
     void refresh() {
         aboutSection.setShown(shown && processor.document.editingComposition() == 0);
@@ -240,12 +234,6 @@ public:
         if (rate == 0) { frameRate.setText(rateText(project.frameRate), juce::dontSendNotification); }
         meter.setSelectedId(project.beatsPerBar, juce::dontSendNotification);
         const auto& main = processor.document.mainProject();
-        // The frequency at the playhead (it may be keyed).
-        const auto frequency = beamFrequency();
-        int frequencyId = 0;
-        for (std::size_t index = 0; index < frequencies.size(); ++index) { if (std::abs(frequency - frequencies[index]) < 1.0e-9) { frequencyId = static_cast<int>(index) + 1; } }
-        beam.setSelectedId(frequencyId, juce::dontSendNotification);
-        if (frequencyId == 0) { beam.setText(motion::style::hertz(frequency), juce::dontSendNotification); }
         int sampleRateId = 0;
         for (std::size_t index = 0; index < sampleRates.size(); ++index) {
             if (std::abs(main.sampleRate - sampleRates[index]) < .5) { sampleRateId = static_cast<int>(index) + 1; }
@@ -267,7 +255,7 @@ public:
         area.removeFromTop(motion::composition::ruleGap);
         formatTitle.setBounds(area.removeFromTop(motion::style::inspector::headingHeight));
         area.removeFromTop(motion::style::gap);
-        motion::style::inspector::layoutFields(area, formatCaptions, {&canvas, &sampleRate, &beam}, true);
+        motion::style::inspector::layoutFields(area, formatCaptions, {&canvas, &sampleRate}, true);
         repaint();
     }
     void paint(juce::Graphics& g) override {
@@ -285,8 +273,6 @@ private:
     };
     static constexpr std::array<CanvasPreset, 3> canvasPresets {{{"Square", {1024, 1024}}, {"Landscape", {1920, 1080}}, {"Portrait", {1080, 1920}}}};
     static juce::String sizeText(VisualiserRenderSize size) { return juce::String(size.width) + juce::String::fromUTF8(" \xc3\x97 ") + juce::String(size.height); }
-    static constexpr std::array<double, 6> frequencies {50, 60, 90, 120, 144, 240};
-    double beamFrequency() const { return processor.document.mainProject().beam.frequencyAt(processor.position.load()); }
     int rule = 0;
     void applyLength() {
         auto& document = processor.document;
@@ -370,29 +356,11 @@ private:
             project.beatsPerBar = beats;
         });
     }
-    // The project's, as the sample rate is.
-    // A chosen or typed frequency: the Scope's own, keyed at the playhead
-    // when it is animated.
-    void applyBeam() {
-        const auto index = beam.getSelectedId() - 1;
-        const auto typed = beam.getText().retainCharacters("0123456789.").getDoubleValue();
-        const auto& spec = motion::beamPropertySpecs[motion::beamFrequencyIndex];
-        const auto value = index >= 0 && index < static_cast<int>(frequencies.size()) ? frequencies[static_cast<std::size_t>(index)] : typed;
-        if (!std::isfinite(value) || value < spec.minimum || value > spec.maximum || std::abs(value - beamFrequency()) < 1.0e-9) {
-            refresh();
-            return;
-        }
-        const auto time = processor.position.load();
-        processor.document.edit("Change frequency", [value, time, id = std::string(spec.id)](motion::Project& project) {
-            auto& curve = project.beam.properties[id];
-            if (curve.animated()) { curve.setKeyValue(time, value); } else { curve.base = value; }
-        });
-    }
-
     MotionProcessor& processor;
     MotionProjectAbout aboutSection;
     bool shown = false, updating = false;
     juce::Label timingTitle, formatTitle, length;
-    std::array<juce::Label, 3> timingCaptions, formatCaptions;
-    juce::ComboBox frameRate, meter, beam, sampleRate, canvas;
+    std::array<juce::Label, 3> timingCaptions;
+    std::array<juce::Label, 2> formatCaptions;
+    juce::ComboBox frameRate, meter, sampleRate, canvas;
 };

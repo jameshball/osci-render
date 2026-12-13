@@ -133,8 +133,11 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
         juce::MessageManager::callAsync([self, resume] { if (self != nullptr) { resume(); } });
     };
     // Beam overloaded: why, and the next rate up to draw it whole.
-    // The rates lead to where the beam's frequency is set, marked there.
-    statusBar.onStatisticsClicked = [this] { showInComposition([this]() -> juce::Component& { return compositionSettings.beamField(); }); };
+    // The rates lead to where the beam's frequency is set: the Scope's
+    // Frequency, marked there.
+    statusBar.onStatisticsClicked = [this] {
+        goToForSearch(processor.document.project().beam.id, "the Scope's settings", [](MotionEditor& editor) { editor.revealForSearch(std::string(motion::beamPropertySpecs[motion::beamFrequencyIndex].id), "frequency"); });
+    };
     statusBar.onOverload = [this](juce::Component& mark) {
         const auto rate = processor.document.mainProject().sampleRate;
         // Up to the default from below it; past that, twice as fast.

@@ -193,6 +193,7 @@ inline juce::StringArray propertyKeywords(const juce::String& group) {
 // The Scope's picture settings, by the words people use for how it looks.
 inline juce::StringArray scopeKeywords(const juce::String& label) {
     static const detail::Table words {
+        {"Frequency", {"beam frequency", "hz", "refresh rate", "flicker", "flickering", "redraw"}},
         {"Intensity", {"brightness", "brighter", "bright", "dim", "exposure"}},
         {"Focus", {"blur", "blurry", "sharp", "sharpness", "thick", "thicker", "thickness", "thin", "line width", "soft"}},
         {"Trails", {"persistence", "trail", "phosphor", "decay", "afterimage", "longer trails", "motion blur"}},
