@@ -26,6 +26,14 @@ constexpr std::array<SurfaceStyle, 6> surfaceStyles {{
 MotionPropertyInspector::MotionPropertyInspector(MotionProcessor& owner)
     : editing(owner.document, [this] { return processor.position.load(); }, [this](double time) { processor.seek(time); }), processor(owner) {
     setName("Property inspector");
+    // A typed value keys its whole row (Rotation's X, Y and Z) together.
+    editing.rowOf = [this](const std::string& property) {
+        for (const auto& row : rows) {
+            const auto properties = propertiesOf(*row);
+            if (std::find(properties.begin(), properties.end(), property) != properties.end()) { return properties; }
+        }
+        return std::vector<std::string> {property};
+    };
     viewport.setViewedComponent(&content, false);
     motion::style::fadeScrolling(viewport);
     addAndMakeVisible(viewport);

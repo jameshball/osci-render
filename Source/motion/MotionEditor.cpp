@@ -323,7 +323,7 @@ void MotionEditor::setUpTransport() {
     timeLabel.setName("Timeline position");
     timeLabel.setEditable(false, true);
     timeLabel.setColour(juce::Label::backgroundColourId, osci::Colours::surfaceRaised());
-    timeLabel.setTooltip("Double-click to go to a time: as the ruler shows it, or with s for seconds or f for frames");
+    timeLabel.setTooltip("Double-click and type " + motion::style::timeHint());
     timeLabel.onEditorShow = [this] {
         positionEditGrid = processor.document.project().timeGrid();
         positionEditGeneration = processor.document.scopeGeneration();

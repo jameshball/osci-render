@@ -170,16 +170,19 @@ void MotionEditor::showCanvasSettings(juce::Component& anchor) {
     const auto apply = popoverEdit(panel.get(), {}, Requires::sameProject);
     panel->onApply = [apply](VisualiserRenderSize size) {
         apply([size](motion::Document& document) {
-            // The frame is the project's: an edit, saved and undone with it.
-            const auto& current = document.mainProject().exportSettings;
-            if (size.width != current.width || size.height != current.height) {
-                document.edit("Change the canvas", [size](motion::Project& project) {
-                    project.exportSettings.width = size.width;
-                    project.exportSettings.height = size.height;
-                });
-            }
+            setProjectCanvas(document, size);
             return juce::Result::ok();
         });
+    };
+    showPopover(std::move(panel), getLocalArea(&anchor, anchor.getLocalBounds()));
+}
+
+void MotionEditor::pickCanvas(juce::Component& anchor, VisualiserRenderSize shown, std::function<void(VisualiserRenderSize)> picked) {
+    auto panel = std::make_unique<MotionCanvasSettings>(shown);
+    auto* content = panel.get();
+    panel->onApply = [content, picked](VisualiserRenderSize size) {
+        picked(size);
+        dismissPopover(content);
     };
     showPopover(std::move(panel), getLocalArea(&anchor, anchor.getLocalBounds()));
 }
@@ -425,7 +428,7 @@ void MotionEditor::setUpProperties() {
     inspectorLead.add(sourceSettings, [this] { return sourceSettings.preferredHeight(); });
     inspectorLead.add(modelSize, [this] { return modelSize.preferredHeight(); });
     modelSize.onChange = [this](motion::Id id, bool original) { setModelOriginalSize(id, original); };
-    compositionSettings.onError = [this](const juce::String& message) { statusBar.show(message); };
+    compositionSettings.onError = [this](const juce::String& message, const juce::String& action, std::function<void()> act) { statusBar.show(message, MotionStatusBar::Kind::error, action, std::move(act)); };
     // Panels in the lead resize it, and Properties lays out again.
     const auto relayoutLead = [this] { inspectorLead.resized(); propertyInspector.relayout(); };
     compositionSettings.onHeightChanged = relayoutLead;

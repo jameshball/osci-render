@@ -73,7 +73,15 @@ void MotionTimelineView::paintCameraBand(juce::Graphics& g) const {
             g.drawRoundedRectangle(bounds.toFloat().reduced(.5f), motion::style::radiusControl, 1.2f);
         }
         g.setColour(osci::Colours::text());
-        g.drawText(cameraName(cut.camera), bounds.withTrimmedLeft(nameInset).withTrimmedRight(6), juce::Justification::centredLeft, true);
+        // A shot too short for its camera's name shows its number ("3" for
+        // Camera 3), or nothing, rather than a clipped name; hovering names it.
+        const auto text = bounds.withTrimmedLeft(nameInset).withTrimmedRight(6);
+        auto name = cameraName(cut.camera);
+        if (juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), name) > static_cast<float>(text.getWidth())) {
+            const auto number = name.trimEnd().fromLastOccurrenceOf(" ", false, false);
+            name = number.containsOnly("0123456789") && number.isNotEmpty() ? number : juce::String();
+        }
+        g.drawText(name, text, juce::Justification::centredLeft, true);
     }
     // The selected camera's keys, so its moves read on the timeline.
     const auto camera = std::find_if(project.cameras.begin(), project.cameras.end(), [this](const auto& item) { return item.id == selected; });

@@ -350,6 +350,10 @@ public:
     juce::Result drawSourceInstead(Id from, Id to);
     // `project` without the clips of its live sources, to export the rest.
     static Project withoutLiveSources(Project project);
+    // The composition `length` long, every clip cut at its end and those
+    // starting after it removed: one step, named `label`. A locked track
+    // with a clip past the end refuses it.
+    juce::Result trimTo(double length, const juce::String& label);
     // Camera cuts form the camera track: each shows one camera over a range.
     // A cut at `time` ends the cut it falls in and lasts until the next cut.
     juce::Result cutToCamera(Id camera, double time, Id& cutId);

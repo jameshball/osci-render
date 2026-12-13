@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PropertyTarget.h"
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include <string>
@@ -45,6 +46,19 @@ inline bool setKeyed(Curve& curve, double time, bool keyed) {
     if (!curve.removeKey(time)) { return false; }
     if (!curve.animated()) { curve.base = value; }
     return true;
+}
+
+// Curves edited as one property (Position's X, Y and Z), after a change at
+// `time`: when any is animated, each gets a key there at the value it has,
+// as After Effects keys a property's dimensions together. True when a key
+// was added.
+inline bool keyTogether(const std::vector<Curve*>& curves, double time) {
+    const auto animated = std::any_of(curves.begin(), curves.end(), [](const Curve* curve) { return curve != nullptr && curve->animated(); });
+    auto added = false;
+    for (auto* curve : curves) {
+        if (animated && curve != nullptr && setKeyed(*curve, time, true)) { added = true; }
+    }
+    return added;
 }
 
 // The slope the segment leaving key `from` has at key `at` (`from` or the

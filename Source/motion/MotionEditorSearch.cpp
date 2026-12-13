@@ -1457,7 +1457,7 @@ void MotionEditor::indexSettings() {
         .run = acting([](MotionEditor& editor) { editor.sayAfterSearch("Press Tap, beside the tempo, on the beat four times or more"); })});
     // A cut to the selected camera, as the Cameras row's menu makes one.
     {
-        Entry cut {.id = "action:cut to camera", .title = "Cut to camera here", .kind = Kind::action, .path = "Timeline" + separator + "Cameras", .keywords = {"switch camera", "camera cut", "change camera", "show camera"},
+        Entry cut {.id = "action:cut to camera", .title = "Cut to camera at the playhead", .kind = Kind::action, .path = "Timeline" + separator + "Cameras", .keywords = {"switch camera", "camera cut", "change camera", "show camera"},
             .run = acting([](MotionEditor& editor) {
                 auto& document = editor.processor.document;
                 motion::Id made = 0;

@@ -52,6 +52,20 @@ void MotionEditor::exported(const juce::File& file) {
     statusBar.show("Exported " + file.getFileName(), MotionStatusBar::Kind::notice, reveal, [file] { file.revealToUser(); });
 }
 
+// The range an export can cover: the main composition, and its loop if set.
+// Its loop is offered only while the main composition is open: the loop on
+// the ruler in a nested one is that one's, not what exports.
+static MotionExportRange::Options exportRangeOf(const motion::Project& project, bool nested) {
+    const auto loop = project.hasLoop() && !nested ? std::optional<MotionExportRange::Span>(MotionExportRange::Span {project.loopStart, project.loopEnd}) : std::nullopt;
+    return {project.timeGrid(), project.duration, loop, project.looping};
+}
+
+// What the export draws: the whole composition (nothing to cut), or a span of it.
+static std::optional<motion::Stretches> stretchesOf(MotionExportRange::Span span, double duration) {
+    if (span.start <= 0 && span.end >= duration) { return std::nullopt; }
+    return motion::Stretches {{{span.start, span.end}}};
+}
+
 bool MotionEditor::waitsForCapture(bool video, std::function<void()> exportWithout) {
     const auto live = processor.document.liveSourcesInUse();
     if (live.empty()) { return false; }
@@ -148,22 +162,30 @@ void MotionEditor::exportVideo(bool leaveOutLive) {
     state->sampleRate = processor.exportSampleRate();
     exportState = state;
     const juce::Component::SafePointer<MotionEditor> owner(this);
-    auto settings = std::make_unique<MotionVideoExportSettings>(config, juce::String(project.name));
+    auto settings = std::make_unique<MotionVideoExportSettings>(config, juce::String(project.name), exportRangeOf(project, processor.document.editingComposition() != 0));
     auto* settingsPointer = settings.get();
+    settingsPointer->onCustomCanvas = [owner, settingsPointer](juce::Component& anchor, VisualiserRenderSize shown) {
+        if (owner == nullptr) { return; }
+        owner->pickCanvas(anchor, shown, [settingsPointer](VisualiserRenderSize size) { settingsPointer->setCanvas(size); });
+    };
     auto accepted = std::make_shared<bool>(false);
     const juce::Component::SafePointer<osci::ComponentOverlay> settingsOverlay(motion::ui::Sheet::show(*this, std::move(settings), [owner, state, accepted] {
         if (!*accepted && owner != nullptr && owner->exportState == state) { owner->exportState.reset(); }
     }));
-    settingsPointer->onExport = [owner, state, project, beamSnapshot, renderMode, settingsOverlay, accepted](VideoEncodingConfiguration config) {
+    settingsPointer->onExport = [owner, state, project, beamSnapshot, renderMode, settingsOverlay, accepted](VideoEncodingConfiguration config, MotionExportRange::Span span) {
         if (owner == nullptr || *accepted) { return; }
         *accepted = true;
+        state->stretches = stretchesOf(span, project.duration);
         juce::MessageManager::callAsync([owner, state, project, beamSnapshot, renderMode, config, settingsOverlay] {
             // Dismiss only after the settings button callback has returned: the
             // overlay owns that callback and its captured project snapshot.
             if (settingsOverlay != nullptr) { settingsOverlay->requestDismiss(); }
-            // What was chosen is the project's, for next time and to save.
+            // What was chosen is the project's, for next time and to save,
+            // the canvas too: one step, only once it exports.
             if (owner != nullptr) {
                 auto chosen = owner->processor.document.mainProject().exportSettings;
+                chosen.width = config.renderSize.width;
+                chosen.height = config.renderSize.height;
                 if (!config.preserveAlpha) { chosen.codec = static_cast<int>(config.codec); }
                 chosen.crf = config.crf;
                 chosen.soundtrack = config.includeAudio;
@@ -234,7 +256,7 @@ void MotionEditor::startVideoExport(std::shared_ptr<ExportState> state, motion::
                     picture = std::make_shared<const motion::PreparedBeam>(prepared.beam);
                     result = motion::SignalExporter::write(prepared, temporary->signal(), rate, state->cancelled, &state->progress, baked.get(), state->stretches.has_value() ? &*state->stretches : nullptr);
                     if (result.wasOk() && config.includeAudio) {
-                        result = motion::SoundtrackExporter::write(prepared, temporary->soundtrack(), rate, state->cancelled, &state->soundtrackProgress);
+                        result = motion::SoundtrackExporter::write(prepared, temporary->soundtrack(), rate, state->cancelled, &state->soundtrackProgress, state->stretches.has_value() ? &*state->stretches : nullptr);
                     }
                 }
             } catch (...) {
@@ -417,36 +439,39 @@ void MotionEditor::exportAudio() {
     const auto hasSound = soundtrackClip() != 0;
     auto initial = lastAudioExport.value_or(beam);
     if (initial == MotionProcessor::OutputMode::soundtrack && !hasSound) { initial = beam; }
-    auto sheet = std::make_unique<MotionAudioExportSettings>(initial, hasSound, processor.exportSampleRate(), juce::String(processor.document.mainProject().name));
+    const auto& project = processor.document.mainProject();
+    auto sheet = std::make_unique<MotionAudioExportSettings>(initial, hasSound, processor.exportSampleRate(), juce::String(project.name), exportRangeOf(project, processor.document.editingComposition() != 0));
     auto* raw = sheet.get();
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const juce::Component::SafePointer<osci::ComponentOverlay> overlay(motion::ui::Sheet::show(*this, std::move(sheet)));
-    raw->onExport = [owner, overlay](MotionProcessor::OutputMode mode) {
+    raw->onExport = [owner, overlay, duration = project.duration](MotionProcessor::OutputMode mode, MotionExportRange::Span span) {
         // Dismissed once the button's callback has returned: the overlay owns it.
-        juce::MessageManager::callAsync([owner, overlay, mode] {
+        juce::MessageManager::callAsync([owner, overlay, mode, span, duration] {
             if (overlay != nullptr) { overlay->requestDismiss(); }
             if (owner == nullptr) { return; }
             owner->lastAudioExport = mode;
-            owner->exportSignal(mode);
+            owner->exportSignal(mode, false, stretchesOf(span, duration));
         });
     };
 }
 
-void MotionEditor::exportSignal(MotionProcessor::OutputMode mode, bool leaveOutLive) {
+void MotionEditor::exportSignal(MotionProcessor::OutputMode mode, bool leaveOutLive, std::optional<motion::Stretches> stretches) {
     // The project's audio draws nothing: Lua sliders and live sources don't
     // matter to it.
     const auto beam = motion::beamOutputChannels(mode) > 0;
     const juce::Component::SafePointer<MotionEditor> self(this);
-    if (exportState != nullptr || (beam && waitsForSliderBakes([self, mode, leaveOutLive] { if (self != nullptr) { self->exportSignal(mode, leaveOutLive); } }))) {
+    if (exportState != nullptr || (beam && waitsForSliderBakes([self, mode, leaveOutLive, stretches] { if (self != nullptr) { self->exportSignal(mode, leaveOutLive, stretches); } }))) {
         return;
     }
-    if (beam && !leaveOutLive && waitsForCapture(false, [self, mode] { if (self != nullptr) { self->exportSignal(mode, true); } })) {
+    if (beam && !leaveOutLive && waitsForCapture(false, [self, mode, stretches] { if (self != nullptr) { self->exportSignal(mode, true, stretches); } })) {
         captureForSignal = mode;
+        captureForSignalStretches = stretches;
         return;
     }
     auto state = std::make_shared<ExportState>();
     exportState = state;
     state->sampleRate = processor.exportSampleRate();
+    state->stretches = stretches;
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const auto exportTo = [owner, state, leaveOutLive, mode, beam](const juce::File& chosen) {
         if (owner == nullptr) { return; }
@@ -465,8 +490,9 @@ void MotionEditor::exportSignal(MotionProcessor::OutputMode mode, bool leaveOutL
             owner->exportTask = "Exporting " + destination.getFileName();
             owner->statusBar.showTask(owner->exportTask + motion::style::dot() + "0%", "Cancel", [state] { state->cancelled.store(true); });
             owner->exports.addJob([owner, state, project, destination, reach, baked, mode, beam] {
-                const auto result = beam ? motion::SignalExporter::write(project, destination, state->sampleRate, state->cancelled, &state->progress, reach, baked.get(), mode)
-                                         : motion::SoundtrackExporter::write(project, destination, state->sampleRate, state->cancelled, &state->progress);
+                const auto* stretches = state->stretches.has_value() ? &*state->stretches : nullptr;
+                const auto result = beam ? motion::SignalExporter::write(project, destination, state->sampleRate, state->cancelled, &state->progress, reach, baked.get(), mode, stretches)
+                                         : motion::SoundtrackExporter::write(project, destination, state->sampleRate, state->cancelled, &state->progress, stretches);
                 juce::MessageManager::callAsync([owner, state, result, destination] {
                     if (owner == nullptr) {
                         return;

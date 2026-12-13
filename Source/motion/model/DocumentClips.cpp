@@ -345,6 +345,30 @@ juce::Result Document::removeClips(const std::vector<Id>& clipIds, bool ripple) 
     return juce::Result::ok();
 }
 
+juce::Result Document::trimTo(double length, const juce::String& label) {
+    if (!std::isfinite(length) || length <= 0) { return juce::Result::fail("Enter a length longer than zero."); }
+    auto candidate = project();
+    const auto tempo = candidate.tempo();
+    for (std::size_t index = 0; index < candidate.tracks.size(); ++index) {
+        const auto& before = candidate.tracks[index];
+        const auto past = std::any_of(before.clips.begin(), before.clips.end(), [&](const Clip& clip) { return clip.timing(tempo).end() > length + 1.0e-9; });
+        if (!past) { continue; }
+        if (before.locked) { return juce::Result::fail("Unlock " + juce::String(before.name) + " to trim it."); }
+        auto& clips = candidate.tracks.change(index).clips;
+        std::erase_if(clips, [&](const Clip& clip) { return clip.timing(tempo).start >= length - 1.0e-9; });
+        for (auto& clip : clips) {
+            auto timing = clip.timing(tempo);
+            if (timing.end() <= length) { continue; }
+            timing.setDuration(length - timing.start);
+            if (!clip.setTiming(timing, tempo)) { return juce::Result::fail("Couldn't trim " + juce::String(clip.name) + "."); }
+        }
+    }
+    candidate.duration = length;
+    candidate.clampLoop();
+    edit(label, [candidate = std::move(candidate)](Project& value) { value = candidate; });
+    return juce::Result::ok();
+}
+
 std::size_t Document::compositionReferenceCount(Id definition) const {
     return definition == 0 ? 0 : countClips(state, [definition](const auto& clip) { return clip.composition == definition; });
 }

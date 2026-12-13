@@ -2,6 +2,7 @@
 
 #include "../MotionProcessor.h"
 #include "MotionStyle.h"
+#include "CanvasSizeEditor.h"
 #include "../render/CompositionRenderer.h"
 #include <array>
 #include <functional>
@@ -151,7 +152,7 @@ public:
         }
         length.setName("Composition duration");
         length.setTitle("Composition duration");
-        length.setTooltip("Never shorter than its last clip. In the ruler's units; add s for seconds");
+        length.setTooltip("Type " + motion::style::lengthHint());
         length.setEditable(false, true);
         length.setJustificationType(juce::Justification::centredRight);
         length.setFont(motion::style::body());
@@ -166,24 +167,19 @@ public:
         frameRate.setTooltip("Frames per second: choose one or type any rate. How often the picture changes; the Scope's Frequency is how often it is drawn");
         // Any rate can be typed (23.976, 12, 90...), not only the list's.
         frameRate.setEditableText(true);
-        // The project's canvas: the presets, or any size from its popover.
-        // The field shows the size; the list names the shapes.
         canvas.setName("Composition canvas");
-        canvas.setTitle("Canvas");
-        canvas.setTooltip("The picture's size: what the Scope frames and a video is exported at");
-        for (std::size_t index = 0; index < canvasPresets.size(); ++index) {
-            const auto& preset = canvasPresets[index];
-            canvas.addItem(juce::String(preset.name) + motion::style::dot() + sizeText(preset.size), static_cast<int>(index) + 2);
-        }
-        canvas.addSeparator();
-        canvas.addItem("Custom...", 1);
-        for (auto* combo : {&frameRate, &meter, &canvas}) {
+        addAndMakeVisible(canvas);
+        for (auto* combo : {&frameRate, &meter}) {
             motion::style::styleField(*combo);
             addAndMakeVisible(*combo);
         }
         frameRate.onChange = [this] { if (!updating) { applyFrameRate(); } };
         meter.onChange = [this] { if (!updating) { applyMeter(); } };
-        canvas.onChange = [this] { if (!updating) { applyCanvas(); } };
+        canvas.onPreset = [this](VisualiserRenderSize size) {
+            setProjectCanvas(processor.document, size);
+            refresh();
+        };
+        canvas.onCustom = [this] { if (onCustomCanvas) { onCustomCanvas(canvas); } };
         // What the project is drawn and exported at: the beam's time to draw.
         sampleRate.setName("Composition sample rate");
         sampleRate.setTitle("Sample rate");
@@ -194,7 +190,8 @@ public:
         addAndMakeVisible(sampleRate);
     }
 
-    std::function<void(const juce::String&)> onError;
+    // What went wrong, and a way to put it right, if there is one.
+    std::function<void(const juce::String&, const juce::String& action, std::function<void()> act)> onError;
     std::function<void()> onHeightChanged;
     // Custom... chosen for the canvas: the popover that sets any size, from
     // this field.
@@ -240,9 +237,7 @@ public:
         }
         sampleRate.setSelectedId(sampleRateId, juce::dontSendNotification);
         if (sampleRateId == 0) { sampleRate.setText(motion::style::kilohertz(main.sampleRate), juce::dontSendNotification); }
-        // The size alone, preset or not: no item has that text, so a preset
-        // picked again still applies.
-        canvas.setText(sizeText({main.exportSettings.width, main.exportSettings.height}), juce::dontSendNotification);
+        canvas.show({main.exportSettings.width, main.exportSettings.height});
         updating = false;
     }
     void resized() override {
@@ -266,35 +261,70 @@ public:
 private:
     // The frame rates offered, in the frame rate list's order.
     static constexpr std::array<double, 8> rates {24000.0 / 1001, 24, 25, 30000.0 / 1001, 30, 50, 60, 120};
-    // The canvases offered, as the canvas popover's presets are.
-    struct CanvasPreset {
-        const char* name;
-        VisualiserRenderSize size;
-    };
-    static constexpr std::array<CanvasPreset, 3> canvasPresets {{{"Square", {1024, 1024}}, {"Landscape", {1920, 1080}}, {"Portrait", {1080, 1920}}}};
-    static juce::String sizeText(VisualiserRenderSize size) { return juce::String(size.width) + juce::String::fromUTF8(" \xc3\x97 ") + juce::String(size.height); }
     int rule = 0;
     void applyLength() {
         auto& document = processor.document;
         const auto grid = document.project().timeGrid();
         const auto value = grid.parseDuration(length.getText().trim().toStdString(), 0);
+        // The clip that ends last, which the composition has to reach.
         double lastClip = 0;
+        juce::String lastName;
         for (const auto& track : document.project().tracks) {
-            for (const auto& clip : track.clips) { lastClip = std::max(lastClip, clip.timing(document.project().tempo()).end()); }
+            for (const auto& clip : track.clips) {
+                const auto end = clip.timing(document.project().tempo()).end();
+                if (end > lastClip) {
+                    lastClip = end;
+                    lastName = clip.name.empty() ? track.name : clip.name;
+                }
+            }
         }
         // At least one frame: anything shorter has nothing to draw.
         const auto rate = document.project().frameRate;
         const auto frame = rate > 0 ? 1.0 / rate : 1.0 / 60.0;
         if (!value.has_value()) {
-            if (onError) { onError("Couldn't read \"" + length.getText().trim() + "\" as a length. Type one like " + juce::String(grid.durationLabel(0, document.project().duration)) + ", or seconds with s"); }
+            if (onError) { onError("Couldn't read \"" + length.getText().trim() + "\" as a length. Type one like " + juce::String(grid.durationLabel(0, document.project().duration)) + ", or seconds with s", {}, {}); }
         } else if (*value < frame - 1.0e-9 || *value > 24 * 3600) {
-            if (onError) { onError("Enter a length from one frame (" + juce::String(frame, 3) + " s) to 24 hours."); }
+            if (onError) { onError("Enter a length from one frame (" + juce::String(frame, 3) + " s) to 24 hours.", {}, {}); }
         } else if (*value < lastClip - 1.0e-9) {
-            if (onError) { onError("The composition runs at least to its last clip (" + juce::String(lastClip, 2) + " s)."); }
+            tooShort(*value, lastName);
         } else if (std::abs(*value - document.project().duration) > 1.0e-9) {
             document.edit("Change composition duration", [length = *value](motion::Project& project) { project.duration = length; });
         }
         refresh();
+    }
+    // Shorter than its clips: say what runs past, and offer to trim them
+    // to the new end, as long as the document is as it was when offered.
+    void tooShort(double length, const juce::String& lastName) {
+        auto& document = processor.document;
+        const auto end = juce::String(document.project().timeGrid().positionLabel(length));
+        int past = 0;
+        juce::String locked;
+        for (const auto& track : document.project().tracks) {
+            for (const auto& clip : track.clips) {
+                if (clip.timing(document.project().tempo()).end() <= length + 1.0e-9) { continue; }
+                ++past;
+                if (track.locked && locked.isEmpty()) { locked = track.name; }
+            }
+        }
+        const auto message = past > 1 ? juce::String(past) + " clips run past " + end + "." : lastName + " runs past " + end + ".";
+        if (!onError) { return; }
+        if (locked.isNotEmpty()) {
+            onError(message + " Unlock " + locked + " to trim it.", {}, {});
+            return;
+        }
+        const auto label = "Trim to " + end;
+        const juce::Component::SafePointer<MotionCompositionPanel> self(this);
+        onError(message, label, [self, length, label, generation = document.generation(), revision = document.revision()] {
+            if (self == nullptr) { return; }
+            auto& current = self->processor.document;
+            if (current.generation() != generation || current.revision() != revision) {
+                self->onError("The project changed since, so nothing was trimmed. Set the duration again.", {}, {});
+                return;
+            }
+            const auto trimmed = current.trimTo(length, label);
+            if (trimmed.failed()) { self->onError(trimmed.getErrorMessage(), {}, {}); }
+            self->refresh();
+        });
     }
     // The project's, so every composition in it: one undo step.
     void applySampleRate() {
@@ -304,27 +334,6 @@ private:
         if (std::abs(processor.document.mainProject().sampleRate - rate) >= .5) {
             processor.document.edit("Change the sample rate", [rate](motion::Project& project) { project.sampleRate = rate; });
         }
-    }
-    // A preset applies at once, as the project's own edit; Custom... opens
-    // the popover, and the field goes back to the size meanwhile.
-    void applyCanvas() {
-        const auto id = canvas.getSelectedId();
-        if (id == 1) {
-            refresh();
-            if (onCustomCanvas) { onCustomCanvas(canvas); }
-            return;
-        }
-        const auto index = id - 2;
-        if (index < 0 || index >= static_cast<int>(canvasPresets.size())) { return; }
-        const auto size = canvasPresets[static_cast<std::size_t>(index)].size;
-        const auto& current = processor.document.mainProject().exportSettings;
-        if (size.width != current.width || size.height != current.height) {
-            processor.document.edit("Change the canvas", [size](motion::Project& project) {
-                project.exportSettings.width = size.width;
-                project.exportSettings.height = size.height;
-            });
-        }
-        refresh();
     }
     // A typed rate, without its "fps", to three places at most.
     static juce::String rateText(double rate) {
@@ -362,5 +371,6 @@ private:
     juce::Label timingTitle, formatTitle, length;
     std::array<juce::Label, 3> timingCaptions;
     std::array<juce::Label, 2> formatCaptions;
-    juce::ComboBox frameRate, meter, sampleRate, canvas;
+    juce::ComboBox frameRate, meter, sampleRate;
+    MotionCanvasField canvas;
 };

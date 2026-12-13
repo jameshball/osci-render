@@ -108,8 +108,10 @@ private:
     void setUpCompositionNavigation();
     void setUpScene();
     void setUpScope();
-    // The canvas popover (any size), from the composition's Canvas field.
+    // The canvas popover (any size), from a Canvas field: Composition's sets
+    // the project's canvas; Export video's only picks a size, from `shown`.
     void showCanvasSettings(juce::Component& anchor);
+    void pickCanvas(juce::Component& anchor, VisualiserRenderSize shown, std::function<void(VisualiserRenderSize)> picked);
     void setUpTransport();
     void setUpLibrary();
     void setUpProperties();
@@ -307,7 +309,8 @@ private:
     void exportAudio();
     // What it last exported, to start from next time.
     std::optional<MotionProcessor::OutputMode> lastAudioExport;
-    void exportSignal(MotionProcessor::OutputMode mode, bool leaveOutLive = false);
+    // `stretches`: only those (the loop range), else the whole composition.
+    void exportSignal(MotionProcessor::OutputMode mode, bool leaveOutLive = false, std::optional<motion::Stretches> stretches = std::nullopt);
     void exportVideo(bool leaveOutLive = false);
     // True when FFmpeg is ready. Otherwise offers to download it, shows the
     // download in the status bar, and calls `resume` once it is in place.
@@ -323,6 +326,7 @@ private:
     std::uint64_t captureForExportGeneration = 0;
     bool captureForVideo = false;
     MotionProcessor::OutputMode captureForSignal = MotionProcessor::OutputMode::xyrgb;
+    std::optional<motion::Stretches> captureForSignalStretches;
     // A capture of the live source `live` was saved as `capture`.
     // `why` it ended by itself, if it did.
     void captured(motion::Id live, motion::Id capture, const juce::String& why = {});
@@ -706,7 +710,8 @@ private:
         std::atomic<double> soundtrackProgress { 0.0 };
         bool videoWithAudio = false;
         double sampleRate = 48000;
-        // Stills: only the stretches up to them are rendered.
+        // Only these are rendered: the loop range, or for stills the
+        // stretches up to them.
         std::optional<motion::Stretches> stretches;
     };
     std::shared_ptr<ExportState> exportState;

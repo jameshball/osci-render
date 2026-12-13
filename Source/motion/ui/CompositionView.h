@@ -351,7 +351,7 @@ private:
     MotionProcessor& processor;
     std::unique_ptr<motion::PreparedComposition> prepared;
     // The preview's segments, stroked together; the selection's draw on top.
-    osci::LineBatch lines, highlightedLines, hoveredLines;
+    osci::LineBatch lines, selectionGlow, highlightedLines, hoveredLines;
     std::optional<motion::Id> dropHover;
     bool effectDrag = false;
     motion::ui::PreviewGesture edit {processor.document};

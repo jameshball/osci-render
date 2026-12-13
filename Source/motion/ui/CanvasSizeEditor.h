@@ -1,8 +1,10 @@
 #pragma once
 
 #include "../../visualiser/RecordingSettings.h"
+#include "../model/Document.h"
 #include "Sheet.h"
 #include "ScrubField.h"
+#include <array>
 #include <optional>
 
 // Shared framing controls for the output canvas and video export: a preset,
@@ -84,8 +86,69 @@ private:
     motion::ui::ScrubField width, height;
 };
 
-// The output canvas at any size, from Custom... in the composition's Canvas
-// field.
+// The project's canvas set: an edit, saved and undone with it, wherever it
+// is set from.
+inline void setProjectCanvas(motion::Document& document, VisualiserRenderSize size) {
+    const auto& current = document.mainProject().exportSettings;
+    if (size.width == current.width && size.height == current.height) { return; }
+    document.edit("Change the canvas", [size](motion::Project& project) {
+        project.exportSettings.width = size.width;
+        project.exportSettings.height = size.height;
+    });
+}
+
+// The project's canvas as a field: the presets, then Custom... for any
+// size. The field shows the size; the list names the shapes. Composition's
+// Format and Export video share it, so the canvas is set the same way in
+// both.
+class MotionCanvasField final : public juce::ComboBox {
+public:
+    MotionCanvasField() {
+        setTitle("Canvas");
+        setTooltip("The picture's size: what the Scope frames and a video is exported at");
+        for (std::size_t index = 0; index < presets.size(); ++index) {
+            addItem(juce::String(presets[index].name) + motion::style::dot() + sizeText(presets[index].size), static_cast<int>(index) + 2);
+        }
+        addSeparator();
+        addItem("Custom...", 1);
+        motion::style::styleField(*this);
+        juce::ComboBox::onChange = [this] {
+            if (updating) { return; }
+            const auto id = getSelectedId();
+            const auto index = id - 2;
+            // The field goes back to the size until a choice is applied.
+            show(shown);
+            if (id == 1) {
+                if (onCustom) { onCustom(); }
+            } else if (index >= 0 && index < static_cast<int>(presets.size()) && onPreset) {
+                onPreset(presets[static_cast<std::size_t>(index)].size);
+            }
+        };
+    }
+    // A preset chosen, or Custom... (open the canvas popover from this field).
+    std::function<void(VisualiserRenderSize)> onPreset;
+    std::function<void()> onCustom;
+    // The size alone, preset or not: no item has that text, so a preset
+    // picked again still applies.
+    void show(VisualiserRenderSize size) {
+        shown = size;
+        updating = true;
+        setText(sizeText(size), juce::dontSendNotification);
+        updating = false;
+    }
+    static juce::String sizeText(VisualiserRenderSize size) { return juce::String(size.width) + juce::String::fromUTF8(" \xc3\x97 ") + juce::String(size.height); }
+
+private:
+    struct Preset {
+        const char* name;
+        VisualiserRenderSize size;
+    };
+    static constexpr std::array<Preset, 3> presets {{{"Square", {1024, 1024}}, {"Landscape", {1920, 1080}}, {"Portrait", {1080, 1920}}}};
+    VisualiserRenderSize shown {1024, 1024};
+    bool updating = false;
+};
+
+// The output canvas at any size, from Custom... in a Canvas field.
 class MotionCanvasSettings final : public motion::ui::Popover {
 public:
     explicit MotionCanvasSettings(VisualiserRenderSize size) : Popover("Canvas", "Apply", "Apply canvas"), canvas(size, caption, row, rowGap) {

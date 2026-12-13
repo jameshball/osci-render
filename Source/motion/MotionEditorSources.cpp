@@ -445,9 +445,10 @@ void MotionEditor::captured(motion::Id live, motion::Id capture, const juce::Str
         if (used.failed()) { statusBar.show(used.getErrorMessage()); return; }
         const auto video = captureForVideo;
         const auto mode = captureForSignal;
-        statusBar.show(first + "The capture now draws in place of " + name, MotionStatusBar::Kind::notice, video ? "Export video" : "Export audio", [owner, video, mode] {
+        const auto stretches = captureForSignalStretches;
+        statusBar.show(first + "The capture now draws in place of " + name, MotionStatusBar::Kind::notice, video ? "Export video" : "Export audio", [owner, video, mode, stretches] {
             if (owner == nullptr) { return; }
-            if (video) { owner->exportVideo(); } else { owner->exportSignal(mode); }
+            if (video) { owner->exportVideo(); } else { owner->exportSignal(mode, false, stretches); }
         });
         return;
     }

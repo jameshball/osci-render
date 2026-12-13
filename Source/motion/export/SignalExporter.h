@@ -14,14 +14,14 @@ namespace motion {
 // another (see Stretches), rather than the whole composition.
 class SignalExporter {
 public:
-    static juce::Result write(Project snapshot, const juce::File& destination, double sampleRate, const std::atomic<bool>& cancel, std::atomic<double>* progress = nullptr, hidden::Reach reach = squareScope(), const hidden::Bake* baked = nullptr, OutputMode mode = OutputMode::xyrgb) try {
+    static juce::Result write(Project snapshot, const juce::File& destination, double sampleRate, const std::atomic<bool>& cancel, std::atomic<double>* progress = nullptr, hidden::Reach reach = squareScope(), const hidden::Bake* baked = nullptr, OutputMode mode = OutputMode::xyrgb, const Stretches* stretches = nullptr) try {
         if (progress != nullptr) {
             progress->store(0.0, std::memory_order_relaxed);
         }
         if (cancel.load(std::memory_order_relaxed)) {
             return juce::Result::fail("Signal export cancelled.");
         }
-        return write(PreparedComposition(snapshot, sampleRate, &cancel, CompositionPurpose::signal, reach), destination, sampleRate, cancel, progress, baked, nullptr, mode);
+        return write(PreparedComposition(snapshot, sampleRate, &cancel, CompositionPurpose::signal, reach), destination, sampleRate, cancel, progress, baked, stretches, mode);
     } catch (...) {
         return juce::Result::fail("Couldn't prepare the beam for export.");
     }

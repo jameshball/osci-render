@@ -300,7 +300,7 @@ void MotionCompositionView::paint(juce::Graphics& g) {
     // whatever their colour.
     const auto anySelected = !partMode && (marquee.has_value() ? !marqueeClips.empty() || (marqueeAdds && selected != 0) : selected != 0);
     const motion::PreparedClip* clip = nullptr;
-    bool highlighted = false, pickable = false;
+    bool highlighted = false, dropTarget = false, pickable = false;
     auto chosen = picked.end();
     auto boxed = marqueeParts.end();
     for (const auto& piece : screenPieces()) {
@@ -312,7 +312,8 @@ void MotionCompositionView::paint(juce::Graphics& g) {
             const auto current = id == selected || (isSelected && isSelected(id)) || inSelectedGroup(id);
             const auto boxing = marquee.has_value() && !partMode;
             const auto inBox = std::find(marqueeClips.begin(), marqueeClips.end(), id) != marqueeClips.end();
-            highlighted = !partMode && ((boxing ? inBox || (marqueeAdds && current) : current) || (dropHover.has_value() && *dropHover != 0 && id == *dropHover));
+            dropTarget = !partMode && dropHover.has_value() && *dropHover != 0 && id == *dropHover;
+            highlighted = !partMode && (boxing ? inBox || (marqueeAdds && current) : current);
             // Picking parts, objects that can only be picked whole step back.
             pickable = partMode && partDrawing(*clip) != nullptr;
             chosen = pickable && (!marquee.has_value() || marqueeAdds) ? picked.find(id) : picked.end();
@@ -321,14 +322,20 @@ void MotionCompositionView::paint(juce::Graphics& g) {
         // Long, fast jumps in a traced beam fade so the shape reads over them.
         auto alpha = piece.shape < 0 ? std::min(1.0f, 12.0f / std::max(1.0f, piece.line.getLength())) * .8f : .85f;
         if (partMode && !pickable) { alpha *= .3f; }
-        if (anySelected && !highlighted) { alpha *= .55f; }
+        if (anySelected && !highlighted && !dropTarget) { alpha *= .55f; }
         // Lines beyond the orbit pivot fade with depth, so 3D reads at a glance.
         alpha *= depthFade(piece.depth);
         const auto shape = static_cast<std::size_t>(std::max(0, piece.shape));
         const auto isChosen = piece.shape >= 0 && ((chosen != picked.end() && chosen->second.shapes.contains(shape)) || (boxed != marqueeParts.end() && boxed->second.shapes.contains(shape)));
         const auto hovered = pickable && piece.shape >= 0 && hoverPart.has_value() && hoverPart->clip == clip->editorId() && hoverShapes.contains(shape);
-        if (highlighted || isChosen) {
+        if (isChosen || dropTarget) {
+            // A part picked, or where a dragged effect would land.
             highlightedLines.add(piece.line, motion::style::selection().withAlpha(alpha));
+        } else if (highlighted) {
+            // A selected object keeps its own colour and fades, and glows in
+            // it (not on its jumps), so it stands out and its colour reads.
+            if (piece.shape >= 0) { selectionGlow.add(piece.line, piece.colour.withMultipliedAlpha(alpha * .3f)); }
+            highlightedLines.add(piece.line, piece.colour.withMultipliedAlpha(alpha));
         } else if (hovered) {
             hoveredLines.add(piece.line, juce::Colours::white);
         } else {
@@ -337,6 +344,7 @@ void MotionCompositionView::paint(juce::Graphics& g) {
         }
     }
     lines.stroke(g, 1.0f);
+    selectionGlow.stroke(g, 4.0f);
     highlightedLines.stroke(g, 1.4f);
     hoveredLines.stroke(g, 2.0f);
     paintCameras(g, time);
@@ -825,15 +833,7 @@ bool MotionCompositionView::applyTransform(motion::Project& project, motion::Id 
     if (anyChange) {
         const auto scaling = gesture == Gesture::uniformScale || gesture == Gesture::scaleAxis;
         const std::string prefix = scaling ? "scale." : gesture == Gesture::rotateAxis ? "rotation." : "position.";
-        std::array<motion::Curve*, 3> axes {};
-        bool animated = false;
-        for (int axis = 0; axis < 3; ++axis) {
-            axes[static_cast<std::size_t>(axis)] = target->curve(prefix + "xyz"[axis]);
-            animated = animated || (axes[static_cast<std::size_t>(axis)] != nullptr && axes[static_cast<std::size_t>(axis)]->animated());
-        }
-        for (auto* curve : axes) {
-            if (animated && curve != nullptr) { curve->setKeyValue(localTime, curve->evaluateBase(localTime)); }
-        }
+        motion::keyedit::keyTogether({target->curve(prefix + "x"), target->curve(prefix + "y"), target->curve(prefix + "z")}, localTime);
     }
     return anyChange;
 }

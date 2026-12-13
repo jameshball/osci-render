@@ -1170,6 +1170,23 @@ private:
         expect(repeatedFile.loadFileAsData(repeated));
         expect(original == repeated);
 
+        beginTest("A range exports only its stretch, from its start");
+        {
+            const auto rangedFile = directory.getFile().getChildFile("ranged.wav");
+            const motion::Stretches range {{{3 / rate, 8 / rate}}};
+            expect(motion::SoundtrackExporter::write(prepared, rangedFile, rate, cancel, nullptr, &range).wasOk());
+            auto ranged = read(rangedFile);
+            expect(ranged != nullptr);
+            if (ranged != nullptr) {
+                expectEquals(ranged->lengthInSamples, static_cast<juce::int64>(5));
+                juce::AudioBuffer<float> part(2, 5);
+                expect(ranged->read(part.getArrayOfWritePointers(), 2, 0, 5));
+                for (int index = 0; index < 5; ++index) {
+                    expectWithinAbsoluteError(part.getSample(0, index), samples.getSample(0, index + 3), 0.000001f);
+                }
+            }
+        }
+
         beginTest("Projects without audio tracks export stereo silence for the whole duration");
         project.tracks.erase(project.tracks.end() - 1);
         const auto silentFile = directory.getFile().getChildFile("silent.wav");

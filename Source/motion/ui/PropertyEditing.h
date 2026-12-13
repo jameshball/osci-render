@@ -8,6 +8,7 @@
 #include "../model/KeyEdit.h"
 #include "../model/ModulationGraph.h"
 #include "../model/PropertySchema.h"
+#include <set>
 
 namespace motion::ui {
 // How a property is edited wherever it shows: a row of Properties, an
@@ -19,6 +20,7 @@ namespace motion::ui {
 class PropertyEditing {
 public:
     using Values = std::vector<std::pair<std::string, double>>;
+    using RowOf = std::function<std::vector<std::string>(const std::string&)>;
 
     PropertyEditing(Document& owner, std::function<double()> playheadTime, std::function<void(double)> seekTo)
         : document(owner), playhead(std::move(playheadTime)), seek(std::move(seekTo)) {}
@@ -29,6 +31,9 @@ public:
     std::function<void()> onKeyTimeEdited;
     // An edited or keyed property, whose curve the Graph shows.
     std::function<void(Id, const std::string&)> onPropertySelected;
+    // The properties of the row `property` is edited in, itself included;
+    // unset, each value is its own.
+    RowOf rowOf;
 
     // Where in a target's own time its edits land: a drag's, while one is
     // under way; else the selected key's; else the playhead's frame.
@@ -99,7 +104,7 @@ public:
             return;
         }
         auto updated = gesture.start();
-        const auto changed = write(updated, gestureTarget, values, gestureTime);
+        const auto changed = write(updated, gestureTarget, values, gestureTime, rowOf);
         gesture.show(std::move(updated), changed);
     }
     void end(const juce::String& label) {
@@ -114,7 +119,7 @@ public:
         if (!found.has_value() || found->locked || values.empty()) { return; }
         const auto time = editTime(*found);
         document.tryEditCoalesced(label, "property:" + juce::String(target) + ":" + juce::String(values.front().first),
-            [&](Project& project) { return write(project, target, values, time); });
+            [&](Project& project) { return write(project, target, values, time, rowOf); });
         if (onPropertySelected) { onPropertySelected(target, values.front().first); }
         if (onKeyTimeEdited) { onKeyTimeEdited(); }
     }
@@ -144,7 +149,7 @@ public:
         const auto found = findPropertyTarget(document.project(), target);
         if (!found.has_value() || found->locked) { return; }
         const auto time = editTime(*found);
-        document.edit(label, [&](Project& project) { write(project, target, values, time); });
+        document.edit(label, [&](Project& project) { write(project, target, values, time, rowOf); });
         if (onKeyTimeEdited) { onKeyTimeEdited(); }
     }
 
@@ -224,8 +229,9 @@ private:
         return best;
     }
     // Writes `values` at `time`, making curves the project never stored;
-    // true when any changed.
-    static bool write(Project& project, Id target, const Values& values, double time) {
+    // true when any changed. Each row written (`rowOf`) then keys together,
+    // as the Scene keys a drag (keyedit::keyTogether).
+    static bool write(Project& project, Id target, const Values& values, double time, const RowOf& rowOf) {
         auto changed = false;
         for (const auto& [property, value] : values) {
             auto* curve = editableCurve(project, target, property);
@@ -233,6 +239,21 @@ private:
             const auto before = *curve;
             keyedit::setValue(*curve, time, value);
             changed = changed || !before.sameAuthoring(*curve);
+        }
+        if (!rowOf) { return changed; }
+        std::set<std::vector<std::string>> rows;
+        for (const auto& [property, value] : values) { rows.insert(rowOf(property)); }
+        for (const auto& row : rows) {
+            // Only a row with something animated: a still row stays unstored.
+            const auto found = findPropertyTarget(project, target);
+            const auto animated = found.has_value() && std::any_of(row.begin(), row.end(), [&](const std::string& property) {
+                const auto* curve = found->curve(property);
+                return curve != nullptr && curve->animated();
+            });
+            if (!animated) { continue; }
+            std::vector<Curve*> curves;
+            for (const auto& property : row) { curves.push_back(editableCurve(project, target, property)); }
+            changed = keyedit::keyTogether(curves, time) || changed;
         }
         return changed;
     }

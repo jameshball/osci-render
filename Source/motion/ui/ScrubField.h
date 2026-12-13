@@ -5,8 +5,10 @@
 #include "../model/PropertySchema.h"
 
 // A compact numeric field. Horizontal drag scrubs (Shift fine, Cmd coarse),
-// double-click or Return types a value, Escape cancels. Every gesture reports
-// begin/change/end so owners can preview live and commit one undo step.
+// double-click or Return types a value, Escape cancels. As in a spreadsheet,
+// Tab takes the value and opens the next field for typing, and a digit typed
+// into a focused field starts a value. Every gesture reports begin/change/end
+// so owners can preview live and commit one undo step.
 namespace motion::ui {
 class ScrubField final : public juce::Component, public juce::SettableTooltipClient, private juce::TextEditor::Listener {
 public:
@@ -130,8 +132,31 @@ public:
         }
     }
     void mouseDoubleClick(const juce::MouseEvent&) override { beginTyping(); }
+    // Reached by Tab: ready to type, as the field left was.
+    void focusGained(FocusChangeType cause) override {
+        if (cause == focusChangedByTabKey) { beginTyping(); }
+        repaint();
+    }
+    void focusLost(FocusChangeType) override { repaint(); }
     bool keyPressed(const juce::KeyPress& key) override {
+        if (key.getKeyCode() == juce::KeyPress::tabKey) {
+            // While typing, the editor passes Tab up: the value is taken first.
+            const juce::Component::SafePointer<ScrubField> self(this);
+            finishTyping(true);
+            if (self != nullptr) { moveKeyboardFocusToSibling(!key.getModifiers().isShiftDown()); }
+            return true;
+        }
+        if (editor.isVisible()) { return false; }
         if (key == juce::KeyPress::returnKey) { beginTyping(); return true; }
+        // Select all here is the field's text, never everything in the project.
+        if (key == juce::KeyPress('a', juce::ModifierKeys::commandModifier, 0)) { beginTyping(); return true; }
+        const auto typed = key.getTextCharacter();
+        if (!key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() && (juce::CharacterFunctions::isDigit(typed) || typed == '-' || typed == '.')) {
+            beginTyping();
+            editor.setText(juce::String::charToString(typed), juce::dontSendNotification);
+            editor.moveCaretToEnd();
+            return true;
+        }
         if (key == juce::KeyPress::escapeKey && dragging) {
             // Escape mid-drag puts the value back; the rest of the drag is ignored.
             dragging = false;

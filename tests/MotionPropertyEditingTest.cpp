@@ -117,6 +117,54 @@ public:
             expect(f.undo.getUndoDescription() == "Remove position keys");
         }
 
+        beginTest("A row with anything animated keys together, as the Scene keys a drag");
+        {
+            Fixture f;
+            // position.x has keys at 1 and 3; y and z have a value, no keys.
+            f.playhead = 1;
+            expect(f.editing.type(Fixture::clip, "position.y", ".1") && f.editing.type(Fixture::clip, "position.z", ".2"), "without a row, each value its own");
+            expect(!f.curve(Fixture::clip, "position.y").animated());
+            f.editing.rowOf = [](const std::string& property) {
+                return property.starts_with("position.") ? std::vector<std::string> {"position.x", "position.y", "position.z"} : std::vector<std::string> {property};
+            };
+            f.playhead = 2;
+            expect(f.editing.type(Fixture::clip, "position.y", ".25"), "a still value in an animated row");
+            const auto keyedTogether = f.curve(Fixture::clip, "position.x").hasKeyAt(2) && f.curve(Fixture::clip, "position.y").hasKeyAt(2) && f.curve(Fixture::clip, "position.z").hasKeyAt(2);
+            expect(keyedTogether, "keys the whole row");
+            expect(f.editing.state(Fixture::clip, {"position.x", "position.y", "position.z"}).key == motion::ui::KeyframeButton::State::keyed, "the diamond full");
+            expectWithinAbsoluteError(f.curve(Fixture::clip, "position.y").evaluateBase(2), .25, 1.0e-9, "at the value typed");
+            expectWithinAbsoluteError(f.curve(Fixture::clip, "position.z").evaluateBase(2), .2, 1.0e-9, "the rest at the values they had");
+            f.undo.undo();
+            expect(!f.curve(Fixture::clip, "position.z").hasKeyAt(2) && !f.curve(Fixture::clip, "position.y").animated(), "one undo step for all of it");
+            expect(f.editing.type(Fixture::clip, "opacity", "40%"));
+            expect(!f.curve(Fixture::clip, "opacity").animated() && !f.curve(Fixture::clip, "position.z").hasKeyAt(2), "a still row keys nothing");
+        }
+
+        beginTest("Trimming to a shorter duration cuts what runs past, in one step, unless a track is locked");
+        {
+            Fixture f;
+            const auto clipEnd = [&f] {
+                const auto& project = f.document.project();
+                const auto& clip = project.tracks[0].clips.front();
+                return clip.timing(project.tempo()).end();
+            };
+            f.document.edit("Lock", [](motion::Project& project) { project.tracks.change(0).locked = true; });
+            expect(f.document.trimTo(4, "Trim to 4s").failed() && std::abs(clipEnd() - 8) < 1.0e-9, "a locked track refuses it");
+            f.document.edit("Unlock", [](motion::Project& project) { project.tracks.change(0).locked = false; });
+            expect(f.document.trimTo(4, "Trim to 4s").wasOk());
+            expect(std::abs(clipEnd() - 4) < 1.0e-9 && std::abs(f.document.project().duration - 4) < 1.0e-9, "cut at the end, the composition that long");
+            expect(f.undo.getUndoDescription() == "Trim to 4s");
+            f.undo.undo();
+            expect(std::abs(clipEnd() - 8) < 1.0e-9 && std::abs(f.document.project().duration - 10) < 1.0e-9, "one step");
+            f.document.edit("Move", [](motion::Project& project) {
+                auto& clip = project.tracks.change(0).clips.front();
+                auto timing = clip.timing(project.tempo());
+                timing.moveTo(5);
+                clip.setTiming(timing, project.tempo());
+            });
+            expect(f.document.trimTo(4, "Trim to 4s").wasOk() && f.document.project().tracks[0].clips.empty(), "a clip starting after the end goes");
+        }
+
         beginTest("Stepping between keys skips the one at the edit time");
         {
             Fixture f;

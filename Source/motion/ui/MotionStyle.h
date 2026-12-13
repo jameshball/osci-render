@@ -62,6 +62,9 @@ inline juce::Colour gridZero() { return juce::Colours::white.withAlpha(.12f); }
 // display: the app's name on the start screen, and nothing else.
 // The separator between short facts, as in the status bar.
 inline juce::String dot() { return juce::String::fromUTF8(" \xc2\xb7 "); }
+// How a typed time or length reads, for every field that takes one.
+inline juce::String timeHint() { return "a time as the ruler shows it, or with s for seconds, f for frames or b for bars.beats (5.1b)"; }
+inline juce::String lengthHint() { return "a length as the ruler shows it, or with s for seconds, f for frames or b for bars.beats (1.2b is a bar and two beats)"; }
 // A number without decimals when it is whole, else with this many.
 inline juce::String trimmed(double value, int decimals) { return juce::String(value, value == std::round(value) ? 0 : decimals); }
 inline juce::String hertz(double value) { return trimmed(value, 2) + " Hz"; }

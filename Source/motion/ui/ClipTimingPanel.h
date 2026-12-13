@@ -17,7 +17,7 @@ public:
         addAndMakeVisible(title);
         const std::array<const char*, 4> labels {"Start", "Duration", "Offset", "Speed"};
         const std::array<const char*, 4> names {"Clip start", "Clip duration", "Clip source offset", "Clip speed"};
-        const std::array<const char*, 4> hints {"", "Musical lengths read bars.beats (1.2 is a bar and two beats); add s for seconds", "Slips the source and its animation inside the clip",
+        const std::array<juce::String, 4> hints {"Type " + motion::style::timeHint(), "Type " + motion::style::lengthHint(), "Slips the source and its animation inside the clip",
             "Playback multiplier; the clip's duration stays the same"};
         for (std::size_t i = 0; i < values.size(); ++i) {
             motion::style::inspector::styleCaption(captions[i], labels[i]);

@@ -16,7 +16,7 @@ public:
         name.setText(initialName, false);
         initialPosition = juce::String(grid.positionLabel(seconds));
         position.setText(initialPosition, false);
-        position.setTooltip("Type a time as the ruler shows it, or add s for seconds or f for frames.");
+        position.setTooltip("Type " + motion::style::timeHint());
         // Positions read like the other number fields: right-aligned.
         position.setJustification(juce::Justification::centredRight);
         name.setJustification(juce::Justification::centredLeft);
