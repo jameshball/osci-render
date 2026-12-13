@@ -893,8 +893,8 @@ void MotionPropertyInspector::openColourPicker(Row& row) {
     picker->onBegin = [this] { editing.begin(target, "colour.hue"); };
     // The hue stays as near the one shown as it can, whole turns kept, so
     // a key at 370° picks up from there rather than jumping back a turn.
-    picker->onChangeHsb = [this, near = shown.hue](osci::ColourPicker::Hsb hsb) {
-        editing.preview({{"colour.hue", motion::nearestHue(hsb[0] * 360.0, near)}, {"colour.saturation", hsb[1] * 100.0}, {"colour.brightness", hsb[2] * 100.0}});
+    picker->onChangeHsb = [this, shownHue = shown.hue](osci::ColourPicker::Hsb hsb) {
+        editing.preview({{"colour.hue", motion::nearestHue(hsb[0] * 360.0, shownHue)}, {"colour.saturation", hsb[1] * 100.0}, {"colour.brightness", hsb[2] * 100.0}});
     };
     picker->onEnd = [this] {
         editing.end("Change colour");

@@ -56,10 +56,11 @@ inline Hsb rgbToHsb(std::array<double, 3> rgb, double greyHue = 0) {
     return colour;
 }
 
-// `hue` turned by whole turns to the nearest it can be to `near`, so a
-// colour moving across red goes the short way.
-inline double nearestHue(double hue, double near) {
-    if (!std::isfinite(hue) || !std::isfinite(near)) { return hue; }
-    return hue + 360.0 * std::round((near - hue) / 360.0);
+// `hue` turned by whole turns to the nearest it can be to `target`, so a
+// colour moving across red goes the short way. (Not `near`: Windows headers
+// define it as a macro.)
+inline double nearestHue(double hue, double target) {
+    if (!std::isfinite(hue) || !std::isfinite(target)) { return hue; }
+    return hue + 360.0 * std::round((target - hue) / 360.0);
 }
 }
