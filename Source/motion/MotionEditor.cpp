@@ -659,6 +659,11 @@ void MotionEditor::timerCallback() {
         statusBar.setStatistics(line.joinIntoString(dot), details.joinIntoString("\n"));
     }
     processor.collectPreparedState();
+    // The Graph draws a loudness modulator's Result from what playback prepared.
+    if (processor.soundtrackLoudnessRevision() != shownLoudnessRevision) {
+        shownLoudnessRevision = processor.soundtrackLoudnessRevision();
+        if (curveEditor.isVisible()) { curveEditor.repaint(); }
+    }
     processor.followPlayhead();
     assetLibrary.updateLiveStatus();
     const auto restoreError = processor.takeRestoreError();

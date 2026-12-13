@@ -99,6 +99,10 @@ public:
     motion::LiveTextureController& textureInputs() { return *textures; }
     bool isPreparingComposition() const { return acceptedPreparationRevision != preparationRevision; }
     juce::String getPreparationError() const { return preparationError; }
+    // Message thread: the soundtrack's loudness by band as the last prepared
+    // composition built it, for the Graph; the count moves when it changes.
+    const motion::SoundtrackEnvelopes& soundtrackLoudness() const { return loudness; }
+    std::uint64_t soundtrackLoudnessRevision() const { return loudnessRevision; }
     // Message thread: prepares `project` for playback off the audio thread.
     // Editors pass transient previews this way too; saved state is untouched.
     void prepareComposition(const motion::Project& project);
@@ -119,6 +123,8 @@ private:
     double preparationSampleRate = 48000;
     motion::hidden::Reach preparationReach;
     juce::String preparationError;
+    motion::SoundtrackEnvelopes loudness;
+    std::uint64_t loudnessRevision = 0;
     std::uint64_t previousRevision = 0;
     bool wasPlaying = false;
     // The fraction of a sample a slow or fast speed has carried over.

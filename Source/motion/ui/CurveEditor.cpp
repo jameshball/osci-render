@@ -1153,12 +1153,14 @@ juce::Colour MotionCurveEditor::primaryColour(const motion::PropertyTarget& targ
 
 std::shared_ptr<const motion::CurveDrivers> MotionCurveEditor::resultDrivers(const motion::Curve& curve) {
     const auto& document = processor.document;
-    const auto key = std::make_tuple(document.generation(), document.revision(), targetId, propertyName);
+    const auto key = std::make_tuple(document.generation(), document.revision(), processor.soundtrackLoudnessRevision(), targetId, propertyName);
     if (key != driversKey) {
         driversKey = key;
         auto copy = curve;
         copy.drivers.reset();
-        motion::PreparedDrivers prepared(nullptr);
+        // The soundtrack's loudness as playback last prepared it, so a
+        // loudness modulator's Result follows the music.
+        motion::PreparedDrivers prepared([loudness = processor.soundtrackLoudness()](motion::ModulationBand band) { return loudness[static_cast<std::size_t>(band)]; });
         prepared.drive(copy, document.project(), motion::ClipTiming {}, targetId, propertyName);
         cachedDrivers = copy.drivers;
     }

@@ -349,6 +349,8 @@ struct PreparedComposition {
         return &cameras.front();
     }
 
+    // The soundtrack's loudness by band, as far as preparation built it.
+    const SoundtrackEnvelopes& soundtrackLoudness() const { return loudness; }
     bool hasCompositionEffects() const { return !effects.empty(); }
     const std::vector<PreparedEffect>& compositionEffects() const { return effects; }
     osci::Point applyCompositionEffects(osci::Point point, double time) const {

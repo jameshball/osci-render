@@ -128,7 +128,7 @@ private:
     // The edited property's routed modulators and link, prepared once per
     // document revision (null when nothing drives it).
     std::shared_ptr<const motion::CurveDrivers> resultDrivers(const motion::Curve& curve);
-    std::tuple<std::uint64_t, std::uint64_t, motion::Id, std::string> driversKey;
+    std::tuple<std::uint64_t, std::uint64_t, std::uint64_t, motion::Id, std::string> driversKey;
     std::shared_ptr<const motion::CurveDrivers> cachedDrivers;
     // Round value ticks: steps of 1, 2 or 5 times a power of ten.
     static double valueStep(double span, int wanted);
