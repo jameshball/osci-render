@@ -186,13 +186,13 @@ void MotionEditor::resized() {
     const auto room = editing.getHeight() - 20;
     sceneTools.setCompact(room < sceneTools.fullHeight());
     sceneTools.setVisible(room >= sceneTools.preferredHeight());
-    sceneTools.setBounds(editing.getX() + 8, editing.getY() + 9, sceneTools.preferredWidth(), sceneTools.preferredHeight());
+    sceneTools.place({editing.getX() + 8, editing.getY() + 9});
     composition.setBounds(editing.withTrimmedTop(1));
-    composition.setCoveredLeft(sceneTools.isVisible() ? sceneTools.getRight() - composition.getX() : 0);
+    composition.setCoveredLeft(sceneTools.isVisible() ? sceneTools.restingRight() - composition.getX() : 0);
     sceneTools.toFront(false);
     // The ways of picking parts open beside the parts tool while it is on.
     partPickTools.setVisible(sceneTools.isVisible() && composition.inPartMode());
-    partPickTools.setBounds(sceneTools.getRight() + 4, sceneTools.getY() + sceneTools.parts.getY() - motion::icons::ToolStrip::inset, partPickTools.preferredWidth(), partPickTools.preferredHeight());
+    partPickTools.setBounds(sceneTools.restingRight() + 4, sceneTools.getY() + sceneTools.parts.getY() - motion::icons::ToolStrip::inset, partPickTools.preferredWidth(), partPickTools.preferredHeight());
     partPickTools.toFront(false);
     // A drawing or text being edited takes over the Scene.
     if (sceneEditor != nullptr) {

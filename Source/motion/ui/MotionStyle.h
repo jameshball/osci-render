@@ -181,6 +181,14 @@ inline const std::array<TrackLabel, 9>& trackLabels() {
     return labels;
 }
 
+// The clock animations run on, in milliseconds. OSCI_MOTION_SLOW_ANIMATIONS=20
+// in the environment slows it twenty times, to check an animation frame by
+// frame.
+inline double animationClock() {
+    static const auto slowdown = std::max(1.0, juce::SystemStats::getEnvironmentVariable("OSCI_MOTION_SLOW_ANIMATIONS", "1").getDoubleValue());
+    return juce::Time::getMillisecondCounterHiRes() / slowdown;
+}
+
 // A short eased fade for hover feedback. It runs only while changing.
 class Fade final {
 public:

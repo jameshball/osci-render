@@ -170,6 +170,10 @@ public:
         }
     }
     float iconSize = style::iconLarge;
+    // In a strip that names its tools, a button is as wide as its row: the
+    // icon keeps the row's first square cell, and the strip draws the hover.
+    bool iconAtStart = false;
+    bool washOnHover = true;
     void buttonStateChanged() override { fade.follow(*this); }
     void paintButton(juce::Graphics& g, bool, bool down) override {
         const auto bounds = getLocalBounds().toFloat().reduced(1.0f);
@@ -177,14 +181,17 @@ public:
         if (on) {
             g.setColour(onColour.withMultipliedAlpha(down ? 1.3f : 1.0f));
             g.fillRoundedRectangle(bounds, style::radiusControl);
-        } else if (fade.value() > 0.0f || down) {
-            g.setColour(style::wash(fade.value(), down));
+        } else if ((washOnHover && fade.value() > 0.0f) || down) {
+            g.setColour(style::wash(washOnHover ? fade.value() : 0.0f, down));
             g.fillRoundedRectangle(bounds, style::radiusControl);
         }
-        const auto idle = osci::Colours::text().withAlpha(.72f);
-        const auto colour = tint.has_value() ? *tint : on ? juce::Colours::white : idle.interpolatedWith(osci::Colours::text(), fade.value());
-        draw(g, icon, bounds, colour.withMultipliedAlpha(isEnabled() ? 1.0f : .35f), iconSize);
+        const auto colour = tint.has_value() ? *tint : on ? juce::Colours::white : idle().interpolatedWith(osci::Colours::text(), fade.value());
+        const auto iconArea = iconAtStart ? getLocalBounds().withWidth(getHeight()).toFloat().reduced(1.0f) : bounds;
+        draw(g, icon, iconArea, colour.withMultipliedAlpha(isEnabled() ? 1.0f : .35f), iconSize);
     }
+    // How far the hover has faded in, from 0 to 1.
+    float hover() const { return fade.value(); }
+    static juce::Colour idle() { return osci::Colours::text().withAlpha(.72f); }
     // A glyph that keeps its own colour (the red record dot), and the fill
     // behind a button that is on.
     std::optional<juce::Colour> tint;
@@ -270,13 +277,19 @@ public:
             }
             for (auto* button : group) {
                 if (!button->isVisible()) { continue; }
-                button->setBounds(horizontal ? position : inset, horizontal ? inset : position, cell, cell);
+                button->setBounds(origin.x + (horizontal ? position : inset), origin.y + (horizontal ? inset : position), horizontal ? cell : across, cell);
                 position += cell;
             }
         }
         repaint();
     }
-private:
+protected:
+    // Where the strip's panel starts within it (room for a shadow), and how
+    // wide its buttons run across (wider when it names them).
+    juce::Point<int> origin;
+    int across = cell;
+    // Each separator's offset along the strip, from the panel's start.
+    std::vector<int> separators;
     int length() const {
         int total = inset * 2, shown = 0;
         for (const auto& group : groups) {
@@ -286,7 +299,7 @@ private:
         }
         return total;
     }
+private:
     std::vector<std::vector<juce::Button*>> groups;
-    std::vector<int> separators;
 };
 }

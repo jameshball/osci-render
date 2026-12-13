@@ -5,8 +5,10 @@
 #include "KeyPositions.h"
 
 // Blender-style tools inside the Scene: a vertical strip with the transform
-// tools, the motion path, free look and framing, and Look through.
-class MotionSceneToolbar final : public motion::icons::ToolStrip {
+// tools, the motion path, free look and framing, and Look through. Rest the
+// pointer on it and it widens to name every tool and its key; one ring
+// glides to the tool under the pointer.
+class MotionSceneToolbar final : public motion::icons::ToolStrip, private juce::Timer {
 public:
     using Tool = motion::icons::Button;
 
@@ -16,18 +18,17 @@ public:
         path.setClickingTogglesState(true);
         faces.setClickingTogglesState(true);
         faces.setToggleState(true, juce::dontSendNotification);
-        move.setTooltip("Move (G)");
-        rotate.setTooltip("Rotate (R)");
-        scale.setTooltip("Scale (S)");
-        anchor.setTooltip("Anchor (Y): drag the point the object rotates and scales about");
-        parts.setTooltip("Pick parts (Tab)");
-        path.setTooltip("Motion path (P)");
-        faces.setTooltip("Solid view: faces hide the lines behind them");
-        fly.setTooltip("Free look (N): move the mouse to look around, " + motion::ui::keysAtPositions({motion::ui::KeyPosition::w, motion::ui::KeyPosition::a, motion::ui::KeyPosition::s, motion::ui::KeyPosition::d}) + " or the arrows to move, Esc to finish");
-        frame.setTooltip("Frame selection (F)");
+        // Their names are on the strip: a tooltip says only what a name can't.
+        anchor.setTooltip("Drag the point the object rotates and scales about");
+        faces.setTooltip("Faces hide the lines behind them");
+        fly.setTooltip("Move the mouse to look around, " + motion::ui::keysAtPositions({motion::ui::KeyPosition::w, motion::ui::KeyPosition::a, motion::ui::KeyPosition::s, motion::ui::KeyPosition::d}) + " or the arrows to move, Esc to finish");
         lookThrough.setClickingTogglesState(true);
+        for (auto* tool : tools()) {
+            tool->iconAtStart = true;
+            tool->washOnHover = false;
+        }
         setGroups({{&move, &rotate, &scale, &anchor, &parts}, {&path, &faces, &fly, &frame}, {&lookThrough}});
-        resized();
+        addMouseListener(this, true);
     }
     Tool move {"Move tool", motion::icons::Icon::move}, rotate {"Rotate tool", motion::icons::Icon::rotate}, scale {"Scale tool", motion::icons::Icon::scale}, anchor {"Anchor tool", motion::icons::Icon::anchor}, parts {"Pick parts", motion::icons::Icon::parts};
     Tool lookThrough {"Look through camera", motion::icons::Icon::videocam};
@@ -37,13 +38,226 @@ public:
         if (compact == value) { return; }
         compact = value;
         for (auto* tool : {&path, &faces, &fly, &frame}) { tool->setVisible(!compact); }
-        resized();
+        place(anchorPoint);
     }
     int fullHeight() const {
         const auto camera = lookThrough.isVisible() ? 1 : 0;
         return cell * (9 + camera) + groupGap * (1 + camera) + inset * 2;
     }
     bool compact = false;
+
+    // Puts the strip's panel's top left at `point` in the parent. Widened,
+    // the strip also holds the room its shadow needs.
+    void place(juce::Point<int> point) {
+        anchorPoint = point;
+        const auto margin = open > 0.0f ? shadowMargin : 0;
+        origin = {margin, margin};
+        panelWidth = juce::roundToInt(juce::jmap(open, static_cast<float>(preferredWidth()), static_cast<float>(wideWidth())));
+        setBounds(point.x - margin, point.y - margin, panelWidth + 2 * margin, preferredHeight() + 2 * margin);
+        resized();
+    }
+    // Where the panel ends at rest: what the Scene keeps clear of.
+    int restingRight() const { return anchorPoint.x + preferredWidth(); }
+    // How far it has widened, from 0 to 1.
+    float openness() const { return open; }
+    // A tool's key, as its row shows it ("" for none).
+    juce::String keyFor(const juce::Button& tool) const {
+        for (const auto& [named, name] : names) {
+            if (named == &tool) { return name.second; }
+        }
+        return {};
+    }
+
+    bool hitTest(int x, int y) override { return panel().contains(x, y); }
+    void resized() override {
+        across = panelWidth - 2 * inset;
+        ToolStrip::resized();
+    }
+    void paint(juce::Graphics& g) override {
+        const auto bounds = panel().toFloat();
+        if (open > 0.0f) {
+            juce::Path shape;
+            shape.addRoundedRectangle(bounds, motion::style::radiusPanel);
+            juce::DropShadow(juce::Colours::black.withAlpha(.45f * open), 22, {0, 8}).drawForPath(g, shape);
+        }
+        motion::style::fillFloatingPanel(g, bounds, osci::Colours::veryDark());
+        g.setColour(motion::style::hairline());
+        for (const auto at : separators) { g.fillRect(bounds.getX() + inset + 4.0f, bounds.getY() + static_cast<float>(at), bounds.getWidth() - 2.0f * inset - 8.0f, 1.0f); }
+    }
+    // The ring, then the names over everything.
+    void paintOverChildren(juce::Graphics& g) override {
+        const auto bounds = panel();
+        g.reduceClipRegion(bounds.reduced(1));
+        if (lens.alpha > 0.0f) {
+            const auto ring = juce::Rectangle<float>(bounds.getX() + inset + 1.0f, bounds.getY() + lens.y + 1.0f, bounds.getWidth() - 2.0f * inset - 2.0f, cell - 2.0f);
+            g.setColour(juce::Colours::white.withAlpha(.04f * lens.alpha));
+            g.fillRoundedRectangle(ring, motion::style::radiusControl);
+            g.setColour(juce::Colours::white.withAlpha(.26f * lens.alpha));
+            g.drawRoundedRectangle(ring.reduced(.5f), motion::style::radiusControl, 1.0f);
+        }
+        if (open <= 0.0f) { return; }
+        int row = 0;
+        for (auto* tool : tools()) {
+            if (!tool->isVisible()) { continue; }
+            const auto& label = labels[static_cast<size_t>(row++)];
+            if (label.alpha <= 0.0f) { continue; }
+            const auto& name = names.at(tool);
+            // Laid out at the full width, so the edge uncovers them.
+            auto text = tool->getBounds().withWidth(wideWidth() - 2 * inset).withTrimmedLeft(cell + nameGap).withTrimmedRight(keysInset).toFloat().translated(label.shift, 0.0f);
+            const auto on = tool->getToggleState();
+            const auto enabled = tool->isEnabled() ? 1.0f : .35f;
+            const auto nameColour = on ? juce::Colours::white : Tool::idle().interpolatedWith(osci::Colours::text(), tool->hover());
+            g.setColour(nameColour.withMultipliedAlpha(label.alpha * enabled));
+            g.setFont(motion::style::body());
+            g.drawText(name.first, text, juce::Justification::centredLeft, false);
+            const auto keysColour = on ? juce::Colours::white.withAlpha(.62f) : osci::Colours::textSubtle().interpolatedWith(osci::Colours::textMuted(), tool->hover());
+            g.setColour(keysColour.withMultipliedAlpha(label.alpha * enabled));
+            g.setFont(motion::style::caption());
+            g.drawText(name.second, text, juce::Justification::centredRight, false);
+        }
+    }
+
+    void mouseEnter(const juce::MouseEvent& event) override { pointerAt(event.getEventRelativeTo(this).getPosition()); }
+    void mouseMove(const juce::MouseEvent& event) override { pointerAt(event.getEventRelativeTo(this).getPosition()); }
+    void mouseExit(const juce::MouseEvent& event) override { pointerAt(event.getEventRelativeTo(this).getPosition()); }
+
+private:
+    // Timings and curves as in the mockup (research/mockups/toolbar).
+    static constexpr int shadowMargin = 30, nameGap = 4, keysGap = 12, keysInset = 9;
+    static constexpr double restBeforeOpening = 180.0, restBeforeClosing = 150.0;
+    static constexpr double opening = 220.0, closing = 170.0, namesDelay = 60.0, namesStagger = 10.0, namesIn = 160.0, namesOut = 80.0, lensGlide = 170.0, lensFade = 120.0;
+
+    std::array<Tool*, 10> tools() { return {&move, &rotate, &scale, &anchor, &parts, &path, &faces, &fly, &frame, &lookThrough}; }
+    juce::Rectangle<int> panel() const { return {origin.x, origin.y, panelWidth, preferredHeight()}; }
+    int wideWidth() const {
+        float widest = 0.0f;
+        for (const auto& [tool, name] : names) {
+            const auto keys = juce::TextLayout::getStringWidth(motion::style::caption(), name.second);
+            widest = std::max(widest, juce::TextLayout::getStringWidth(motion::style::body(), name.first) + (keys > 0.0f ? keysGap + keys : 0.0f));
+        }
+        return 2 * inset + cell + nameGap + juce::roundToInt(std::ceil(widest)) + keysInset;
+    }
+
+    void pointerAt(juce::Point<int> point) {
+        const auto inside = panel().contains(point);
+        Tool* over = nullptr;
+        if (inside) {
+            for (auto* tool : tools()) {
+                if (tool->isVisible() && tool->getBounds().contains(point)) { over = tool; }
+            }
+        }
+        aimLens(over);
+        if (inside == wanted) { return; }
+        wanted = inside;
+        // Back in while it is still open: no wait.
+        if (wanted && open > 0.0f) {
+            stopTimer();
+            setOpen(true);
+            return;
+        }
+        startTimer(static_cast<int>(wanted ? restBeforeOpening : restBeforeClosing));
+    }
+    void timerCallback() override {
+        stopTimer();
+        setOpen(wanted);
+    }
+
+    static float clamp01(double value) { return static_cast<float>(juce::jlimit(0.0, 1.0, value)); }
+    double now() const { return motion::style::animationClock(); }
+
+    void setOpen(bool shouldOpen) {
+        if (shouldOpen == opened && phaseStart > 0.0) { return; }
+        opened = shouldOpen;
+        phaseStart = now();
+        openFrom = open;
+        for (auto& label : labels) { label.from = label.alpha; }
+        if (shouldOpen) { toFront(false); }
+        animate();
+    }
+    void aimLens(Tool* tool) {
+        if (tool == lens.target) { return; }
+        lens.target = tool;
+        const auto t = now();
+        lens.alphaFrom = lens.alpha;
+        lens.alphaStart = t;
+        if (tool != nullptr) {
+            const auto y = static_cast<float>(tool->getY() - origin.y);
+            // Coming in, it appears where the pointer is; between tools it glides.
+            lens.yFrom = lens.alpha > 0.0f ? lens.y : y;
+            lens.yTo = y;
+            lens.yStart = t;
+        }
+        animate();
+    }
+
+    void animate() {
+        if (!frames.has_value()) { frames.emplace(this, [this] { step(); }); }
+        step();
+    }
+    void step() {
+        const auto t = now();
+        bool moving = false;
+        // The width.
+        const auto since = t - phaseStart;
+        if (phaseStart > 0.0) {
+            if (opened) {
+                open = openFrom + (1.0f - openFrom) * openCurve(clamp01(since / opening));
+                moving |= since < opening;
+            } else {
+                open = openFrom * (1.0f - closeCurve(clamp01(since / closing)));
+                moving |= since < closing;
+            }
+        }
+        // The names: in one after another, out together.
+        for (size_t row = 0; row < labels.size(); ++row) {
+            auto& label = labels[row];
+            if (opened) {
+                const auto delay = namesDelay + namesStagger * static_cast<double>(row);
+                const auto fade = clamp01((since - delay) / namesIn);
+                label.alpha = label.from + (1.0f - label.from) * easeCurve(fade);
+                label.shift = -5.0f * (1.0f - openCurve(clamp01((since - delay) / opening)));
+                moving |= since < delay + opening;
+            } else {
+                const auto fade = clamp01(since / namesOut);
+                label.alpha = label.from * (1.0f - fade);
+                label.shift = -5.0f * fade;
+                moving |= since < namesOut;
+            }
+        }
+        // The ring.
+        const auto lensTarget = lens.target != nullptr ? 1.0f : 0.0f;
+        const auto fade = clamp01((t - lens.alphaStart) / lensFade);
+        lens.alpha = lens.alphaFrom + (lensTarget - lens.alphaFrom) * easeCurve(fade);
+        const auto glide = clamp01((t - lens.yStart) / lensGlide);
+        lens.y = lens.yFrom + (lens.yTo - lens.yFrom) * glideCurve(glide);
+        moving |= fade < 1.0f || glide < 1.0f;
+
+        place(anchorPoint);
+        repaint();
+        if (!moving) { frames.reset(); }
+    }
+
+    struct Label { float alpha = 0.0f, from = 0.0f, shift = -5.0f; };
+    struct Lens {
+        Tool* target = nullptr;
+        float alpha = 0.0f, alphaFrom = 0.0f, y = 0.0f, yFrom = 0.0f, yTo = 0.0f;
+        double alphaStart = 0.0, yStart = 0.0;
+    };
+    const std::map<Tool*, std::pair<juce::String, juce::String>> names {
+        {&move, {"Move", "G"}}, {&rotate, {"Rotate", "R"}}, {&scale, {"Scale", "S"}}, {&anchor, {"Anchor", "Y"}}, {&parts, {"Pick parts", "Tab"}},
+        {&path, {"Motion path", "P"}}, {&faces, {"Solid view", ""}}, {&fly, {"Free look", "N"}}, {&frame, {"Frame selection", "F"}}, {&lookThrough, {"Look through camera", ""}}};
+    std::function<float(float)> openCurve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+    std::function<float(float)> closeCurve = juce::Easings::createCubicBezier(.4f, 0.0f, .2f, 1.0f);
+    std::function<float(float)> glideCurve = juce::Easings::createCubicBezier(.25f, .9f, .3f, 1.0f);
+    std::function<float(float)> easeCurve = juce::Easings::createEase();
+    std::array<Label, 10> labels;
+    Lens lens;
+    juce::Point<int> anchorPoint;
+    int panelWidth = cell + 2 * inset;
+    float open = 0.0f, openFrom = 0.0f;
+    bool wanted = false, opened = false;
+    double phaseStart = 0.0;
+    std::optional<juce::VBlankAttachment> frames;
 };
 
 // How parts are picked, beside the parts tool while it is on: a box, a

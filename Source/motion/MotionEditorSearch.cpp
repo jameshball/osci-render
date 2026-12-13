@@ -1601,12 +1601,7 @@ void MotionEditor::indexTools() {
     // The Scene's tools, as its strip has them (its menu has the rest).
     for (auto* tool : std::initializer_list<juce::Button*> {&sceneTools.move, &sceneTools.rotate, &sceneTools.scale, &sceneTools.anchor, &sceneTools.path, &sceneTools.faces, &sceneTools.fly}) {
         Entry entry {.id = "scene:" + tool->getName(), .title = tool->getName(), .kind = Kind::action, .path = "Scene", .state = toggled(*tool), .run = click(*tool)};
-        // The tooltip's key, "(G)", is the shortcut.
-        const auto tip = tool->getTooltip();
-        const auto open = tip.lastIndexOfChar('('), close = tip.lastIndexOfChar(')');
-        if (open >= 0 && close == open + 2) {
-            entry.shortcut = tip.substring(open + 1, close);
-        }
+        entry.shortcut = sceneTools.keyFor(*tool);
         if (!tool->isEnabled()) {
             const auto reason = selectionIsCamera() ? juce::String("A camera has no scale or anchor") : juce::String("Not for the selection");
             entry.unavailable = [reason] { return reason; };
