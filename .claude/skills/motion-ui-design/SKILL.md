@@ -87,5 +87,8 @@ A mockup is an HTML page anywhere (proposals go in the ignored
 - The app's button fills sit 1 px inside their cell and a strip's 3 px inset
   includes its border; such details make the difference between "close" and
   "identical". Calibrate.
+- JUCE sizes a font by ascent plus descent, not em, so the app's 13 px text
+  is about 11.7 px in CSS. Use the `--body`/`--caption`/`--title` variables,
+  never a literal size; a scrub field's value is the exception (13 px em).
 - Use Jucewright's virtual pointer (`hover x y`) for hover in the app; never
   move the real cursor.
