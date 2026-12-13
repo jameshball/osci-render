@@ -79,8 +79,8 @@ public:
         if (decoded.failed()) { return; }
         expect(asset->bakedData.getSize() > 0);
         const auto clip = motion::Document::makeClip(2, *asset, 0);
-        expectEquals(clip.properties.at("red").evaluate(0), 1.0);
-        expectEquals(clip.properties.at("blue").evaluate(0), 1.0);
+        expectEquals(clip.properties.at("colour.saturation").evaluate(0), 0.0);
+        expectEquals(clip.properties.at("colour.brightness").evaluate(0), 100.0);
         juce::UndoManager undo;
         motion::Document document(undo);
         motion::Project project;

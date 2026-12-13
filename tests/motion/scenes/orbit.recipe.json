@@ -123,9 +123,9 @@
       "generator": "ambientLight",
       "properties": {
         "light.intensity": 0.04,
-        "red": 0.7,
-        "green": 0.8,
-        "blue": 1
+        "colour.hue": 220,
+        "colour.saturation": 30,
+        "colour.brightness": 100
       }
     },
     {
@@ -135,9 +135,9 @@
         "light.intensity": 2.2,
         "light.range": 4.5,
         "light.shadows": 100,
-        "red": 1,
-        "green": 0.78,
-        "blue": 0.5,
+        "colour.hue": 33.6,
+        "colour.saturation": 50,
+        "colour.brightness": 100,
         "position.y": 0.72
       },
       "keys": {
@@ -159,9 +159,9 @@
         "generator.start": 0,
         "generator.sweep": 360,
         "lit": 0,
-        "red": 1,
-        "green": 0.82,
-        "blue": 0.55,
+        "colour.hue": 36,
+        "colour.saturation": 45,
+        "colour.brightness": 100,
         "position.y": 0.72,
         "rotation.x": 0,
         "rotation.y": 0
@@ -185,9 +185,9 @@
         "generator.start": 0,
         "generator.sweep": 360,
         "lit": 0,
-        "red": 1,
-        "green": 0.82,
-        "blue": 0.55,
+        "colour.hue": 36,
+        "colour.saturation": 45,
+        "colour.brightness": 100,
         "position.y": 0.72,
         "rotation.x": 90,
         "rotation.y": 0
@@ -211,9 +211,9 @@
         "generator.start": 0,
         "generator.sweep": 360,
         "lit": 0,
-        "red": 1,
-        "green": 0.82,
-        "blue": 0.55,
+        "colour.hue": 36,
+        "colour.saturation": 45,
+        "colour.brightness": 100,
         "position.y": 0.72,
         "rotation.x": 0,
         "rotation.y": 90

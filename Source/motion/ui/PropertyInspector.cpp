@@ -222,7 +222,7 @@ void MotionPropertyInspector::refreshValues() {
             if (note != row->note) { row->note = note; row->repaint(); }
         }
         if (row->swatch != nullptr) {
-            const auto rgb = colourOf(*row);
+            const auto rgb = motion::hsbToRgb(colourOf(*row));
             row->swatch->setColour(juce::Colour::fromFloatRGBA(static_cast<float>(rgb[0]), static_cast<float>(rgb[1]), static_cast<float>(rgb[2]), 1.0f));
         }
     }
@@ -515,7 +515,7 @@ void MotionPropertyInspector::build() {
         }
         if (spec.axis.size() == 1) {
             editor.setPrefix(juce::String(spec.axis.data(), spec.axis.size()));
-            editor.setAxisColour(motion::style::axisColour(spec.axis, motion::style::axisZ()));
+            editor.setAxisColour(motion::style::axisColour(spec.axis, osci::Colours::textMuted()));
         }
         const std::string property(spec.id);
         // Undo names the property: "Undo Change Position X".
@@ -873,26 +873,34 @@ void MotionPropertyInspector::addChoiceTiles(std::unique_ptr<motion::ui::TileGri
     content.addAndMakeVisible(*slot);
 }
 
-osci::ColourPicker::Rgb MotionPropertyInspector::colourOf(const Row& row) {
-    osci::ColourPicker::Rgb rgb {1.0, 1.0, 1.0};
+motion::Hsb MotionPropertyInspector::colourOf(const Row& row) {
+    motion::Hsb colour;
     for (const auto& field : row.fields) {
-        const auto id = std::string(field->spec.id);
-        const auto index = id == "red" ? 0 : id == "green" ? 1 : id == "blue" ? 2 : -1;
-        if (index >= 0) { rgb[static_cast<std::size_t>(index)] = std::clamp(field->editor.getValue(), 0.0, 1.0); }
+        const auto id = std::string_view(field->spec.id);
+        const auto value = field->editor.getValue();
+        if (id == "colour.hue") { colour.hue = value; }
+        if (id == "colour.saturation") { colour.saturation = value; }
+        if (id == "colour.brightness") { colour.brightness = value; }
     }
-    return rgb;
+    return colour;
 }
 
 void MotionPropertyInspector::openColourPicker(Row& row) {
     if (row.swatch == nullptr || !onShowPopover) { return; }
-    auto picker = std::make_unique<osci::ColourPicker>(colourOf(row));
-    picker->onBegin = [this] { editing.begin(target, "red"); };
-    picker->onChange = [this](osci::ColourPicker::Rgb rgb) { editing.preview({{"red", rgb[0]}, {"green", rgb[1]}, {"blue", rgb[2]}}); };
+    const auto shown = colourOf(row);
+    auto picker = std::make_unique<osci::ColourPicker>(osci::ColourPicker::Rgb {1.0, 1.0, 1.0});
+    picker->setHsb({shown.hue / 360.0, shown.saturation / 100.0, shown.brightness / 100.0});
+    picker->onBegin = [this] { editing.begin(target, "colour.hue"); };
+    // The hue stays as near the one shown as it can, whole turns kept, so
+    // a key at 370° picks up from there rather than jumping back a turn.
+    picker->onChangeHsb = [this, near = shown.hue](osci::ColourPicker::Hsb hsb) {
+        editing.preview({{"colour.hue", motion::nearestHue(hsb[0] * 360.0, near)}, {"colour.saturation", hsb[1] * 100.0}, {"colour.brightness", hsb[2] * 100.0}});
+    };
     picker->onEnd = [this] {
         editing.end("Change colour");
         refresh();
     };
-    // Beside the whole row, so its red, green and blue stay in view.
+    // Beside the whole row, so its hue, saturation and brightness stay in view.
     onShowPopover(std::move(picker), row);
 }
 

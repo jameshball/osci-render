@@ -102,12 +102,12 @@ try:
     # With no light yet, being lit by lights would do nothing: no row for it.
     field("lit", present=False)
     # White, so a light's colour is what it is drawn in.
-    for channel in ("red", "green", "blue"):
-        # A channel already at 1 records no step.
-        already = str(field(channel).get("value") or "").strip() in ("1.00", "1.000", "1")
-        step("white " + channel, "set-value", field(channel)["ref"], "1")
+    for channel, label, white in (("colour.saturation", "Saturation", "0"), ("colour.brightness", "Brightness", "100")):
+        # A value already white records no step.
+        already = str(field(channel).get("value") or "").strip().rstrip("%").strip() == white
+        step("white " + label, "set-value", field(channel)["ref"], white)
         if not already:
-            session.wait_for_undo("Change " + channel.capitalize())
+            session.wait_for_undo("Change " + label)
     time.sleep(1)
     unlit, unlit_colour = scope_colour("unlit.png")
     if unlit < 50:
@@ -127,10 +127,11 @@ try:
         raise RuntimeError("The spot light should light the box: " + str(lit))
 
     # A red light: the box turns red.
-    step("no green", "set-value", field("green")["ref"], "0")
-    session.wait_for_undo("Change Green")
-    step("no blue", "set-value", field("blue")["ref"], "0")
-    session.wait_for_undo("Change Blue")
+    if str(field("colour.hue").get("value") or "").strip().rstrip("°") not in ("0", "360"):
+        step("red hue", "set-value", field("colour.hue")["ref"], "0")
+        session.wait_for_undo("Change Hue")
+    step("full saturation", "set-value", field("colour.saturation")["ref"], "100")
+    session.wait_for_undo("Change Saturation")
     settle_bake()
     time.sleep(1.5)
     red, red_colour = scope_colour("red.png")

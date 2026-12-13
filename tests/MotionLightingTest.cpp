@@ -46,7 +46,7 @@ public:
         beginTest("An ambient light lights everything evenly, in its colour");
         {
             auto project = scene();
-            addLight(project, "ambientLight", 30, {{"light.intensity", .5}, {"green", .5}, {"blue", 0}});
+            addLight(project, "ambientLight", 30, {{"light.intensity", .5}, {"colour.hue", 30}, {"colour.saturation", 100}});
             const motion::PreparedComposition prepared(project);
             motion::hidden::Workspace workspace;
             const auto frame = cull(prepared, 1, workspace);
@@ -62,7 +62,7 @@ public:
         beginTest("A light brighter than the beam can draw keeps its colour");
         {
             auto project = scene();
-            addLight(project, "ambientLight", 30, {{"light.intensity", 3}, {"green", .5}, {"blue", .1}});
+            addLight(project, "ambientLight", 30, {{"light.intensity", 3}, {"colour.hue", motion::rgbToHsb({1, .5, .1}).hue}, {"colour.saturation", motion::rgbToHsb({1, .5, .1}).saturation}});
             const motion::PreparedComposition prepared(project);
             motion::hidden::Workspace workspace;
             const auto colours = coloursOf(cull(prepared, 1, workspace)->drawing(0));
@@ -85,7 +85,7 @@ public:
                 project.tracks.clear();
                 project.tracks.push_back(track);
                 for (std::size_t index = 1; index < rest.size(); ++index) { project.tracks.push_back(rest[index]); }
-                addLight(project, "ambientLight", 30, {{"light.intensity", .4}, {"green", 0}, {"blue", 0}});
+                addLight(project, "ambientLight", 30, {{"light.intensity", .4}, {"colour.saturation", 100}});
                 const motion::PreparedComposition prepared(project);
                 motion::hidden::Workspace workspace;
                 return coloursOf(cull(prepared, 1, workspace)->drawing(0));
@@ -341,10 +341,10 @@ public:
         {
             auto project = scene();
             addLight(project, "ambientLight", 30, {});
-            auto& red = project.tracks.change(project.tracks.size() - 1).clips[0].properties["red"];
-            red = motion::Curve(1);
-            red.setKey({0, 1});
-            red.setKey({2, 0});
+            auto& brightness = project.tracks.change(project.tracks.size() - 1).clips[0].properties["colour.brightness"];
+            brightness = motion::Curve(100);
+            brightness.setKey({0, 100});
+            brightness.setKey({2, 0});
             const motion::PreparedComposition prepared(project);
             motion::hidden::Fingerprint early, late;
             early.take(prepared, .5);

@@ -30,8 +30,8 @@ public:
         const auto blue = maximumColour(*png->source, 0);
         expect(blue[2] > 0.99f && blue[0] == 0 && blue[1] == 0);
         const auto clip = motion::Document::makeClip(2, *png, 0);
-        expectEquals(clip.properties.at("blue").evaluate(0), 1.0);
-        expectEquals(clip.properties.at("red").evaluate(0), 1.0);
+        expectEquals(clip.properties.at("colour.saturation").evaluate(0), 0.0);
+        expectEquals(clip.properties.at("colour.brightness").evaluate(0), 100.0);
 
         beginTest("Downsampling ignores hidden RGB and preserves straight-alpha source colour");
         juce::MemoryOutputStream alphaData;

@@ -3,6 +3,7 @@
 and blue together as one undo step, and the swatch follows. Cmd+S pressed in
 the picker saves and leaves it open; Cmd+Z closes it and undoes, as a click
 on Undo does."""
+import colorsys
 import json
 import struct
 import subprocess
@@ -62,6 +63,8 @@ asset.text = encoded(b"v -0.5 -0.5 0\nv 0.5 -0.5 0\nv 0 0.5 0\nf 1 2 3\n")
 track = ET.SubElement(composition, "track", id="2", name="Shape", kind="visual")
 clip = ET.SubElement(track, "clip", id="3", asset="1", name="Shape", start="0", duration="8", offset="0", rate="1",
                      timeBase="seconds", contentBpm="120")
+# Saved as an earlier osci-motion did, in red, green and blue: opened, it is
+# hue, saturation and brightness.
 for name, base in (("red", 0.2), ("green", 1), ("blue", 0.35)):
     ET.SubElement(clip, "property", name=name, base=str(base))
 xml = ET.tostring(root, encoding="utf-8")
@@ -81,7 +84,12 @@ def saved_colour(*target):
     data = project.read_bytes()
     tree = ET.fromstring(data[8:8 + struct.unpack("<I", data[4:8])[0]]).find("composition")
     saved = next(c for c in tree.iter("clip") if c.get("id") == "3")
-    return [round(float(saved.find(f"property[@name='{name}']").get("base")), 3) for name in ("red", "green", "blue")]
+    # Saved as hue, saturation and brightness; read back as red, green and blue.
+    def value(name, default):
+        found = saved.find(f"property[@name='{name}']")
+        return float(found.get("base")) if found is not None else default
+    rgb = colorsys.hsv_to_rgb((value("colour.hue", 0) / 360) % 1, value("colour.saturation", 0) / 100, value("colour.brightness", 100) / 100)
+    return [round(channel, 3) for channel in rgb]
 
 
 try:

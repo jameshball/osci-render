@@ -89,7 +89,7 @@ public:
             // floor and the bar where the eye sees the bar in the floor.
             const auto nearby = [&](bool blocked) {
                 auto project = scene(100, false);
-                addClip(project, generatorAsset(5, "box"), 50, {{"position.y", -.6}, {"position.z", -1.5}, {"generator.width", .6}, {"generator.height", .02}, {"generator.depth", .02}, {"green", 0}, {"blue", 0}});
+                addClip(project, generatorAsset(5, "box"), 50, {{"position.y", -.6}, {"position.z", -1.5}, {"generator.width", .6}, {"generator.height", .02}, {"generator.depth", .02}, {"colour.hue", 0}, {"colour.saturation", 100}});
                 if (blocked) { addClip(project, generatorAsset(6, "box"), 60, {{"position.y", -.7}, {"position.z", -1.28}, {"generator.width", .2}, {"generator.height", .2}, {"generator.depth", .2}}); }
                 const motion::PreparedComposition prepared(project);
                 motion::hidden::Workspace workspace;
@@ -271,7 +271,9 @@ private:
         clip.duration = 3;
         // Square to the scene and white, unless asked otherwise.
         for (const auto* name : {"rotation.x", "rotation.y", "rotation.z"}) { clip.properties[name] = motion::Curve(0); }
-        for (const auto* name : {"red", "green", "blue"}) { clip.properties[name] = motion::Curve(1); }
+        clip.properties["colour.hue"] = motion::Curve(0);
+        clip.properties["colour.saturation"] = motion::Curve(0);
+        clip.properties["colour.brightness"] = motion::Curve(100);
         for (const auto& [name, value] : properties) { clip.properties[name] = motion::Curve(value); }
         motion::Track track;
         track.id = id + 1;

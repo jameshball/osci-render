@@ -173,7 +173,7 @@ inline juce::StringArray propertyKeywords(const juce::String& group) {
         {"Rotation", {"spin", "turn", "angle", "rotate", "tilt", "orientation"}},
         {"Scale", {"size", "resize", "bigger", "smaller", "flip", "stretch", "squash"}},
         {"Anchor", {"pivot", "origin", "centre"}},
-        {"Colour", {"color", "hue", "tint", "rgb", "red", "green", "blue"}},
+        {"Colour", {"color", "hue", "saturation", "brightness", "hsb", "tint", "rgb", "red", "green", "blue"}},
         {"Opacity", {"fade", "fade in", "fade out", "transparency", "transparent", "visible", "visibility", "alpha", "see through"}},
         {"Beam share", {"beam time", "brightness", "weight", "dwell", "flicker"}},
         {"Lit by lights", {"lighting", "shading", "shade"}},

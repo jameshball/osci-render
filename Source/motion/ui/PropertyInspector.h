@@ -12,6 +12,7 @@
 #include "../MotionProcessor.h"
 #include "ScrubField.h"
 #include "../model/PropertyList.h"
+#include "../model/ColourSpace.h"
 #include "../model/SpatialMotion.h"
 #include "../model/Drawing.h"
 
@@ -162,7 +163,7 @@ private:
     static std::vector<std::string> propertiesOf(const Row& row);
     static motion::ui::PropertyEditing::Values defaultsOf(const Row& row);
     // The row's red, green and blue as shown (0..1).
-    static osci::ColourPicker::Rgb colourOf(const Row& row);
+    static motion::Hsb colourOf(const Row& row);
     // The picker edits all three channels as one gesture and one undo step.
     void openColourPicker(Row& row);
 public:

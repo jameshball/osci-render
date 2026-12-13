@@ -329,7 +329,7 @@ void MotionProcessor::getStateInformation(juce::MemoryBlock& destination) {
         unrestoredState.reset();
     }
     juce::XmlElement project("motion-project");
-    project.setAttribute("schema", 1);
+    project.setAttribute("schema", motion::upgrade::currentSchema);
     // A session with changes its file lacks reopens with them still unsaved.
     if (document.unsaved() && !savingProjectFile) { project.setAttribute("edited", true); }
     saveStandaloneProjectFilePathToXml(project);

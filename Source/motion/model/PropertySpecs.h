@@ -52,9 +52,11 @@ inline constexpr auto objectPropertySpecs = std::to_array<PropertySpec>({
     {"scale.x", "Scale X", "Scale", "X", -unbounded, unbounded, 1, .01, 3, ""},
     {"scale.y", "Scale Y", "Scale", "Y", -unbounded, unbounded, 1, .01, 3, ""},
     {"scale.z", "Scale Z", "Scale", "Z", -unbounded, unbounded, 1, .01, 3, ""},
-    {"red", "Red", "Colour", "R", 0, 1, 1, .01, 2, ""},
-    {"green", "Green", "Colour", "G", 0, 1, 1, .01, 2, ""},
-    {"blue", "Blue", "Colour", "B", 0, 1, 1, .01, 2, ""},
+    // Colour as hue (any number of turns, so keys can go round the wheel),
+    // saturation and brightness; white by default.
+    {"colour.hue", "Hue", "Colour", "H", -unbounded, unbounded, 0, 1, 0, "°"},
+    {"colour.saturation", "Saturation", "Colour", "S", 0, 100, 0, 1, 0, "%"},
+    {"colour.brightness", "Brightness", "Colour", "B", 0, 100, 100, 1, 0, "%"},
     {"opacity", "Opacity", "Opacity", "", 0, 100, 100, 1, 0, "%"},
     {"anchor.x", "Anchor X", "Anchor", "X", -unbounded, unbounded, 0, .01, 3, ""},
     {"anchor.y", "Anchor Y", "Anchor", "Y", -unbounded, unbounded, 0, .01, 3, ""},
@@ -82,7 +84,7 @@ consteval std::size_t specIndex(const std::array<PropertySpec, size>& specs, std
     }
     throw "No such property";
 }
-inline constexpr auto opacityIndex = specIndex(objectPropertySpecs, "opacity"), anchorIndex = specIndex(objectPropertySpecs, "anchor.x"), beamIndex = specIndex(objectPropertySpecs, "beam"),
+inline constexpr auto colourIndex = specIndex(objectPropertySpecs, "colour.hue"), opacityIndex = specIndex(objectPropertySpecs, "opacity"), anchorIndex = specIndex(objectPropertySpecs, "anchor.x"), beamIndex = specIndex(objectPropertySpecs, "beam"),
                       litIndex = specIndex(objectPropertySpecs, "lit"), reflectsIndex = specIndex(objectPropertySpecs, "reflects"), solidIndex = specIndex(objectPropertySpecs, "solid");
 // The Lines properties: edges, outline, the four patterns (in Pattern order:
 // spiral, noise, slices, rings), the fill's detail, and how
@@ -102,7 +104,7 @@ inline bool isLinesProperty(std::string_view id) {
 // itself.
 inline constexpr auto objectInspectorSpecs = [] {
     constexpr std::array<std::string_view, objectPropertySpecs.size()> order {"position.x", "position.y", "position.z", "rotation.x", "rotation.y", "rotation.z",
-        "scale.x", "scale.y", "scale.z", "anchor.x", "anchor.y", "anchor.z", "red", "green", "blue", "opacity", "lit", "beam",
+        "scale.x", "scale.y", "scale.z", "anchor.x", "anchor.y", "anchor.z", "colour.hue", "colour.saturation", "colour.brightness", "opacity", "lit", "beam",
         "solid", "edges", "outline", "spiral", "noise", "slices", "rings", "fillDetail", "noisePhase", "noiseFlow", "reflects"};
     std::array<PropertySpec, order.size()> result {};
     for (std::size_t index = 0; index < order.size(); ++index) {

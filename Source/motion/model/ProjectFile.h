@@ -3,6 +3,7 @@
 #include "Document.h"
 #include <osci_file_import/osci_file_import.h>
 #include "ProjectSummary.h"
+#include "ProjectUpgrade.h"
 #include <atomic>
 #include <limits>
 #include <memory>
@@ -43,11 +44,15 @@ struct ProjectFile {
             return damaged("its parts are nested far deeper than any project's.");
         }
         file.xml = juce::AudioProcessor::getXmlFromBinary(data, static_cast<int>(size));
-        if (file.xml != nullptr && file.xml->hasTagName("motion-project") && file.xml->getIntAttribute("schema") > 1) {
+        const auto project = file.xml != nullptr && file.xml->hasTagName("motion-project");
+        const auto schema = project ? file.xml->getIntAttribute("schema") : 0;
+        if (schema > upgrade::currentSchema) {
             file.problem = Problem::newer;
             return juce::Result::fail("It was saved by a newer osci-motion. Update osci-motion to open it.");
         }
-        const auto* composition = file.xml != nullptr && file.xml->hasTagName("motion-project") && file.xml->getIntAttribute("schema") == 1 ? file.xml->getChildByName("composition") : nullptr;
+        // One saved by an earlier version, made this version's first.
+        if (schema >= 1) { upgrade::toCurrent(*file.xml, file.notes); }
+        const auto* composition = schema >= 1 ? file.xml->getChildByName("composition") : nullptr;
         if (composition == nullptr) {
             file.problem = Problem::damaged;
             return damaged({});
@@ -90,7 +95,7 @@ struct ProjectFile {
     // see ProjectSummary) when given one.
     static juce::Result write(const Project& project, const juce::File& destination, const juce::MemoryBlock& picture = {}) {
         juce::XmlElement xml("motion-project");
-        xml.setAttribute("schema", 1);
+        xml.setAttribute("schema", upgrade::currentSchema);
         xml.addChildElement(new juce::XmlElement(Document::save(project)));
         ProjectSummary::write(xml, picture, project.description);
         juce::MemoryBlock bytes;

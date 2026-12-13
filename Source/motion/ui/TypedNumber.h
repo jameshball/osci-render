@@ -22,7 +22,8 @@ inline std::optional<double> parseNumber(juce::String text, juce::StringRef unit
 
 // A property's value as its field shows it: its decimals, then its unit.
 inline juce::String formatValue(const motion::PropertySpec& spec, double value, bool withUnit = true) {
-    auto text = juce::String(value, spec.decimals);
+    // JUCE reads 0 decimal places as "as many as it takes": whole is whole.
+    auto text = spec.decimals > 0 ? juce::String(value, spec.decimals) : juce::String(std::round(value), 1).upToFirstOccurrenceOf(".", false, false);
     if (text == "-" + juce::String(0.0, spec.decimals)) { text = text.substring(1); }
     return withUnit ? text + juce::String(juce::CharPointer_UTF8(spec.unit.data()), spec.unit.size()) : text;
 }

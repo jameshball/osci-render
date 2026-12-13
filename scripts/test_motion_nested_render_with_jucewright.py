@@ -72,8 +72,10 @@ try:
         instance.set("rate", str(index + 1))
         for prop in instance.findall("property"):
             name = prop.get("name")
-            if name in ("red", "green", "blue"):
-                prop.set("base", "1")
+            if name == "colour.saturation":
+                prop.set("base", "0")
+            elif name == "colour.brightness":
+                prop.set("base", "100")
             elif name.startswith("scale."):
                 prop.set("base", "0.45")
             elif name == "position.x":

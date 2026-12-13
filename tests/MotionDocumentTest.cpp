@@ -621,9 +621,10 @@ public:
         beginTest("RGB is carried by the sampled signal and opacity dims it without leaving gaps");
         auto project = document.project();
         auto& properties = project.tracks.change(0).clips[0].properties;
-        properties["red"] = motion::Curve(0.8);
-        properties["green"] = motion::Curve(0.2);
-        properties["blue"] = motion::Curve(0.4);
+        const auto colour = motion::rgbToHsb({0.8, 0.2, 0.4});
+        properties["colour.hue"] = motion::Curve(colour.hue);
+        properties["colour.saturation"] = motion::Curve(colour.saturation);
+        properties["colour.brightness"] = motion::Curve(colour.brightness);
         properties["opacity"] = motion::Curve(25);
         motion::PreparedComposition prepared(project);
         const auto lit = prepared.sample(0, 0.1);
@@ -834,7 +835,7 @@ public:
             const auto [notProject, notProjectWhy] = problemOf(juce::MemoryBlock(text.toRawUTF8(), text.getNumBytesAsUTF8()));
             expect(notProject == Problem::notProject && notProjectWhy.contains("Add source"), notProjectWhy);
             auto later = whole;
-            later.setAttribute("schema", 2);
+            later.setAttribute("schema", motion::upgrade::currentSchema + 1);
             const auto [newer, newerWhy] = problemOf(saved(later));
             expect(newer == Problem::newer && newerWhy.contains("Update osci-motion"), newerWhy);
             auto truncated = bytes;
@@ -853,6 +854,99 @@ public:
             expect(nested == Problem::damaged && nestedWhy.contains("nested"), nestedWhy);
             motion::ProjectFile missing;
             expect(motion::ProjectFile::read(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("no such project.osci-motion"), missing).failed() && missing.problem == Problem::unreadable);
+        }
+
+        beginTest("A project saved with Red, Green and Blue opens in Hue, Saturation and Brightness");
+        {
+            // The project as schema 1 wrote it: the clip's colour in 0..1 gains.
+            const auto schemaOne = [&](const std::function<void(juce::XmlElement& clip, juce::XmlElement& composition)>& colour) {
+                juce::XmlElement whole("motion-project");
+                whole.setAttribute("schema", 1);
+                auto* composition = new juce::XmlElement(xml);
+                whole.addChildElement(composition);
+                juce::XmlElement* clip = nullptr;
+                std::function<void(juce::XmlElement&)> find = [&](juce::XmlElement& item) {
+                    for (auto* child : item.getChildIterator()) {
+                        if (clip == nullptr && child->hasTagName("clip")) { clip = child; }
+                        find(*child);
+                    }
+                };
+                find(*composition);
+                if (clip == nullptr) { return motion::ProjectFile {}; }
+                for (const auto* name : {"colour.hue", "colour.saturation", "colour.brightness"}) {
+                    if (auto* stale = clip->getChildByAttribute("name", name)) { clip->removeChildElement(stale, true); }
+                }
+                colour(*clip, *composition);
+                juce::MemoryBlock bytes;
+                juce::AudioProcessor::copyXmlToBinary(whole, bytes);
+                motion::ProjectFile file;
+                expect(motion::ProjectFile::read(bytes.getData(), bytes.getSize(), file).wasOk());
+                return file;
+            };
+            const auto channel = [](juce::XmlElement& clip, const char* name, double base) {
+                if (auto* stale = clip.getChildByAttribute("name", name)) { clip.removeChildElement(stale, true); }
+                auto* property = clip.createNewChildElement("property");
+                property->setAttribute("name", name);
+                property->setAttribute("base", base);
+                return property;
+            };
+            const auto colourOf = [](const motion::ProjectFile& file, double time) {
+                const auto& properties = file.project.tracks[0].clips[0].properties;
+                const auto at = [&](const char* name, double fallback) { return properties.contains(name) ? properties.at(name).evaluate(time) : fallback; };
+                return motion::hsbToRgb({at("colour.hue", 0), at("colour.saturation", 0), at("colour.brightness", 100)});
+            };
+            // A still colour converts exactly, and quietly.
+            const auto still = schemaOne([&](juce::XmlElement& clip, juce::XmlElement&) {
+                channel(clip, "red", .2);
+                channel(clip, "green", 1);
+                channel(clip, "blue", .35);
+            });
+            expect(!still.project.tracks.empty() && still.notes.empty(), still.notes.lines().joinIntoString("; "));
+            if (!still.project.tracks.empty()) {
+                const auto rgb = colourOf(still, 0);
+                expectWithinAbsoluteError(rgb[0], .2, 1.0e-9);
+                expectWithinAbsoluteError(rgb[1], 1.0, 1.0e-9);
+                expectWithinAbsoluteError(rgb[2], .35, 1.0e-9);
+                expect(!still.project.tracks[0].clips[0].properties.contains("red"));
+            }
+            // Keys keep their colours, the hue going the short way across red; a
+            // route to a channel and a link on one are left out, each said.
+            const auto keyed = schemaOne([&](juce::XmlElement& clip, juce::XmlElement& composition) {
+                const auto key = [](juce::XmlElement* property, double time, double value) {
+                    auto* point = property->createNewChildElement("key");
+                    point->setAttribute("time", time);
+                    point->setAttribute("value", value);
+                    point->setAttribute("interpolation", 1);
+                };
+                auto* red = channel(clip, "red", 1);
+                auto* blue = channel(clip, "blue", 0);
+                channel(clip, "green", 0);
+                key(red, 0, 1);
+                key(red, 1, 1);
+                key(red, 2, .5);
+                key(blue, 0, .1);
+                key(blue, 1, 0);
+                key(blue, 2, .5);
+                auto* link = channel(clip, "opacity", 100)->createNewChildElement("link");
+                link->setAttribute("source", clip.getStringAttribute("id"));
+                link->setAttribute("property", "green");
+                auto* route = composition.createNewChildElement("route");
+                route->setAttribute("id", 99999);
+                route->setAttribute("property", "red");
+            });
+            if (!keyed.project.tracks.empty()) {
+                for (const auto [time, r, g, b] : {std::tuple {0.0, 1.0, 0.0, .1}, std::tuple {1.0, 1.0, 0.0, 0.0}, std::tuple {2.0, .5, 0.0, .5}}) {
+                    const auto rgb = colourOf(keyed, time);
+                    expectWithinAbsoluteError(rgb[0], r, 1.0e-9);
+                    expectWithinAbsoluteError(rgb[1], g, 1.0e-9);
+                    expectWithinAbsoluteError(rgb[2], b, 1.0e-9);
+                }
+                const auto& hue = keyed.project.tracks[0].clips[0].properties.at("colour.hue");
+                expect(std::abs(hue.evaluate(0) - hue.evaluate(1)) < 10, "from just under red to red is a few degrees, not most of a turn");
+                const auto said = keyed.notes.lines().joinIntoString("; ");
+                expect(said.contains("Colour keys") && said.contains("Link from") && said.contains("route to"), said);
+                expect(keyed.project.routes.empty());
+            }
         }
 
         beginTest("A project's picture and description come first in its file, read from its start alone");
@@ -1392,8 +1486,9 @@ private:
         auto bounded = project;
         auto& boundedClip = bounded.tracks.change(0).clips[0];
         boundedClip.properties["opacity"] = motion::Curve(50);
-        boundedClip.properties["red"] = motion::Curve(0.5);
-        for (const auto* property : {"opacity", "red"}) {
+        boundedClip.properties["colour.saturation"] = motion::Curve(0);
+        boundedClip.properties["colour.brightness"] = motion::Curve(50);
+        for (const auto* property : {"opacity", "colour.brightness"}) {
             motion::ModulationRoute value;
             value.id = routeId++; value.modulator = lfo.id; value.target = boundedClip.id; value.property = property; value.amount = 1000000;
             bounded.routes.push_back(value);
@@ -1415,12 +1510,13 @@ private:
         clip.offset = 4;
         clip.rate = 2;
         clip.properties["position.x"] = motion::Curve(0);
-        clip.properties["red"] = motion::Curve(1);
+        clip.properties["colour.saturation"] = motion::Curve(0);
+        clip.properties["colour.brightness"] = motion::Curve(100);
         motion::Group outer;
         outer.id = 700;
         outer.name = "Outer";
         outer.properties["scale.x"] = motion::Curve(2);
-        outer.properties["red"] = motion::Curve(0.5);
+        outer.properties["colour.brightness"] = motion::Curve(50);
         outer.properties["opacity"] = motion::Curve(50);
         motion::Group inner;
         inner.id = 701;
@@ -1428,7 +1524,7 @@ private:
         inner.properties["position.x"].setKey({ 0, 0, motion::Interpolation::linear });
         inner.properties["position.x"].setKey({ 10, 1 });
         inner.properties["position.y"] = motion::Curve(1);
-        inner.properties["red"] = motion::Curve(0.5);
+        inner.properties["colour.brightness"] = motion::Curve(50);
         inner.properties["opacity"] = motion::Curve(50);
         auto innerEffect = motion::makeEffect(702, *motion::effectDefinition("skew"));
         innerEffect.properties["skewX"] = motion::Curve(0.1);
@@ -1672,15 +1768,13 @@ private:
         beginTest("Mute and solo exclude tracks from signal and drawing allocation");
         auto project = sourceProject;
         auto& original = project.tracks.change(0).clips[0];
-        original.properties["red"] = motion::Curve(1);
-        original.properties["green"] = motion::Curve(0);
-        original.properties["blue"] = motion::Curve(0);
+        original.properties["colour.hue"] = motion::Curve(0);
+        original.properties["colour.saturation"] = motion::Curve(100);
         auto secondTrack = project.tracks[0];
         secondTrack.id = 500;
         secondTrack.name = "Second";
         secondTrack.clips[0].id = 501;
-        secondTrack.clips[0].properties["red"] = motion::Curve(0);
-        secondTrack.clips[0].properties["green"] = motion::Curve(1);
+        secondTrack.clips[0].properties["colour.hue"] = motion::Curve(120);
         project.tracks.push_back(secondTrack);
         const motion::PreparedComposition both(project);
         expectEquals(static_cast<int>(both.clips.size()), 2);
@@ -2122,9 +2216,8 @@ private:
         auto colouredProject = sourceProject;
         auto& colouredClip = colouredProject.tracks.change(0).clips[0];
         colouredClip.start = 0; colouredClip.offset = 0; colouredClip.rate = 1;
-        colouredClip.properties["red"] = motion::Curve(1);
-        colouredClip.properties["green"] = motion::Curve(0);
-        colouredClip.properties["blue"] = motion::Curve(0);
+        colouredClip.properties["colour.hue"] = motion::Curve(0);
+        colouredClip.properties["colour.saturation"] = motion::Curve(100);
         colouredClip.effects = {colour};
         const motion::PreparedComposition coloured(colouredProject);
         const auto signal = coloured.clips[0].processPoint(red.withColour(-1, -1, -1), 2);

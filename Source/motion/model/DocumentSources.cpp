@@ -2,6 +2,7 @@
 // made of them.
 
 #include "Document.h"
+#include "ColourSpace.h"
 #include "DocumentEdits.h"
 #include "CompositionGraph.h"
 #include "LuaClipBake.h"
@@ -320,8 +321,9 @@ Clip Document::makeClip(Id id, const Asset& asset, double time) {
     }
     // A source without its own colours starts in the phosphor green.
     if (asset.source == nullptr || !asset.source->hasExplicitColour()) {
-        clip.properties["red"] = Curve(0.2);
-        clip.properties["blue"] = Curve(0.35);
+        const auto green = rgbToHsb({0.2, 1, 0.35});
+        clip.properties["colour.hue"] = Curve(green.hue);
+        clip.properties["colour.saturation"] = Curve(green.saturation);
     }
     return clip;
 }

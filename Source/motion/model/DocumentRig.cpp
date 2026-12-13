@@ -216,9 +216,9 @@ juce::Result Document::addRoute(ModulationRoute route, Id& id) {
 
 static double defaultRouteAmount(const std::string& property) {
     // A quarter unit keeps a moved or scaled object on the canvas; rotations
-    // swing 45 degrees; colours move halfway.
+    // swing 45 degrees; a hue a sixth of the way round.
     if (property.starts_with("rotation.")) { return 45.0; }
-    if (property == "red" || property == "green" || property == "blue") { return 0.5; }
+    if (property == "colour.hue") { return 60.0; }
     return 0.25;
 }
 
@@ -231,7 +231,7 @@ double Document::routeAmount(const Project& project, Id target, const std::strin
     if (beam != nullptr) { return 0.25 * (beam->maximum - beam->minimum); }
     const auto spec = specFor(project, target, property);
     const auto bounded = spec.has_value() && spec->minimum > -unbounded && spec->maximum < unbounded && spec->maximum > spec->minimum;
-    if (bounded && !property.starts_with("rotation.") && property != "red" && property != "green" && property != "blue") { return 0.25 * (spec->maximum - spec->minimum); }
+    if (bounded && !property.starts_with("rotation.")) { return 0.25 * (spec->maximum - spec->minimum); }
     return defaultRouteAmount(property);
 }
 

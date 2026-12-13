@@ -389,9 +389,10 @@ private:
         clip.id = 2;
         clip.asset = asset->id;
         clip.duration = 1.0;
-        clip.properties["red"] = motion::Curve(0.2);
-        clip.properties["green"] = motion::Curve(0.4);
-        clip.properties["blue"] = motion::Curve(0.8);
+        const auto colour = motion::rgbToHsb({0.2, 0.4, 0.8});
+        clip.properties["colour.hue"] = motion::Curve(colour.hue);
+        clip.properties["colour.saturation"] = motion::Curve(colour.saturation);
+        clip.properties["colour.brightness"] = motion::Curve(colour.brightness);
         motion::Track track;
         track.id = 3;
         track.insert(std::move(clip), motion::Tempo(120));

@@ -61,7 +61,7 @@ public:
         expect(motion::projectHasLight(project));
         const auto lit = motion::propertiesOf(project, light, true);
         expect(find(lit, "scale.x") == nullptr && find(lit, "anchor.x") == nullptr && find(lit, "beam") == nullptr && find(lit, "lit") == nullptr && find(lit, "rotation.x") == nullptr);
-        expect(find(lit, "position.x") != nullptr && find(lit, "red")->makes && find(lit, "red")->section == "Point light");
+        expect(find(lit, "position.x") != nullptr && find(lit, "colour.hue")->makes && find(lit, "colour.hue")->section == "Point light");
         expect(!find(lit, "opacity")->relevant);
         const auto firstOther = std::find_if(lit.begin(), lit.end(), [](const auto& property) { return !property.makes; });
         expect(std::all_of(firstOther, lit.end(), [](const auto& property) { return !property.makes; }), "what makes it is listed first");

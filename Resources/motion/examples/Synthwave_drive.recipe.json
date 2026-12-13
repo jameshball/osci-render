@@ -25,9 +25,9 @@
         "generator.height": 4,
         "generator.columns": 8,
         "generator.rows": 16,
-        "red": 1,
-        "green": 0.25,
-        "blue": 0.85,
+        "colour.hue": 312,
+        "colour.saturation": 75,
+        "colour.brightness": 100,
         "scale.x": 3,
         "scale.y": 6
       }
@@ -43,9 +43,9 @@
         "edges": 0,
         "slices": 100,
         "fillDetail": 22,
-        "red": 1,
-        "green": 0.7,
-        "blue": 0.15,
+        "colour.hue": 38.82,
+        "colour.saturation": 85,
+        "colour.brightness": 100,
         "scale.x": 4,
         "scale.y": 4,
         "solid": 100
@@ -62,9 +62,9 @@
         "generator.radius": 0.5,
         "scale.x": 6.928406466512702,
         "scale.y": 3.1999999999999997,
-        "red": 0.3,
-        "green": 0.9,
-        "blue": 1,
+        "colour.hue": 188.57,
+        "colour.saturation": 70,
+        "colour.brightness": 100,
         "solid": 100
       }
     },
@@ -79,9 +79,9 @@
         "generator.radius": 0.5,
         "scale.x": 8.083140877598153,
         "scale.y": 4.8,
-        "red": 0.3,
-        "green": 0.9,
-        "blue": 1,
+        "colour.hue": 188.57,
+        "colour.saturation": 70,
+        "colour.brightness": 100,
         "solid": 100
       }
     },
@@ -96,9 +96,9 @@
         "generator.radius": 0.5,
         "scale.x": 5.773672055427252,
         "scale.y": 2.9333333333333336,
-        "red": 0.3,
-        "green": 0.9,
-        "blue": 1,
+        "colour.hue": 188.57,
+        "colour.saturation": 70,
+        "colour.brightness": 100,
         "solid": 100
       }
     },
@@ -113,9 +113,9 @@
         "generator.radius": 0.5,
         "scale.x": 7.505773672055427,
         "scale.y": 4.0,
-        "red": 0.3,
-        "green": 0.9,
-        "blue": 1,
+        "colour.hue": 188.57,
+        "colour.saturation": 70,
+        "colour.brightness": 100,
         "solid": 100
       }
     },
@@ -130,9 +130,9 @@
         "generator.radius": 0.5,
         "scale.x": 8.083140877598153,
         "scale.y": 5.2,
-        "red": 0.3,
-        "green": 0.9,
-        "blue": 1,
+        "colour.hue": 188.57,
+        "colour.saturation": 70,
+        "colour.brightness": 100,
         "solid": 100
       }
     }

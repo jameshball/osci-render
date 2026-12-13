@@ -3,6 +3,7 @@
 #include "../model/Document.h"
 #include "../model/SpatialMotion.h"
 #include "../model/PreparedSource.h"
+#include "../model/ColourSpace.h"
 #include "../live/LiveSourceFrames.h"
 #include "PreparedEffects.h"
 #include "TimeCache.h"
@@ -152,7 +153,8 @@ struct TransformPose {
             for (std::size_t axis = 0; axis < 3; ++axis) { pose.translation[axis] = static_cast<float>(curves[axis].evaluate(time)); }
         }
         const auto opacity = static_cast<float>(opacityAt(curves, time));
-        for (std::size_t channel = 0; channel < 3; ++channel) { pose.colour[channel] = static_cast<float>(curves[9 + channel].evaluate(time)) * opacity; }
+        const auto rgb = hsbToRgb({curves[colourIndex].evaluate(time), curves[colourIndex + 1].evaluate(time), curves[colourIndex + 2].evaluate(time)});
+        for (std::size_t channel = 0; channel < 3; ++channel) { pose.colour[channel] = static_cast<float>(rgb[channel]) * opacity; }
         return pose;
     }
     // Opacity as a 0..1 gain; a modulated value past either end is clamped.

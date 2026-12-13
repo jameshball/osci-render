@@ -255,7 +255,8 @@ public:
             expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "position.x"), 0.25, 1.0e-9);
             expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "scale.y"), 0.25, 1.0e-9);
             expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "rotation.z"), 45.0, 1.0e-9);
-            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "red"), 0.5, 1.0e-9);
+            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "colour.hue"), 60.0, 1.0e-9);
+            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "colour.brightness"), 25.0, 1.0e-9);
         }
         beginTest("A property's keyframes go in one step, holding its value at the playhead, and come back on undo");
         {

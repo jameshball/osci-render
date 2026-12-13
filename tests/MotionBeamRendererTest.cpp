@@ -254,7 +254,7 @@ public:
         {
             auto made = project({{square(1, .2f), -.5, 0, 100, 2}, {square(2, .2f), .5}});
             made.scope = {12, 30, 5, true};
-            for (const auto& [name, value] : {std::pair {"red", 1.0}, std::pair {"green", .25}, std::pair {"blue", 0.0}}) {
+            for (const auto& [name, value] : {std::pair {"colour.hue", 15.0}, std::pair {"colour.saturation", 100.0}, std::pair {"colour.brightness", 100.0}}) {
                 made.tracks.change(0).clips[0].properties[name] = motion::Curve(value);
                 made.tracks.change(1).clips[0].properties[name] = motion::Curve(value);
             }
@@ -282,9 +282,8 @@ public:
             auto made = project({{square(1, .2f), -.5}, {square(2, .2f), .5}});
             made.scope = {12, 30, 5, true};
             for (std::size_t track = 0; track < 2; ++track) {
-                made.tracks.change(track).clips[0].properties["red"] = motion::Curve(1);
-                made.tracks.change(track).clips[0].properties["green"] = motion::Curve(.25);
-                made.tracks.change(track).clips[0].properties["blue"] = motion::Curve(0);
+                made.tracks.change(track).clips[0].properties["colour.hue"] = motion::Curve(15);
+                made.tracks.change(track).clips[0].properties["colour.saturation"] = motion::Curve(100);
             }
             auto shift = motion::makeEffect(9100, *motion::effectDefinition("colour"));
             shift.properties["hue"] = motion::Curve(120);

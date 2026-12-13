@@ -397,7 +397,8 @@ private:
         clip.duration = 3;
         // Square to the scene and white, unless asked otherwise.
         for (const auto* name : {"rotation.x", "rotation.y", "rotation.z"}) { clip.properties[name] = motion::Curve(0); }
-        for (const auto* name : {"red", "green", "blue"}) { clip.properties[name] = motion::Curve(1); }
+        clip.properties["colour.saturation"] = motion::Curve(0);
+        clip.properties["colour.brightness"] = motion::Curve(100);
         for (const auto& [name, value] : properties) { clip.properties[name] = motion::Curve(value); }
         motion::Track track;
         track.id = id + 1;

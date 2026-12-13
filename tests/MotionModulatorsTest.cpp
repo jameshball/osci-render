@@ -88,15 +88,15 @@ public:
             motion::Id id = 0, route = 0;
             expect(f.document.addModulator(random, id).wasOk());
             expect(f.document.addRoute({0, id, f.first, "rotation.z", 45.5, motion::ModulationMode::multiply}, route).wasOk());
-            expect(f.document.setLink(f.second, "red", motion::PropertyLink {f.first, "position.x", 0.25, 0.1, -0.2}).wasOk());
+            expect(f.document.setLink(f.second, "colour.hue", motion::PropertyLink {f.first, "position.x", 0.25, 0.1, -0.2}).wasOk());
             const auto xml = f.document.save();
             motion::Project loaded;
             const auto result = motion::Document::prepareLoad(xml, loaded);
             expect(result.wasOk(), result.getErrorMessage());
             expect(loaded.modulators == f.document.project().modulators);
             expect(loaded.routes == f.document.project().routes);
-            const auto* link = motion::findPropertyCurve(loaded, f.second, "red");
-            expect(link != nullptr && link->link == f.document.project().tracks[1].clips[0].properties.at("red").link);
+            const auto* link = motion::findPropertyCurve(loaded, f.second, "colour.hue");
+            expect(link != nullptr && link->link == f.document.project().tracks[1].clips[0].properties.at("colour.hue").link);
         }
         beginTest("A soundtrack modulator's band survives save and reload, and All is the default");
         {
