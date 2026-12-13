@@ -1410,6 +1410,20 @@ void MotionEditor::indexSettings() {
     }
     entries.push_back({.id = "action:tap tempo", .title = "Tap tempo", .kind = Kind::action, .path = "Transport", .keywords = {"tap", "bpm", "beat"},
         .run = acting([](MotionEditor& editor) { editor.sayAfterSearch("Press Tap, beside the tempo, on the beat four times or more"); })});
+    // A cut to the selected camera, as the Cameras row's menu makes one.
+    {
+        Entry cut {.id = "action:cut to camera", .title = "Cut to camera here", .kind = Kind::action, .path = "Timeline" + separator + "Cameras", .keywords = {"switch camera", "camera cut", "change camera", "show camera"},
+            .run = acting([](MotionEditor& editor) {
+                auto& document = editor.processor.document;
+                motion::Id made = 0;
+                const auto result = document.cutToCamera(editor.selection, document.project().frameTime(editor.processor.position.load()), made);
+                if (result.failed()) { editor.sayAfterSearch(result.getErrorMessage()); }
+            })};
+        if (!selectionIsCamera()) {
+            cut.unavailable = [] { return juce::String("Select a camera first (the Cameras row)"); };
+        }
+        entries.push_back(std::move(cut));
+    }
     entries.push_back({.id = "action:auto-key", .title = "Auto-key", .kind = Kind::action, .path = "Transport", .keywords = {"record keys", "auto keyframe", "animate mode", "record"},
         .state = [owner] { return owner != nullptr && owner->autoKeyButton.getToggleState() ? State::on : State::off; },
         .run = acting([](MotionEditor& editor) { editor.setAutoKey(!editor.autoKeyButton.getToggleState()); })});

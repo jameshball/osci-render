@@ -7,8 +7,8 @@
 #include "../model/KeyEdit.h"
 
 // A camera's rig, shown above its transform and lens in Properties: what it
-// aims at, what carries it, a cut to it and a key of all of it at the
-// playhead. Cuts themselves live in the timeline's Cameras band.
+// aims at, what carries it, and its shot (position, rotation and lens) keyed
+// at the playhead in one click. Cuts live in the timeline's Cameras band.
 class MotionCameraRig final : public juce::Component {
 public:
     explicit MotionCameraRig(MotionProcessor& owner) : processor(owner) {
@@ -30,20 +30,13 @@ public:
             motion::style::inspector::styleCaption(*label, text);
             addAndMakeVisible(label);
         }
-        // A status, not a value: caption-sized and muted.
-        showing.setFont(motion::style::caption());
-        showing.setColour(juce::Label::textColourId, osci::Colours::textMuted());
-        showing.setBorderSize({});
-        showing.setText("On screen at the playhead", juce::dontSendNotification);
-        addChildComponent(showing);
-        cutButton.setName("Cut to camera here");
-        cutButton.onClick = [this] {
-            motion::Id cut = 0;
-            processor.document.cutToCamera(camera, frameTime(), cut);
-            refresh();
-        };
-        cutButton.setButtonText("Cut to camera here");
-        addChildComponent(cutButton);
+        // What the shot's diamond keys: caption-sized and muted.
+        covers.setFont(motion::style::caption());
+        covers.setColour(juce::Label::textColourId, osci::Colours::textMuted());
+        covers.setBorderSize({});
+        covers.setText("Position, rotation and lens", juce::dontSendNotification);
+        covers.setInterceptsMouseClicks(false, false);
+        addAndMakeVisible(covers);
         // The shot's keys as any property's: a diamond between the previous
         // and next key, in the column the property rows keep theirs.
         keyButton.setName("Key camera shot");
@@ -69,11 +62,6 @@ public:
         const auto& project = processor.document.project();
         const auto* found = findCamera(project, camera);
         refreshRig(project, found);
-        // On screen already, or a cut away to it.
-        const auto onScreen = activeCamera() == camera;
-        showing.setVisible(onScreen);
-        cutButton.setVisible(!onScreen);
-        cutButton.setEnabled(found != nullptr && frameTime() < project.duration);
         // One click keys position, rotation and lens together; on a key, it
         // takes it away again.
         const auto keyed = isKeyed(found);
@@ -114,8 +102,7 @@ public:
         previousKey.setBounds(row.removeFromRight(12));
         row = row.withWidth(right);
         shotLabel.setBounds(row.removeFromLeft(left));
-        showing.setBounds(row);
-        cutButton.setBounds(row);
+        covers.setBounds(row);
     }
 
 private:
@@ -124,13 +111,6 @@ private:
         return found == project.cameras.end() ? nullptr : &*found;
     }
     double frameTime() const { return processor.document.project().frameTime(processor.position.load()); }
-    motion::Id activeCamera() const {
-        const auto& project = processor.document.project();
-        for (const auto& cut : project.cameraCuts) {
-            if (cut.contains(processor.position.load())) { return cut.camera; }
-        }
-        return project.cameras.empty() ? 0 : project.cameras.front().id;
-    }
     // Look-at choices: visual clips and groups; parents: groups only.
     void refreshRig(const motion::Project& project, const motion::Camera* found) {
         std::vector<std::pair<motion::Id, juce::String>> targets, parents;
@@ -223,9 +203,8 @@ private:
     MotionProcessor& processor;
     motion::Id camera = 0;
     juce::ComboBox lookAt, parent;
-    juce::Label title, lookAtLabel, parentLabel, shotLabel, showing;
+    juce::Label title, lookAtLabel, parentLabel, shotLabel, covers;
     std::vector<std::pair<motion::Id, juce::String>> listedTargets, listedParents;
-    juce::TextButton cutButton;
     motion::ui::KeyframeButton keyButton;
     motion::style::ChevronButton previousKey {"Previous camera key", false}, nextKey {"Next camera key", true};
 };
