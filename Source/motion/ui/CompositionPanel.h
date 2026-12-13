@@ -6,6 +6,8 @@
 #include "../render/CompositionRenderer.h"
 #include <array>
 #include <functional>
+#include <optional>
+#include <utility>
 
 namespace motion::composition {
 // As Properties opens a section: a rule after the rows above, then the
@@ -190,7 +192,8 @@ public:
         addAndMakeVisible(sampleRate);
     }
 
-    // What went wrong, and a way to put it right, if there is one.
+    // What went wrong, and a way to put it right, if there is one; an empty
+    // message takes back the last, which is no longer so.
     std::function<void(const juce::String&, const juce::String& action, std::function<void()> act)> onError;
     std::function<void()> onHeightChanged;
     // Custom... chosen for the canvas: the popover that sets any size, from
@@ -239,6 +242,8 @@ public:
         if (sampleRateId == 0) { sampleRate.setText(motion::style::kilohertz(main.sampleRate), juce::dontSendNotification); }
         canvas.show({main.exportSettings.width, main.exportSettings.height});
         updating = false;
+        // Clips trimmed by hand, or a longer duration: nothing runs past now.
+        if (pastAt.has_value() && lastClipEnd() <= *pastAt + 1.0e-9) { withdrawLengthError(); }
     }
     void resized() override {
         auto area = getLocalBounds();
@@ -262,29 +267,49 @@ private:
     // The frame rates offered, in the frame rate list's order.
     static constexpr std::array<double, 8> rates {24000.0 / 1001, 24, 25, 30000.0 / 1001, 30, 50, 60, 120};
     int rule = 0;
+    // A duration error shown, and the length a clip ran past, until either
+    // is no longer so.
+    bool lengthError = false;
+    std::optional<double> pastAt;
+    void reportLength(const juce::String& message, const juce::String& action = {}, std::function<void()> act = {}) {
+        lengthError = true;
+        if (onError) { onError(message, action, std::move(act)); }
+    }
+    void withdrawLengthError() {
+        pastAt.reset();
+        if (!std::exchange(lengthError, false)) { return; }
+        if (onError) { onError({}, {}, {}); }
+    }
+    // Where the clip that ends last ends, and its name.
+    double lastClipEnd(juce::String* name = nullptr) const {
+        const auto& project = processor.document.project();
+        double last = 0;
+        for (const auto& track : project.tracks) {
+            for (const auto& clip : track.clips) {
+                const auto end = clip.timing(project.tempo()).end();
+                if (end > last) {
+                    last = end;
+                    if (name != nullptr) { *name = clip.name.empty() ? track.name : clip.name; }
+                }
+            }
+        }
+        return last;
+    }
     void applyLength() {
         auto& document = processor.document;
         const auto grid = document.project().timeGrid();
         const auto value = grid.parseDuration(length.getText().trim().toStdString(), 0);
         // The clip that ends last, which the composition has to reach.
-        double lastClip = 0;
         juce::String lastName;
-        for (const auto& track : document.project().tracks) {
-            for (const auto& clip : track.clips) {
-                const auto end = clip.timing(document.project().tempo()).end();
-                if (end > lastClip) {
-                    lastClip = end;
-                    lastName = clip.name.empty() ? track.name : clip.name;
-                }
-            }
-        }
+        const auto lastClip = lastClipEnd(&lastName);
+        withdrawLengthError();
         // At least one frame: anything shorter has nothing to draw.
         const auto rate = document.project().frameRate;
         const auto frame = rate > 0 ? 1.0 / rate : 1.0 / 60.0;
         if (!value.has_value()) {
-            if (onError) { onError("Couldn't read \"" + length.getText().trim() + "\" as a length. Type one like " + juce::String(grid.durationLabel(0, document.project().duration)) + ", or seconds with s", {}, {}); }
+            reportLength("Couldn't read \"" + length.getText().trim() + "\" as a length. Type one like " + juce::String(grid.durationLabel(0, document.project().duration)) + ", or seconds with s");
         } else if (*value < frame - 1.0e-9 || *value > 24 * 3600) {
-            if (onError) { onError("Enter a length from one frame (" + juce::String(frame, 3) + " s) to 24 hours.", {}, {}); }
+            reportLength("Enter a length from one frame (" + juce::String(frame, 3) + " s) to 24 hours.");
         } else if (*value < lastClip - 1.0e-9) {
             tooShort(*value, lastName);
         } else if (std::abs(*value - document.project().duration) > 1.0e-9) {
@@ -307,14 +332,14 @@ private:
             }
         }
         const auto message = past > 1 ? juce::String(past) + " clips run past " + end + "." : lastName + " runs past " + end + ".";
-        if (!onError) { return; }
+        pastAt = length;
         if (locked.isNotEmpty()) {
-            onError(message + " Unlock " + locked + " to trim it.", {}, {});
+            reportLength(message + " Unlock " + locked + " to trim it.");
             return;
         }
         const auto label = "Trim to " + end;
         const juce::Component::SafePointer<MotionCompositionPanel> self(this);
-        onError(message, label, [self, length, label, generation = document.generation(), revision = document.revision()] {
+        reportLength(message, label, [self, length, label, generation = document.generation(), revision = document.revision()] {
             if (self == nullptr) { return; }
             auto& current = self->processor.document;
             if (current.generation() != generation || current.revision() != revision) {
