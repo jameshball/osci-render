@@ -272,8 +272,11 @@ class BrowserSession:
 
     def open_project(self, path, editor_class: str = "MotionEditor") -> None:
         """Opens a project in the running app: as Finder does on macOS, by dropping
-        the file on the editor elsewhere (the editor opens dropped projects)."""
-        if is_macos():
+        the file on the editor elsewhere (the editor opens dropped projects). With
+        another copy of the app already open (the user's own), macOS would hand the
+        file to that one, so it is dropped here too."""
+        others = set(self.app_pids()) - {self.app_pid} if is_macos() else set()
+        if is_macos() and not others:
             # open -a hands the file to the running instance only once macOS
             # has registered it; before then it starts a second, ordinary copy
             # of the app (which takes focus and the user's own profile).
