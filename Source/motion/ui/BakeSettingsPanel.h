@@ -8,8 +8,9 @@
 #include <functional>
 
 // How a Lua source is baked, as the foot of its editor: a "Bake" heading
-// with the estimate (frames and memory) on its right, then the settings two
-// to a row. The bake itself is the editor's primary button.
+// with the estimate (frames, memory and the project's tempo, which the
+// script's bpm reads) on its right, then the settings two to a row. The
+// bake itself is the editor's primary button.
 class MotionBakeSettingsPanel final : public juce::Component {
 public:
     explicit MotionBakeSettingsPanel(motion::BakeSettings initial) : settings(initial) {
@@ -18,18 +19,12 @@ public:
         frameRate.setName("Bake frame rate");
         samples.setName("Bake samples per frame");
         seed.setName("Bake random seed");
-        bpm.setName("Bake tempo");
         duration.setSpec(durationSpec);
-        bpm.setSpec(tempoSpec);
-        // Whole tempos as the top bar shows them: 120 BPM.
-        bpm.setNotation({ [](double value) { return motion::style::bpm(value); }, [](const juce::String& text) { return motion::ui::parseNumber(text, "BPM"); } });
         seed.setSpec(seedSpec);
         duration.setValue(initial.duration);
-        bpm.setValue(initial.bpm);
         seed.setValue(initial.seed);
         samples.setTooltip("Points per frame");
         seed.setTooltip("Keeps random source generation repeatable.");
-        bpm.setTooltip("Fixed tempo used while evaluating the source.");
         rates = { 24, 25, 30, 50, 60, 120 };
         strides = { 256, 512, 1024, 2048, 4096 };
         if (std::find(rates.begin(), rates.end(), initial.frameRate) == rates.end()) { rates.push_back(initial.frameRate); }
@@ -47,20 +42,20 @@ public:
             combo->setJustificationType(juce::Justification::centredRight);
             combo->onChange = [this] { refresh(); };
         }
-        for (auto* field : { &duration, &bpm, &seed }) {
+        for (auto* field : { &duration, &seed }) {
             field->onChange = [this](double) { refresh(); };
             field->onCommit = field->onChange;
         }
         motion::style::inspector::styleHeading(title, "Bake");
-        for (auto [caption, text] : { std::pair { &durationLabel, "Duration" }, std::pair { &rateLabel, "Frame rate" }, std::pair { &samplesLabel, "Points" }, std::pair { &seedLabel, "Seed" }, std::pair { &bpmLabel, "Tempo" } }) {
+        for (auto [caption, text] : { std::pair { &durationLabel, "Duration" }, std::pair { &rateLabel, "Frame rate" }, std::pair { &samplesLabel, "Points" }, std::pair { &seedLabel, "Seed" } }) {
             motion::style::inspector::styleCaption(*caption, text);
         }
         summary.setName("Bake prepared payload estimate");
         summary.setFont(motion::style::caption());
         summary.setJustificationType(juce::Justification::centredRight);
         summary.setBorderSize({});
-        for (auto* component : std::initializer_list<juce::Component*> { &title, &summary, &durationLabel, &rateLabel, &samplesLabel, &seedLabel, &bpmLabel,
-                 &duration, &frameRate, &samples, &seed, &bpm }) {
+        for (auto* component : std::initializer_list<juce::Component*> { &title, &summary, &durationLabel, &rateLabel, &samplesLabel, &seedLabel,
+                 &duration, &frameRate, &samples, &seed }) {
             addAndMakeVisible(component);
         }
         bake.setName("Bake source");
@@ -81,7 +76,7 @@ public:
     juce::TextButton& bakeButton() { return bake; }
     // The last valid settings shown.
     const motion::BakeSettings& currentSettings() const { return settings; }
-    static constexpr int headingBlock = 30, row = 28, preferredHeight = headingBlock + 3 * row;
+    static constexpr int headingBlock = 30, row = 28, preferredHeight = headingBlock + 2 * row;
 
     void resized() override {
         auto area = getLocalBounds();
@@ -93,7 +88,7 @@ public:
         auto heading = area.removeFromTop(headingBlock).withTrimmedTop(10).withHeight(16);
         title.setBounds(heading);
         summary.setBounds(heading.withRight(std::min(heading.getRight(), fieldsRight)));
-        const std::array<std::pair<juce::Label*, juce::Component*>, 5> cells { { { &durationLabel, &duration }, { &rateLabel, &frameRate }, { &samplesLabel, &samples }, { &seedLabel, &seed }, { &bpmLabel, &bpm } } };
+        const std::array<std::pair<juce::Label*, juce::Component*>, 4> cells { { { &durationLabel, &duration }, { &rateLabel, &frameRate }, { &samplesLabel, &samples }, { &seedLabel, &seed } } };
         for (std::size_t index = 0; index < cells.size(); ++index) {
             auto cell = juce::Rectangle<int>(area.getX() + static_cast<int>(index % 2) * (column + 24), area.getY() + static_cast<int>(index / 2) * row, column, row);
             cells[index].first->setBounds(cell.removeFromLeft(72));
@@ -103,12 +98,10 @@ public:
 
 private:
     static constexpr motion::PropertySpec durationSpec {"duration", "Duration", "", "", 0.01, 3600, 5, .05, 3, "s"};
-    static constexpr motion::PropertySpec tempoSpec {"tempo", "Tempo", "", "", 1, 1000, 120, 1, 1, " BPM"};
     static constexpr motion::PropertySpec seedSpec {"seed", "Seed", "", "", 0, 4294967295.0, 0, 1, 0, ""};
     void refresh() {
         auto next = settings;
         next.duration = duration.getValue();
-        next.bpm = bpm.getValue();
         next.seed = static_cast<std::uint32_t>(std::clamp(seed.getValue(), 0.0, 4294967295.0));
         const auto rateIndex = frameRate.getSelectedId() - 1;
         const auto strideIndex = samples.getSelectedId() - 1;
@@ -130,7 +123,7 @@ private:
         settings = next;
         const auto frames = next.frameCount();
         const auto megabytes = static_cast<double>(frames) * next.pointsPerFrame * sizeof(motion::PointSample) / 1.0e6;
-        summary.setText(juce::String(static_cast<juce::int64>(frames)) + " frames" + motion::style::dot() + juce::String(megabytes, 1) + " MB", juce::dontSendNotification);
+        summary.setText(juce::String(static_cast<juce::int64>(frames)) + " frames" + motion::style::dot() + juce::String(megabytes, 1) + " MB" + motion::style::dot() + motion::style::bpm(next.bpm), juce::dontSendNotification);
         if (onChanged) { onChanged(); }
     }
     motion::BakeSettings settings;
@@ -138,8 +131,8 @@ private:
     std::vector<double> rates;
     std::vector<std::size_t> strides;
     juce::Label title, summary;
-    juce::Label durationLabel, rateLabel, samplesLabel, seedLabel, bpmLabel;
-    motion::ui::ScrubField duration, seed, bpm;
+    juce::Label durationLabel, rateLabel, samplesLabel, seedLabel;
+    motion::ui::ScrubField duration, seed;
     juce::ComboBox frameRate, samples;
     juce::TextButton bake;
 };

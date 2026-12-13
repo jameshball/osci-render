@@ -1000,10 +1000,11 @@ void MotionEditor::showLuaEditor(SourceRequest request) {
     const auto code = editing ? request.editedText.value_or(request.replacement->data.toString())
                               : request.file.loadFileAsString();
     motion::BakeSettings initial;
-    initial.bpm = processor.document.project().bpm;
     initial.frameRate = processor.document.project().frameRate;
     if (editing) { initial = request.replacement->bakeSettings; }
     initial = request.retrySettings.value_or(initial);
+    // The script's bpm is the project's tempo, as it is when baked.
+    initial.bpm = processor.document.project().bpm;
     const auto title = (editing ? request.replacement->name : request.file.getFileName()).upToLastOccurrenceOf(".", false, false);
     luaRequest = request;
     luaSubmitted = false;
