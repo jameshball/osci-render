@@ -249,6 +249,14 @@ public:
         setClickingTogglesState(true);
         setWantsKeyboardFocus(false);
     }
+    // One text, open or closed.
+    void setText(const juce::String& text) {
+        if (closed == text && opened == text) { return; }
+        closed = opened = text;
+        repaint();
+    }
+    // The fold, a gap, then its longer text, with a little room after.
+    int idealWidth() const { return 14 + juce::roundToInt(std::ceil(std::max(juce::TextLayout::getStringWidth(caption(), closed), juce::TextLayout::getStringWidth(caption(), opened)))) + 6; }
     void paintButton(juce::Graphics& g, bool highlighted, bool) override {
         auto area = getLocalBounds().toFloat();
         const auto open = getToggleState();

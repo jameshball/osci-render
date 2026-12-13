@@ -207,14 +207,14 @@ inline juce::StringArray scopeKeywords(const juce::String& label) {
     static const detail::Table words {
         {"Intensity", {"brightness", "brighter", "bright", "dim", "exposure"}},
         {"Focus", {"blur", "blurry", "sharp", "sharpness", "thick", "thicker", "thickness", "thin", "line width", "soft"}},
-        {"Persistence", {"trails", "trail", "phosphor", "decay", "afterimage", "longer trails", "motion blur"}},
+        {"Trails", {"persistence", "trail", "phosphor", "decay", "afterimage", "longer trails", "motion blur"}},
         {"Afterglow", {"trails", "glow tail", "decay"}},
         {"Glow", {"bloom", "halo", "brighter"}},
         {"Hue", {"colour", "color", "tint", "beam colour"}},
         {"Saturation", {"colour", "vivid", "grey", "washed out"}},
         // The screen's glow behind the beam, in the Hue's colour: the nearest
         // thing to a background colour.
-        {"Ambient", {"background", "background colour", "background color", "backdrop", "screen colour", "room light", "screen glow"}},
+        {"Background", {"ambient", "background colour", "background color", "backdrop", "screen colour", "room light", "screen glow"}},
         {"Smoothing", {"smooth", "smoother lines", "filter"}},
     };
     auto found = detail::lookUp(words, label);

@@ -289,7 +289,7 @@ public:
             add("Field of view", Kind::property, vocabulary::propertyKeywords("Field of view"));
             add("Intensity", Kind::setting, vocabulary::scopeKeywords("Intensity"));
             add("Glow", Kind::setting, vocabulary::scopeKeywords("Glow"));
-            add("Persistence", Kind::setting, vocabulary::scopeKeywords("Persistence"));
+            add("Trails", Kind::setting, vocabulary::scopeKeywords("Trails"));
             add("Export beam XYRGB (5 ch)...", Kind::action, vocabulary::menuKeywords("Export beam XYRGB (5 ch)..."));
             add("Make it spin", Kind::action, {"spin", "rotate forever"}, true);
             add("Keyframe rotation", Kind::action, vocabulary::menuKeywords("Keyframe rotation"));
@@ -298,7 +298,7 @@ public:
             expect(!finds(index, "spin", "Mute Road"), "Turn (for spin) isn't the start of turn off");
             expect(!finds(index, "spin", "Field of view"), "Nor is angle the end of wide angle");
             expect(finds(index, "brighter", "Intensity") && finds(index, "brighter", "Glow"));
-            expectEquals(first(index, "longer trails"), juce::String("Persistence"));
+            expectEquals(first(index, "longer trails"), juce::String("Trails"));
             expectEquals(first(index, "export for my laser"), juce::String("Export beam XYRGB (5 ch)..."));
             expectEquals(first(index, "add keyframe"), juce::String("Keyframe rotation"));
         }

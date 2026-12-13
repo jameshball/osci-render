@@ -410,6 +410,12 @@ void MotionPropertyInspector::Content::paint(juce::Graphics& g) {
 
 bool MotionPropertyInspector::isAdvanced(const Row& row) {
     if (row.section == "Shading") { return true; }
+    // The Scope's rarely used rows.
+    if (row.section == "Picture") {
+        if (row.fields.empty()) { return false; }
+        const auto& id = row.fields.front()->spec.id;
+        return id == "afterglow" || id == "ambient" || id == "visualiserSmoothing";
+    }
     return row.section == "Surface" && !(row.fields.size() == 1 && row.fields.front()->spec.id == "reflects");
 }
 
@@ -534,6 +540,15 @@ void MotionPropertyInspector::build() {
     const auto surfaceBegin = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row->section == "Surface"; });
     const auto surfaceEnd = std::find_if(surfaceBegin, rows.end(), [](const auto& row) { return row->section != "Surface"; });
     std::stable_partition(surfaceBegin, surfaceEnd, [](const auto& row) { return !isAdvanced(*row); });
+    // The Scope's folded rows after the rest, under a fold that names them.
+    const auto pictureBegin = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row->section == "Picture"; });
+    const auto pictureEnd = std::find_if(pictureBegin, rows.end(), [](const auto& row) { return row->section != "Picture"; });
+    std::stable_partition(pictureBegin, pictureEnd, [](const auto& row) { return !isAdvanced(*row); });
+    if (pictureBegin != pictureEnd) {
+        advanced.setText("Afterglow, background, smoothing");
+    } else {
+        advanced.setText("Advanced");
+    }
     const auto making = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return !row->first; });
     if (making <= surfaceBegin) { std::rotate(making, surfaceBegin, surfaceEnd); }
     advanced.onClick = [this] {
@@ -679,6 +694,16 @@ bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, 
         for (std::size_t index = 0; index < motion::lightPresets.size(); ++index) { presetTiles->setState(index + 1, current == motion::lightPresets[index]); }
         presetTiles->setLocked(found.locked);
     }
+    // The Scope's folded rows; one keyed or driven stays out.
+    for (auto& row : rows) {
+        if (row->section != "Picture" || !isAdvanced(*row)) { continue; }
+        advancedAvailable = true;
+        const auto shown = advanced.getToggleState() || movesOf(row->fields.front()->spec.id) != motion::ui::TileGrid::Moves::no;
+        if (row->isVisible() != shown) {
+            row->setVisible(shown);
+            changed = true;
+        }
+    }
     if (surfaceTiles == nullptr) { return changed || wasAvailable != advancedAvailable; }
     for (std::size_t index = 0; index < surfaceStyles.size(); ++index) {
         const auto value = valueOf(surfaceStyles[index].property);
@@ -737,7 +762,7 @@ void MotionPropertyInspector::layoutContent() {
             if (isAdvanced(*row) && (index == from || !isAdvanced(*rows[index - 1]) || row->section != rows[index - 1]->section)) {
                 advanced.setVisible(advancedAvailable);
                 if (advancedAvailable) {
-                    advanced.setBounds(motion::style::padding, y, 120, 20);
+                    advanced.setBounds(motion::style::padding, y, advanced.idealWidth(), 20);
                     y += 20 + motion::style::gap;
                 }
             }

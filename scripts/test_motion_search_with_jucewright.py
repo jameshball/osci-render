@@ -136,7 +136,7 @@ try:
     search("persistence 1.5")
     results_shot("search-scope-value")
     run_first()
-    session.wait_for_undo("Change Persistence")
+    session.wait_for_undo("Change Trails")
 
     # A search that finds nothing is kept on this computer, with what ran next.
     search("zzqx qvvj")

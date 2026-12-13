@@ -27,6 +27,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     setLookAndFeel(&motionLookAndFeel);
     visualiserSettings.setSurfaceColours(osci::Colours::veryDark(), osci::Colours::surface());
     scopePanel.onXYOnly = [this] { offerHatchingForXY(); };
+    scopePanel.onHeightChanged = [this] { propertyInspector.relayout(); };
     // The Scope's cog selects the Scope, whose beam and display properties
     // animate in Properties and the Graph like any other; keeping
     // openSettings set also keeps the cog in the strip.
@@ -1029,7 +1030,7 @@ void MotionEditor::refreshInspector() {
     }
     // The Scope has no effects; its fixed options follow its rows instead.
     if (scopeSelected) {
-        propertyInspector.setTrail(&scopePanel, [] { return MotionScopePanel::preferredHeight(); }, {}, true);
+        propertyInspector.setTrail(&scopePanel, [this] { return scopePanel.preferredHeight(); }, {}, true);
     } else if (selection == 0) {
         // The composition's effects, then the project's description.
         if (effectStack.getParentComponent() != &compositionTrail) { compositionTrail.addChildComponent(effectStack); }

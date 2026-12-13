@@ -1303,6 +1303,7 @@ void MotionEditor::indexSettings() {
     addChoices(compositionSettings, "Composition beam frequency", "Beam frequency", "Composition" + separator + "Format");
     addChoices(compositionSettings, "Composition meter", "Meter", "Composition" + separator + "Timing");
     addChoices(scopePanel, "Scope overlay", "Scope overlay", "Scope" + separator + "Display");
+    addChoices(scopePanel, "Scope kind", "Scope", "Scope" + separator + "Display");
     // A text clip's animation; greyed, saying why, for anything else.
     if (findNamed(propertyInspector, "Text animation") != nullptr && textAnimation.isShowing()) {
         addChoices(textAnimation, "Text animation", "Text animation", selectedPath + separator + "Text");
@@ -1339,13 +1340,19 @@ void MotionEditor::indexSettings() {
     }
     for (const auto& [title, name, section, words] : std::initializer_list<std::tuple<const char*, const char*, const char*, juce::StringArray>> {
              {"Upsample", "Upsample audio", "Display", {"resample", "smoother"}},
-             {"XY only", "Scope XY only", "Jumps", {"z input", "blanking", "two channels"}},
-             {"Dwell", "Scope dwell", "Jumps", {"blank", "wait"}},
-             {"Travel per unit", "Scope travel per unit", "Jumps", {"jump", "slew"}},
-             {"Settle", "Scope settle", "Jumps", {"jump"}},
-             {"Scope presets", "Scope presets", "Jumps", {"analog", "laser", "galvo", "vector"}},
+             {"Scope", "Scope kind", "Display", {"analog", "laser", "galvo", "vector", "xy only", "z input", "blanking", "two channels", "presets"}},
          }) {
         entries.push_back({.id = "scope:" + juce::String(name), .title = title, .kind = Kind::setting, .path = "Scope" + separator + section, .keywords = words, .run = inScope(revealIn(scopePanel, name, false))});
+    }
+    // Custom's timings: revealing one shows them.
+    for (const auto& [title, name, words] : std::initializer_list<std::tuple<const char*, const char*, juce::StringArray>> {
+             {"Dwell", "Scope dwell", {"blank", "wait", "jump"}},
+             {"Travel per unit", "Scope travel per unit", {"jump", "slew"}},
+             {"Settle", "Scope settle", {"jump"}},
+         }) {
+        const auto reveal = revealIn(scopePanel, name, false);
+        entries.push_back({.id = "scope:" + juce::String(name), .title = title, .kind = Kind::setting, .path = "Scope" + separator + "Display", .keywords = words,
+            .run = inScope([reveal](MotionEditor& editor) { editor.scopePanel.showTimings(); reveal(editor); })});
     }
     entries.push_back({.id = "place:scope", .title = "Scope settings", .kind = Kind::place, .path = "Scope", .keywords = {"oscilloscope settings", "monitor"},
         .run = acting([beam](MotionEditor& editor) { editor.goToForSearch(beam, "the Scope's settings", {}); })});

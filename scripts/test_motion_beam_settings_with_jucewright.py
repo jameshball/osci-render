@@ -135,9 +135,11 @@ try:
         step("enable upsampling", "click", "--name", "Upsample audio", "--exact")
     step("set beam intensity", "set-value", intensity()["ref"], "6")
     session.wait_for_undo("Change Intensity")
-    step("open scope presets", "click", "--name", "Scope presets", "--exact")
-    step("choose laser timing", "click", "--name", "Laser (slow galvo)", "--role", "menuItem", "--exact")
-    session.wait_for_undo("Apply laser (slow galvo) preset")
+    step("choose laser timing", "select-option", "--name", "Scope kind", "--exact", "--text", "Laser (slow galvo)")
+    session.wait_for_undo("Set the scope to laser (slow galvo)")
+    if any(node.get("class") == "motion::ui::ScrubField" and "Scope dwell" in (node.get("name"), node.get("componentName")) for node in nodes(snapshot())):
+        raise RuntimeError("A display's own timings stay hidden until Custom")
+    step("show custom timings", "select-option", "--name", "Scope kind", "--exact", "--text", "Custom")
     step("set scope dwell", "set-value", scope_field("dwell")["ref"], "80")
     save("save beam settings")
     state = saved()
@@ -145,25 +147,19 @@ try:
     assert saved_intensity() == (6.0, []), saved_intensity()
     assert state.find("recording/recordingSettings") is not None
     assert saved_scope() == [80, 400, 150], saved_scope()
-    # An XY-only scope: saved with the project, its dark waits put aside, and
-    # kept through a timing preset; then back to brightness.
-    step("set the scope to XY only", "click", "--name", "Scope XY only", "--exact")
+    # An XY-only scope: saved with the project, its timings kept aside and
+    # hidden; then back to brightness with Custom, the timings as they were.
+    step("set the scope to XY only", "select-option", "--name", "Scope kind", "--exact", "--text", "XY only")
     session.wait_for_undo("Set the scope to XY only")
-    if scope_field("dwell").get("enabled") is not False:
-        raise RuntimeError("With no brightness input, dwell means nothing: " + str(scope_field("dwell")))
     step("XY-only scope options", "screenshot", "--file", session.artifact_dir / "xy-only.png", "--scale", "2")
-    step("open scope presets again", "click", "--name", "Scope presets", "--exact")
-    step("choose analog timing", "click", "--name", "Analog scope", "--role", "menuItem", "--exact")
-    session.wait_for_undo("Apply analog scope preset")
     save("save XY-only scope")
-    if saved().find("composition").get("scopeXYOnly") not in ("1", "true"):
-        raise RuntimeError("XY only is saved, and a timing preset keeps it")
-    step("undo the analog timing", "click", "--name", "Undo", "--exact")
-    step("give the scope brightness again", "click", "--name", "Scope XY only", "--exact")
+    if saved().find("composition").get("scopeXYOnly") not in ("1", "true") or saved_scope() != [80, 400, 150]:
+        raise RuntimeError("XY only is saved, the timings kept: " + str(saved_scope()))
+    step("give the scope brightness again", "select-option", "--name", "Scope kind", "--exact", "--text", "Custom")
     session.wait_for_undo("Give the scope brightness")
     save("save scope with brightness")
     if saved().find("composition").get("scopeXYOnly") is not None or saved_scope() != [80, 400, 150]:
-        raise RuntimeError("Back to brightness, the laser timing as it was: " + str(saved_scope()))
+        raise RuntimeError("Back to brightness, the timing as it was: " + str(saved_scope()))
     # Intensity animates like any property: a key here, a new value later keys there.
     seek(0)
     step("key intensity", "click", "--name", "Key intensity", "--exact")

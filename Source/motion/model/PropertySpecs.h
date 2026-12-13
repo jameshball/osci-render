@@ -179,12 +179,13 @@ inline constexpr auto beamPropertySpecs = std::to_array<PropertySpec>({
     {"frequency", "Frequency", "Frequency", "", 10, 1000, 60, .1, 1, " Hz"},
     {"intensity", "Intensity", "Intensity", "", 0, 50, 5, .02, 2, ""},
     {"focus", "Focus", "Focus", "", .3, 10, 1, .02, 2, ""},
-    {"persistence", "Persistence", "Persistence", "", 0, 6, .5, .01, 2, ""},
+    // Persistence and Ambient by plainer names; their ids stay.
+    {"persistence", "Trails", "Trails", "", 0, 6, .5, .01, 2, ""},
     {"afterglow", "Afterglow", "Afterglow", "", 0, 10, 1, .02, 2, ""},
     {"glow", "Glow", "Glow", "", 0, 1, .3, .005, 2, ""},
     {"hue", "Hue", "Hue", "", 0, 359, 125, 1, 0, "°"},
     {"lineSaturation", "Saturation", "Saturation", "", 0, 5, 1, .01, 2, ""},
-    {"ambient", "Ambient", "Ambient", "", 0, 5, 0, .01, 2, ""},
+    {"ambient", "Background", "Background", "", 0, 5, 0, .01, 2, ""},
     {"visualiserSmoothing", "Smoothing", "Smoothing", "", 0, 1, 0, .005, 2, ""},
 });
 
