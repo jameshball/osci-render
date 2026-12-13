@@ -1867,15 +1867,25 @@ void MotionEditor::indexGoals() {
     };
     // Modulated goals: a modulator (named for the goal, numbered after the
     // first) driving `drives`, as one undo step, its curve in the Graph.
-    const auto drive = [acting, noted](juce::String name, motion::Modulation shape, std::vector<Drive> drives, juce::String done, bool camera) {
-        return acting([name, shape, drives, done, camera, noted](MotionEditor& editor) {
-            const auto id = editor.selection;
+    // With `whole`, nothing selected drives the Scope's picture instead.
+    const auto drive = [acting, noted](juce::String name, motion::Modulation shape, std::vector<Drive> drivesOnClip, juce::String doneOnClip, bool camera, std::vector<Drive> whole = {}, juce::String doneWhole = {}) {
+        return acting([name, shape, drivesOnClip, doneOnClip, camera, whole, doneWhole, noted](MotionEditor& editor) {
+            auto id = editor.selection;
             auto& document = editor.processor.document;
-            for (const auto& each : drives) {
-                if (!motion::drivableProperty(document.project(), id, each.property)) {
-                    editor.sayAfterSearch(camera ? "Select a camera first" : "Select a clip first");
-                    return;
-                }
+            const auto drivable = [&document](motion::Id target, const std::vector<Drive>& drives) {
+                return std::all_of(drives.begin(), drives.end(), [&](const Drive& each) { return motion::drivableProperty(document.project(), target, each.property); });
+            };
+            auto drives = drivesOnClip;
+            auto done = doneOnClip;
+            const auto beam = document.project().beam.id;
+            if (!drivable(id, drives) && !whole.empty() && (id == 0 || id == beam) && drivable(beam, whole)) {
+                id = beam;
+                drives = whole;
+                done = doneWhole;
+            }
+            if (!drivable(id, drives)) {
+                editor.sayAfterSearch(camera ? "Select a camera first" : "Select a clip first");
+                return;
             }
             motion::Modulator modulator;
             modulator.id = document.newId();
@@ -1972,12 +1982,15 @@ void MotionEditor::indexGoals() {
         drive("Flash", synced(Waveform::square, 1), {{"opacity", 1, Mode::multiply}}, "Flashes on every beat", false), clipNeeded);
     goal("pulse-beat", "Pulse on the beat", "Music", {"pulse", "beat", "throb", "pump", "on the beat"},
         drive("Beat pulse", synced(Waveform::sine, 1), {{"scale.x", .1, Mode::multiply}, {"scale.y", .1, Mode::multiply}}, "Pulses with every beat", false), clipNeeded);
+    // With nothing selected, the whole picture brightens with the music.
+    const auto wholePicture = selection == 0 || selection == project.beam.id;
+    const auto pulseNeeds = !hasSoundtrack ? juce::String("Add a soundtrack first") : !visual && !wholePicture ? clipNeeded : juce::String();
     goal("pulse", "Pulse to the music", "Music", {"audio reactive", "react to music", "bounce to the music", "sidechain", "loudness"},
-        drive("Pulse", loudness, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the soundtrack's loudness", false),
-        !visual ? clipNeeded : !hasSoundtrack ? juce::String("Add a soundtrack first") : juce::String());
+        drive("Pulse", loudness, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the soundtrack's loudness", false,
+            {{"intensity", 1, Mode::multiply}}, "The whole picture brightens with the soundtrack's loudness"), pulseNeeds);
     goal("pulse-kick", "Pulse to the kick", "Music", {"kick", "kick drum", "bass drum", "pulse to the bass", "react to the kick", "thump"},
-        drive("Kick pulse", kick, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the soundtrack's bass", false),
-        !visual ? clipNeeded : !hasSoundtrack ? juce::String("Add a soundtrack first") : juce::String());
+        drive("Kick pulse", kick, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the soundtrack's bass", false,
+            {{"intensity", 1, Mode::multiply}}, "The whole picture brightens with the soundtrack's bass"), pulseNeeds);
     // A colour cycle needs a Colour effect to turn: both go in, one step.
     goal("colour-cycle", "Colour cycle", "Look", {"rainbow", "cycle colours", "hue cycle", "colour shift", "color cycle"},
         acting([noted](MotionEditor& editor) {
