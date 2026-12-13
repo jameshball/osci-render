@@ -114,15 +114,14 @@ try:
     # Every Output choice exports, whatever the device has room for; the
     # project's sound too, now there is some.
     step("open file menu", "click", "--name", "File", "--exact")
-    step("open export audio", "click", "--name", "Export audio", "--exact")
-    for choice in ("Sound...", "Beam XY...", "Beam XYZ (3 ch)...", "Beam XYZ, inverted Z (3 ch)...", "Beam XYRGB (5 ch)..."):
-        item = find(snapshot(), lambda node: choice in (node.get("name"), node.get("title")))
-        # A disabled item has no menu item role.
-        if item is None or item.get("role") != "menuItem":
-            raise RuntimeError("Export audio lacks " + choice)
-    step("export audio menu screenshot", "screenshot", "--file", session.artifact_dir / "export-audio-menu.png")
-    step("close export audio menu", "press", "Escape")
-    step("close file menu", "press", "Escape")
+    step("open export audio", "click", "--name", "Export audio...", "--exact")
+    form = find(snapshot(), lambda node: node.get("componentName") == "Audio export form")
+    if form is None:
+        raise RuntimeError("Export audio has no format choice")
+    for choice in ("Sound", "Beam XY (2 ch)", "Beam XYZ (3 ch)", "Beam XYRGB (5 ch)"):
+        step("choose " + choice, "select-option", "--name", "Audio export form", "--exact", "--text", choice)
+    step("export audio sheet screenshot", "screenshot", "--file", session.artifact_dir / "export-audio-sheet.png")
+    step("close export audio", "click", "--name", "Cancel", "--exact")
     step("open output again", "click", "--class", "MotionOutputButton", "--exact")
     step("turn the beam off", "select-option", "--name", "Beam form", "--exact", "--text", "Off")
     step("restore the sound", "select-option", "--name", "Sound outputs", "--exact", "--text", "Outputs 1\u20132")

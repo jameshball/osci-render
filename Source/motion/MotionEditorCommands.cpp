@@ -23,8 +23,6 @@ constexpr int firstExampleId = 1200;
 // Open recent: one for each recent project, and one to clear the list.
 constexpr int firstRecentId = 1100;
 constexpr int clearRecentId = 1099;
-// One for each output mode.
-constexpr int firstExportAudioId = 1020;
 }
 
 void MotionEditor::buildFileMenu(juce::PopupMenu& menu) {
@@ -56,16 +54,10 @@ void MotionEditor::buildFileMenu(juce::PopupMenu& menu) {
         menu.addItem(1009, "Audio settings...");
         menu.addSeparator();
     }
-    // One export at a time. Audio as each Output choice plays it, whatever
-    // the audio device has room for.
-    juce::PopupMenu audio;
-    using Mode = MotionProcessor::OutputMode;
-    for (const auto mode : {Mode::soundtrack, Mode::xy, Mode::xyz, Mode::xyzInverted, Mode::xyrgb}) {
-        const auto channels = motion::ui::output::roles(mode).size();
-        const auto name = motion::ui::output::exportName(mode) + (channels > 2 ? " (" + juce::String(channels) + " ch)" : juce::String());
-        audio.addItem(firstExportAudioId + static_cast<int>(mode), name + "...", mode != Mode::soundtrack || soundtrackClip() != 0);
-    }
-    menu.addSubMenu("Export audio", audio, exportState == nullptr);
+    // One export at a time. Its sheet chooses what the audio carries.
+    auto audio = motion::style::menuItem("Export audio...", 1006, {});
+    audio.isEnabled = exportState == nullptr;
+    menu.addItem(std::move(audio));
 #if OSCI_PREMIUM
     auto video = motion::style::menuItem("Export video...", 1007, {});
     video.isEnabled = exportState == nullptr;
@@ -80,16 +72,13 @@ bool MotionEditor::fileMenuItemSelected(int id) {
         openExample(examples[static_cast<std::size_t>(id - firstExampleId)]);
         return true;
     }
-    if (id >= firstExportAudioId && id <= firstExportAudioId + static_cast<int>(MotionProcessor::OutputMode::xyzInverted)) {
-        exportSignal(static_cast<MotionProcessor::OutputMode>(id - firstExportAudioId));
-        return true;
-    }
     switch (id) {
         case 1001: resetToDefault(); return true;
         case 1002: CommonPluginEditor::openProject(); return true;
         case 1003: saveProject(); return true;
         case 1004: saveProjectAs(); return true;
         case 1005: chooseSourceFile(); return true;
+        case 1006: exportAudio(); return true;
         case 1007: exportVideo(); return true;
         case 1008: showStartScreen(); return true;
         case 1009: openAudioSettings(); return true;

@@ -408,6 +408,26 @@ bool MotionEditor::waitsForSliderBakes(std::function<void()> resume) {
     return true;
 }
 
+void MotionEditor::exportAudio() {
+    if (exportState != nullptr) { return; }
+    // Last time's choice, or the beam as the output plays it.
+    const auto routing = processor.getRouting();
+    const auto initial = lastAudioExport.value_or(routing.beamOn() ? routing.beam : MotionProcessor::OutputMode::xy);
+    auto sheet = std::make_unique<MotionAudioExportSettings>(initial, soundtrackClip() != 0, processor.exportSampleRate(), juce::String(processor.document.mainProject().name));
+    auto* raw = sheet.get();
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    const juce::Component::SafePointer<osci::ComponentOverlay> overlay(motion::ui::Sheet::show(*this, std::move(sheet)));
+    raw->onExport = [owner, overlay](MotionProcessor::OutputMode mode) {
+        // Dismissed once the button's callback has returned: the overlay owns it.
+        juce::MessageManager::callAsync([owner, overlay, mode] {
+            if (overlay != nullptr) { overlay->requestDismiss(); }
+            if (owner == nullptr) { return; }
+            owner->lastAudioExport = mode;
+            owner->exportSignal(mode);
+        });
+    };
+}
+
 void MotionEditor::exportSignal(MotionProcessor::OutputMode mode, bool leaveOutLive) {
     // The project's audio draws nothing: Lua sliders and live sources don't
     // matter to it.

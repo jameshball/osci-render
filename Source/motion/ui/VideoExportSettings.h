@@ -2,6 +2,7 @@
 
 #include "CanvasSizeEditor.h"
 #include "ScrubField.h"
+#include "../BeamOutput.h"
 
 // How the composition is encoded: codec, quality and whether the
 // soundtrack goes with it. The frame is the output canvas at the
@@ -75,4 +76,68 @@ private:
     juce::ComboBox codec;
     motion::ui::ScrubField quality;
     motion::ui::Switch soundtrack { "Include audio" };
+};
+
+// What an audio export carries: the sound, or the beam in one of its forms,
+// with Z inverted for a scope that blanks on high Z. A float WAV at the
+// composition's sample rate.
+class MotionAudioExportSettings final : public motion::ui::Sheet {
+public:
+    using Mode = motion::OutputMode;
+    MotionAudioExportSettings(Mode initial, bool hasSound, double sampleRate, const juce::String& composition)
+        : Sheet("Export audio", composition, "Export...") {
+        nameAction("Choose file and export...");
+        for (auto* component : std::initializer_list<juce::Component*> { &formLabel, &form, &invertLabel, &invert, &note }) {
+            addAndMakeVisible(component);
+        }
+        form.setName("Audio export form");
+        form.setTitle("Audio export form");
+        form.addItem("Sound", idOf(Mode::soundtrack));
+        form.addItem("Beam XY (2 ch)", idOf(Mode::xy));
+        form.addItem("Beam XYZ (3 ch)", idOf(Mode::xyz));
+        form.addItem("Beam XYRGB (5 ch)", idOf(Mode::xyrgb));
+        form.setItemEnabled(idOf(Mode::soundtrack), hasSound);
+        if (initial == Mode::soundtrack && !hasSound) { initial = Mode::xy; }
+        form.setSelectedId(idOf(initial == Mode::xyzInverted ? Mode::xyz : initial), juce::dontSendNotification);
+        form.onChange = [this] { update(); };
+        invert.setTitle("Invert Z");
+        invert.setTooltip("For a scope that blanks the beam when Z is high");
+        invert.setToggleState(initial == Mode::xyzInverted, juce::dontSendNotification);
+        for (auto* label : { &formLabel, &invertLabel, &note }) { styleCaption(*label); }
+        // Sound greyed says why.
+        note.setText(motion::style::kilohertz(sampleRate) + " float WAV" + (hasSound ? juce::String() : motion::style::dot() + "Sound needs a sound clip in the timeline"), juce::dontSendNotification);
+        primary.onClick = [this] {
+            if (onExport) { onExport(chosen()); }
+        };
+        update();
+        setSize(widthFor(), heightFor(2, 28));
+    }
+    std::function<void(Mode)> onExport;
+
+protected:
+    void layoutBody(juce::Rectangle<int> area) override {
+        formRow(area, formLabel, form);
+        auto line = area.removeFromTop(row);
+        invertLabel.setBounds(line.removeFromLeft(caption));
+        invert.setBounds(line.removeFromLeft(motion::ui::Switch::width + 4));
+        area.removeFromTop(rowGap);
+        note.setBounds(area);
+    }
+
+private:
+    static int idOf(Mode mode) { return static_cast<int>(mode) + 1; }
+    Mode chosen() const {
+        const auto mode = static_cast<Mode>(form.getSelectedId() - 1);
+        return mode == Mode::xyz && invert.getToggleState() ? Mode::xyzInverted : mode;
+    }
+    // Only XYZ has a Z to invert.
+    void update() {
+        const auto xyz = form.getSelectedId() == idOf(Mode::xyz);
+        invert.setEnabled(xyz);
+        invertLabel.setAlpha(xyz ? 1.0f : .4f);
+    }
+    juce::Label note;
+    juce::Label formLabel { "Audio export form caption", "Format" }, invertLabel { "Invert Z caption", "Invert Z" };
+    juce::ComboBox form;
+    motion::ui::Switch invert { "Invert Z" };
 };

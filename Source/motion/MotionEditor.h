@@ -300,6 +300,10 @@ private:
     }
     // `leaveOutLive`: export without the clips of live sources.
     // Audio as an Output choice plays it: the project's audio, or the beam.
+    // The Export audio sheet: what the audio carries, then exportSignal.
+    void exportAudio();
+    // What it last exported, to start from next time.
+    std::optional<MotionProcessor::OutputMode> lastAudioExport;
     void exportSignal(MotionProcessor::OutputMode mode, bool leaveOutLive = false);
     void exportVideo(bool leaveOutLive = false);
     // True when FFmpeg is ready. Otherwise offers to download it, shows the

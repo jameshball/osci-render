@@ -290,7 +290,7 @@ public:
             add("Intensity", Kind::setting, vocabulary::scopeKeywords("Intensity"));
             add("Glow", Kind::setting, vocabulary::scopeKeywords("Glow"));
             add("Trails", Kind::setting, vocabulary::scopeKeywords("Trails"));
-            add("Export beam XYRGB (5 ch)...", Kind::action, vocabulary::menuKeywords("Export beam XYRGB (5 ch)..."));
+            add("Export audio...", Kind::action, vocabulary::menuKeywords("Export audio..."));
             add("Make it spin", Kind::action, {"spin", "rotate forever"}, true);
             add("Keyframe rotation", Kind::action, vocabulary::menuKeywords("Keyframe rotation"));
             expectEquals(first(index, "add music"), juce::String("Import source..."), "A phrase that is a keyword wins");
@@ -299,7 +299,7 @@ public:
             expect(!finds(index, "spin", "Field of view"), "Nor is angle the end of wide angle");
             expect(finds(index, "brighter", "Intensity") && finds(index, "brighter", "Glow"));
             expectEquals(first(index, "longer trails"), juce::String("Trails"));
-            expectEquals(first(index, "export for my laser"), juce::String("Export beam XYRGB (5 ch)..."));
+            expectEquals(first(index, "export for my laser"), juce::String("Export audio..."));
             expectEquals(first(index, "add keyframe"), juce::String("Keyframe rotation"));
         }
 

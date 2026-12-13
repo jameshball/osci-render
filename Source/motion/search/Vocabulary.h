@@ -70,9 +70,6 @@ inline juce::String reasonFor(const juce::String& title, const juce::String& pat
 // Why a submenu is greyed, for what it holds, or empty when each item
 // says why for itself.
 inline juce::String reasonForSubmenu(const juce::String& name) {
-    if (name == "Export audio") {
-        return "Wait for the export under way";
-    }
     if (name == "Easy ease") {
         return "Select keys first";
     }
@@ -89,6 +86,8 @@ inline juce::StringArray menuKeywords(const juce::String& title) {
         {"Make composition", {"precompose", "nest", "group clips"}},
         {"Show key lanes", {"keyframes", "animation lanes"}},
         {"Audio settings...", {"device", "sound card", "buffer", "latency", "midi", "preferences"}},
+        // The sound or the beam; XYRGB's five channels are what a laser's DAC plays.
+        {"Export audio...", {"wav", "render audio", "oscilloscope audio", "soundtrack", "mixdown", "beam", "xy", "xyz", "xyrgb", "laser", "ilda", "dac", "rgb laser"}},
         {"Export video...", {"render", "mp4", "mov", "movie", "save video", "codec", "prores", "quality", "transparent background", "alpha", "1080p", "4k"}},
         {"Detect tempo from audio", {"bpm", "beat detection"}},
         {"Snap to grid", {"snapping", "magnet", "quantise", "quantize", "beat sync"}},
@@ -119,17 +118,6 @@ inline juce::StringArray menuKeywords(const juce::String& title) {
         {"Ungroup", {"dissolve group", "release", "flatten", "ungroup tracks"}},
         {"Duplicate", {"duplicate clip", "copy clip"}},
     };
-    if (title.startsWith("Export beam")) {
-        // The five channels (and their brightness) are what a laser's DAC plays.
-        juce::StringArray words {"wav", "oscilloscope audio", "render audio"};
-        if (title.contains("XYRGB")) {
-            words.addArray({"laser", "ilda", "dac", "rgb laser"});
-        }
-        return words;
-    }
-    if (title.startsWith("Export sound")) {
-        return {"wav", "render audio", "soundtrack", "mixdown"};
-    }
     if (title.startsWith("Keyframe ")) {
         return {"add key", "set key", "keyframe", "key it"};
     }

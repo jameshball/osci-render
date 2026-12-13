@@ -63,9 +63,6 @@ juce::String titleIn(const juce::String& path, const juce::String& text) {
     if (submenu == "Easy ease") {
         return text == "In and out" ? submenu : submenu + " " + text.toLowerCase();
     }
-    if (submenu == "Export audio") {
-        return "Export " + text.substring(0, 1).toLowerCase() + text.substring(1);
-    }
     if (submenu == "Interface size" || submenu == "Beat grid") {
         return submenu + " " + text;
     }
@@ -98,7 +95,7 @@ juce::String familyIn(const juce::String& path, const juce::String& title) {
     if (path.endsWith("Presets")) {
         return "light preset";
     }
-    if (title.startsWith("Show time in") || title.startsWith("Beat grid") || title.startsWith("Interface size") || title.startsWith("View from") || title.startsWith("Export beam")) {
+    if (title.startsWith("Show time in") || title.startsWith("Beat grid") || title.startsWith("Interface size") || title.startsWith("View from")) {
         return title.upToLastOccurrenceOf(" ", false, false);
     }
     if (title.startsWith("Label colour:") || title.startsWith("Move to group:") || title.startsWith("Light preset:")) {
