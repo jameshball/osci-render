@@ -117,7 +117,11 @@ int main() {
     settings.pointsPerFrame = 16;
     Image complex(5, 5);
     for (int y = 0; y < 5; y += 2) { for (int x = 0; x < 5; x += 2) { complex.set(x, y); } }
-    check(!complex.build(settings), "insufficient corner and blanking budget fails without dropping paths");
+    // More to draw than the budget allows: the longest paths that fit are
+    // kept, and the rest are left out.
+    auto crowded = complex.build(settings);
+    verify(crowded, 16);
+    check(pathCount(crowded) > 0 && pathCount(crowded) < 9, "insufficient corner and blanking budget keeps the paths that fit");
     std::atomic<bool> cancel {true};
     check(!rectangle.build(settings, &cancel), "cancellation rejects work");
     settings.threshold = std::numeric_limits<double>::quiet_NaN();
