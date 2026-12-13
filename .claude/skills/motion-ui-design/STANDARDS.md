@@ -35,6 +35,10 @@ Motion must have a job. The valid jobs are:
 | Several items appearing together | 8–40 ms between items, total ≤ 100 ms | scene tools names 10 ms apart, 60 ms after the opening starts |
 
 - Keep UI motion under 300 ms in total, delays included.
+  - The one exception is an attention flash: a colour change only, played
+    once, long enough for the eye to arrive from the edge of the screen.
+    The status bar's problem pill holds its peak for 250 ms, then eases out
+    over 550 ms, 800 ms in all. A repeat flashes again from the peak.
 - An exit is always faster than its entrance.
 - A rest before an optional reveal, such as names appearing after the pointer
   rests on the strip, stops accidental triggers. Keep it about 150–200 ms
