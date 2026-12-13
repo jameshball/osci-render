@@ -23,6 +23,9 @@ public:
         faces.setTooltip("Faces hide the lines behind them");
         fly.setTooltip("Move the mouse to look around, " + motion::ui::keysAtPositions({motion::ui::KeyPosition::w, motion::ui::KeyPosition::a, motion::ui::KeyPosition::s, motion::ui::KeyPosition::d}) + " or the arrows to move, Esc to finish");
         lookThrough.setClickingTogglesState(true);
+        // Their tips sit beside the strip, level with the row, so a tip
+        // never covers the next tool down.
+        for (auto* tool : {&anchor, &faces, &fly, &lookThrough}) { tool->getProperties().set(CustomTooltipWindow::besideProperty, inset + tipGap); }
         for (auto* tool : tools()) {
             tool->iconAtStart = true;
             tool->washOnHover = false;
@@ -123,7 +126,7 @@ public:
 
 private:
     // Timings and curves as in the mockup (research/mockups/toolbar).
-    static constexpr int shadowMargin = 30, nameGap = 4, keysGap = 12, keysInset = 9;
+    static constexpr int shadowMargin = 30, nameGap = 4, keysGap = 12, keysInset = 9, tipGap = 8;
     static constexpr double restBeforeOpening = 180.0, restBeforeClosing = 150.0;
     static constexpr double opening = 220.0, closing = 170.0, namesDelay = 60.0, namesStagger = 10.0, namesIn = 160.0, namesOut = 80.0, lensGlide = 170.0, lensFade = 120.0;
 
