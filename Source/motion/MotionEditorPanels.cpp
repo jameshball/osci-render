@@ -338,7 +338,7 @@ juce::PopupMenu MotionEditor::addSourceMenu() {
     menu.addSeparator();
     // Live: what other apps send, drawn as it arrives, never prepared ahead.
     juce::PopupMenu live;
-    live.addItem(item(AddMenuId::blenderSource, "Blender...", icons::glyph::live(), [](MotionEditor& editor) { editor.showBlenderSettings(); }));
+    live.addItem(item(AddMenuId::blenderSource, "Blender", icons::glyph::live(), [](MotionEditor& editor) { editor.addBlenderSource(); }));
     if (motion::LiveTextureController::available()) {
         const auto senders = motion::LiveTextureController::senders();
         live.addSectionHeader(motion::texture::technology());
@@ -419,7 +419,9 @@ void MotionEditor::setUpProperties() {
     // A clip's timing leads its Properties, as layer timing does in other editors.
     inspectorLead.add(compositionSettings, [this] { return compositionSettings.preferredHeight(); });
     inspectorLead.add(clipTimingPanel, [this] { return clipTimingPanel.preferredHeight(); });
-    // An image or video's trace settings, under its timing.
+    // A live source's state and capture, then an image, video or shared
+    // picture's trace, under its timing.
+    inspectorLead.add(liveSource, [this] { return liveSource.preferredHeight(); });
     inspectorLead.add(sourceSettings, [this] { return sourceSettings.preferredHeight(); });
     inspectorLead.add(modelSize, [this] { return modelSize.preferredHeight(); });
     modelSize.onChange = [this](motion::Id id, bool original) { setModelOriginalSize(id, original); };
@@ -432,6 +434,34 @@ void MotionEditor::setUpProperties() {
     clipTimingPanel.onHeightChanged = relayoutLead;
     textAnimation.onHeightChanged = relayoutLead;
     sourceSettings.onHeightChanged = relayoutLead;
+    liveSource.onHeightChanged = relayoutLead;
+    const auto isTexture = [this](motion::Id id) {
+        const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
+        return asset != nullptr && motion::texture::isSource(asset->extension);
+    };
+    liveSource.statusOf = [this, isTexture](motion::Id id) { return isTexture(id) ? processor.textureInputs().statusText(id) : processor.blenderInputs().connectionText(id); };
+    liveSource.captureErrorOf = [this, isTexture](motion::Id id) { return isTexture(id) ? juce::String() : processor.blenderInputs().captureError(id); };
+    liveSource.listening = [this](motion::Id id) { return processor.blenderInputs().listening(id); };
+    liveSource.capturing = [this](motion::Id id) { return liveCapturing(id); };
+    liveSource.onListen = [this](motion::Id id, bool on) {
+        const auto result = processor.blenderInputs().listen(id, on);
+        if (result.failed()) { statusBar.show(result.getErrorMessage()); }
+    };
+    liveSource.onRecord = [this](motion::Id id) {
+        const auto result = recordLiveCapture(id);
+        if (result.failed()) { statusBar.show(result.getErrorMessage()); }
+    };
+    liveSource.onDiscard = [this](motion::Id id) { cancelLiveCapture(id); };
+    // A new port listens again if the old one did.
+    liveSource.onBlenderSettings = [this](motion::Id id, motion::BlenderSourceSettings settings) {
+        const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
+        if (asset == nullptr) { return; }
+        const auto relisten = processor.blenderInputs().listening(id) && asset->blenderSettings.port != settings.port;
+        const auto changed = processor.document.setBlenderSource(id, asset->name, settings);
+        if (changed.failed()) { statusBar.show(changed.getErrorMessage()); return; }
+        const auto listening = relisten ? processor.blenderInputs().listen(id, true) : juce::Result::ok();
+        if (listening.failed()) { statusBar.show(listening.getErrorMessage()); }
+    };
     sourceSettings.onApply = [this](motion::Id id, motion::RasterSettings settings) { applySourceSettings(id, settings); };
     modelSize.onHeightChanged = relayoutLead;
     // A change to the characters prepares the text source again in place.

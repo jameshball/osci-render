@@ -66,9 +66,7 @@ try:
     status = find(lambda n: str(n.get("value") or n.get("name") or "").startswith("Live"))
     if status is None:
         raise RuntimeError("Sources should say the picture is live")
-    session.hover_selected_source()
-    step("open its settings", "click", "--name", "Syphon settings...", "--exact")
-    command("wait-for-locator", "--name", "Done", "--exact")
+    # Its clip is selected, its trace and capture in Properties.
     time.sleep(1.5)
     step("settings screenshot", "screenshot", "--file", session.artifact_dir / "settings.png", "--scale", "2")
     step("Scanlines", "set-value", "--name", "Image trace mode", "--exact", "Scanlines")
@@ -80,14 +78,11 @@ try:
     time.sleep(3)
     step("recording screenshot", "screenshot", "--file", session.artifact_dir / "recording.png", "--scale", "2")
     step("stop and keep", "click", "--name", "Stop and keep", "--exact")
-    # Kept: its settings close by themselves, so what was kept shows.
     session.wait_for_undo("Capture live source", 60)
     time.sleep(.5)
     step("captured screenshot", "screenshot", "--file", session.artifact_dir / "captured.png", "--scale", "2")
     # The sending app quitting mid-capture ends it there, and it is kept by itself.
-    step("select live source", "click", "--class", "juce::ListBox::RowComponent", "--name", sender["name"], "--exact", "--position", "60,20")
-    session.hover_selected_source()
-    step("reopen its settings", "click", "--name", "Syphon settings...", "--exact")
+    step("open live source", "dblclick", "--class", "juce::ListBox::RowComponent", "--name", sender["name"], "--exact", "--position", "60,20")
     step("record again", "click", "--name", "Record capture", "--exact")
     time.sleep(2)
     server = subprocess.run(["ps", "-axo", "comm="], capture_output=True, text=True).stdout

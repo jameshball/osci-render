@@ -3,11 +3,9 @@
 #include "import/SourceDecoding.h"
 #include "live/BlenderCaptureArchive.h"
 #include "import/BakedSourceArchive.h"
-#include "ui/BlenderSourcePanel.h"
 #include "ui/DrawingEditor.h"
 #include "ui/LuaSourceEditor.h"
 #include "ui/TextSourceEditor.h"
-#include "ui/RasterSettingsPanel.h"
 #include "ui/SvgSequencePanel.h"
 
 namespace {
@@ -268,74 +266,43 @@ void MotionEditor::chooseSourceFile() {
     });
 }
 
-void MotionEditor::showBlenderSettings(motion::Id id) {
+void MotionEditor::addBlenderSource() {
     auto& document = processor.document;
+    // The add-on's own port, or the first no other Blender source uses.
+    motion::BlenderSourceSettings settings;
     const auto& assets = document.mainProject().assets;
-    const auto found = motion::findAsset(assets, id);
-    if (id != 0 && (found == nullptr || found->liveIdentity == nullptr)) { return; }
-    const auto original = found != nullptr ? found : std::shared_ptr<const motion::Asset>();
-    auto panel = std::make_unique<MotionBlenderSourcePanel>(original != nullptr ? original->name : "Blender", original != nullptr ? original->blenderSettings : motion::BlenderSourceSettings{}, id != 0);
-    auto* controls = panel.get();
-    const juce::Component::SafePointer<MotionEditor> owner(this);
-    const juce::Component::SafePointer<osci::OverlayComponent> dialog(motion::ui::Sheet::show(*this, std::move(panel)));
-    const auto generation = document.generation();
-    auto panelIdentity = std::make_shared<std::shared_ptr<const motion::LiveSourceIdentity>>(original != nullptr ? original->liveIdentity : nullptr);
-    controls->onApply = [owner, dialog, id, generation, panelIdentity, expected = original](juce::String name, motion::BlenderSourceSettings settings, bool start) mutable {
-        if (owner == nullptr || dialog == nullptr || owner->processor.document.generation() != generation) { return juce::Result::fail("The project changed. Reopen source settings."); }
-        auto sourceId = id;
-        auto& document = owner->processor.document;
-        const bool creating = id == 0;
-        if (!creating && std::find(document.mainProject().assets.begin(), document.mainProject().assets.end(), expected) == document.mainProject().assets.end()) {
-            return juce::Result::fail("The source changed. Reopen its settings.");
-        }
-        const auto result = id == 0 ? document.addBlenderSource(name, settings, sourceId) : document.setBlenderSource(id, name, settings);
-        if (result.failed()) { return result; }
-        owner->assetLibrary.refresh();
-        owner->assetLibrary.selectAsset(sourceId);
-        id = sourceId;
-        expected = motion::findAsset(document.mainProject().assets, sourceId);
-        *panelIdentity = expected->liveIdentity;
-        const auto listening = start ? owner->processor.blenderInputs().listen(sourceId, true) : juce::Result::ok();
-        if (listening.failed()) { owner->statusBar.show(listening.getErrorMessage()); }
-        if (creating) {
-            juce::MessageManager::callAsync([owner, dialog, sourceId, generation, identity = expected->liveIdentity] {
-                if (owner == nullptr || dialog == nullptr || owner->processor.document.generation() != generation) { return; }
-                owner->dismissOverlay(dialog.getComponent(), [owner, sourceId, generation, identity] {
-                    if (owner == nullptr || owner->processor.document.generation() != generation) { return; }
-                    for (const auto& asset : owner->processor.document.mainProject().assets) {
-                        if (asset->id == sourceId && asset->liveIdentity == identity) { owner->showBlenderSettings(sourceId); break; }
-                    }
-                });
-            });
-        }
-        return listening;
+    const auto taken = [&assets](int port) {
+        return std::any_of(assets.begin(), assets.end(), [port](const auto& asset) { return asset->extension.equalsIgnoreCase(".blender") && asset->blenderSettings.port == port; });
     };
-    controls->onStop = [owner, id, generation] { if (owner != nullptr && owner->processor.document.generation() == generation) { owner->processor.blenderInputs().listen(id, false); } };
-    controls->isListening = [owner, id, generation] { return owner != nullptr && owner->processor.document.generation() == generation && owner->processor.blenderInputs().listening(id); };
-    controls->connectionStatus = [owner, id, generation] { return owner != nullptr && owner->processor.document.generation() == generation ? owner->processor.blenderInputs().connectionText(id) : juce::String("Project changed"); };
-    controls->captureError = [owner, id, generation] { return owner != nullptr && owner->processor.document.generation() == generation ? owner->processor.blenderInputs().captureError(id) : juce::String(); };
-    controls->isCapturing = [owner, id, generation] { return owner != nullptr && owner->processor.document.generation() == generation && owner->liveCapturing(id); };
-    controls->onCancelCapture = [owner, id, generation] {
-        if (owner != nullptr && owner->processor.document.generation() == generation) { owner->cancelLiveCapture(id); }
-    };
-    controls->onRecord = [owner, id, generation, panelIdentity] {
-        const auto identity = *panelIdentity;
-        if (owner == nullptr || owner->processor.document.generation() != generation) { return juce::Result::fail("The project changed. Reopen source settings."); }
-        const auto& assets = owner->processor.document.mainProject().assets;
-        const auto source = std::find_if(assets.begin(), assets.end(), [id, identity](const auto& asset) { return asset->id == id && asset->liveIdentity == identity; });
-        if (source == assets.end()) { return juce::Result::fail("The source changed. Reopen its settings."); }
-        return owner->recordLiveCapture(id);
-    };
-    liveSettings = controls;
-    liveSettingsId = id;
+    for (auto port = 51600; taken(settings.port) && port <= 51699; ++port) { settings.port = port; }
+    if (taken(settings.port)) {
+        statusBar.show("Every Blender port (51600 to 51699) is in use. Remove a Blender source to add another.");
+        return;
+    }
+    motion::Id id = 0;
+    const auto added = document.addBlenderSource(motion::Document::uniqueAssetName(document.mainProject(), "Blender"), settings, id);
+    if (added.failed()) {
+        statusBar.show(added.getErrorMessage());
+        return;
+    }
+    assetLibrary.refresh();
+    assetLibrary.selectAsset(id);
+    libraryTabs.setSelectedIndex(0);
+    timeline.insertAsset(id, -1, -1);
+    const auto listening = processor.blenderInputs().listen(id, true);
+    if (listening.failed()) {
+        statusBar.show(listening.getErrorMessage());
+        return;
+    }
+    statusBar.show("Blender source added, listening on port " + juce::String(settings.port) + ". Its settings are in Properties.", MotionStatusBar::Kind::notice);
 }
 
 void MotionEditor::showLiveSettings(motion::Id id) {
-    const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
-    if (asset != nullptr && motion::texture::isSource(asset->extension)) {
-        showTextureSettings(id);
-    } else {
-        showBlenderSettings(id);
+    if (assetLibrary.onSelectUses) { assetLibrary.onSelectUses(id); }
+    if (liveSource.isShowing()) {
+        osci::RevealOptions options;
+        options.margin = motion::style::padding;
+        propertyInspector.reveal(liveSource, options);
     }
 }
 
@@ -353,29 +320,7 @@ void MotionEditor::addTextureSource(const motion::texture::Sender& sender) {
     assetLibrary.selectAsset(id);
     libraryTabs.setSelectedIndex(0);
     timeline.insertAsset(id, -1, -1);
-}
-
-void MotionEditor::showTextureSettings(motion::Id id) {
-    const auto& document = processor.document;
-    const auto found = motion::findAsset(document.mainProject().assets, id);
-    if (found == nullptr || found->liveIdentity == nullptr || !motion::texture::isSource(found->extension)) { return; }
-    const juce::Component::SafePointer<MotionEditor> owner(this);
-    const auto generation = document.generation();
-    const auto current = [owner, generation] { return owner != nullptr && owner->processor.document.generation() == generation; };
-    MotionRasterSettingsPanel::Live live;
-    live.frame = [owner, id, current] { return current() ? owner->processor.textureInputs().frame(id) : nullptr; };
-    live.status = [owner, id, current] { return current() ? owner->processor.textureInputs().statusText(id) : juce::String("The project changed"); };
-    live.onChange = [owner, id, current](motion::RasterSettings settings) {
-        if (!current()) { return; }
-        const auto changed = owner->processor.document.setTextureSettings(id, settings);
-        if (changed.failed()) { owner->statusBar.show(changed.getErrorMessage()); }
-    };
-    live.recording = [owner, id, current] { return current() && owner->liveCapturing(id); };
-    live.onRecord = [owner, id, current] { return current() ? owner->recordLiveCapture(id) : juce::Result::fail("The project changed. Reopen its settings."); };
-    auto panel = std::make_unique<MotionRasterSettingsPanel>(found->rasterSettings, false, found->name, juce::MemoryBlock(), document.project().scope.xyOnly, juce::File(), juce::File(), std::move(live));
-    liveSettings = panel.get();
-    liveSettingsId = id;
-    motion::ui::Sheet::show(*this, std::move(panel));
+    statusBar.show(motion::findAsset(processor.document.mainProject().assets, id)->name + " added. Its settings are in Properties.", MotionStatusBar::Kind::notice);
 }
 
 bool MotionEditor::liveCapturing(motion::Id id) {
@@ -466,10 +411,6 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
             owner->captured(id, asset->id, why);
         });
     });
-    // Its settings, if open, close, so what was kept shows.
-    if (liveSettingsId == id) {
-        juce::MessageManager::callAsync([sheet = liveSettings] { if (sheet != nullptr) { sheet->close(); } });
-    }
     return juce::Result::ok();
 }
 
@@ -746,6 +687,13 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
 void MotionEditor::applySourceSettings(motion::Id id, motion::RasterSettings settings) {
     const auto found = motion::findAsset(processor.document.project().assets, id);
     if (found == nullptr) {
+        sourceSettings.clearPending();
+        return;
+    }
+    // A shared picture is traced as it arrives: the change is made at once.
+    if (motion::texture::isSource(found->extension)) {
+        const auto changed = processor.document.setTextureSettings(id, settings);
+        if (changed.failed()) { statusBar.show(changed.getErrorMessage()); }
         sourceSettings.clearPending();
         return;
     }

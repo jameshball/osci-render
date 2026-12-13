@@ -8,9 +8,9 @@
 #include <functional>
 #include <optional>
 
-// How a selected clip's image or video is traced, under its timing in
-// Properties. The settings belong to the source, so every clip of it
-// follows; a change prepares the source again, and can be undone.
+// How a selected clip's image, video or shared picture is traced, under its
+// timing in Properties. The settings belong to the source, so every clip of
+// it follows; a change traces it again, and can be undone.
 class MotionSourceSettingsPanel final : public juce::Component {
 public:
     explicit MotionSourceSettingsPanel(MotionProcessor& owner) : processor(owner) {
@@ -99,7 +99,7 @@ public:
         if (pending.has_value() && (asset == nullptr || asset->id != pending->id || asset != pending->base)) { pending.reset(); }
         if (asset != nullptr) {
             const auto raster = current();
-            title.setText(osci::files::isVideo(asset->extension) ? "Video" : "Image", juce::dontSendNotification);
+            title.setText("Trace", juce::dontSendNotification);
             const auto uses = processor.document.assetUses(asset->id);
             note.setText(uses > 1 ? "Used by " + juce::String(static_cast<juce::int64>(uses)) + " clips" : juce::String(), juce::dontSendNotification);
             mode.setSelected(raster.mode == motion::RasterSettings::Mode::scanlines ? 1 : raster.mode == motion::RasterSettings::Mode::hilbert ? 2 : 0);
@@ -164,6 +164,7 @@ public:
     // Whether this panel holds `asset`'s settings.
     static bool holds(const motion::Asset& asset) {
         const auto extension = asset.extension.toLowerCase();
+        if (motion::texture::isSource(extension)) { return true; }
         return asset.liveIdentity == nullptr && (osci::files::isVideo(extension) || osci::files::isImage(extension));
     }
 
@@ -202,7 +203,9 @@ private:
     const motion::Asset* sourceAsset() const {
         const auto& project = processor.document.project();
         const auto* clip = motion::findClip(project, selected);
-        const auto asset = clip != nullptr ? motion::findAsset(project.assets, clip->asset) : nullptr;
+        auto asset = clip != nullptr ? motion::findAsset(project.assets, clip->asset) : nullptr;
+        // A shared picture is the main composition's, wherever it's used.
+        if (asset == nullptr && clip != nullptr) { asset = motion::findAsset(processor.document.mainProject().assets, clip->asset); }
         return asset != nullptr && holds(*asset) && !asset->missing ? asset.get() : nullptr;
     }
     bool isLocked() const {

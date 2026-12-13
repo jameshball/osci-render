@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Connect, capture, cancel, place and reopen Blender sources in Motion."""
+"""Add, connect, capture, discard and reopen Blender sources in Motion, their settings in Properties."""
 import base64
 import json
 import socket
@@ -61,9 +61,12 @@ def frame(scale=1.0):
     return base64.b64encode(data) + b"\n"
 
 
-def close_panel():
-    step("close Blender settings", "press", "Escape", "--class", "MotionBlenderSourcePanel", "--exact")
-    command("wait", "--ms", "400")
+def status(text):
+    command("wait-for-value", "--component-name", "Live source status", "--value", text, "--timeout-ms", "10000")
+
+
+def listening_on(port):
+    status("Listening on port " + str(port) + " \u00b7 waiting for Blender")
 
 project = session.artifact_dir / "live-blender.osci-motion"
 root = ET.Element("motion-project", schema="1")
@@ -88,55 +91,43 @@ try:
     session.open_project(project)
     command("wait-for-value", "--component-name", "Composition name", "--hidden", "--value", "Live Blender test", "--timeout-ms", "10000")
     step("resize workspace", "resize-window", "--w", "1440", "--h", "900")
+    # Added at once, listening, with a clip at the playhead; its settings
+    # are in Properties.
     step("open source menu", "click", "--name", "Add source", "--exact")
     step("open Live", "click", "--name", "Live", "--role", "menuItem", "--exact")
-    step("choose Blender input", "click", "--name", "Blender...", "--role", "menuItem", "--exact")
-    step("name Blender input", "fill", "--component-name", "Blender source name", "Live diamond")
-    step("set local port", "fill", "--component-name", "Blender port", str(port))
-    step("add and listen", "click", "--name", "Add & listen", "--exact")
-    command("wait-for-locator", "--name", "Stop listening", "--exact", "--timeout-ms", "10000")
+    step("choose Blender input", "click", "--name", "Blender", "--role", "menuItem", "--exact")
+    command("wait-for-locator", "--name", "Blender", "--role", "label", "--exact", "--timeout-ms", "10000")
+    step("set local port", "set-value", "--component-name", "Blender port", str(port))
+    listening_on(port)
+    # A new port listens again, as the old one did.
     port = ports[1]
-    step("change port in existing panel", "fill", "--component-name", "Blender port", str(port))
-    step("apply changed port", "click", "--name", "Apply settings", "--exact")
-    command("wait-for-locator", "--name", "Start listening", "--exact", "--timeout-ms", "10000")
-    step("listen on changed port", "click", "--name", "Start listening", "--exact")
-    command("wait-for-locator", "--name", "Stop listening", "--exact", "--timeout-ms", "10000")
+    step("change port", "set-value", "--component-name", "Blender port", str(port))
+    listening_on(port)
     sender = socket.create_connection(("127.0.0.1", port), timeout=5)
     sender.sendall(frame())
-    command("wait-for-value", "--component-name", "Blender connection status", "--value", "Connected \u00b7 1 frame received", "--timeout-ms", "10000")
+    status("Connected \u00b7 1 frame received")
     step("connected source settings", "screenshot", "--file", session.artifact_dir / "blender-connected.png")
-    close_panel()
-    step("select live asset", "click", "--class", "juce::ListBox::RowComponent", "--name", "Live diamond", "--exact", "--position", "60,20")
-    step("insert live asset", "press", "Return", "--component-name", "Motion assets")
-    command("wait-for-locator", "--name", "Live diamond", "--role", "label", "--exact", "--timeout-ms", "10000")
     command("wait", "--ms", "600")
     step("live beam and editor", "screenshot", "--file", session.artifact_dir / "blender-live-workspace.png")
     sender.sendall(b"CLOSE\n"); sender.close(); sender = None
-    session.hover_selected_source()
-    step("open source settings", "click", "--name", "Blender settings...", "--exact")
-    command("wait-for-value", "--component-name", "Blender connection status", "--value", "Listening on port " + str(port) + " \u00b7 waiting for Blender", "--timeout-ms", "10000")
+    listening_on(port)
     step("choose blank on disconnect", "set-value", "--name", "Blender disconnect policy", "--exact", "Blank")
-    step("apply disconnect policy", "click", "--name", "Apply settings", "--exact")
     sender = socket.create_connection(("127.0.0.1", port), timeout=5)
     sender.sendall(frame())
-    command("wait-for-value", "--component-name", "Blender connection status", "--value", "Connected \u00b7 2 frames received", "--timeout-ms", "10000")
-    step("start capture before panel close", "click", "--component-name", "Record Blender capture")
-    close_panel()
-    session.hover_selected_source()
-    step("reopen after capture cancellation", "click", "--name", "Blender settings...", "--exact")
-    step("start disposable capture", "click", "--component-name", "Record Blender capture")
-    step("cancel disposable capture", "click", "--name", "Cancel capture", "--exact")
-    step("start portable capture", "click", "--component-name", "Record Blender capture")
+    status("Connected \u00b7 2 frames received")
+    step("start disposable capture", "click", "--name", "Record capture", "--exact")
+    step("discard disposable capture", "click", "--name", "Discard capture", "--exact")
+    step("start portable capture", "click", "--name", "Record capture", "--exact")
     command("wait", "--ms", "250")
     sender.sendall(frame(.5))
     command("wait", "--ms", "250")
     step("recording capture controls", "screenshot", "--file", session.artifact_dir / "blender-capturing.png")
     sender.sendall(b"CLOSE\n"); sender.close(); sender = None
     # Blender disconnecting ends the capture there, and it saves itself.
-    command("wait-for-locator", "--class", "juce::ListBox::RowComponent", "--name", "Live diamond capture", "--exact", "--timeout-ms", "15000")
-    command("wait-for-locator", "--name", "Live diamond stopped sending, so its capture ended there. Captured Live diamond", "--role", "label", "--exact", "--timeout-ms", "5000")
+    command("wait-for-locator", "--class", "juce::ListBox::RowComponent", "--name", "Blender capture", "--exact", "--timeout-ms", "15000")
+    command("wait-for-locator", "--name", "Blender stopped sending, so its capture ended there. Captured Blender", "--role", "label", "--exact", "--timeout-ms", "5000")
     command("wait", "--ms", "400")
-    step("select captured asset", "click", "--class", "juce::ListBox::RowComponent", "--name", "Live diamond capture", "--exact", "--position", "60,20")
+    step("select captured asset", "click", "--class", "juce::ListBox::RowComponent", "--name", "Blender capture", "--exact", "--position", "60,20")
     step("insert captured asset", "press", "Return", "--component-name", "Motion assets")
     step("portable captured beam", "screenshot", "--file", session.artifact_dir / "blender-captured-workspace.png")
     step("save live source project", "press", "command + s", "--class", "MotionEditor")
@@ -163,17 +154,16 @@ try:
     command("wait-for-value", "--component-name", "Composition name", "--hidden", "--value", "Live Blender test", "--timeout-ms", "10000")
     command("wait", "--ms", "600")
     step("reopened portable beam", "screenshot", "--file", session.artifact_dir / "blender-capture-reopened.png")
-    step("select reopened source", "click", "--class", "juce::ListBox::RowComponent", "--name", "Live diamond", "--exact", "--position", "60,20")
-    session.hover_selected_source()
-    step("reopen Blender settings", "click", "--name", "Blender settings...", "--exact")
-    command("wait-for-value", "--component-name", "Blender connection status", "--value", "Offline \u00b7 start listening to connect Blender", "--timeout-ms", "10000")
+    # Its library row opened shows its clip's settings.
+    step("open reopened source", "dblclick", "--class", "juce::ListBox::RowComponent", "--name", "Blender", "--exact", "--position", "60,20")
+    status("Offline \u00b7 start listening to connect Blender")
     assert str(port) in str(field("Blender port"))
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind(("127.0.0.1", port))
     step("compact workspace", "resize-window", "--w", "1100", "--h", "700")
     step("reopened offline settings", "screenshot", "--file", session.artifact_dir / "blender-reopened.png")
-    print("Blender connection, capture/cancel, portable timeline asset and offline reopen passed", flush=True)
+    print("Blender connection, capture/discard, portable timeline asset and offline reopen passed", flush=True)
 finally:
     if sender is not None:
         sender.close()

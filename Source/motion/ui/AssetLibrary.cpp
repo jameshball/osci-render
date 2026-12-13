@@ -189,8 +189,6 @@ juce::String MotionAssetLibrary::editLabel(int row) const {
     const auto& asset = *assets[static_cast<std::size_t>(row)];
     const auto extension = asset.extension.toLowerCase();
     if (asset.missing) { return "Find its file..."; }
-    if (motion::texture::isSource(extension)) { return motion::texture::technology() + " settings..."; }
-    if (asset.liveIdentity != nullptr) { return "Blender settings..."; }
     if (extension == ".txt") { return "Edit text..."; }
     if (extension == ".lua") { return "Edit Lua..."; }
     if (motion::ui::isDrawing(asset)) { return "Edit drawing..."; }

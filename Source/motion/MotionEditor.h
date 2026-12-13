@@ -29,6 +29,7 @@
 #include "ui/MotionIcons.h"
 #include "ui/TextAnimationPanel.h"
 #include "ui/SourceSettingsPanel.h"
+#include "ui/LiveSourcePanel.h"
 #include "ui/ModelSizeInspector.h"
 #include "ui/OutputPanel.h"
 #include "ui/CompositionPanel.h"
@@ -147,11 +148,12 @@ private:
     // The clips parts were extracted from, selected again if the extraction is undone.
     std::vector<motion::Id> selectionBeforeExtract;
     void showNextPreparationSettings();
-    void showBlenderSettings(motion::Id id = 0);
+    // A Blender source, listening on a port no other uses, with a clip at
+    // the playhead; its settings are in Properties.
+    void addBlenderSource();
     // A picture another app shares (Syphon, Spout): added, with a clip at the
     // playhead; and how it's traced, beside the live picture.
     void addTextureSource(const motion::texture::Sender& sender);
-    void showTextureSettings(motion::Id id);
     // A live source's capture, Blender's or a shared picture's alike: begun,
     // or kept if one runs; cancelled; kept as a source of its own (and its
     // settings closed). One that ends by itself is kept as it ends.
@@ -160,7 +162,8 @@ private:
     void cancelLiveCapture(motion::Id id);
     juce::Result keepLiveCapture(motion::Id id);
     void keepEndedCaptures();
-    // The settings of a live source of either kind.
+    // A live source's settings, of either kind: its clips selected, so
+    // Properties shows them.
     void showLiveSettings(motion::Id id);
     void chooseSourceFile();
     bool importSourceFile(const juce::File& file, motion::Id relink, std::optional<std::pair<double, motion::Id>> placement = std::nullopt);
@@ -556,6 +559,7 @@ private:
     void showInComposition(std::function<juce::Component&()> part);
     // Properties lead: a clip's timing, then a text clip's character animation.
     osci::SectionStack inspectorLead;
+    MotionLiveSourcePanel liveSource { processor };
     MotionSourceSettingsPanel sourceSettings { processor };
     MotionTextAnimationPanel textAnimation { processor };
     MotionModelSizeInspector modelSize { processor };
@@ -696,8 +700,6 @@ private:
     // Every import stops, and so does a text animation change waiting for one.
     void cancelImports();
     // The live source settings open, if any, and whose.
-    juce::Component::SafePointer<motion::ui::Sheet> liveSettings;
-    motion::Id liveSettingsId = 0;
     struct ExportState {
         std::atomic<bool> cancelled { false };
         std::atomic<double> progress { 0.0 };

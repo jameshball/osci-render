@@ -885,6 +885,7 @@ void MotionEditor::leaveComposition() {
 void MotionEditor::select(motion::Id id) {
     selection = id;
     clipTimingPanel.setSelection(id);
+    liveSource.setSelection(id);
     sourceSettings.setSelection(id);
     textAnimation.setSelection(id);
     modelSize.setSelection(id);
@@ -1008,6 +1009,7 @@ bool MotionEditor::selectionIsCamera() const {
 void MotionEditor::refreshInspector() {
     propertyInspector.setSelectionCount(std::max<std::size_t>(1, timeline.selectedClipIds().size()));
     clipTimingPanel.refresh();
+    liveSource.refresh();
     sourceSettings.refresh();
     textAnimation.refresh();
     modelSize.refresh();

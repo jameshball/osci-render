@@ -679,8 +679,6 @@
               file="Source/motion/ui/AssetLibrary.h"/>
         <FILE id="MotuiBakeSettingsPanelh" name="BakeSettingsPanel.h" compile="0"
               resource="0" file="Source/motion/ui/BakeSettingsPanel.h"/>
-        <FILE id="MotuiBlenderSourcePanelh" name="BlenderSourcePanel.h" compile="0"
-              resource="0" file="Source/motion/ui/BlenderSourcePanel.h"/>
         <FILE id="MotCameraPanel" name="CameraPanel.h" compile="0" resource="0"
               file="Source/motion/ui/CameraPanel.h"/>
         <FILE id="MotCanvasSize" name="CanvasSizeEditor.h" compile="0" resource="0"
@@ -766,8 +764,6 @@
               resource="0" file="Source/motion/ui/PropertyInspector.cpp"/>
         <FILE id="MotuiPropertyInspectorh" name="PropertyInspector.h" compile="0"
               resource="0" file="Source/motion/ui/PropertyInspector.h"/>
-        <FILE id="MotuiRasterSettingsPanelh" name="RasterSettingsPanel.h" compile="0"
-              resource="0" file="Source/motion/ui/RasterSettingsPanel.h"/>
         <FILE id="MotuiSceneToolbarh" name="SceneToolbar.h" compile="0" resource="0"
               file="Source/motion/ui/SceneToolbar.h"/>
         <FILE id="MotuiScopeSettingsh" name="ScopeSettings.h" compile="0" resource="0"
@@ -787,6 +783,8 @@
               file="Source/motion/ui/SourcePreview.h"/>
         <FILE id="MotuiSourceSettingsPanelh" name="SourceSettingsPanel.h" compile="0"
               resource="0" file="Source/motion/ui/SourceSettingsPanel.h"/>
+        <FILE id="MotuiLiveSourcePanelh" name="LiveSourcePanel.h" compile="0"
+              resource="0" file="Source/motion/ui/LiveSourcePanel.h"/>
         <FILE id="MotuiStatusBarh" name="StatusBar.h" compile="0" resource="0"
               file="Source/motion/ui/StatusBar.h"/>
         <FILE id="MotuiTextAnimationPanelh" name="TextAnimationPanel.h" compile="0"
