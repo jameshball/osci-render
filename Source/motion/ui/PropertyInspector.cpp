@@ -270,6 +270,10 @@ std::optional<MotionPropertyInspector::RouteRequest> MotionPropertyInspector::ro
 }
 
 void MotionPropertyInspector::itemDragMove(const SourceDetails& details) {
+    if (isEffect(details)) {
+        if (onEffectHover) { onEffectHover(true); }
+        return;
+    }
     auto* found = routeTargetAt(details.localPosition);
     if (found != dropTarget.getComponent()) {
         dropTarget = found;
@@ -281,7 +285,11 @@ void MotionPropertyInspector::itemDragMove(const SourceDetails& details) {
     }
 }
 
-void MotionPropertyInspector::itemDragExit(const SourceDetails&) {
+void MotionPropertyInspector::itemDragExit(const SourceDetails& details) {
+    if (isEffect(details)) {
+        if (onEffectHover) { onEffectHover(false); }
+        return;
+    }
     dropTarget = nullptr;
     if (previewingRoute && onRoutePreview) { onRoutePreview(std::nullopt); }
     previewingRoute = false;
@@ -289,6 +297,11 @@ void MotionPropertyInspector::itemDragExit(const SourceDetails&) {
 }
 
 void MotionPropertyInspector::itemDropped(const SourceDetails& details) {
+    if (isEffect(details)) {
+        if (onEffectHover) { onEffectHover(false); }
+        if (onEffectDropped) { onEffectDropped(details.description.toString().fromFirstOccurrenceOf(":", false, false).toStdString()); }
+        return;
+    }
     const auto request = routeRequest(details, routeTargetAt(details.localPosition));
     dropTarget = nullptr;
     if (previewingRoute && onRoutePreview) { onRoutePreview(std::nullopt); }

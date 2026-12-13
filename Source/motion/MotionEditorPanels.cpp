@@ -204,6 +204,9 @@ void MotionEditor::setUpLibrary() {
     };
     // Double-clicking an effect adds it to what Properties shows.
     effectLibrary.onInsert = [this](const std::string& type) { effectStack.addEffect(type); };
+    propertyInspector.acceptsEffects = [this] { return effectStack.acceptsEffects(); };
+    propertyInspector.onEffectDropped = [this](const std::string& type) { effectStack.addEffect(type); };
+    propertyInspector.onEffectHover = [this](bool hover) { effectStack.setDropHover(hover); };
     effectLibrary.onSearchEverywhere = [this](const juce::String& query) { openSearch(query); };
     assetLibrary.onSearchEverywhere = [this](const juce::String& query) { openSearch(query); };
     importButton.onClick = [this] { showAddSourceMenu(); };

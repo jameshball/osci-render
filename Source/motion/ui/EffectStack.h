@@ -42,6 +42,14 @@ public:
     // `clip` is the selection whose other stages are listed.
     void setOwner(std::optional<motion::Id> value, motion::Id clip);
     void setDragActive(bool active);
+    // Whether what's shown takes effects, and a drop on Properties around it
+    // lighting it as its own would.
+    bool acceptsEffects() const { return owner.has_value() && !locked(*owner); }
+    void setDropHover(bool value) {
+        if (dropHover == value) { return; }
+        dropHover = value;
+        repaint();
+    }
 
     int preferredHeight() const;
 

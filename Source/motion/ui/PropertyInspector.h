@@ -69,7 +69,16 @@ public:
     // its Beam; none when it isn't drawn there.
     std::function<std::optional<double>(motion::Id)> beamShare;
     void setModulatorDrag(bool active);
-    bool isInterestedInDragSource(const SourceDetails& details) override { return details.description.toString().startsWith("motion-modulator:"); }
+    // An effect from the library dropped on Properties outside its effects:
+    // added after them, when the selection takes effects.
+    std::function<bool()> acceptsEffects;
+    std::function<void(const std::string& type)> onEffectDropped;
+    std::function<void(bool)> onEffectHover;
+    bool isInterestedInDragSource(const SourceDetails& details) override {
+        const auto description = details.description.toString();
+        return description.startsWith("motion-modulator:") || (isEffect(details) && acceptsEffects && acceptsEffects());
+    }
+    static bool isEffect(const SourceDetails& details) { return details.description.toString().startsWith("motion-effect:"); }
     void itemDragMove(const SourceDetails& details) override;
     std::optional<RouteRequest> routeRequest(const SourceDetails& details, juce::Component* found) const;
     bool previewingRoute = false;
