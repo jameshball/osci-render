@@ -16,9 +16,12 @@ struct MotionVideoTemporaryFiles {
 };
 }
 
+juce::String MotionEditor::exportName() const {
+    return processor.currentProjectFile.isNotEmpty() ? juce::File(processor.currentProjectFile).getFileNameWithoutExtension() : juce::String(processor.document.mainProject().name);
+}
+
 juce::File MotionEditor::defaultExportFile(const juce::String& extension) const {
-    const auto named = processor.currentProjectFile.isNotEmpty() ? juce::File(processor.currentProjectFile).getFileNameWithoutExtension() : juce::String(processor.document.mainProject().name);
-    const auto stem = juce::File::createLegalFileName(named.trim());
+    const auto stem = juce::File::createLegalFileName(exportName().trim());
     return processor.getLastOpenedDirectory().getChildFile((stem.isEmpty() ? juce::String("composition") : stem) + "." + extension);
 }
 
@@ -162,7 +165,7 @@ void MotionEditor::exportVideo(bool leaveOutLive) {
     state->sampleRate = processor.exportSampleRate();
     exportState = state;
     const juce::Component::SafePointer<MotionEditor> owner(this);
-    auto settings = std::make_unique<MotionVideoExportSettings>(config, juce::String(project.name), exportRangeOf(project, processor.document.editingComposition() != 0));
+    auto settings = std::make_unique<MotionVideoExportSettings>(config, exportName(), exportRangeOf(project, processor.document.editingComposition() != 0));
     auto* settingsPointer = settings.get();
     settingsPointer->onCustomCanvas = [owner, settingsPointer](juce::Component& anchor, VisualiserRenderSize shown) {
         if (owner == nullptr) { return; }
@@ -440,7 +443,7 @@ void MotionEditor::exportAudio() {
     auto initial = lastAudioExport.value_or(beam);
     if (initial == MotionProcessor::OutputMode::soundtrack && !hasSound) { initial = beam; }
     const auto& project = processor.document.mainProject();
-    auto sheet = std::make_unique<MotionAudioExportSettings>(initial, hasSound, processor.exportSampleRate(), juce::String(project.name), exportRangeOf(project, processor.document.editingComposition() != 0));
+    auto sheet = std::make_unique<MotionAudioExportSettings>(initial, hasSound, processor.exportSampleRate(), exportName(), exportRangeOf(project, processor.document.editingComposition() != 0));
     auto* raw = sheet.get();
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const juce::Component::SafePointer<osci::ComponentOverlay> overlay(motion::ui::Sheet::show(*this, std::move(sheet)));

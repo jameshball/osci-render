@@ -84,6 +84,8 @@ private:
     void openExample(const juce::String& resource);
     // Where an export goes unless told otherwise: in the last folder used,
     // named for the project. A name chosen without the extension gets it.
+    // What an export is called: the saved project's name, else the composition's.
+    juce::String exportName() const;
     juce::File defaultExportFile(const juce::String& extension) const;
     juce::String suggestedProjectName() const override { return processor.document.mainProject().name; }
     // Above the status bar, over the timeline: off the Scope, whose OpenGL
