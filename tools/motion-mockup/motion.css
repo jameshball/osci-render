@@ -65,22 +65,29 @@
     /* The hover fade every button uses (Fade: 120 ms, ease out). */
     --fade: 120ms cubic-bezier(0, 0, .58, 1);
 
+    --type: .9;
+    --title: calc(13px * var(--type));
+    --body: calc(13px * var(--type));
+    --caption: calc(11px * var(--type));
+    --display: calc(19px * var(--type));
     --font: "Fira Sans", sans-serif;
     --mono: Menlo, monospace;
 }
 
-/* Type styles: the only ones the app has. */
-.t-title { font: 700 13px/1.2 var(--font); }
-.t-body { font: 400 13px/1.2 var(--font); }
-.t-caption { font: 400 11px/1.2 var(--font); }
-.t-heading { font: 700 11px/1.2 var(--font); }
-.t-display { font: 700 19px/1.2 var(--font); }
+/* Type styles: the only ones the app has. JUCE sizes a font by its
+   ascent plus descent, not its em, so the app's 13 is CSS's 11.7px and its
+   11 is 9.9px (measured against the app; --type scales them). */
+.t-title { font: 700 var(--title) var(--font); }
+.t-body { font: 400 var(--body) var(--font); }
+.t-caption { font: 400 var(--caption) var(--font); }
+.t-heading { font: 700 var(--caption) var(--font); }
+.t-display { font: 700 var(--display) var(--font); }
 .t-mono { font: 400 13px/1.2 var(--mono); }
 .muted { color: var(--text-muted); }
 .subtle { color: var(--text-subtle); }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--very-dark); color: var(--text); font: 400 13px/1.2 var(--font); -webkit-font-smoothing: antialiased; }
+html, body { margin: 0; background: var(--very-dark); color: var(--text); font: 400 var(--body)/1.2 var(--font); -webkit-font-smoothing: subpixel-antialiased; }
 
 /* A canvas the size of the app's window (or a crop of it), for absolute
    layouts measured from the running app. */
@@ -94,7 +101,7 @@ m-icon svg { width: 100%; height: 100%; display: block; }
 .panel { background: var(--surface); border-radius: var(--radius-panel); }
 .floating { background: var(--very-dark); border: 1px solid var(--hairline); border-radius: var(--radius-panel); }
 .well { background: rgb(0 0 0 / .35); border-radius: var(--radius-control); }
-.panel-header { height: 30px; display: flex; align-items: center; padding: 0 8px; font: 700 13px var(--font); }
+.panel-header { height: 30px; display: flex; align-items: center; padding: 0 8px; font: 700 var(--title) var(--font); }
 .rule { height: 1px; background: var(--hairline); }
 
 /* Buttons. A square icon button: hover fades in a wash; on is neutral white. */
@@ -117,11 +124,49 @@ m-icon svg { width: 100%; height: 100%; display: block; }
 
 /* Tabs: name in title type, the chosen one underlined in the accent. */
 .tabs { display: flex; height: 30px; align-items: stretch; }
-.tab { padding: 0 8px; display: flex; align-items: center; font: 700 13px var(--font); color: var(--text-subtle); position: relative; }
+.tab { padding: 0 8px; display: flex; align-items: center; font: 700 var(--title) var(--font); color: var(--text-subtle); position: relative; }
 .tab.on { color: var(--text); }
 .tab.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 2px; height: 2px; border-radius: 1px; background: var(--accent); }
 
 /* Properties rows. */
-.section-heading { font: 700 11px var(--font); color: var(--text); padding: 12px 8px 6px; }
-.prop-row { display: flex; align-items: center; height: 24px; gap: 4px; padding: 0 8px; font: 400 11px var(--font); color: var(--text-muted); }
+.section-heading { font: 700 var(--caption) var(--font); color: var(--text); padding: 12px 8px 6px; }
+.prop-row { display: flex; align-items: center; height: 24px; gap: 4px; padding: 0 8px; font: 400 var(--caption) var(--font); color: var(--text-muted); }
 .key-diamond { width: 9px; height: 9px; border: 1px solid var(--text-subtle); transform: rotate(45deg); }
+
+/* Properties (MotionPropertyInspector): 292 px of content, rows 8 px in,
+   24 px tall on a 28 px pitch; caption | value field (140 px in, 66 wide) |
+   modulate chip | key. */
+.inspector { width: 292px; background: var(--surface); padding: 10px 0 8px; }
+.inspector .heading { height: 16px; margin: 0 8px 4px; display: flex; align-items: center; justify-content: space-between; font: 700 var(--caption) var(--font); }
+.inspector .heading .note { font: 400 var(--caption) var(--font); color: var(--text-subtle); }
+.inspector .row { height: 24px; margin: 0 8px 4px; display: grid; grid-template-columns: 140px 66px 6px 18px 16px 18px; align-items: center; font: 400 var(--caption) var(--font); color: var(--text-muted); }
+.inspector .row > .caption { white-space: nowrap; }
+.inspector .row > .value { grid-column: 2; }
+.inspector .row > .chip { grid-column: 4; }
+.inspector .row > .key { grid-column: 6; justify-self: center; }
+.inspector .row.wide { grid-template-columns: 70px 1fr 6px 18px 16px 18px; }
+.inspector .row.wide > .value { grid-column: 2; }
+.inspector .section + .section { border-top: 1px solid var(--hairline); margin-top: 12px; padding-top: 9px; }
+/* A control wider than a value field ends where the fields end. */
+.inspector .row > .value.wide { width: 136px; justify-self: end; }
+.inspector .row > .value.switch { justify-self: end; }
+.inspector .heading .end { margin-right: 70px; }
+/* A scrub field's value is drawn at 13 px em (measured). */
+.value-field { height: 24px; border-radius: var(--radius-control); background: var(--very-dark); color: var(--text); font: 400 13px var(--font); display: flex; align-items: center; justify-content: flex-end; padding: 0 8px; }
+.key { width: 9px; height: 9px; border: 1px solid rgb(248 248 242 / .5); transform: rotate(45deg); }
+.key.on { background: var(--key); border-color: var(--key); }
+.switch { width: 28px; height: 16px; border-radius: 8px; background: rgb(255 255 255 / .2); position: relative; justify-self: end; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 6px; background: #f2f2ee; }
+.switch.on { background: var(--accent-strong); }
+.switch.on::after { left: 16px; background: #fff; }
+.combo { height: 24px; border-radius: var(--radius-control); background: var(--very-dark); color: var(--text); font: 400 var(--body) var(--font); display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 8px; }
+.combo::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--text-muted); border-bottom: 1.5px solid var(--text-muted); transform: translateY(-2px) rotate(45deg); }
+.menu-link { font: 400 var(--caption) var(--font); color: var(--text-muted); display: inline-flex; align-items: center; gap: 4px; }
+.menu-link::after { content: ""; width: 5px; height: 5px; border-right: 1.3px solid currentColor; border-bottom: 1.3px solid currentColor; transform: translateY(-1px) rotate(45deg); }
+.disclosure { margin: 2px 8px 4px; height: 20px; display: flex; align-items: center; gap: 6px; font: 400 var(--caption) var(--font); color: var(--text-subtle); }
+.disclosure::before { content: ""; width: 5px; height: 5px; border-right: 1.3px solid currentColor; border-bottom: 1.3px solid currentColor; transform: rotate(-45deg); }
+.disclosure.open::before { transform: rotate(45deg); }
+/* A segmented choice (Wireframe | Solid, presets). */
+.segments { display: flex; height: 24px; border-radius: var(--radius-control); background: var(--very-dark); padding: 2px; gap: 2px; }
+.segments > * { flex: 1; display: grid; place-items: center; border-radius: 3px; font: 400 var(--caption) var(--font); color: var(--text-muted); }
+.segments > .on { background: var(--on-fill); color: #fff; }
