@@ -54,7 +54,7 @@ try:
     command("wait-for-value", "--component-name", "Composition duration", "--value", "16.000s", "--timeout-ms", 60000)
     step("open file menu", "click", "--name", "File", "--exact", "--role", "menuItem")
     step("open export audio", "click", "--name", "Export audio...", "--exact")
-    step("choose beam xyz", "select-option", "--name", "Audio export form", "--exact", "--text", "Beam XYZ (3 ch)")
+    step("choose beam xyz", "select-option", "--name", "Audio export form", "--exact", "--text", "Beam XYZ")
     step("export audio sheet screenshot", "screenshot", "--file", session.artifact_dir / "export-audio-sheet.png")
     step("export beam xyz", "click", "--name", "Choose file and export...", "--exact")
     for _ in range(180):

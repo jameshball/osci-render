@@ -410,10 +410,14 @@ bool MotionEditor::waitsForSliderBakes(std::function<void()> resume) {
 
 void MotionEditor::exportAudio() {
     if (exportState != nullptr) { return; }
-    // Last time's choice, or the beam as the output plays it.
+    // Last time's choice, or the beam as the output plays it (sound chosen
+    // last time but gone since falls back to it too).
     const auto routing = processor.getRouting();
-    const auto initial = lastAudioExport.value_or(routing.beamOn() ? routing.beam : MotionProcessor::OutputMode::xy);
-    auto sheet = std::make_unique<MotionAudioExportSettings>(initial, soundtrackClip() != 0, processor.exportSampleRate(), juce::String(processor.document.mainProject().name));
+    const auto beam = routing.beamOn() ? routing.beam : MotionProcessor::OutputMode::xy;
+    const auto hasSound = soundtrackClip() != 0;
+    auto initial = lastAudioExport.value_or(beam);
+    if (initial == MotionProcessor::OutputMode::soundtrack && !hasSound) { initial = beam; }
+    auto sheet = std::make_unique<MotionAudioExportSettings>(initial, hasSound, processor.exportSampleRate(), juce::String(processor.document.mainProject().name));
     auto* raw = sheet.get();
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const juce::Component::SafePointer<osci::ComponentOverlay> overlay(motion::ui::Sheet::show(*this, std::move(sheet)));

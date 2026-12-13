@@ -118,7 +118,7 @@ try:
     form = find(snapshot(), lambda node: node.get("componentName") == "Audio export form")
     if form is None:
         raise RuntimeError("Export audio has no format choice")
-    for choice in ("Sound", "Beam XY (2 ch)", "Beam XYZ (3 ch)", "Beam XYRGB (5 ch)"):
+    for choice in ("Sound", "Beam XY", "Beam XYZ", "Beam XYZ, inverted Z", "Beam XYRGB"):
         step("choose " + choice, "select-option", "--name", "Audio export form", "--exact", "--text", choice)
     step("export audio sheet screenshot", "screenshot", "--file", session.artifact_dir / "export-audio-sheet.png")
     step("close export audio", "click", "--name", "Cancel", "--exact")
