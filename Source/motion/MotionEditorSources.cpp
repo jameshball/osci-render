@@ -9,6 +9,22 @@
 #include "ui/SvgSequencePanel.h"
 
 namespace {
+// A chosen file as it is meant: a typed "~/..." some file dialogs hand back
+// under the folder they were in ("/home/me/~/song.wav") is the home folder's.
+juce::File chosenFile(const juce::File& file) {
+    if (file.existsAsFile()) { return file; }
+    const auto path = file.getFullPathName();
+    const auto tilde = path.lastIndexOf("/~/");
+    if (tilde < 0) { return file; }
+    const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(path.substring(tilde + 3));
+    return home.existsAsFile() ? home : file;
+}
+
+// What to say when a chosen path names no file.
+juce::String noFileAt(const juce::File& file) {
+    return "There's no file at " + file.getFullPathName() + ". Pick it in the list, or check the path.";
+}
+
 // A file written for importing or opening, in a folder of its own under the
 // temporary folder ("osci-motion drawings"...), so another of the same name,
 // written before this one is read, can't replace it. Text is written as it
@@ -101,7 +117,13 @@ void MotionEditor::replaceSourceFile(motion::Id asset) {
     chooser = std::make_unique<juce::FileChooser>("Replace source", processor.getLastOpenedDirectory(), osci::files::sourceWildcard());
     const juce::Component::SafePointer<MotionEditor> owner(this);
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [owner, asset](const juce::FileChooser& chosen) {
-        if (owner != nullptr && chosen.getResult().existsAsFile()) { owner->importSourceFile(chosen.getResult(), asset); }
+        if (owner == nullptr || chosen.getResult() == juce::File()) { return; }
+        const auto file = chosenFile(chosen.getResult());
+        if (!file.existsAsFile()) {
+            owner->statusBar.show(noFileAt(file));
+            return;
+        }
+        owner->importSourceFile(file, asset);
     });
 }
 
@@ -136,8 +158,13 @@ void MotionEditor::afterDiscarding(const juce::String& doing, std::function<void
         }, {}, true);
 }
 
-void MotionEditor::openProject(const juce::File& file) {
-    if (file == juce::File()) { return; }
+void MotionEditor::openProject(const juce::File& chosen) {
+    if (chosen == juce::File()) { return; }
+    const auto file = chosenFile(chosen);
+    if (!file.existsAsFile()) {
+        statusBar.show(noFileAt(file));
+        return;
+    }
     const juce::Component::SafePointer<MotionEditor> owner(this);
     afterDiscarding("Open " + file.getFileName(), [owner, file] {
         if (owner != nullptr) { owner->loadProject(file); }
@@ -259,10 +286,17 @@ void MotionEditor::chooseSourceFile() {
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [owner](const juce::FileChooser& chosen) {
         if (owner == nullptr) { return; }
         juce::Array<juce::File> files;
-        for (const auto& file : chosen.getResults()) {
-            if (file.existsAsFile()) { files.add(file); }
+        std::optional<juce::File> missing;
+        for (const auto& result : chosen.getResults()) {
+            const auto file = chosenFile(result);
+            if (file.existsAsFile()) {
+                files.add(file);
+            } else if (!missing.has_value()) {
+                missing = file;
+            }
         }
-        owner->importSourceFiles(files, std::nullopt);
+        if (missing.has_value()) { owner->statusBar.show(noFileAt(*missing)); }
+        if (!files.isEmpty()) { owner->importSourceFiles(files, std::nullopt); }
     });
 }
 
