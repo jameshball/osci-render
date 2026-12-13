@@ -162,6 +162,9 @@ void MotionCurveEditor::paintGrid(juce::Graphics& g, double step, std::optional<
     const auto valueTick = valueStep(high - low, std::max(3, juce::roundToInt(area.getHeight() / 30)));
     const auto decimals = std::clamp(static_cast<int>(-std::floor(std::log10(valueTick))), 0, 6);
     g.setFont(motion::style::caption());
+    // In the property's unit (0 dB, 90°, 50%), where the gutter has room.
+    const auto spec = motion::specFor(processor.document.project(), targetId, propertyName);
+    const auto unit = spec.has_value() ? juce::String(juce::CharPointer_UTF8(spec->unit.data()), spec->unit.size()) : juce::String();
     // An integer index (capped) so extreme values can never stall the loop.
     const auto first = std::ceil(low / (valueTick / 2));
     for (int index = 0; index < 400 && (first + index) * valueTick / 2 <= high + valueTick * 1e-6; ++index) {
@@ -173,7 +176,10 @@ void MotionCurveEditor::paintGrid(juce::Graphics& g, double step, std::optional<
         g.fillRect(area.getX(), y, area.getWidth(), 1.0f);
         if (!major || y < area.getY() - 1 || y > area.getBottom() + 1) { continue; }
         g.setColour(osci::Colours::text().withAlpha(zero ? .75f : .5f));
-        g.drawText(juce::String(zero ? 0.0 : value, decimals), 0, juce::roundToInt(y) - 8, gutter - 9, 16, juce::Justification::centredRight);
+        const auto number = juce::String(zero ? 0.0 : value, decimals);
+        const auto withUnit = number + unit;
+        const auto fits = juce::TextLayout::getStringWidth(g.getCurrentFont(), withUnit) <= gutter - 11;
+        g.drawText(fits ? withUnit : number, 0, juce::roundToInt(y) - 8, gutter - 9, 16, juce::Justification::centredRight);
     }
 }
 
@@ -1449,11 +1455,19 @@ void MotionCurveEditor::fit(bool primaryOnly) {
             if (std::isfinite(value)) { low = std::min(low, value); high = std::max(high, value); }
         }
     }
-    const auto minimumSpan = propertyName.starts_with("rotation.") ? 90.0 : 1.0;
+    // A flat curve shows on an axis sized to its property (a hundred of its
+    // steps: 10 dB for a gain, 100% for an opacity), kept within its range.
+    const auto spec = motion::specFor(processor.document.project(), clip->id, propertyName);
+    const auto minimumSpan = propertyName.starts_with("rotation.") ? 90.0 : spec.has_value() ? std::max(spec->step * 100, 1.0e-6) : 1.0;
     if (high - low < minimumSpan) {
         const auto middle = low * 0.5 + high * 0.5;
         low = middle - minimumSpan * 0.5;
         high = middle + minimumSpan * 0.5;
+        if (spec.has_value() && spec->maximum - spec->minimum >= minimumSpan) {
+            const auto shift = low < spec->minimum ? spec->minimum - low : high > spec->maximum ? spec->maximum - high : 0.0;
+            low += shift;
+            high += shift;
+        }
     }
     const auto margin = (high - low) * 0.15;
     low -= margin;
