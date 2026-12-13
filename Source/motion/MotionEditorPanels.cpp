@@ -245,8 +245,14 @@ void MotionEditor::setUpLibrary() {
         }
         const auto& assets = processor.document.project().assets;
         const auto found = motion::findAsset(assets, id);
-        if (found == nullptr || (!found->extension.equalsIgnoreCase(".lua") && !found->extension.equalsIgnoreCase(".txt")
-                && !found->extension.equalsIgnoreCase(".lsystem") && !osci::files::isImage(found->extension))) { return; }
+        if (found == nullptr) { return; }
+        // An image or video's settings, or a fractal's depth, are in
+        // Properties, with its clips.
+        if (MotionSourceSettingsPanel::holds(*found) || found->extension.equalsIgnoreCase(".lsystem")) {
+            if (assetLibrary.onSelectUses) { assetLibrary.onSelectUses(id); }
+            return;
+        }
+        if (!found->extension.equalsIgnoreCase(".lua") && !found->extension.equalsIgnoreCase(".txt")) { return; }
         preparationRequests.push_back({{}, processor.position.load(), processor.document.generation(), found});
         showNextPreparationSettings();
     };
@@ -413,6 +419,8 @@ void MotionEditor::setUpProperties() {
     // A clip's timing leads its Properties, as layer timing does in other editors.
     inspectorLead.add(compositionSettings, [this] { return compositionSettings.preferredHeight(); });
     inspectorLead.add(clipTimingPanel, [this] { return clipTimingPanel.preferredHeight(); });
+    // An image or video's trace settings, under its timing.
+    inspectorLead.add(sourceSettings, [this] { return sourceSettings.preferredHeight(); });
     inspectorLead.add(modelSize, [this] { return modelSize.preferredHeight(); });
     modelSize.onChange = [this](motion::Id id, bool original) { setModelOriginalSize(id, original); };
     compositionSettings.onError = [this](const juce::String& message) { statusBar.show(message); };
@@ -423,6 +431,8 @@ void MotionEditor::setUpProperties() {
     propertyInspector.setLead(&inspectorLead, [this] { return inspectorLead.preferredHeight(); });
     clipTimingPanel.onHeightChanged = relayoutLead;
     textAnimation.onHeightChanged = relayoutLead;
+    sourceSettings.onHeightChanged = relayoutLead;
+    sourceSettings.onApply = [this](motion::Id id, motion::RasterSettings settings) { applySourceSettings(id, settings); };
     modelSize.onHeightChanged = relayoutLead;
     // A change to the characters prepares the text source again in place.
     textAnimation.onApply = [this](motion::Id id, motion::TextSettings settings) {

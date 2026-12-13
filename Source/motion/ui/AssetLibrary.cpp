@@ -193,9 +193,6 @@ juce::String MotionAssetLibrary::editLabel(int row) const {
     if (asset.liveIdentity != nullptr) { return "Blender settings..."; }
     if (extension == ".txt") { return "Edit text..."; }
     if (extension == ".lua") { return "Edit Lua..."; }
-    if (extension == ".lsystem") { return "Fractal settings..."; }
-    if (osci::files::isVideo(extension)) { return "Video settings..."; }
-    if (osci::files::isImage(extension)) { return "Image settings..."; }
     if (motion::ui::isDrawing(asset)) { return "Edit drawing..."; }
     return {};
 }

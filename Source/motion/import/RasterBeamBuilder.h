@@ -71,11 +71,15 @@ public:
             };
             std::vector<Path> paths;
             std::size_t minimum = 0;
+            // Outlines and scanlines keep every path here, and leave out
+            // the least of them after if they don't all fit; a Hilbert curve
+            // is made to fit as it's drawn.
+            const auto fitsAll = settings.mode != RasterSettings::Mode::hilbert;
             const auto addPath = [&](Path path) {
                 // One dark sample at either end; bright vertices include the
                 // repeated first vertex for closed paths.
                 minimum += path.vertices.size() + 2;
-                if (minimum > settings.pointsPerFrame) { return false; }
+                if (!fitsAll && minimum > settings.pointsPerFrame) { return false; }
                 paths.push_back(std::move(path));
                 return true;
             };
@@ -192,7 +196,7 @@ public:
                         Path path;
                         path.vertices.push_back({first + 0.5, y + 0.5});
                         if (x != first) { path.vertices.push_back({x + 0.5, y + 0.5}); }
-                        if (!addPath(std::move(path))) { return tooComplex(); }
+                        addPath(std::move(path));
                         x += direction;
                     }
                 }
@@ -240,20 +244,22 @@ public:
                                     if ((nextEdges & (1u << candidate)) != 0) { nextDirection = candidate; break; }
                                 }
                                 if (nextDirection < 0) { return {{}, "Invalid raster contour topology."}; }
-                                if (nextDirection != direction) {
-                                    path.vertices.push_back({static_cast<double>(x), static_cast<double>(y)});
-                                    if (minimum + path.vertices.size() + 3 > settings.pointsPerFrame) { return tooComplex(); }
-                                }
+                                if (nextDirection != direction) { path.vertices.push_back({static_cast<double>(x), static_cast<double>(y)}); }
                                 direction = nextDirection;
                             } while (true);
                             // A start in a straight run is redundant; remove it
                             // before closing, retaining all actual corners.
                             if (direction == initialDirection && path.vertices.size() > 1) { path.vertices.erase(path.vertices.begin()); }
                             path.vertices.push_back(path.vertices.front());
-                            if (!addPath(std::move(path))) { return tooComplex(); }
+                            addPath(std::move(path));
                         }
                     }
                 }
+            }
+            if (fitsAll && minimum > settings.pointsPerFrame) {
+                paths = fitted(std::move(paths), settings.pointsPerFrame);
+                minimum = 0;
+                for (const auto& path : paths) { minimum += path.vertices.size() + 2; }
             }
             if (paths.empty()) { return {std::vector<PointSample>(settings.pointsPerFrame), {}}; }
 
@@ -347,6 +353,44 @@ private:
     struct Vertex { double x, y; };
     // A path's corners; for a Hilbert curve, each corner's colour too.
     struct Path { std::vector<Vertex> vertices; std::vector<std::array<float, 3>> colours; bool contour = false; std::size_t dwell = 0; bool fullHue = false; };
+    // The paths that draw a picture best in `budget` points: the longest
+    // first, the rest left out, a share kept over to draw along them. One
+    // path too long alone keeps every so many of its corners.
+    static std::vector<Path> fitted(std::vector<Path> paths, std::size_t budget) {
+        const auto room = std::max<std::size_t>(budget - budget / 8, 4);
+        std::vector<double> lengths(paths.size(), 0);
+        for (std::size_t index = 0; index < paths.size(); ++index) {
+            const auto& vertices = paths[index].vertices;
+            for (std::size_t v = 1; v < vertices.size(); ++v) { lengths[index] += std::hypot(vertices[v].x - vertices[v - 1].x, vertices[v].y - vertices[v - 1].y); }
+        }
+        std::vector<std::size_t> order(paths.size());
+        std::iota(order.begin(), order.end(), 0);
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return lengths[a] > lengths[b]; });
+        std::vector<bool> kept(paths.size(), false);
+        std::size_t used = 0;
+        for (const auto index : order) {
+            const auto cost = paths[index].vertices.size() + 2;
+            if (used + cost > room) { continue; }
+            kept[index] = true;
+            used += cost;
+        }
+        if (used == 0 && !order.empty()) {
+            auto& longest = paths[order.front()];
+            const auto wanted = std::max<std::size_t>(room - 2, 2);
+            const auto step = (longest.vertices.size() + wanted - 1) / wanted;
+            std::vector<Vertex> fewer;
+            for (std::size_t v = 0; v < longest.vertices.size() && fewer.size() + 1 < wanted; v += step) { fewer.push_back(longest.vertices[v]); }
+            // A closed outline still closes.
+            if (longest.contour && !fewer.empty()) { fewer.push_back(fewer.front()); } else if (!longest.vertices.empty()) { fewer.push_back(longest.vertices.back()); }
+            longest.vertices = std::move(fewer);
+            kept[order.front()] = true;
+        }
+        std::vector<Path> result;
+        for (std::size_t index = 0; index < paths.size(); ++index) {
+            if (kept[index]) { result.push_back(std::move(paths[index])); }
+        }
+        return result;
+    }
     static Result tooComplex() { return {{}, "Raster is too complex for this point budget. Increase samples, reduce resolution, or simplify the image."}; }
 };
 }

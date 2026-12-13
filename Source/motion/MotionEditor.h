@@ -28,6 +28,7 @@
 #include "ui/StatusBar.h"
 #include "ui/MotionIcons.h"
 #include "ui/TextAnimationPanel.h"
+#include "ui/SourceSettingsPanel.h"
 #include "ui/ModelSizeInspector.h"
 #include "ui/OutputPanel.h"
 #include "ui/CompositionPanel.h"
@@ -132,11 +133,10 @@ private:
         std::optional<motion::BakeSettings> retrySettings;
         juce::String preparationError;
         std::optional<motion::TextSettings> textSettings;
-        std::optional<int> fractalDepth;
         std::optional<bool> originalSize; // a 3D object kept at its file's size
-        // A video's frames, prepared in its settings sheet with these
-        // settings, as the cache they are saved as.
-        std::shared_ptr<const juce::MemoryBlock> preparedVideo;
+        // Settings changed in Properties: a newer change stops this one.
+        bool settingsChange = false;
+        juce::String undoName; // what the change is called in Undo, if not by its kind
         motion::Id relink = 0; // source replaced in place by this file
         motion::Id track = 0;  // dropped on this timeline track (0: a new track)
     };
@@ -556,6 +556,7 @@ private:
     void showInComposition(std::function<juce::Component&()> part);
     // Properties lead: a clip's timing, then a text clip's character animation.
     osci::SectionStack inspectorLead;
+    MotionSourceSettingsPanel sourceSettings { processor };
     MotionTextAnimationPanel textAnimation { processor };
     MotionModelSizeInspector modelSize { processor };
     // A 3D object's size, from Properties: fitted or its file's own.
@@ -570,6 +571,15 @@ private:
         std::uint64_t generation;
     };
     std::optional<QueuedTextAnimation> queuedTextAnimation;
+    // A source's settings changed in Properties, prepared once the
+    // preparation under way ends (one of its own is stopped).
+    struct QueuedSourceSettings {
+        motion::Id asset;
+        motion::RasterSettings settings;
+        std::uint64_t generation;
+    };
+    std::optional<QueuedSourceSettings> queuedSourceSettings;
+    void applySourceSettings(motion::Id asset, motion::RasterSettings settings);
     juce::Component::SafePointer<juce::CallOutBox> popover;
     // A popover's window passes on the keys nothing in it used, for the
     // shortcuts that work behind it (behindPopover).
@@ -677,6 +687,7 @@ private:
         std::atomic<double> progress { 0.0 };
         juce::String name;
         std::uint64_t generation = 0;
+        motion::Id settingsOf = 0; // the source whose settings this applies
     };
     std::vector<std::shared_ptr<ImportState>> pendingImports;
     // An import ended, however it ended: a text animation change waiting for

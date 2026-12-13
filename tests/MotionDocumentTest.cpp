@@ -2783,6 +2783,12 @@ public:
             }
         }
         if (reference == nullptr) { return; }
+        beginTest("A video too long for its points per frame is drawn with fewer, so all of it fits");
+        expectEquals(motion::VideoSourcePreparer::fittedPoints(1800, 4096), static_cast<std::size_t>(4096));
+        expectEquals(motion::VideoSourcePreparer::fittedPoints(3600, 4096), static_cast<std::size_t>(2048));
+        expectEquals(motion::VideoSourcePreparer::fittedPoints(3600, 16384), static_cast<std::size_t>(2048));
+        expectEquals(motion::VideoSourcePreparer::fittedPoints(100000, 4096), motion::VideoSourcePreparer::fewestPoints);
+        expectEquals(motion::VideoSourcePreparer::fittedPoints(100000, 64), static_cast<std::size_t>(64));
         beginTest("A one-frame video retains its authored clip duration");
         motion::Asset single; single.id = 4; single.name = "single-frame.mp4"; single.extension = ".mp4";
         single.rasterSettings = reference->rasterSettings;

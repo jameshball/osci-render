@@ -39,8 +39,13 @@ def nodes(value):
 
 def fractal_depth():
     snapshot = json.loads(command("snapshot", "--json", "--full"))
-    field = next(node for node in nodes(snapshot) if node.get("componentName") == "Fractal depth" and "value" in node)
+    field = next(node for node in nodes(snapshot) if node.get("componentName") == "fractal.depth" and "value" in node)
     return round(float(field["value"]))
+
+
+def depth_field():
+    snapshot = json.loads(command("snapshot", "--json", "--full"))
+    return next(node for node in nodes(snapshot) if node.get("componentName") == "fractal.depth" and "ref" in node)
 
 
 def wait_undo(label):
@@ -51,33 +56,19 @@ source = session.root_dir / "Resources" / "fractal" / "koch_snowflake.lsystem"
 try:
     command("wait-for-locator", "--class", "MotionEditor", "--exact")
     step("resize workspace", "resize-window", "--w", "1440", "--h", "900")
+    # Added at once; its depth is the clip's Depth, at the top of Properties.
     step("import Koch snowflake", "drop-files", "--file", source, "--class", "MotionEditor", "--exact")
-    command("wait-for-locator", "--name", "Add fractal", "--class", "juce::TextButton", "--exact", "--timeout-ms", "10000")
-    assert fractal_depth() == 3
-    step("choose initial fractal depth", "set-value", "--name", "Fractal depth", "--exact", "4")
-    assert fractal_depth() == 4
-    step("fractal preparation dialog", "screenshot", "--file", session.artifact_dir / "fractal-settings.png")
-    step("add Koch snowflake", "click", "--name", "Add fractal", "--class", "juce::TextButton", "--exact")
     wait_undo("Import source")
     command("wait-for-locator", "--name", "koch_snowflake.lsystem", "--role", "label", "--exact", "--timeout-ms", "30000")
-
-    session.hover_selected_source()
-
-    step("open fractal settings", "click", "--name", "Fractal settings...", "--exact")
-    command("wait-for-locator", "--name", "Apply fractal settings", "--class", "juce::TextButton", "--exact")
+    assert fractal_depth() == 3
+    step("deepen Koch snowflake", "set-value", depth_field()["ref"], "4")
+    wait_undo("Change Depth")
     assert fractal_depth() == 4
-    step("increase fractal depth", "set-value", "--name", "Fractal depth", "--exact", "5")
-    step("reprepare Koch snowflake", "click", "--name", "Apply fractal settings", "--class", "juce::TextButton", "--exact")
-    wait_undo("Change source settings")
-
-    step("undo fractal reprepare", "click", "--name", "Undo", "--exact")
-    session.hover_selected_source()
-    step("reopen restored fractal settings", "click", "--name", "Fractal settings...", "--exact")
-    command("wait-for-locator", "--name", "Apply fractal settings", "--class", "juce::TextButton", "--exact")
-    assert fractal_depth() == 4
-    step("close restored fractal settings", "press", "Escape", "--class", "MotionFractalSettingsPanel", "--exact")
+    step("undo deepening", "click", "--name", "Undo", "--exact")
+    wait_undo("Import source")
+    assert fractal_depth() == 3
     command("wait", "--ms", "500")
     step("final fractal workspace", "screenshot", "--file", session.artifact_dir / "fractal-workspace.png")
-    print("Motion fractal import, reprepare and undo workflow passed", flush=True)
+    print("Motion fractal import, depth and undo workflow passed", flush=True)
 finally:
     session.stop_app()

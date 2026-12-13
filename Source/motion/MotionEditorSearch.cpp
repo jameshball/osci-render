@@ -1307,6 +1307,51 @@ void MotionEditor::indexSettings() {
         entries.push_back({.id = "setting:text animation", .title = "Text animation", .kind = Kind::setting, .path = "Text clip", .keywords = {"typewriter", "type on", "letters", "animate text"},
             .unavailable = [] { return juce::String("Select a text clip first"); }, .run = [] {}});
     }
+    // An image or video's trace settings, where its clip shows them; greyed,
+    // saying why, for anything else.
+    {
+        const auto shown = sourceSettings.isShowing();
+        const auto section = selectedPath + separator + (shown ? findNamed(sourceSettings, "Video frame rate")->isVisible() ? "Video" : "Image" : "");
+        for (const auto& [title, name, words] : std::initializer_list<std::tuple<const char*, const char*, juce::StringArray>> {
+                 {"Trace", "Image trace mode", {"outlines", "scanlines", "hilbert", "trace mode", "tracing", "vectorise", "vectorize"}},
+                 {"Threshold", "Image threshold", {"dark", "cutoff", "trace threshold", "blank"}},
+                 {"Detail", "Image detail", {"resolution", "trace detail", "simplify"}},
+                 {"Points per frame", "Image points per frame", {"points", "samples", "complex", "trace points"}},
+                 {"Invert", "Invert image", {"dark artwork", "negative", "light background"}},
+                 {"Video frame rate", "Video frame rate", {"video fps", "trace rate", "frames traced"}},
+                 {"Shading", "Image shading", {"density", "brightness", "hilbert shading"}},
+             }) {
+            auto* field = shown ? findNamed(sourceSettings, name) : nullptr;
+            const auto video = juce::String(name).startsWith("Video");
+            Entry entry {.id = "source:" + juce::String(name), .title = title, .kind = Kind::setting, .path = shown ? section : video ? "Video clip" : "Image or video clip", .keywords = words, .run = [] {}};
+            if (field != nullptr && field->isVisible()) {
+                entry.run = acting(revealIn(sourceSettings, name, false));
+            } else if (shown && !video) {
+                entry.unavailable = [] { return juce::String("Choose Hilbert under Trace first"); };
+            } else {
+                entry.unavailable = [video] { return juce::String(video ? "Select a video clip first" : "Select an image or video clip first"); };
+            }
+            entries.push_back(std::move(entry));
+        }
+        if (shown) {
+            addChoices(sourceSettings, "Image detail", "Detail", section);
+            addChoices(sourceSettings, "Image points per frame", "Points per frame", section);
+            // Each trace, and each Hilbert shading, set where it is.
+            for (const auto& [name, label, index, text] : std::initializer_list<std::tuple<const char*, const char*, int, const char*>> {
+                     {"Image trace mode", "Trace", 0, "Outlines"}, {"Image trace mode", "Trace", 1, "Scanlines"}, {"Image trace mode", "Trace", 2, "Hilbert"},
+                     {"Image shading", "Shading", 0, "Density"}, {"Image shading", "Shading", 1, "Brightness"}}) {
+                auto* control = dynamic_cast<motion::ui::SegmentedControl*>(findNamed(sourceSettings, name));
+                if (control == nullptr || !control->isVisible()) { continue; }
+                const juce::Component::SafePointer<motion::ui::SegmentedControl> safe(control);
+                entries.push_back({.id = "choice:" + juce::String(name) + "/" + juce::String(text), .title = juce::String(label) + ": " + juce::String(text), .kind = Kind::setting, .path = section, .keywords = {name},
+                    .state = [safe, index] { return safe != nullptr && safe->getSelected() == index ? State::chosen : State::other; },
+                    .run = [safe, index] {
+                        if (safe != nullptr) { safe->setSelected(index, juce::sendNotificationSync); }
+                    },
+                    .relevance = -10, .family = label});
+            }
+        }
+    }
 
     // The Scope's settings: its picture, then how it shows and jumps.
     const auto inScope = [acting, beam](std::function<void(MotionEditor&)> then) {

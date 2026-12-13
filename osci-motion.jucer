@@ -724,8 +724,6 @@
               file="Source/motion/ui/EffectStack.h"/>
         <FILE id="MotuiFormControlsh" name="FormControls.h" compile="0" resource="0"
               file="Source/motion/ui/FormControls.h"/>
-        <FILE id="MotuiFractalSettingsPanelh" name="FractalSettingsPanel.h"
-              compile="0" resource="0" file="Source/motion/ui/FractalSettingsPanel.h"/>
         <FILE id="MotGrabCursorC" name="GrabCursor.cpp" compile="1" resource="0"
               file="Source/motion/ui/GrabCursor.cpp"/>
         <FILE id="MotGrabCursorH" name="GrabCursor.h" compile="0" resource="0"
@@ -787,6 +785,8 @@
               file="Source/motion/ui/StartScreen.h"/>
         <FILE id="MotuiSourcePreviewh" name="SourcePreview.h" compile="0" resource="0"
               file="Source/motion/ui/SourcePreview.h"/>
+        <FILE id="MotuiSourceSettingsPanelh" name="SourceSettingsPanel.h" compile="0"
+              resource="0" file="Source/motion/ui/SourceSettingsPanel.h"/>
         <FILE id="MotuiStatusBarh" name="StatusBar.h" compile="0" resource="0"
               file="Source/motion/ui/StatusBar.h"/>
         <FILE id="MotuiTextAnimationPanelh" name="TextAnimationPanel.h" compile="0"

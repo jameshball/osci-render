@@ -63,60 +63,47 @@ frames[0].save(gif, save_all=True, append_images=frames[1:], duration=[100, 300,
 try:
     command("wait-for-locator", "--class", "MotionEditor", "--exact")
     step("resize workspace", "resize-window", "--w", 1440, "--h", 900)
+    # Added as it comes, traced as outlines; how it's traced is in Properties.
     step("import PNG", "drop-files", "--file", png, "--class", "MotionEditor", "--exact")
-    command("wait-for-locator", "--name", "Add image", "--class", "juce::TextButton", "--exact")
-    command("wait", "--ms", 400)
-    assert combo_value("Image trace mode") == "Outlines"
-    step("image settings screenshot", "screenshot", "--file", session.artifact_dir / "settings.png")
-    step("prepare outlines", "click", "--name", "Add image", "--class", "juce::TextButton", "--exact")
     wait_undo("Import source")
     command("wait", "--ms", 500)
+    assert combo_value("Image trace mode") == "Outlines"
     step("colored outlines screenshot", "screenshot", "--file", session.artifact_dir / "outlines.png")
-    session.hover_selected_source()
-    step("open image settings", "click", "--name", "Image settings...", "--exact")
     step("choose scanlines", "set-value", "--name", "Image trace mode", "--exact", "Scanlines")
-    assert combo_value("Image trace mode") == "Scanlines"
+    wait_undo("Trace image as scanlines")
+    # Detail left as outlines had it follows the scanlines' own.
     assert combo_value("Image detail") == "64 px"
     step("choose explicit image detail", "select-option", "--name", "Image detail", "--class", "juce::ComboBox", "--exact", "--text", "128 px")
+    wait_undo("Change image detail")
+    # Detail chosen stays as the trace changes.
     command("set-value", "--name", "Image trace mode", "--exact", "Outlines")
+    wait_undo("Trace image as outlines")
     command("set-value", "--name", "Image trace mode", "--exact", "Scanlines")
+    wait_undo("Trace image as scanlines")
     assert combo_value("Image detail") == "128 px"
     step("restore scanline detail", "select-option", "--name", "Image detail", "--class", "juce::ComboBox", "--exact", "--text", "64 px")
-    step("prepare scanlines", "click", "--name", "Apply image settings", "--class", "juce::TextButton", "--exact")
-    wait_undo("Change source settings")
+    wait_undo("Change image detail")
     command("wait", "--ms", 500)
     step("scanline screenshot", "screenshot", "--file", session.artifact_dir / "scanlines.png")
     # A Hilbert curve over it, as dense as it is bright.
-    session.hover_selected_source()
-    step("open image settings for Hilbert", "click", "--name", "Image settings...", "--exact")
     step("choose Hilbert", "set-value", "--name", "Image trace mode", "--exact", "Hilbert")
-    assert combo_value("Image trace mode") == "Hilbert"
+    wait_undo("Trace image as a Hilbert curve")
     # A scope with brightness, so by colour unless told otherwise.
     assert combo_value("Image shading") == "Brightness", combo_value("Image shading")
-    step("Hilbert settings screenshot", "screenshot", "--file", session.artifact_dir / "hilbert-settings.png")
-    step("prepare Hilbert by colour", "click", "--name", "Apply image settings", "--class", "juce::TextButton", "--exact")
-    wait_undo("Change source settings")
     command("wait", "--ms", 500)
     step("Hilbert by colour screenshot", "screenshot", "--file", session.artifact_dir / "hilbert-colour.png")
-    session.hover_selected_source()
-    step("open image settings for density", "click", "--name", "Image settings...", "--exact")
     step("choose density", "set-value", "--name", "Image shading", "--exact", "Density")
+    wait_undo("Shade by density")
     assert combo_value("Image shading") == "Density"
-    step("prepare Hilbert by density", "click", "--name", "Apply image settings", "--class", "juce::TextButton", "--exact")
-    wait_undo("Change source settings")
     command("wait", "--ms", 500)
     step("Hilbert by density screenshot", "screenshot", "--file", session.artifact_dir / "hilbert-density.png")
-    step("undo Hilbert by density", "click", "--name", "Undo", "--exact")
-    step("undo Hilbert preparation", "click", "--name", "Undo", "--exact")
-    step("undo image preparation", "click", "--name", "Undo", "--exact")
-    session.hover_selected_source()
-    step("inspect restored image settings", "click", "--name", "Image settings...", "--exact")
+    # Each change undoes at once, back to the outlines it was added with.
+    for _ in range(7):
+        step("undo a change", "click", "--name", "Undo", "--exact")
+    wait_undo("Import source")
     assert combo_value("Image trace mode") == "Outlines"
-    step("close image settings", "press", "Escape", "--class", "MotionRasterSettingsPanel", "--exact")
-    command("wait", "--ms", 600)
+    assert combo_value("Image detail") == "256 px"
     step("import GIF", "drop-files", "--file", gif, "--class", "MotionEditor", "--exact")
-    command("wait-for-locator", "--name", "Add image", "--class", "juce::TextButton", "--exact")
-    step("prepare GIF", "click", "--name", "Add image", "--class", "juce::TextButton", "--exact")
     command("wait-for-locator", "--name", "Pulse.gif", "--role", "label", "--exact")
     command("wait", "--ms", 500)
     step("combined image workspace", "screenshot", "--file", session.artifact_dir / "workspace.png")

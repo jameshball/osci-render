@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A dropped video's Add video sheet shows one of its frames, traced as the settings will trace it."""
+"""A dropped video is added and traced at once (FFmpeg asked for first, if needed); a change to its trace in
+Properties traces it again, a newer change stopping one under way, and each undoes at once."""
 import json
 import subprocess
 from jucewright_osci_browser.cli import parse_args
@@ -53,46 +54,36 @@ if not video:
         "-t", "4", "-pix_fmt", "yuv420p", video], check=True)
 
 
-def caption():
-    for node in nodes(snapshot()):
-        if "Source preview" in (node.get("name"), node.get("title"), node.get("componentName")):
-            return node
-    raise RuntimeError("The Add video sheet should show a preview")
-
-
 try:
     command("wait-for-locator", "--class", "MotionEditor", "--exact")
     step("resize workspace", "resize-window", "--w", 1440, "--h", 900)
+    began = time.monotonic()
     step("drop the video", "drop-files", "--file", video, "--class", "MotionEditor", "--exact")
-    # Without FFmpeg it asks to download it first, then shows the sheet.
+    # Without FFmpeg it asks to download it first, then adds the video.
     if os.environ.get("MOTION_PREVIEW_DOWNLOAD"):
         command("wait-for-locator", "--name", "Yes", "--exact", "--timeout-ms", "10000")
         step("download FFmpeg", "click", "--name", "Yes", "--exact")
         time.sleep(3)
         step("downloading screenshot", "screenshot", "--file", session.artifact_dir / "downloading.png", "--scale", "2")
-    command("wait-for-locator", "--name", "Add video", "--exact", "--timeout-ms", "240000")
-    time.sleep(4)
-    step("outlines screenshot", "screenshot", "--file", session.artifact_dir / "outlines.png", "--scale", "2")
-    caption()
-    step("Hilbert", "set-value", "--name", "Image trace mode", "--exact", "Hilbert")
-    time.sleep(4)
-    step("hilbert screenshot", "screenshot", "--file", session.artifact_dir / "hilbert.png", "--scale", "2")
-    step("Scanlines", "set-value", "--name", "Image trace mode", "--exact", "Scanlines")
-    time.sleep(3)
-    step("scanlines screenshot", "screenshot", "--file", session.artifact_dir / "scanlines.png", "--scale", "2")
-    # The whole video prepares behind the still, then plays; Add keeps it.
-    step("Hilbert again", "set-value", "--name", "Image trace mode", "--exact", "Hilbert")
+    session.wait_for_undo("Import source", 240)
+    print("Added in", round(time.monotonic() - began, 2), "s", flush=True)
     time.sleep(1)
-    step("preparing screenshot", "screenshot", "--file", session.artifact_dir / "preparing.png", "--scale", "2")
-    time.sleep(8)
-    step("playing screenshot", "screenshot", "--file", session.artifact_dir / "playing-1.png", "--scale", "2")
-    time.sleep(.5)
-    step("playing later screenshot", "screenshot", "--file", session.artifact_dir / "playing-2.png", "--scale", "2")
-    time.sleep(float(os.environ.get("MOTION_PREPARE_WAIT", "0")))
+    step("outlines screenshot", "screenshot", "--file", session.artifact_dir / "outlines.png", "--scale", "2")
+    # A change shows in Properties at once, the trace before it playing
+    # until the new one is ready.
+    step("Hilbert", "set-value", "--name", "Image trace mode", "--exact", "Hilbert")
+    step("tracing screenshot", "screenshot", "--file", session.artifact_dir / "tracing.png", "--scale", "2")
+    # A second change before the first is ready stops it.
+    step("Scanlines", "set-value", "--name", "Image trace mode", "--exact", "Scanlines")
     began = time.monotonic()
-    step("add", "click", "--name", "Add video", "--role", "button", "--exact")
-    session.wait_for_undo("Import source", 60)
-    print("Prepared in", round(time.monotonic() - began, 2), "s", flush=True)
-    print("Motion video preview passed", flush=True)
+    session.wait_for_undo("Trace video as scanlines", 120)
+    print("Traced again in", round(time.monotonic() - began, 2), "s", flush=True)
+    time.sleep(1)
+    step("scanlines screenshot", "screenshot", "--file", session.artifact_dir / "scanlines.png", "--scale", "2")
+    step("undo", "click", "--name", "Undo", "--exact")
+    session.wait_for_undo("Import source", 5)
+    values = [node.get("value") for node in nodes(snapshot()) if node.get("componentName") == "Image trace mode"]
+    assert values == ["Outlines"], values
+    print("Motion video retrace passed", flush=True)
 finally:
     session.stop_app()

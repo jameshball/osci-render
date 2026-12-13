@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "../Source/motion/model/Document.h"
 #include "../Source/motion/import/SourceDecoding.h"
+#include "../Source/motion/import/RasterBeamBuilder.h"
 
 class MotionRasterImportTest : public juce::UnitTest {
 public:
@@ -33,6 +34,34 @@ public:
         expectEquals(clip.properties.at("colour.saturation").evaluate(0), 0.0);
         expectEquals(clip.properties.at("colour.brightness").evaluate(0), 100.0);
 
+        beginTest("A picture with more to draw than its points allow keeps its longest outlines and leaves out the specks");
+        {
+            // One large square and many single-pixel specks: far more corners than 64 points.
+            constexpr int size = 64;
+            std::vector<std::uint8_t> rgba(static_cast<std::size_t>(size * size * 4), 0);
+            const auto light = [&](int x, int y) {
+                auto* pixel = rgba.data() + (static_cast<std::size_t>(y) * size + static_cast<std::size_t>(x)) * 4;
+                pixel[0] = pixel[1] = pixel[2] = pixel[3] = 255;
+            };
+            for (int y = 4; y < 28; ++y) {
+                for (int x = 4; x < 28; ++x) { light(x, y); }
+            }
+            for (int y = 34; y < size; y += 3) {
+                for (int x = 2; x < size; x += 3) { light(x, y); }
+            }
+            for (const auto mode : {motion::RasterSettings::Mode::contours, motion::RasterSettings::Mode::scanlines}) {
+                motion::RasterSettings settings;
+                settings.mode = mode;
+                settings.resolution = size;
+                settings.pointsPerFrame = 64;
+                const auto beam = motion::RasterBeamBuilder::build(rgba.data(), rgba.size(), size, size, settings);
+                expect(static_cast<bool>(beam), beam.error);
+                expectEquals(beam.points.size(), static_cast<std::size_t>(64));
+                // The square is drawn: points reach its far corner.
+                const auto reaches = std::any_of(beam.points.begin(), beam.points.end(), [](const motion::PointSample& point) { return point.x < -.8f && point.y > .8f; });
+                expect(reaches || mode == motion::RasterSettings::Mode::scanlines);
+            }
+        }
         beginTest("Downsampling ignores hidden RGB and preserves straight-alpha source colour");
         juce::MemoryOutputStream alphaData;
         expect(juce::Base64::convertFromBase64(alphaData, "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAYAAACinX6EAAAAWklEQVR4nOXTsQ3AQAzDQJr77+wgEyTdA88D1KlQo1naJE7iJE7iJE7iJM6vwrD7hktJnMRJ3Fx77p8kTuIkTuIkTuIkTuIkTuIkTuIkTuIkTuIkTuI8PeC0B7DTBjthW5zFAAAAAElFTkSuQmCC"));

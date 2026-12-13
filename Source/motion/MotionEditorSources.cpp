@@ -7,7 +7,6 @@
 #include "ui/DrawingEditor.h"
 #include "ui/LuaSourceEditor.h"
 #include "ui/TextSourceEditor.h"
-#include "ui/FractalSettingsPanel.h"
 #include "ui/RasterSettingsPanel.h"
 #include "ui/SvgSequencePanel.h"
 
@@ -525,17 +524,13 @@ void MotionEditor::showNextPreparationSettings() {
     if (preparationRequests.empty()) { return; }
     auto request = std::move(preparationRequests.front());
     preparationRequests.pop_front();
-    const auto name = request.replacement != nullptr ? request.replacement->name : request.file.getFileName();
     const auto extension = request.replacement != nullptr ? request.replacement->extension : request.file.getFileExtension();
     const bool raster = osci::files::isImage(extension);
     const bool video = osci::files::isVideo(extension);
     const bool text = extension.equalsIgnoreCase(".txt");
     const bool fractal = extension.equalsIgnoreCase(".lsystem");
-    std::unique_ptr<motion::ui::Sheet> content;
-    MotionRasterSettingsPanel* imagePanel = nullptr;
-    MotionFractalSettingsPanel* fractalPanel = nullptr;
-    // Text and Lua are written in the Scene; images and fractals keep a
-    // short settings dialog.
+    // Text and Lua are written in the Scene. Images, videos and fractals
+    // are added at once, their settings in Properties.
     if (text) {
         showTextEditor(std::move(request));
         return;
@@ -544,9 +539,9 @@ void MotionEditor::showNextPreparationSettings() {
         showLuaEditor(std::move(request));
         return;
     }
-    // A video's settings show one of its frames, which needs FFmpeg first.
-    // Until it's here, the queued videos wait aside (asked about once), so
-    // the sources behind them go on; FFmpeg arriving brings them back.
+    // A video is traced with FFmpeg, so it waits for it. Until it's here,
+    // the queued videos wait aside (asked about once), so the sources
+    // behind them go on; FFmpeg arriving brings them back.
     if (video) {
         const juce::Component::SafePointer<MotionEditor> owner(this);
         if (!ffmpegReady([owner] { if (owner != nullptr) { owner->showNextPreparationSettings(); } })) {
@@ -558,60 +553,16 @@ void MotionEditor::showNextPreparationSettings() {
             return;
         }
     }
-    // The source's bytes, for the preview beside the settings.
-    juce::MemoryBlock data;
-    if (request.replacement != nullptr) {
-        data = request.replacement->data;
-    } else if (!video) {
-        request.file.loadFileAsData(data);
+    // A source relinked to this file keeps its settings; a new one starts
+    // from the defaults, a video traced as often as the composition draws.
+    const auto previous = request.relink != 0 ? motion::findAsset(processor.document.mainProject().assets, request.relink) : request.replacement;
+    auto settings = previous != nullptr ? previous->rasterSettings : motion::RasterSettings();
+    if (previous == nullptr) {
+        settings.shading = MotionSourceSettingsPanel::defaultShading(processor.document.project().scope.xyOnly);
+        settings.videoFrameRate = std::clamp(processor.document.project().frameRate, 1.0, 120.0);
     }
-    // A source edited, or relinked to this file, starts from its own settings.
-    const auto previous = request.replacement != nullptr ? request.replacement : request.relink != 0 ? motion::findAsset(processor.document.mainProject().assets, request.relink) : nullptr;
-    // A source already in the project has its settings applied; a new one is added.
-    const auto existing = previous != nullptr;
-    if (raster) {
-        // A video's frame is traced from the file, or the bytes of the source
-        // it replaces, when FFmpeg is already here.
-        auto panel = std::make_unique<MotionRasterSettingsPanel>(previous != nullptr ? previous->rasterSettings : motion::RasterSettings(), video, name,
-            std::move(data), processor.document.project().scope.xyOnly, request.replacement != nullptr ? request.replacement->linked : request.file,
-            processor.getFFmpegFile().existsAsFile() ? processor.getFFmpegFile() : juce::File(), std::nullopt, existing);
-        imagePanel = panel.get();
-        content = std::move(panel);
-    } else if (fractal) {
-        const auto initialDepth = request.fractalDepth.value_or(previous != nullptr ? previous->fractalDepth : 3);
-        auto panel = std::make_unique<MotionFractalSettingsPanel>(initialDepth, name, data.toString(), existing);
-        fractalPanel = panel.get();
-        content = std::move(panel);
-    }
-    const juce::Component::SafePointer<MotionEditor> owner(this);
-    preparationSettingsOpen = true;
-    const juce::Component::SafePointer<osci::OverlayComponent> overlayPointer(motion::ui::Sheet::show(*this, std::move(content), [owner] {
-        if (owner != nullptr) {
-            owner->preparationSettingsOpen = false;
-            owner->showNextPreparationSettings();
-        }
-    }));
-    auto submit = [owner, overlayPointer, request](motion::BakeSettings settings, motion::RasterSettings rasterSettings, std::optional<juce::String> editedText = {}, std::optional<motion::TextSettings> textSettings = {}, std::optional<int> fractalDepth = {}, std::shared_ptr<const juce::MemoryBlock> preparedVideo = {}) mutable {
-        request.preparedVideo = std::move(preparedVideo);
-        request.textSettings = std::move(textSettings);
-        request.editedText = std::move(editedText);
-        request.fractalDepth = fractalDepth;
-        juce::MessageManager::callAsync([owner, overlayPointer, request, settings, rasterSettings] {
-            if (owner == nullptr || overlayPointer == nullptr) { return; }
-            owner->dismissOverlay(overlayPointer.getComponent(), [owner, request, settings, rasterSettings] {
-                if (owner == nullptr) { return; }
-                owner->preparationSettingsOpen = false;
-                if (owner->processor.document.generation() == request.generation) {
-                    owner->beginSourceImport(request, settings, rasterSettings);
-                }
-                owner->showNextPreparationSettings();
-            });
-        });
-    };
-    if (imagePanel != nullptr) {
-        imagePanel->onPrepare = [submit, imagePanel](motion::RasterSettings settings) mutable { submit({}, settings, {}, {}, {}, imagePanel->preparedFor(settings)); };
-    }
-    if (fractalPanel != nullptr) { fractalPanel->onPrepare = [submit](int depth) mutable { submit({}, {}, {}, {}, depth); }; }
+    beginSourceImport(std::move(request), {}, settings);
+    showNextPreparationSettings();
 }
 
 void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings settings, motion::RasterSettings rasterSettings) {
@@ -631,7 +582,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
     asset->rasterSettings = rasterSettings;
     // A source relinked to another file keeps its settings, as an edited one does.
     const auto previous = request.replacement != nullptr ? request.replacement : request.relink != 0 ? motion::findAsset(processor.document.mainProject().assets, request.relink) : nullptr;
-    asset->fractalDepth = request.fractalDepth.value_or(previous != nullptr ? previous->fractalDepth : 3);
+    asset->fractalDepth = previous != nullptr ? previous->fractalDepth : 3;
     asset->originalSize = request.originalSize.value_or(previous != nullptr && previous->originalSize);
     asset->textSettings = request.textSettings.value_or(previous != nullptr ? previous->textSettings : motion::TextSettings());
     const auto time = request.time;
@@ -639,18 +590,14 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
     auto task = std::make_shared<ImportState>();
     task->name = asset->name;
     task->generation = generation;
+    task->settingsOf = request.settingsChange && request.replacement != nullptr ? request.replacement->id : 0;
     pendingImports.push_back(task);
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const auto videoDecoder = processor.getFFmpegFile();
-    imports.addJob([owner, request, asset, time, generation, task, videoDecoder] {
+    // The points per frame asked for, which a long video may be drawn with fewer of.
+    const auto wanted = rasterSettings.pointsPerFrame;
+    imports.addJob([owner, request, asset, time, generation, task, videoDecoder, wanted] {
         auto result = juce::Result::fail("Import cancelled.");
-        // A video its settings sheet already prepared keeps those frames as
-        // its cache, so decoding it doesn't prepare it again.
-        const auto keepPrepared = [&] {
-            if (request.preparedVideo == nullptr || !osci::files::isVideo(asset->extension)) { return; }
-            asset->bakedData = *request.preparedVideo;
-            asset->bakeKey = motion::videoCacheKey(*asset);
-        };
         if (!task->cancelled.load()) {
             try {
                 if (request.replacement != nullptr) {
@@ -662,19 +609,16 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                     } else {
                         asset->data = request.replacement->data;
                         asset->linked = request.replacement->linked;
-                        keepPrepared();
                     }
                     result = request.uniqueClip != 0 ? juce::Result::ok() : motion::decodeAsset(*asset, &task->cancelled, &task->progress, videoDecoder);
                 } else if (motion::linksFromDisk(request.file)) {
                     // Large sound or video: linked where it is, not read in.
                     asset->linked = request.file;
-                    keepPrepared();
                     result = motion::decodeAsset(*asset, &task->cancelled, &task->progress, videoDecoder);
                 } else if (request.file.getSize() > static_cast<juce::int64>(motion::maximumSourceBytes)) {
                     result = juce::Result::fail("This source exceeds the 64 MiB preparation limit.");
                 } else {
                     if (request.file.loadFileAsData(asset->data)) {
-                        keepPrepared();
                         result = motion::decodeAsset(*asset, &task->cancelled, &task->progress, videoDecoder);
                     } else {
                         result = juce::Result::fail("Couldn't read the source file.");
@@ -684,18 +628,23 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                 result = juce::Result::fail("Couldn't import this source: " + juce::String(error.what()));
             }
         }
-        juce::MessageManager::callAsync([owner, request, asset, time, result, generation, task] {
+        juce::MessageManager::callAsync([owner, request, asset, time, result, generation, task, wanted] {
             if (owner == nullptr) {
                 return;
             }
             owner->importEnded(task);
-            // A text animation change that won't be applied stops showing.
-            if (task->cancelled.load() || owner->processor.document.generation() != generation) {
+            // A change that won't be applied stops showing, unless a newer
+            // one is waiting.
+            const auto unapplied = [&owner] {
                 owner->textAnimation.clearPending();
+                if (!owner->queuedSourceSettings.has_value()) { owner->sourceSettings.clearPending(); }
+            };
+            if (task->cancelled.load() || owner->processor.document.generation() != generation) {
+                unapplied();
                 return;
             }
             if (result.failed()) {
-                owner->textAnimation.clearPending();
+                unapplied();
                 // A new script that fails reopens with its code, as an edit
                 // does; the editor shows the error where it is.
                 const auto& assets = owner->processor.document.project().assets;
@@ -731,13 +680,15 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                     const auto gone = std::none_of(assets.begin(), assets.end(), [&](const auto& item) { return item->id == request.replacement->id; });
                     owner->statusBar.show(gone ? "The source was removed while it was being edited, so the edit wasn't applied."
                                                : "The source changed while baking. Its previous result has been kept.", MotionStatusBar::Kind::warning);
-                    owner->textAnimation.clearPending();
+                    unapplied();
                     return;
                 }
                 asset->id = request.replacement->id;
-                const auto label = request.editedText.has_value() ? juce::String(asset->extension.equalsIgnoreCase(".lua") ? "Edit Lua source" : "Edit text source")
+                const auto label = request.undoName.isNotEmpty() ? request.undoName
+                    : request.editedText.has_value() ? juce::String(asset->extension.equalsIgnoreCase(".lua") ? "Edit Lua source" : "Edit text source")
                     : request.textSettings.has_value() ? juce::String("Animate text")
-                    : request.originalSize.has_value() ? juce::String(*request.originalSize ? "Keep original size" : "Fit to the screen") : juce::String("Change source settings");
+                    : request.originalSize.has_value() ? juce::String(*request.originalSize ? "Keep original size" : "Fit to the screen")
+                    : "Change " + motion::ui::sourceKind(*asset).toLowerCase() + " settings";
                 document.edit(label, [&](motion::Project& project) {
                     for (auto& item : project.assets) {
                         if (item == request.replacement) { item = asset; }
@@ -745,6 +696,9 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                 });
                 owner->assetLibrary.refresh();
                 owner->assetLibrary.selectAsset(asset->id);
+                if (osci::files::isVideo(asset->extension) && asset->rasterSettings.pointsPerFrame < wanted) {
+                    owner->statusBar.show("Drawn with " + juce::String(static_cast<juce::int64>(asset->rasterSettings.pointsPerFrame)) + " points per frame, so all of the video fits", MotionStatusBar::Kind::notice);
+                }
                 return;
             }
             if (request.relink != 0) {
@@ -778,15 +732,54 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             owner->assetLibrary.refresh();
             owner->assetLibrary.selectAsset(asset->id);
             owner->select(clip.id);
+            // A picture is added as it comes; how it's traced is changed
+            // where its clip's other settings are.
+            if (MotionSourceSettingsPanel::holds(*asset)) {
+                const auto fitted = osci::files::isVideo(asset->extension) && asset->rasterSettings.pointsPerFrame < wanted;
+                owner->statusBar.show(asset->name + " added" + (fitted ? " with " + juce::String(static_cast<juce::int64>(asset->rasterSettings.pointsPerFrame)) + " points per frame, so all of it fits" : juce::String())
+                    + ". Its settings are in Properties.", MotionStatusBar::Kind::notice);
+            }
         });
     });
+}
+
+void MotionEditor::applySourceSettings(motion::Id id, motion::RasterSettings settings) {
+    const auto found = motion::findAsset(processor.document.project().assets, id);
+    if (found == nullptr) {
+        sourceSettings.clearPending();
+        return;
+    }
+    // One preparation at a time: a newer change stops one of the same
+    // source's, and otherwise waits for what is under way.
+    if (!pendingImports.empty()) {
+        for (const auto& task : pendingImports) {
+            if (task->settingsOf == id) { task->cancelled.store(true); }
+        }
+        queuedSourceSettings = QueuedSourceSettings {id, settings, processor.document.generation()};
+        return;
+    }
+    SourceRequest request {{}, processor.position.load(), processor.document.generation(), found};
+    request.settingsChange = true;
+    request.undoName = MotionSourceSettingsPanel::changeName(*found, found->rasterSettings, settings);
+    beginSourceImport(request, found->bakeSettings, settings);
 }
 
 void MotionEditor::importEnded(const std::shared_ptr<ImportState>& task) {
     std::erase(pendingImports, task);
     const juce::Component::SafePointer<MotionEditor> owner(this);
     juce::MessageManager::callAsync([owner] {
-        if (owner == nullptr || !owner->pendingImports.empty() || !owner->queuedTextAnimation.has_value()) { return; }
+        if (owner == nullptr || !owner->pendingImports.empty()) { return; }
+        if (owner->queuedSourceSettings.has_value()) {
+            const auto queued = *owner->queuedSourceSettings;
+            owner->queuedSourceSettings.reset();
+            if (queued.generation != owner->processor.document.generation()) {
+                owner->sourceSettings.clearPending();
+            } else {
+                owner->applySourceSettings(queued.asset, queued.settings);
+            }
+        }
+        // A text animation change waiting too follows, once nothing else prepares.
+        if (!owner->pendingImports.empty() || !owner->queuedTextAnimation.has_value()) { return; }
         const auto queued = *owner->queuedTextAnimation;
         owner->queuedTextAnimation.reset();
         if (queued.generation != owner->processor.document.generation()) { owner->textAnimation.clearPending(); return; }
@@ -800,6 +793,8 @@ void MotionEditor::cancelImports() {
         queuedTextAnimation.reset();
         textAnimation.clearPending();
     }
+    queuedSourceSettings.reset();
+    sourceSettings.clearPending();
 }
 
 void MotionEditor::addGenerator(const motion::GeneratorDefinition& definition, std::optional<motion::LightPreset> preset, std::string_view named, const motion::PropertyMap& settings) {

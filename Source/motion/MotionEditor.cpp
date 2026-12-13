@@ -885,6 +885,7 @@ void MotionEditor::leaveComposition() {
 void MotionEditor::select(motion::Id id) {
     selection = id;
     clipTimingPanel.setSelection(id);
+    sourceSettings.setSelection(id);
     textAnimation.setSelection(id);
     modelSize.setSelection(id);
     // Cameras have no effects, so selecting one shows its Properties.
@@ -1007,6 +1008,7 @@ bool MotionEditor::selectionIsCamera() const {
 void MotionEditor::refreshInspector() {
     propertyInspector.setSelectionCount(std::max<std::size_t>(1, timeline.selectedClipIds().size()));
     clipTimingPanel.refresh();
+    sourceSettings.refresh();
     textAnimation.refresh();
     modelSize.refresh();
     compositionSettings.setShown(selection == 0);

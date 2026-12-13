@@ -559,7 +559,15 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         const auto invalid = asset.rasterSettings.validate();
         if (!invalid.empty()) { return juce::Result::fail(invalid); }
         const auto& settings = asset.rasterSettings;
-        return prepareBaked(asset, videoBakeKey(asset), [&] { return asset.isLinked() ? VideoSourcePreparer::prepare(asset.linked, videoDecoder, settings, cancel, progress) : VideoSourcePreparer::prepare(asset.data, videoDecoder, settings, cancel, progress); },
+        // Traced now, a video too long for its points per frame keeps the
+        // fewer it was drawn with, so its settings and cache say what it is.
+        if (asset.bakedData.getSize() == 0) {
+            auto traced = asset.isLinked() ? VideoSourcePreparer::prepare(asset.linked, videoDecoder, settings, cancel, progress) : VideoSourcePreparer::prepare(asset.data, videoDecoder, settings, cancel, progress);
+            if (traced) { asset.rasterSettings.pointsPerFrame = traced.source->pointsPerFrame(); }
+            return prepareBaked(asset, videoBakeKey(asset), [&] { return std::move(traced); },
+                [&settings](const PreparedPointFrames& frames) { return frames.frameRate() == settings.videoFrameRate && frames.pointsPerFrame() == settings.pointsPerFrame; }, cancel, progress);
+        }
+        return prepareBaked(asset, videoBakeKey(asset), [] { return PreparedPointFrames::Result {nullptr, "The video's cache is missing."}; },
             [&settings](const PreparedPointFrames& frames) { return frames.frameRate() == settings.videoFrameRate && frames.pointsPerFrame() == settings.pointsPerFrame; }, cancel, progress);
     }
     if (osci::files::isImage(extension)) {
@@ -735,9 +743,5 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
     return juce::Result::fail("Source preparation failed: " + juce::String::fromUTF8(error.what()));
 } catch (...) {
     return juce::Result::fail("Source preparation failed. Check that the file is valid and try a simpler source.");
-}
-
-juce::String videoCacheKey(const Asset& asset) {
-    return videoBakeKey(asset);
 }
 }
