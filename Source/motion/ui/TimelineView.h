@@ -334,6 +334,8 @@ private:
     juce::Colour clipColour(const motion::Clip& clip, const motion::Track& track) const;
     // Project times of every key on a clip, restricted to its visible interval.
     std::vector<double> clipKeyTimes(const motion::Clip& clip) const;
+    // The keys of a clip and its effects under a key tick at a point on it.
+    std::vector<KeyRef> clipKeysAt(const motion::Clip& clip, int row, juce::Point<int> point) const;
     // Key summary ticks along a foot: a diamond at each time between left and
     // right, none under 3 px from the last, kept within `inset` when given.
     template <typename Times>

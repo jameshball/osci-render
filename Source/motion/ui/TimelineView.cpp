@@ -814,6 +814,15 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
             } else {
                 notifySelection(id);
             }
+            // On a key tick along its foot: the keys at that time, as a lane's are.
+            const auto keys = clipKeysAt(*clip, row, event.getPosition());
+            if (!keys.empty()) {
+                clearCameraSelection();
+                selectedKeys = keys;
+                repaint();
+                showKeyMenu();
+                return;
+            }
             showClipMenu(id);
         } else { showSpaceMenu(); }
         return;

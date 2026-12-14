@@ -432,6 +432,38 @@ std::vector<double> MotionTimelineView::clipKeyTimes(const motion::Clip& clip) c
     return times;
 }
 
+std::vector<MotionTimelineView::KeyRef> MotionTimelineView::clipKeysAt(const motion::Clip& clip, int row, juce::Point<int> point) const {
+    std::vector<KeyRef> keys;
+    const auto bounds = clipBounds(clip, row).toFloat().reduced(1, 3);
+    // The ticks sit along the bottom edge.
+    if (point.y < bounds.getBottom() - 10.0f || point.y > bounds.getBottom() + 3.0f) { return keys; }
+    const auto timing = clip.timing(processor.document.project().tempo());
+    if (!(timing.rate != 0)) { return keys; }
+    const auto inset = juce::Range<float>(bounds.getX() + 6.0f, std::max(bounds.getX() + 6.0f, bounds.getRight() - 6.0f));
+    // As drawn: a key on a clip edge is inset.
+    const auto tickX = [&](double time) { return inset.clipValue(static_cast<float>(timeX(time))); };
+    std::optional<double> nearest;
+    auto best = 6.0f;
+    for (const auto time : clipKeyTimes(clip)) {
+        const auto distance = std::abs(tickX(time) - static_cast<float>(point.x));
+        if (distance < best) {
+            best = distance;
+            nearest = time;
+        }
+    }
+    if (!nearest.has_value()) { return keys; }
+    const auto add = [&](motion::Id owner, const motion::PropertyMap& properties) {
+        for (const auto& [name, curve] : properties) {
+            for (const auto& key : curve.keyframes()) {
+                if (std::abs(timing.projectTime(key.time) - *nearest) < 1.0e-9) { keys.push_back({owner, name, key.time}); }
+            }
+        }
+    };
+    add(clip.id, clip.properties);
+    for (const auto& effect : clip.effects) { add(effect.id, effect.properties); }
+    return keys;
+}
+
 void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int index, float opacity) const {
     const auto& project = processor.document.project();
     const auto bounds = clipBounds(clip, index).toFloat().reduced(1, 3);
