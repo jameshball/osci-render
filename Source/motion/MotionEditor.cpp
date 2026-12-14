@@ -973,7 +973,16 @@ void MotionEditor::dragOperationEnded(const juce::DragAndDropTarget::SourceDetai
 }
 
 motion::Id MotionEditor::addCamera(double at, bool fromView) {
-    const auto frame = processor.document.project().frameTime(at);
+    const auto& before = processor.document.project();
+    const auto frame = before.frameTime(at);
+    // The camera filming there, which the new one takes over from.
+    juce::String previous = before.cameras.empty() ? juce::String() : juce::String(before.cameras.front().name);
+    for (const auto& cut : before.cameraCuts) {
+        if (!cut.contains(frame)) { continue; }
+        for (const auto& camera : before.cameras) {
+            if (camera.id == cut.camera) { previous = juce::String(camera.name); }
+        }
+    }
     motion::Id id = 0;
     const auto result = processor.document.addCamera(frame, id, fromView ? composition.viewAsCamera() : motion::PropertyMap {});
     if (result.failed()) {
@@ -981,6 +990,16 @@ motion::Id MotionEditor::addCamera(double at, bool fromView) {
         return 0;
     }
     select(id);
+    // Its cut takes the output over, so say for how long, and how to go
+    // back to the camera it replaced.
+    const auto& project = processor.document.project();
+    const auto cut = std::find_if(project.cameraCuts.begin(), project.cameraCuts.end(), [id](const auto& value) { return value.camera == id; });
+    const auto camera = std::find_if(project.cameras.begin(), project.cameras.end(), [id](const auto& value) { return value.id == id; });
+    if (cut != project.cameraCuts.end() && camera != project.cameras.end() && previous.isNotEmpty()) {
+        const auto grid = project.timeGrid();
+        const auto until = cut->end() >= project.duration - 1.0e-9 ? juce::String("the end") : juce::String(grid.positionLabel(cut->end()));
+        statusBar.show(juce::String(camera->name) + " films from " + juce::String(grid.positionLabel(cut->start)) + " to " + until + "; right-click the Cameras row to cut back to " + previous + ".", MotionStatusBar::Kind::notice);
+    }
     return id;
 }
 
