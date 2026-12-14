@@ -474,7 +474,6 @@ juce::PopupMenu MotionAssetLibrary::sourceMenu(motion::Id id) const {
     if (label.isNotEmpty()) { menu.addItem(8, label); }
     menu.addItem(2, "Rename...");
     menu.addItem(6, "Replace with file...");
-    menu.addItem(3, uses == 0 ? "Not used by any clip" : "Select " + juce::String(static_cast<int>(uses)) + (uses == 1 ? " clip using it" : " clips using it"), uses != 0);
     menu.addSeparator();
     menu.addItem(4, uses == 0 ? "Remove source" : "Remove source and its " + (uses == 1 ? juce::String("clip") : juce::String(static_cast<int>(uses)) + " clips"));
     menu.addItem(5, "Remove all unused sources");
@@ -490,7 +489,6 @@ void MotionAssetLibrary::sourceMenuChosen(motion::Id id, int result) {
             if (assetId(candidate) == id) { editRow(candidate); }
         }
     }
-    if (result == 3 && onSelectUses) { onSelectUses(id); }
     if (result == 4 && onRemoveSource) { onRemoveSource(id); }
     if (result == 5) {
         int removed = 0;
