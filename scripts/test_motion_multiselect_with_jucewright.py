@@ -66,12 +66,15 @@ try:
     assert len(saved_clips()) == 2
     step("select originals for duplication", "click", "--class", "MotionTimelineView", "--position", "244,68")
     step("extend duplicate selection", "click", "--class", "MotionTimelineView", "--position", "244,108", "--modifiers", "shift")
-    original_ids = {c.get("id") for c in saved_clips()}
+    originals = saved_clips()
+    original_ids = {c.get("id") for c in originals}
+    # Copies follow the selection: they start where the originals end.
+    original_end = max(float(c.get("start")) + float(c.get("duration")) for c in originals)
     step("duplicate selection", "press", "command + d", "--class", "MotionTimelineView")
     duplicated = saved_clips()
     assert len(duplicated) == 4
     copies = [c for c in duplicated if c.get("id") not in original_ids]
-    assert len(copies) == 2 and all(float(c.get("start")) == 5 for c in copies)
+    assert len(copies) == 2 and all(float(c.get("start")) == original_end for c in copies), ([c.attrib for c in copies], original_end)
     step("duplicated selection", "screenshot", "--file", session.artifact_dir / "selection-duplicated.png")
     step("delete just the copies", "press", "Backspace", "--class", "MotionTimelineView")
     assert {c.get("id") for c in saved_clips()} == original_ids

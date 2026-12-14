@@ -75,17 +75,17 @@ try:
     pps = (timeline["w"] - 184 - 20) / 8.0
     x_of = lambda t: 184 + round(t * pps)
     before = durations()
-    if before != [5.0, 5.0]:
-        raise RuntimeError("Each generator clip starts five seconds long: " + str(before))
-    # Both clips selected, then the first one's end dragged a second later.
+    if before != [8.0, 8.0]:
+        raise RuntimeError("Each generator clip runs to the composition's end: " + str(before))
+    # Both clips selected, then the first one's end dragged a second earlier.
     step("select first", "click", "--class", "MotionTimelineView", "--position", f"{x_of(2)},{rows[0]}")
     step("add second", "click", "--class", "MotionTimelineView", "--position", f"{x_of(2)},{rows[1]}", "--modifiers", "shift")
-    end = x_of(5) - 3
-    step("trim both", "drag-xy", timeline["x"] + end, timeline["y"] + rows[0], timeline["x"] + end + round(pps), timeline["y"] + rows[0], "--steps", 12)
+    end = x_of(8) - 3
+    step("trim both", "drag-xy", timeline["x"] + end, timeline["y"] + rows[0], timeline["x"] + end - round(pps), timeline["y"] + rows[0], "--steps", 12)
     session.wait_for_undo("Trim clips")
     after = durations()
-    if after != [6.0, 6.0]:
-        raise RuntimeError("Both selected clips should end a second later: " + str(after))
+    if after != [7.0, 7.0]:
+        raise RuntimeError("Both selected clips should end a second earlier: " + str(after))
     print("Motion multi-clip trim passed", flush=True)
 finally:
     session.stop_app()

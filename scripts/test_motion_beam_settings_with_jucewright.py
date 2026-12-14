@@ -137,7 +137,8 @@ try:
     session.wait_for_undo("Change Intensity")
     step("choose laser timing", "select-option", "--name", "Scope kind", "--exact", "--text", "Laser (slow galvo)")
     session.wait_for_undo("Set the scope to laser (slow galvo)")
-    if any(node.get("class") == "motion::ui::ScrubField" and "Scope dwell" in (node.get("name"), node.get("componentName")) for node in nodes(snapshot())):
+    # A full snapshot lists hidden fields too: only a visible one is shown.
+    if any(node.get("class") == "motion::ui::ScrubField" and "Scope dwell" in (node.get("name"), node.get("componentName")) and node.get("visible") is not False for node in nodes(snapshot())):
         raise RuntimeError("A display's own timings stay hidden until Custom")
     step("show custom timings", "select-option", "--name", "Scope kind", "--exact", "--text", "Custom")
     step("set scope dwell", "set-value", scope_field("dwell")["ref"], "80")
@@ -202,7 +203,8 @@ try:
         step("seek " + str(moment), "fill", editor["ref"], str(moment) + "s")
         step("commit playback position", "press", "Return")
         # Clear persistence from the previous shot before comparing static output.
-        command("wait", "--ms", "4000")
+        # A sleep here, not the app's wait: four seconds outlasts a command's reply.
+        time.sleep(4)
         step("upsampled frame " + str(moment), "screenshot", "--file", session.artifact_dir / f"upsampled-{moment:03}.png")
     print("Beam settings and scope timing restored after unsaved changes; upsampled output captured for visual review")
 finally:

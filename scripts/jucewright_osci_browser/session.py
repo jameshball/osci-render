@@ -197,6 +197,16 @@ class BrowserSession:
             time.sleep(0.1)
         raise RuntimeError("Timed out waiting for " + wanted)
 
+    def set_clip_duration(self, text: str) -> None:
+        """Types the selected clip's duration in Properties. A new still clip
+        runs to the composition's end; tests that click by position shorten it."""
+        self.run_step("edit clip duration", self.cli("dblclick", "--component-name", "Clip duration"))
+        self.run_step("select clip duration", self.cli("press", "command + a"))
+        for key in text:
+            self.run_step("type " + key, self.cli("press", key))
+        self.run_step("commit clip duration", self.cli("press", "return"))
+        self.wait_for_undo("Change clip timing")
+
     def run_step(self, label: str, action) -> bool:
         return self.step_action(label, action, True)
 

@@ -47,6 +47,8 @@ try:
         step("resize initial workspace", "resize-window", "--w", session.window_width, "--h", session.window_height)
     step("import cube", "drop-files", "--file", session.root_dir / "Resources/models/cube.obj", "--class", "MotionEditor", "--exact")
     command("wait-for-locator", "--name", "cube.obj", "--role", "label", "--exact")
+    # A new clip runs to the composition's end; 5 s leaves room for the copy dragged in at 6 s.
+    session.set_clip_duration("5s")
     step("key position", "click", "--name", "Key position", "--exact")
     step("play timeline", "click", "--name", "Play", "--exact")
     command("wait-for-locator", "--name", "Pause", "--exact")

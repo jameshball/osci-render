@@ -83,6 +83,8 @@ try:
     step("resize workspace", "resize-window", "--w", 1440, "--h", 900)
     step("import the cat", "drop-files", "--file", session.root_dir / "Resources/svg/cat.svg", "--class", "MotionEditor", "--exact")
     session.wait_for_undo("Import source")
+    # The clip runs to the composition's end: 5 s, so its end is on screen to trim.
+    session.set_clip_duration("5s")
     timeline = next(n["bounds"] for n in nodes(snapshot()) if n.get("class") == "MotionTimelineView")
     row = header("cat.svg")[1]
     right = timeline["x"] + timeline["w"] - 4
