@@ -236,9 +236,14 @@ void MotionEditor::setUpLibrary() {
         for (const auto& track : processor.document.project().tracks) {
             for (const auto& clip : track.clips) { if (clip.asset == id) { clips.push_back(clip.id); } }
         }
+        // None here: the selection stays, and the status bar says why.
+        if (clips.empty()) {
+            const auto elsewhere = processor.document.assetUses(id) != 0;
+            statusBar.show(elsewhere ? "This source is only used inside other compositions." : "Not on the timeline yet: press its + or drag it there.", MotionStatusBar::Kind::notice);
+            return;
+        }
         timelineTabs.setSelectedIndex(0);
         timeline.selectClips(clips);
-        if (clips.empty()) { statusBar.show("This source is only used inside other compositions.", MotionStatusBar::Kind::notice); }
     };
     assetLibrary.onInsert = [this](motion::Id id) { timeline.insertAsset(id, -1, -1); };
     assetLibrary.liveStatus = [this](motion::Id id) {

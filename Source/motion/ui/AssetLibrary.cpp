@@ -434,6 +434,11 @@ void MotionAssetLibrary::listBoxItemClicked(int row, const juce::MouseEvent& eve
         return;
     }
     if (event.mods.isPopupMenu() && validAssetRow(row)) { showSourceMenu(row); return; }
+    // A source clicked selects its clips, so Properties shows them.
+    if (!event.mods.isPopupMenu() && validAssetRow(row) && onSelectUses) {
+        onSelectUses(assetId(row));
+        return;
+    }
     if (!event.mods.isPopupMenu() || !definitionRow(row)) { return; }
     const auto id = assetId(row);
     const auto references = document.compositionReferenceCount(id);
