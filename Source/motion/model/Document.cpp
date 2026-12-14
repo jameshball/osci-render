@@ -61,7 +61,8 @@ struct Document::Change : juce::UndoableAction {
         owner.previewBase.reset();
         owner.previewOrigin.reset();
         owner.apply(after);
-        performed = true;
+        const auto redone = std::exchange(performed, true);
+        if (redone && owner.onHistoryStep) { owner.onHistoryStep(); }
         return true;
     }
     bool undo() override {
@@ -69,6 +70,7 @@ struct Document::Change : juce::UndoableAction {
         owner.previewBase.reset();
         owner.previewOrigin.reset();
         owner.apply(before);
+        if (owner.onHistoryStep) { owner.onHistoryStep(); }
         return true;
     }
     bool performed = false;

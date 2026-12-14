@@ -254,6 +254,20 @@ public:
             expect(f.document.removeSource(used, clips).failed() && f.document.assetUses(used) == 2, "A locked track keeps the source and its clips");
         }
 
+        beginTest("Undo and redo are told apart from new edits, so a notice about an edit can go");
+        {
+            Fixture f; f.initialise();
+            int steps = 0;
+            f.document.onHistoryStep = [&steps] { ++steps; };
+            f.document.edit("Rename", [](motion::Project& project) { project.name = "Renamed"; });
+            expectEquals(steps, 0, "a new edit is no history step");
+            expect(f.undo.undo());
+            expectEquals(steps, 1);
+            expect(f.undo.redo());
+            expectEquals(steps, 2);
+            f.document.onHistoryStep = nullptr;
+        }
+
         beginTest("Locked tracks reject pasted keys without an undo step");
         {
             Fixture f; f.initialise();

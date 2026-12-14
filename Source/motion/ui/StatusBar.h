@@ -162,6 +162,10 @@ public:
             show(next.text, next.kind, next.actionLabel, std::move(next.act));
         }
     }
+    // A notice goes; a problem stays until dismissed.
+    void clearNotice() {
+        if (!task && current == Kind::notice && message.getText().isNotEmpty()) { clear(); }
+    }
     void clear() {
         // During a task, what is cleared is any message waiting behind it,
         // or a problem shown over it.

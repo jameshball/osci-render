@@ -314,6 +314,8 @@ void MotionEditor::setUpTransport() {
     autoKeyButton.setTooltip("Auto-key: off");
     autoKeyButton.onClick = [this] { setAutoKey(!autoKeyButton.getToggleState()); };
     processor.document.onEdited = [this](const motion::Project& before) { editRecorded(before); };
+    // A notice says what an edit did; undone or redone, it no longer holds.
+    processor.document.onHistoryStep = [this] { statusBar.clearNotice(); };
     startButton.onClick = [this] { seekAndReveal(0); };
     endButton.onClick = [this] { seekAndReveal(processor.document.project().lastFrame()); };
     timeLabel.setFont(motion::style::mono());
@@ -389,6 +391,7 @@ MotionEditor::~MotionEditor() {
     if (luaPreviewCancel != nullptr) { luaPreviewCancel->store(true); }
     luaPreviews.removeAllJobs(true, 10000);
     processor.document.onEdited = nullptr;
+    processor.document.onHistoryStep = nullptr;
     juce::Desktop::getInstance().removeFocusChangeListener(this);
     // Closed as it should be: the session is kept by the app on quitting.
     if (recovery != nullptr) { recovery->finish(); }

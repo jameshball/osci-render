@@ -448,6 +448,8 @@ public:
     // After an edit is recorded (not an undo, redo or preview), with the
     // composition edited as it was before it, for a look at what changed.
     std::function<void(const Project& before)> onEdited;
+    // After an undo or a redo.
+    std::function<void()> onHistoryStep;
 
     static Clip makeCompositionClip(Id id, const CompositionDefinition& definition, double time);
     // A clip of the source at `time`. One without its own length (a still
