@@ -369,6 +369,19 @@ juce::Result Document::trimTo(double length, const juce::String& label) {
     return juce::Result::ok();
 }
 
+bool Document::onlyFillingClipsPast(double length) const {
+    const auto& current = project();
+    const auto tempo = current.tempo();
+    for (const auto& track : current.tracks) {
+        for (const auto& clip : track.clips) {
+            const auto timing = clip.timing(tempo);
+            if (timing.end() <= length + 1.0e-9) { continue; }
+            if (track.locked || timing.start >= length - 1.0e-9 || std::abs(timing.end() - current.duration) > 1.0e-9) { return false; }
+        }
+    }
+    return true;
+}
+
 std::size_t Document::compositionReferenceCount(Id definition) const {
     return definition == 0 ? 0 : countClips(state, [definition](const auto& clip) { return clip.composition == definition; });
 }

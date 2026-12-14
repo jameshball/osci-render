@@ -310,6 +310,10 @@ private:
             reportLength("Couldn't read \"" + length.getText().trim() + "\" as a length. Type one like " + juce::String(grid.durationLabel(0, document.project().duration)) + ", or seconds with s");
         } else if (*value < frame - 1.0e-9 || *value > 24 * 3600) {
             reportLength("Enter a length from one frame (" + juce::String(frame, 3) + " s) to 24 hours.");
+        } else if (*value < lastClip - 1.0e-9 && document.onlyFillingClipsPast(*value)) {
+            // Clips that filled the composition are trimmed with it.
+            const auto trimmed = document.trimTo(*value, "Change composition duration");
+            if (trimmed.failed()) { reportLength(trimmed.getErrorMessage()); }
         } else if (*value < lastClip - 1.0e-9) {
             tooShort(*value, lastName);
         } else if (std::abs(*value - document.project().duration) > 1.0e-9) {

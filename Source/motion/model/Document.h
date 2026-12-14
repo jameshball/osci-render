@@ -369,6 +369,10 @@ public:
     // starting after it removed: one step, named `label`. A locked track
     // with a clip past the end refuses it.
     juce::Result trimTo(double length, const juce::String& label);
+    // Whether every clip past `length` ran to the composition's end, starts
+    // before `length` and can be trimmed: clips that filled it, which a
+    // shorter composition trims with it.
+    bool onlyFillingClipsPast(double length) const;
     // Camera cuts form the camera track: each shows one camera over a range.
     // A cut at `time` ends the cut it falls in and lasts until the next cut.
     juce::Result cutToCamera(Id camera, double time, Id& cutId);

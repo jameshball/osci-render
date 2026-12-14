@@ -165,6 +165,25 @@ public:
             expect(f.document.trimTo(4, "Trim to 4s").wasOk() && f.document.project().tracks[0].clips.empty(), "a clip starting after the end goes");
         }
 
+        beginTest("A shorter composition trims the clips that filled it, and only those, without asking");
+        {
+            Fixture f;
+            expect(!f.document.onlyFillingClipsPast(4), "a clip ending short of the end runs past on its own");
+            expect(f.document.onlyFillingClipsPast(9), "nothing runs past");
+            f.document.edit("Fill", [](motion::Project& project) {
+                auto& clip = project.tracks.change(0).clips.front();
+                auto timing = clip.timing(project.tempo());
+                timing.setDuration(project.duration - timing.start);
+                clip.setTiming(timing, project.tempo());
+            });
+            expect(f.document.onlyFillingClipsPast(4), "one that ran to the end filled it");
+            f.document.edit("Lock", [](motion::Project& project) { project.tracks.change(0).locked = true; });
+            expect(!f.document.onlyFillingClipsPast(4), "not on a locked track");
+            f.document.edit("Unlock", [](motion::Project& project) { project.tracks.change(0).locked = false; });
+            const auto start = f.document.project().tracks[0].clips.front().timing(f.document.project().tempo()).start;
+            expect(!f.document.onlyFillingClipsPast(start), "not one that would go entirely");
+        }
+
         beginTest("Stepping between keys skips the one at the edit time");
         {
             Fixture f;
