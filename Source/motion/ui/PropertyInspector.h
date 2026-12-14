@@ -214,7 +214,15 @@ private:
     void setMotionMode(bool path, bool enabled);
 
     MotionProcessor& processor;
-    osci::ScrollFadeViewport viewport;
+    // Home and End go to the composition's start and end, as they do with the
+    // focus anywhere else, rather than scrolling the rows.
+    struct Viewport final : osci::ScrollFadeViewport {
+        bool keyPressed(const juce::KeyPress& key) override {
+            if (key == juce::KeyPress::homeKey || key == juce::KeyPress::endKey) { return false; }
+            return osci::ScrollFadeViewport::keyPressed(key);
+        }
+    };
+    Viewport viewport;
     // Scrolled, the rows slide under the heading: a rule marks where.
     Content content;
     // The panel's header: what is edited (renamed by double-click for a
