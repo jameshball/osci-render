@@ -2839,8 +2839,10 @@ public:
         const auto start = juce::Time::getMillisecondCounterHiRes();
         std::thread canceller([&] { juce::Thread::sleep(20); cancel.store(true); });
         const auto cancelled = motion::VideoSourcePreparer::prepare(reference->data, decoder, reference->rasterSettings, &cancel);
+        // A decode quicker than the cancel has nothing left to cancel.
+        const auto cancelledInTime = cancel.load();
         canceller.join();
-        expect(!cancelled && juce::String(cancelled.error).contains("cancelled"));
+        expect(cancelledInTime ? !cancelled && juce::String(cancelled.error).contains("cancelled") : static_cast<bool>(cancelled), "Cancelled while decoding: " + juce::String(cancelled.error));
         expect(juce::Time::getMillisecondCounterHiRes() - start < 2000, "Decoder cancellation returns promptly");
     }
 };
