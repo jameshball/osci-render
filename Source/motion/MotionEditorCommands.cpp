@@ -202,7 +202,7 @@ void MotionEditor::registerCommands() {
     addCommand(transportMenu, "Play / pause", juce::KeyPress(juce::KeyPress::spaceKey), "Space", [this] { togglePlayback(); });
     addCommand(transportMenu, "Play backwards", juce::KeyPress(juce::KeyPress::spaceKey, juce::ModifierKeys::shiftModifier, 0), "Shift+Space", [this] { playBackwards(); });
     addCommand(transportMenu, "Go to start", juce::KeyPress(juce::KeyPress::homeKey), "Home", [this] { seekAndReveal(0); });
-    addCommand(transportMenu, "Go to end", juce::KeyPress(juce::KeyPress::endKey), "End", [this] { seekAndReveal(processor.document.project().duration); });
+    addCommand(transportMenu, "Go to end", juce::KeyPress(juce::KeyPress::endKey), "End", [this] { seekAndReveal(processor.document.project().lastFrame()); });
     menus.addMenuSeparator(transportMenu);
     addCommand(transportMenu, "Previous frame", juce::KeyPress(juce::KeyPress::leftKey), "Left", [this] { stepFrames(-1); });
     addCommand(transportMenu, "Next frame", juce::KeyPress(juce::KeyPress::rightKey), "Right", [this] { stepFrames(1); });
@@ -315,7 +315,7 @@ void MotionEditor::stepFrames(int frames) {
     const auto& project = processor.document.project();
     const auto rate = project.frameRate > 0 ? project.frameRate : 30.0;
     const auto current = std::round(processor.position.load() * rate);
-    const auto next = std::clamp((current + frames) / rate, 0.0, project.duration);
+    const auto next = std::clamp((current + frames) / rate, 0.0, project.lastFrame());
     processor.playing.store(false);
     seekAndReveal(next);
 }

@@ -488,6 +488,14 @@ public:
             expectEquals(project.openUntil(12, 0), 0.0, "at the end there is nothing left to run to");
             expectEquals(motion::Document::makeClip(1, *box, 12, project.openUntil(12, 0)).duration, 5.0, "so it is 5 s and the composition grows");
         }
+        beginTest("End goes to the last frame, which shows the picture, as in After Effects");
+        {
+            motion::Composition composition;
+            composition.duration = 2; composition.frameRate = 50;
+            expectWithinAbsoluteError(composition.lastFrame(), 1.98, 1.0e-12);
+            composition.duration = .01;
+            expectEquals(composition.lastFrame(), 0.0, "never before the start");
+        }
 
         testFractal();
         testMotionPath();

@@ -1452,7 +1452,7 @@ void MotionTimelineView::seek(int x, juce::ModifierKeys modifiers) {
     // The playhead moves freely and snaps only to things that matter
     // (clip edges, keys, markers, the loop); Alt bypasses even those.
     const auto target = modifiers.isAltDown() ? std::optional<double>() : magnet(raw, project, {}, nullptr, false);
-    processor.seek(std::clamp(target.value_or(raw), 0.0, project.duration));
+    processor.seek(std::clamp(target.value_or(raw), 0.0, project.lastFrame()));
     repaint();
 }
 

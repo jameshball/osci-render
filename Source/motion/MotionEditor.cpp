@@ -68,7 +68,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     visualiser.addChildComponent(scopeTransport);
     scopeTransport.watch(visualiser);
     scopeTransport.onStart = [this] { seekAndReveal(0); };
-    scopeTransport.onEnd = [this] { seekAndReveal(processor.document.project().duration); };
+    scopeTransport.onEnd = [this] { seekAndReveal(processor.document.project().lastFrame()); };
     scopeTransport.onPlay = [this] { togglePlayback(); };
     scopeTransport.onSeek = [this](double time) { processor.seek(time); };
     scopeTransport.onSpeedMenu = [this](juce::Component& anchor) { showSpeedMenu(anchor); };
@@ -315,7 +315,7 @@ void MotionEditor::setUpTransport() {
     autoKeyButton.onClick = [this] { setAutoKey(!autoKeyButton.getToggleState()); };
     processor.document.onEdited = [this](const motion::Project& before) { editRecorded(before); };
     startButton.onClick = [this] { seekAndReveal(0); };
-    endButton.onClick = [this] { seekAndReveal(processor.document.project().duration); };
+    endButton.onClick = [this] { seekAndReveal(processor.document.project().lastFrame()); };
     timeLabel.setFont(motion::style::mono());
     timeLabel.setJustificationType(juce::Justification::centred);
     tempoValue.setFont(motion::style::body());

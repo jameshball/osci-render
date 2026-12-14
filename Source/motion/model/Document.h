@@ -72,6 +72,9 @@ struct Composition {
     juce::String name = "Untitled";
     double duration = 30.0;
     double frameRate = 60.0;
+    // The last frame's start: where End goes, as in After Effects. A clip
+    // ends at the duration, so the duration itself shows nothing.
+    double lastFrame() const { return std::max(0.0, duration - 1 / (frameRate > 0 ? frameRate : 60.0)); }
     double bpm = 120.0; // initial tempo, from beat 0
     // Tempo changes after the initial tempo, stepped or ramped, by beat (immutable, shared).
     std::shared_ptr<const std::vector<TempoChange>> tempoChanges;
