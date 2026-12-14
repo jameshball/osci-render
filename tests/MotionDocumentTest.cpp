@@ -2250,6 +2250,9 @@ private:
         colour.properties["hue"].setKey({2, 120, motion::Interpolation::linear});
         const auto yellow = motion::PreparedEffect(colour).apply(red, 1);
         expectWithinAbsoluteError(yellow.r, 1.0f, 1e-6f); expectWithinAbsoluteError(yellow.g, 1.0f, 1e-6f);
+        // Brightness only dims: above 1, what is already at full brightness wouldn't change.
+        const auto* colourDefinition = motion::effectDefinition("colour");
+        expect(colourDefinition != nullptr && colourDefinition->parameters[3].id == "brightness" && colourDefinition->parameters[3].max == 1.0);
         beginTest("Clip colour is resolved before colour effects and saved animated stacks reopen");
         auto colouredProject = sourceProject;
         auto& colouredClip = colouredProject.tracks.change(0).clips[0];
