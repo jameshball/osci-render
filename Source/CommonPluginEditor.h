@@ -38,7 +38,6 @@ public:
     virtual juce::Rectangle<int> updatePromptArea(int width, int height) const { return {getWidth() - width - 14, 42, width, height}; }
     virtual void resetWindowSizeAndPosition();
     void updateTitle();
-    void fileUpdated(juce::String fileName);
     void openAudioSettings();
     void openLicenseAndUpdates();
     void openPrivacyAndTerms();
@@ -107,7 +106,6 @@ public:
 
     juce::String appName;
     juce::String projectFileType;
-    juce::String currentFileName;
 
 #if OSCI_PREMIUM
     DownloaderComponent ffmpegDownloader;

@@ -757,7 +757,6 @@ void OscirenderAudioProcessorEditor::refreshFileUi(juce::String fileName, bool s
 
 // FileController::lock must be held.
 void OscirenderAudioProcessorEditor::refreshFileUiLocked(const juce::String& fileName, bool shouldOpenEditor) {
-    CommonPluginEditor::fileUpdated(fileName);
     settings.fileUpdated(fileName);
     shouldOpenCodeEditor = shouldOpenCodeEditor || shouldOpenEditor;
     triggerAsyncUpdate();

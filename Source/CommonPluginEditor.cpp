@@ -516,22 +516,24 @@ void CommonPluginEditor::resetWindowSizeAndPosition() {
 }
 
 void CommonPluginEditor::updateTitle() {
-    juce::String title = appName;
-    if (!audioProcessor.currentProjectFile.isEmpty()) {
-        title += " - " + audioProcessor.currentProjectFile;
-    }
-    if (currentFileName.isNotEmpty()) {
-        title += " - " + currentFileName;
-    }
-    // Unsaved changes, marked as each platform marks them: on macOS by the
-    // dot in the close button and "Edited" after the name, elsewhere by a
-    // star before it.
+    // The project's file name, as each platform titles a document: on macOS
+    // the name alone, beside the file's icon, with the dot in the close
+    // button and "Edited" after it while unsaved; elsewhere "name - app",
+    // with a star before it while unsaved. No project: the app's name.
+    const juce::File project = audioProcessor.currentProjectFile.isEmpty() ? juce::File() : juce::File(audioProcessor.currentProjectFile);
     const auto edited = juce::JUCEApplicationBase::isStandaloneApp() && hasUnsavedChanges();
+    juce::String title = appName;
 #if JUCE_MAC
+    if (project != juce::File()) {
+        title = project.getFileName();
+    }
     if (edited) {
         title += juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 Edited"));
     }
 #else
+    if (project != juce::File()) {
+        title = project.getFileName() + " - " + appName;
+    }
     if (edited) {
         title = "*" + title;
     }
@@ -541,12 +543,8 @@ void CommonPluginEditor::updateTitle() {
     auto* peer = window->getPeer();
     if (peer != nullptr) {
         peer->setDocumentEditedStatus(edited);
+        peer->setRepresentedFile(project);
     }
-}
-
-void CommonPluginEditor::fileUpdated(juce::String fileName) {
-    currentFileName = fileName;
-    updateTitle();
 }
 
 void CommonPluginEditor::openAudioSettings() {
