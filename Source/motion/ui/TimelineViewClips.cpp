@@ -52,7 +52,7 @@ void MotionTimelineView::paintDropPreview(juce::Graphics& g) {
         const auto asset = motion::findAsset(processor.document.project().assets, dropAssetId);
         const auto definition = motion::findDefinition(processor.document.project(), dropAssetId);
         if (asset != nullptr) {
-            candidate = motion::Document::makeClip(candidate.id, *asset, candidate.start);
+            candidate = motion::Document::makeClip(candidate.id, *asset, candidate.start, processor.document.project().openUntil(candidate.start, row >= 0 && row < static_cast<int>(tracks.size()) ? tracks[row].id : 0));
         } else if (definition != nullptr) {
             candidate = motion::Document::makeCompositionClip(candidate.id, *definition, candidate.start);
         }
@@ -160,7 +160,8 @@ double MotionTimelineView::dropStart(int x, motion::Id id, juce::ModifierKeys mo
     const auto asset = motion::findAsset(project.assets, id);
     const auto definition = motion::findDefinition(project, id);
     const auto clip = asset != nullptr ? std::optional(motion::Document::makeClip(0, *asset, 0)) : definition != nullptr ? std::optional(motion::Document::makeCompositionClip(0, *definition, 0)) : std::nullopt;
-    const auto length = clip.has_value() ? clip->timing(project.tempo()).end() : 0.0;
+    // One that runs to what follows has no end of its own to snap.
+    const auto length = clip.has_value() && (asset == nullptr || motion::Document::hasOwnLength(*asset)) ? clip->timing(project.tempo()).end() : 0.0;
     const auto startTarget = magnet(time, project, {});
     const auto endTarget = length > 0 ? magnet(time + length, project, {}) : std::nullopt;
     const auto startDistance = startTarget.has_value() ? std::abs(*startTarget - time) : 1.0e300;
@@ -192,7 +193,8 @@ bool MotionTimelineView::insertAsset(motion::Id assetId, int x, int y) {
         return true;
     }
     const auto kind = asset->audio != nullptr ? motion::TrackKind::audio : motion::TrackKind::visual;
-    auto clip = motion::Document::makeClip(processor.document.newId(), *asset, snapped);
+    const auto onTrack = row >= 0 && row < static_cast<int>(project.tracks.size()) ? project.tracks[row].id : 0;
+    auto clip = motion::Document::makeClip(processor.document.newId(), *asset, snapped, project.openUntil(snapped, onTrack));
     const auto id = clip.id;
     if (row >= 0 && row < static_cast<int>(project.tracks.size()) && (project.tracks[row].locked || project.tracks[row].kind != kind || !project.tracks[row].canPlace(clip, 0, project.tempo()))) {
         return false;

@@ -115,6 +115,21 @@ struct Composition {
     std::vector<Group> groups;
     std::vector<Modulator> modulators;
     std::vector<ModulationRoute> routes;
+    // Where a clip placed at `time` on `track` (0: a track of its own) can
+    // run to without its own length: the composition's end, or the next clip
+    // on the track. Nothing (0) when less than a frame is left.
+    double openUntil(double time, Id track) const {
+        auto until = duration;
+        const auto found = std::find_if(tracks.begin(), tracks.end(), [track](const auto& item) { return item.id == track; });
+        if (track != 0 && found != tracks.end()) {
+            for (const auto& clip : found->clips) {
+                const auto start = clip.timing(tempo()).start;
+                if (start > time + 1.0e-9) { until = std::min(until, start); }
+            }
+        }
+        const auto frame = std::isfinite(frameRate) && frameRate > 0 ? 1 / frameRate : 1.0e-3;
+        return until - time >= frame - 1.0e-9 ? until : 0.0;
+    }
 };
 
 struct CompositionDefinition : Composition {
@@ -425,7 +440,12 @@ public:
     std::function<void(const Project& before)> onEdited;
 
     static Clip makeCompositionClip(Id id, const CompositionDefinition& definition, double time);
-    static Clip makeClip(Id id, const Asset& asset, double time);
+    // A clip of the source at `time`. One without its own length (a still
+    // picture, a generator, text) runs to `until` when given, else 5 s.
+    static Clip makeClip(Id id, const Asset& asset, double time, double until = 0);
+    // Whether a source's clips take their length from it (audio, video, an
+    // animation, Lua, a capture).
+    static bool hasOwnLength(const Asset& asset);
     // "Fern.lsystem" becomes "Fern 2.lsystem" when another source has the name.
     static juce::String uniqueAssetName(const Project& project, const juce::String& name) {
         const auto taken = [&project](const juce::String& candidate) {

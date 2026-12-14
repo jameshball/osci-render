@@ -688,7 +688,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             }
             asset->id = document.newId();
             asset->name = motion::Document::uniqueAssetName(document.mainProject(), asset->name);
-            auto clip = motion::Document::makeClip(document.newId(), *asset, time);
+            auto clip = motion::Document::makeClip(document.newId(), *asset, time, document.project().openUntil(time, request.track));
             motion::Track track;
             track.id = document.newId();
             track.name = asset->name.toStdString();
@@ -794,10 +794,9 @@ void MotionEditor::addGenerator(const motion::GeneratorDefinition& definition, s
         statusBar.show(decoded.getErrorMessage(), MotionStatusBar::Kind::error);
         return;
     }
-    auto clip = motion::Document::makeClip(document.newId(), *asset, document.project().frameTime(processor.position.load()));
+    const auto at = document.project().frameTime(processor.position.load());
+    auto clip = motion::Document::makeClip(document.newId(), *asset, at, document.project().openUntil(at, 0));
     for (const auto& [property, curve] : settings) { clip.properties[property] = curve; }
-    // A light shines to the end, rather than going out partway through.
-    if (definition.category == motion::GeneratorCategory::light && document.project().duration - clip.start > 1.0e-3) { clip.duration = document.project().duration - clip.start; }
     motion::Track track;
     track.id = document.newId();
     track.name = asset->name.toStdString();
@@ -1198,7 +1197,8 @@ void MotionEditor::updateNewText() {
         asset->id = document.newId();
     }
     if (newTextAsset == 0) {
-        auto clip = motion::Document::makeClip(document.newId(), *asset, document.project().frameTime(processor.position.load()));
+        const auto at = document.project().frameTime(processor.position.load());
+        auto clip = motion::Document::makeClip(document.newId(), *asset, at, document.project().openUntil(at, 0));
         motion::Track track;
         track.id = document.newId();
         track.name = stem.toStdString();
@@ -1254,7 +1254,8 @@ void MotionEditor::addDrawingSource() {
     const auto svg = motion::drawing::toSvg(editor->current());
     asset->data.append(svg.toRawUTF8(), svg.getNumBytesAsUTF8());
     if (motion::decodeAsset(*asset).failed()) { return; }
-    auto clip = motion::Document::makeClip(document.newId(), *asset, document.project().frameTime(processor.position.load()));
+    const auto at = document.project().frameTime(processor.position.load());
+    auto clip = motion::Document::makeClip(document.newId(), *asset, at, document.project().openUntil(at, 0));
     motion::Track track;
     track.id = document.newId();
     track.name = editor->currentName().toStdString();

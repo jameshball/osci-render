@@ -468,6 +468,27 @@ public:
     }
 
     void runTest() override {
+        beginTest("A new still or generated clip runs to the composition's end, or the next clip on its track");
+        {
+            auto box = std::make_shared<motion::Asset>();
+            box->id = 7; box->name = "Rectangle"; box->extension = ".generator";
+            box->data.append("rectangle", 9);
+            expect(motion::decodeAsset(*box).wasOk());
+            expect(!motion::Document::hasOwnLength(*box));
+            motion::Project project;
+            expectEquals(project.duration, 30.0, "a new composition is 30 s");
+            project.duration = 12;
+            expectEquals(motion::Document::makeClip(1, *box, 2, project.openUntil(2, 0)).duration, 10.0);
+            expectEquals(motion::Document::makeClip(1, *box, 2).duration, 5.0, "without a span, 5 s as before");
+            motion::Track track; track.id = 10;
+            expect(track.insert(motion::Document::makeClip(11, *box, 8, project.openUntil(8, 0)), project.tempo()));
+            project.tracks.push_back(track);
+            expectEquals(project.openUntil(1, 10), 8.0, "it stops where the track's next clip starts");
+            expectEquals(project.openUntil(1, 99), 12.0, "a track that isn't there is a new one");
+            expectEquals(project.openUntil(12, 0), 0.0, "at the end there is nothing left to run to");
+            expectEquals(motion::Document::makeClip(1, *box, 12, project.openUntil(12, 0)).duration, 5.0, "so it is 5 s and the composition grows");
+        }
+
         testFractal();
         testMotionPath();
         testMarkers();

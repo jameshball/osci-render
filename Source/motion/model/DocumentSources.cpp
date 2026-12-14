@@ -260,7 +260,11 @@ juce::Result Document::setBlenderSource(Id id, juce::String name, BlenderSourceS
     return juce::Result::ok();
 }
 
-Clip Document::makeClip(Id id, const Asset& asset, double time) {
+bool Document::hasOwnLength(const Asset& asset) {
+    return asset.audio != nullptr || (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".lua") || asset.extension.equalsIgnoreCase(".blender-capture") || osci::files::isVideo(asset.extension)));
+}
+
+Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
     Clip clip;
     clip.id = id;
     clip.asset = asset.id;
@@ -271,8 +275,10 @@ Clip Document::makeClip(Id id, const Asset& asset, double time) {
         clip.properties = defaultProperties(audioPropertySpecs);
         return clip;
     }
-    if (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".lua") || asset.extension.equalsIgnoreCase(".blender-capture") || osci::files::isVideo(asset.extension))) {
+    if (hasOwnLength(asset)) {
         clip.duration = asset.source->duration();
+    } else if (until > time) {
+        clip.duration = spanUntil(time, until);
     }
     clip.properties = defaultProperties(objectPropertySpecs);
     // What has depth (a solid, a grid, a model) starts solid, hiding what is
