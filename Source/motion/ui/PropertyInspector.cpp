@@ -496,6 +496,7 @@ void MotionPropertyInspector::build() {
                 row->mode->setName("Link scale");
                 row->mode->setTitle("Link scale");
                 row->mode->setTooltip("Link X, Y and Z: changing one scales the others in proportion");
+                row->mode->offIcon = motion::icons::Icon::linkOff;
                 row->mode->quiet = true;
                 row->mode->setToggleState(scaleLinked(), juce::dontSendNotification);
                 row->mode->onClick = [this, raw] {

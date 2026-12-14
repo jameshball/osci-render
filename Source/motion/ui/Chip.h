@@ -49,6 +49,8 @@ public:
     // Off, drawn at all: an owner can keep it out of sight until wanted (a
     // row's modulate glyph while the row is hovered). On, it always shows.
     bool showsOff = true;
+    // The glyph while off, where it differs: a link's broken chain.
+    std::optional<icons::Icon> offIcon;
 
 private:
     void setUp() {
@@ -58,7 +60,7 @@ private:
 
     void paintContent(juce::Graphics& g, juce::Rectangle<float> bounds, juce::Colour colour) {
         if (icon.has_value()) {
-            icons::draw(g, *icon, bounds, colour, iconSize);
+            icons::draw(g, offIcon.has_value() && !getToggleState() ? *offIcon : *icon, bounds, colour, iconSize);
             return;
         }
         g.setColour(colour);

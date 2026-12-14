@@ -13,6 +13,10 @@ source = header.read_text()
 icons = {}
 for name, data in re.findall(r'add\(Icon::(\w+),\s*"([^"]+)"\)', source):
     icons[name] = f'<path d="{data}"/>'
+# Glyphs every app shares, named from osci_gui (osci::icons::linkPath).
+shared = dict(re.findall(r'constexpr const char\* (\w+) = "([^"]+)"', (here.parents[1] / "modules/osci_gui/components/osci_LinkIcons.h").read_text()))
+for name, constant in re.findall(r'add\(Icon::(\w+),\s*osci::icons::(\w+)\)', source):
+    icons[name] = f'<path d="{shared[constant]}"/>'
 
 # Built with juce::Path and strokes in MotionIcons.h: the same shapes as SVG.
 stroked = {
