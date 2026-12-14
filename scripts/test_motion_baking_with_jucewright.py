@@ -68,7 +68,7 @@ try:
     assert float(field("Bake duration").get("value", "nan")) == 1
     duration("2")
     step("rebuild source", "click", "--name", "Bake source", "--class", "juce::TextButton", "--exact")
-    wait_undo("Change source settings")
+    wait_undo("Change Lua settings")
     session.hover_selected_source()
     step("inspect rebuilt settings", "click", "--name", "Edit Lua...", "--exact")
     assert float(field("Bake duration").get("value", "nan")) == 2

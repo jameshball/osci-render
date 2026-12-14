@@ -664,7 +664,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                     : request.editedText.has_value() ? juce::String(asset->extension.equalsIgnoreCase(".lua") ? "Edit Lua source" : "Edit text source")
                     : request.textSettings.has_value() ? juce::String("Animate text")
                     : request.originalSize.has_value() ? juce::String(*request.originalSize ? "Keep original size" : "Fit to the screen")
-                    : "Change " + motion::ui::sourceKind(*asset).toLowerCase() + " settings";
+                    : "Change " + motion::ui::sourceKindInSentence(*asset) + " settings";
                 document.edit(label, [&](motion::Project& project) {
                     for (auto& item : project.assets) {
                         if (item == request.replacement) { item = asset; }

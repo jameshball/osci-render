@@ -37,4 +37,12 @@ inline juce::String sourceKind(const Asset& asset) {
     // Anything else by its file type.
     return asset.extension.trimCharactersAtStart(".").toUpperCase();
 }
+// The kind within a sentence ("Change image settings"): a name (Lua, Lottie,
+// Blender, Syphon) or an acronym (SVG) keeps its capitals.
+inline juce::String sourceKindInSentence(const Asset& asset) {
+    const auto kind = sourceKind(asset);
+    const auto named = asset.extension.equalsIgnoreCase(".lua") || kind == "Lottie" || asset.liveIdentity != nullptr || texture::isSource(asset.extension.toLowerCase());
+    const auto acronym = kind.length() > 1 && juce::CharacterFunctions::isUpperCase(kind[1]);
+    return named || acronym ? kind : kind.substring(0, 1).toLowerCase() + kind.substring(1);
+}
 }
