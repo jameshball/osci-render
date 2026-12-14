@@ -169,6 +169,9 @@ public:
     // shouldn't be accessed by audio thread, but needs to persist when GUI is closed
     // so should only be accessed by message thread
     juce::String currentProjectFile;
+    // Changed since the project was opened, saved or started: the standalone
+    // window's title marks it. Set from any thread.
+    std::atomic<bool> projectEdited = false;
     
     // Methods to get/set the last opened directory as a global setting
     juce::File getLastOpenedDirectory();

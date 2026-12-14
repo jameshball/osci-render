@@ -117,6 +117,8 @@ CommonPluginEditor::CommonPluginEditor(CommonAudioProcessor& p, juce::String app
     tooltipWindow->setMillisecondsBeforeTipAppears(500);
     tooltipWindow->setLookAndFeel(&lookAndFeel);
 
+    // What the app restored as it started is no edit.
+    audioProcessor.projectEdited = false;
     updateTitle();
 
     // On startup (especially standalone state restore), the editor may not yet be attached to a
@@ -424,6 +426,7 @@ void CommonPluginEditor::openProject(const juce::File& file) {
             return;
         }
         audioProcessor.setStateInformation(data.getData(), data.getSize());
+        audioProcessor.projectEdited = false;
         audioProcessor.currentProjectFile = file.getFullPathName();
         audioProcessor.setLastOpenedDirectory(file.getParentDirectory());
         audioProcessor.addRecentProjectFile(file);
@@ -459,6 +462,7 @@ void CommonPluginEditor::saveProject() {
                 osci::showOverlayMessage(*safeThis, "Save Project Failed", "Could not write:\n" + file.getFullPathName());
                 return;
             }
+            safeThis->audioProcessor.projectEdited = false;
             safeThis->projectSaved();
             safeThis->updateTitle();
         });
@@ -519,7 +523,25 @@ void CommonPluginEditor::updateTitle() {
     if (currentFileName.isNotEmpty()) {
         title += " - " + currentFileName;
     }
-    getTopLevelComponent()->setName(title);
+    // Unsaved changes, marked as each platform marks them: on macOS by the
+    // dot in the close button and "Edited" after the name, elsewhere by a
+    // star before it.
+    const auto edited = juce::JUCEApplicationBase::isStandaloneApp() && hasUnsavedChanges();
+#if JUCE_MAC
+    if (edited) {
+        title += juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 Edited"));
+    }
+#else
+    if (edited) {
+        title = "*" + title;
+    }
+#endif
+    auto* window = getTopLevelComponent();
+    window->setName(title);
+    auto* peer = window->getPeer();
+    if (peer != nullptr) {
+        peer->setDocumentEditedStatus(edited);
+    }
 }
 
 void CommonPluginEditor::fileUpdated(juce::String fileName) {
@@ -787,7 +809,8 @@ void CommonPluginEditor::resetToDefault() {
     juce::StandaloneFilterWindow* window = findParentComponentOfClass<juce::StandaloneFilterWindow>();
     if (window != nullptr) {
         window->resetToDefaultState();
-        window->setName(ProjectInfo::projectName);
+        audioProcessor.projectEdited = false;
+        updateTitle();
     }
 }
 

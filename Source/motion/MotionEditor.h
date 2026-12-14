@@ -56,6 +56,7 @@ public:
     // changes are lost.
     void openProject(const juce::File& file) override;
     void resetToDefault() override;
+    bool hasUnsavedChanges() const override { return processor.document.unsaved(); }
     void projectSaved() override { processor.document.markSaved(); }
     // The Scope's next frame becomes the project's picture as it is saved.
     void beforeSaving(std::function<void()> write) override;
