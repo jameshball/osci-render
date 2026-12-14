@@ -143,7 +143,7 @@ public:
         auto endless = document.save();
         endless.setAttribute("duration", 1.0e30);
         expect(opensLeavingOut(loaded, endless), "a composition 1e30 s long is reset");
-        expectEquals(loaded.project().duration, 180.0);
+        expectEquals(loaded.project().duration, motion::Composition {}.duration);
         expect(loaded.load(document.save()).wasOk());
         // An identity so high that new ones would run into the Scope's is refused.
         auto crowded = document.save();
@@ -750,7 +750,7 @@ public:
         invalid->setAttribute("duration", -1);
         expect(opensLeavingOut(restored, *invalid));
         expectEquals(static_cast<int>(restored.project().tracks.size()), 1);
-        expectEquals(restored.project().duration, 180.0);
+        expectEquals(restored.project().duration, motion::Composition {}.duration);
         auto duplicate = std::make_unique<juce::XmlElement>(xml);
         duplicate->addChildElement(new juce::XmlElement(*duplicate->getChildByName("asset")));
         expect(opensLeavingOut(restored, *duplicate), "a second source with the same identity is left out");

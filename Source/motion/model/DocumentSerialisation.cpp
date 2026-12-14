@@ -369,8 +369,8 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         field = allowed ? value : otherwise;
         if (!allowed) { notes.note("Composition setting that isn't valid, reset", name); }
     };
-    const auto duration = xml.getDoubleAttribute("duration", 180);
-    setting(project.duration, duration, std::isfinite(duration) && duration > 0 && duration <= ClipTiming::longest, "duration", 180.0);
+    const auto duration = xml.getDoubleAttribute("duration", defaults.duration);
+    setting(project.duration, duration, std::isfinite(duration) && duration > 0 && duration <= ClipTiming::longest, "duration", defaults.duration);
     const auto fps = xml.getDoubleAttribute("fps", defaults.frameRate);
     setting(project.frameRate, fps, std::isfinite(fps) && fps >= 0.001 && fps <= 1000, "frame rate", defaults.frameRate);
     const auto bpm = xml.getDoubleAttribute("bpm", 120);
