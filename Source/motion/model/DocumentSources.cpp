@@ -203,6 +203,33 @@ juce::Result Document::removeUnusedAssets(std::vector<Id> assetIds, int& removed
     return juce::Result::ok();
 }
 
+juce::Result Document::removeSource(Id assetId, int& clips) {
+    clips = 0;
+    const auto asset = findAsset(mainProject().assets, assetId);
+    if (asset == nullptr) { return juce::Result::fail("The source no longer exists."); }
+    const auto trackUses = [assetId](const Track& track) {
+        return std::any_of(track.clips.begin(), track.clips.end(), [assetId](const auto& clip) { return clip.asset == assetId; });
+    };
+    juce::String locked;
+    forEachComposition(mainProject(), [&](const auto& composition) {
+        for (const auto& track : composition.tracks) {
+            if (locked.isEmpty() && track.locked && trackUses(track)) { locked = juce::String(track.name); }
+        }
+    });
+    if (locked.isNotEmpty()) { return juce::Result::fail("Unlock " + locked + " to remove " + asset->name + " and its clips."); }
+    clips = static_cast<int>(assetUses(assetId));
+    editProject("Remove " + asset->name, [assetId, &trackUses](Project& project) {
+        const auto uses = [&](const Composition& composition) { return std::any_of(composition.tracks.begin(), composition.tracks.end(), trackUses); };
+        changeEachComposition(project, uses, [&](Composition& composition) {
+            composition.tracks.changeEach(trackUses, [assetId](Track& track) {
+                std::erase_if(track.clips, [assetId](const auto& clip) { return clip.asset == assetId; });
+            });
+        });
+        std::erase_if(project.assets, [assetId](const auto& candidate) { return candidate != nullptr && candidate->id == assetId; });
+    });
+    return juce::Result::ok();
+}
+
 juce::Result Document::addBlenderSource(juce::String name, BlenderSourceSettings settings, Id& id) {
     if (!settings.valid() || name.trim().isEmpty()) { return juce::Result::fail("Enter a source name and a port from 51600 to 51699."); }
     auto asset = std::make_shared<Asset>();

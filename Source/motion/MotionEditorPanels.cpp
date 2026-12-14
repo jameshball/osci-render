@@ -229,6 +229,18 @@ void MotionEditor::setUpLibrary() {
                 if (result.failed()) { owner->statusBar.show(result.getErrorMessage()); }
             }, {}, true);
     };
+    assetLibrary.onRemoveSource = [this](motion::Id id) {
+        const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
+        if (asset == nullptr) { return; }
+        const auto name = asset->name;
+        int clips = 0;
+        const auto result = processor.document.removeSource(id, clips);
+        if (result.failed()) {
+            statusBar.show(result.getErrorMessage(), MotionStatusBar::Kind::warning);
+            return;
+        }
+        statusBar.show("Removed " + name + (clips == 0 ? juce::String() : clips == 1 ? juce::String(" and its clip") : " and its " + juce::String(clips) + " clips") + ".", MotionStatusBar::Kind::notice);
+    };
     assetLibrary.onOpenComposition = [this](motion::Id id) { enterComposition(id, true); };
     assetLibrary.onMessage = [this](const juce::String& message, bool problem) { statusBar.show(message, problem ? MotionStatusBar::Kind::warning : MotionStatusBar::Kind::notice); };
     assetLibrary.onSelectUses = [this](motion::Id id) {

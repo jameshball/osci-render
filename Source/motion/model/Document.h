@@ -359,6 +359,9 @@ public:
     // Removes the listed sources (or every unused source when empty) that no
     // clip or composition references; one undo step.
     juce::Result removeUnusedAssets(std::vector<Id> assetIds, int& removed);
+    // A source and every clip that uses it, in every composition, as one
+    // step; `clips` says how many clips went.
+    juce::Result removeSource(Id assetId, int& clips);
     std::size_t assetUses(Id assetId) const;
     // The live sources clips draw, anywhere in the project: Export draws
     // offline, so it needs them captured first.

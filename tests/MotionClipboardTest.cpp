@@ -237,6 +237,23 @@ public:
             expectEquals(static_cast<int>(f.document.project().assets.size()), 2);
         }
 
+        beginTest("Removing a used source removes its clips with it, in one undo step");
+        {
+            Fixture f; f.initialise();
+            const auto used = f.document.project().assets[0]->id;
+            const auto name = f.document.project().assets[0]->name;
+            expect(f.document.assetUses(used) == 2);
+            int clips = 0;
+            expect(f.document.removeSource(used, clips).wasOk());
+            expectEquals(clips, 2);
+            expect(f.document.project().assets.empty() && f.document.assetUses(used) == 0);
+            expect(f.undo.getUndoDescription() == "Remove " + name);
+            expect(f.undo.undo());
+            expect(f.document.assetUses(used) == 2 && f.document.project().assets.size() == 1, "Undo brings back the source and its clips");
+            f.document.edit("Lock", [](motion::Project& project) { project.tracks.change(0).locked = true; });
+            expect(f.document.removeSource(used, clips).failed() && f.document.assetUses(used) == 2, "A locked track keeps the source and its clips");
+        }
+
         beginTest("Locked tracks reject pasted keys without an undo step");
         {
             Fixture f; f.initialise();

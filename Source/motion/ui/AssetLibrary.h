@@ -22,6 +22,8 @@ public:
     std::function<void(const juce::String&, bool problem)> onMessage;
 
     std::function<void(motion::Id)> onInsert, onOpenComposition, onRemoveComposition, onReplace, onEditDrawing;
+    // A source removed with its clips: Delete, or its menu's Remove.
+    std::function<void(motion::Id)> onRemoveSource;
     std::function<void()> onCancelImport;
     // A search here that found nothing, searched across everything.
     std::function<void(const juce::String&)> onSearchEverywhere;
@@ -126,6 +128,8 @@ private:
     bool wantsSearch() const;
     void scrollBarMoved(juce::ScrollBar*, double) override { placeEdit(); }
     void returnKeyPressed(int row) override { insert(row); }
+    // Delete or Backspace removes the source picked (and its clips), or a composition, as its menu does.
+    void deleteKeyPressed(int row) override;
 
     juce::var getDragSourceDescription(const juce::SparseSet<int>& rows) override;
 

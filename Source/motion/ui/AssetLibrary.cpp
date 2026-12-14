@@ -476,7 +476,7 @@ juce::PopupMenu MotionAssetLibrary::sourceMenu(motion::Id id) const {
     menu.addItem(6, "Replace with file...");
     menu.addItem(3, uses == 0 ? "Not used by any clip" : "Select " + juce::String(static_cast<int>(uses)) + (uses == 1 ? " clip using it" : " clips using it"), uses != 0);
     menu.addSeparator();
-    menu.addItem(4, uses == 0 ? "Remove source" : "Remove source (in use)", uses == 0);
+    menu.addItem(4, uses == 0 ? "Remove source" : "Remove source and its " + (uses == 1 ? juce::String("clip") : juce::String(static_cast<int>(uses)) + " clips"));
     menu.addItem(5, "Remove all unused sources");
     return menu;
 }
@@ -491,13 +491,22 @@ void MotionAssetLibrary::sourceMenuChosen(motion::Id id, int result) {
         }
     }
     if (result == 3 && onSelectUses) { onSelectUses(id); }
-    if (result == 4 || result == 5) {
+    if (result == 4 && onRemoveSource) { onRemoveSource(id); }
+    if (result == 5) {
         int removed = 0;
-        const auto outcome = document.removeUnusedAssets(result == 4 ? std::vector<motion::Id>{id} : std::vector<motion::Id>{}, removed);
+        const auto outcome = document.removeUnusedAssets({}, removed);
         if (onMessage) {
             onMessage(outcome.failed() ? outcome.getErrorMessage() : "Removed " + juce::String(removed) + (removed == 1 ? " unused source." : " unused sources."), outcome.failed());
         }
     }
+}
+
+void MotionAssetLibrary::deleteKeyPressed(int row) {
+    if (definitionRow(row)) {
+        if (onRemoveComposition) { onRemoveComposition(assetId(row)); }
+        return;
+    }
+    if (validAssetRow(row) && onRemoveSource) { onRemoveSource(assetId(row)); }
 }
 
 motion::Id MotionAssetLibrary::selectedSource() const {
