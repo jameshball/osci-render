@@ -1,4 +1,5 @@
 #include "OsciMainMenuBarModel.h"
+#include "../ThirdPartyLicenses.h"
 
 #include "../../PluginEditor.h"
 #include "../../PluginProcessor.h"
@@ -184,6 +185,7 @@ void OsciMainMenuBarModel::resetMenuItems() {
         };
         aboutInfo.websiteUrl = "https://osci-render.com";
         aboutInfo.onPrivacyAndTerms = [this] { editor.openPrivacyAndTerms(); };
+        aboutInfo.onThirdPartyLicenses = [this] { editor.showOverlay(ThirdPartyLicenses::createOverlay(ProjectInfo::projectName)); };
         aboutInfo.credits = {
             { "DJ_Level_3",          "Contributed several features to osci-render" },
             { "Anthony Hall",        "Added many new effects, and improved existing ones" },

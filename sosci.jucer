@@ -22,6 +22,10 @@
         <FILE id="SBWt8K" name="FiraSans-SemiBold.ttf" compile="0" resource="1"
               file="Resources/fonts/FiraSans-SemiBold.ttf"/>
       </GROUP>
+      <GROUP id="{6B1D2C3E-4F50-4A61-8B72-9C83D4E5F602}" name="licenses">
+        <FILE id="2c632f" name="third-party-fira-sans.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-fira-sans.txt"/>
+      </GROUP>
       <GROUP id="{525C568C-29E9-D0A2-9773-8A04981C5575}" name="images">
         <FILE id="vNhqT4" name="sosci_logo.png" compile="0" resource="1" file="Resources/images/sosci_logo.png"/>
         <FILE id="CeSRLV" name="sosci_mac_saturated.png" compile="0" resource="1"

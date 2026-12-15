@@ -1,4 +1,5 @@
 #include "SosciMainMenuBarModel.h"
+#include "../ThirdPartyLicenses.h"
 #include "../../JucewrightAutomation.h"
 
 #include "../../SosciPluginEditor.h"
@@ -114,6 +115,7 @@ void SosciMainMenuBarModel::resetMenuItems() {
         };
         aboutInfo.websiteUrl = "https://osci-render.com";
         aboutInfo.onPrivacyAndTerms = [this] { editor.openPrivacyAndTerms(); };
+        aboutInfo.onThirdPartyLicenses = [this] { editor.showOverlay(ThirdPartyLicenses::createOverlay(ProjectInfo::projectName)); };
         aboutInfo.credits = {
             { "Neil Thapen",    "Allowing adaptation of the brilliant dood.al/oscilloscope" },
             { "Kevin Kripper",  "Guiding much of the features and development of sosci" },

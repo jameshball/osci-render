@@ -5,6 +5,7 @@
 #include "ui/PopoverKeys.h"
 #include "ui/StartScreen.h"
 #include "../components/AboutComponent.h"
+#include "../components/ThirdPartyLicenses.h"
 #include <cstdlib>
 
 MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
@@ -255,6 +256,7 @@ void MotionEditor::setUpMenus() {
         };
         about.websiteUrl = "https://osci-render.com";
         about.onPrivacyAndTerms = [this] { openPrivacyAndTerms(); };
+        about.onThirdPartyLicenses = [this] { showOverlay(ThirdPartyLicenses::createOverlay(ProjectInfo::projectName)); };
         showOverlay(AboutComponent::createOverlay(about));
     });
     menus.addMenuItem(helpMenu, "License and updates...", [this] { openLicenseAndUpdates(); });

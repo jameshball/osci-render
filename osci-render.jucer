@@ -22,6 +22,10 @@
         <FILE id="SBWt7K" name="FiraSans-SemiBold.ttf" compile="0" resource="1"
               file="Resources/fonts/FiraSans-SemiBold.ttf"/>
       </GROUP>
+      <GROUP id="{6B1D2C3E-4F50-4A61-8B72-9C83D4E5F601}" name="licenses">
+        <FILE id="7e5426" name="third-party-fira-sans.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-fira-sans.txt"/>
+      </GROUP>
       <GROUP id="{F3815953-00C0-3876-5552-BDE98F3233D9}" name="gpla">
         <FILE id="euGQq0" name="fallback.gpla" compile="0" resource="1" file="Resources/gpla/fallback.gpla"/>
         <FILE id="G2dMtI" name="invalid.gpla" compile="0" resource="1" file="Resources/gpla/invalid.gpla"/>

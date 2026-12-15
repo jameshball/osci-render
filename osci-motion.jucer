@@ -21,6 +21,10 @@
         <FILE id="SBWt8K" name="FiraSans-SemiBold.ttf" compile="0" resource="1"
               file="Resources/fonts/FiraSans-SemiBold.ttf"/>
       </GROUP>
+      <GROUP id="{6B1D2C3E-4F50-4A61-8B72-9C83D4E5F603}" name="licenses">
+        <FILE id="1fd870" name="third-party-fira-sans.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-fira-sans.txt"/>
+      </GROUP>
       <GROUP id="{9C3B71E2-5A04-4F6E-8D21-7B5E0A9C4D33}" name="example projects">
         <FILE id="ExPrFirstLines" name="First_lines.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/First_lines.osci-motion"/>
@@ -542,8 +546,8 @@
         <FILE id="MotionDoc" name="Document.cpp" compile="1" resource="0" file="Source/motion/model/Document.cpp"/>
         <FILE id="MotionDocClips" name="DocumentClips.cpp" compile="1" resource="0"
               file="Source/motion/model/DocumentClips.cpp"/>
-        <FILE id="MotionDocSources" name="DocumentSources.cpp" compile="1" resource="0"
-              file="Source/motion/model/DocumentSources.cpp"/>
+        <FILE id="MotionDocSources" name="DocumentSources.cpp" compile="1"
+              resource="0" file="Source/motion/model/DocumentSources.cpp"/>
         <FILE id="MotionDocRig" name="DocumentRig.cpp" compile="1" resource="0"
               file="Source/motion/model/DocumentRig.cpp"/>
         <FILE id="MotDocumentEdits" name="DocumentEdits.h" compile="0" resource="0"
@@ -665,8 +669,8 @@
       <GROUP id="MotionSrcSearch" name="search">
         <FILE id="MotsearchFuzzyMatchh" name="FuzzyMatch.h" compile="0" resource="0"
               file="Source/motion/search/FuzzyMatch.h"/>
-        <FILE id="MotsearchSearchIndexh" name="SearchIndex.h" compile="0"
-              resource="0" file="Source/motion/search/SearchIndex.h"/>
+        <FILE id="MotsearchSearchIndexh" name="SearchIndex.h" compile="0" resource="0"
+              file="Source/motion/search/SearchIndex.h"/>
         <FILE id="MotsearchVocabularyh" name="Vocabulary.h" compile="0" resource="0"
               file="Source/motion/search/Vocabulary.h"/>
         <FILE id="MotsearchSynonymsh" name="Synonyms.h" compile="0" resource="0"
@@ -738,8 +742,8 @@
               file="Source/motion/ui/KeyPanel.h"/>
         <FILE id="MotuiKeyPositionscpp" name="KeyPositions.cpp" compile="1"
               resource="0" file="Source/motion/ui/KeyPositions.cpp"/>
-        <FILE id="MotuiKeyPositionsh" name="KeyPositions.h" compile="0"
-              resource="0" file="Source/motion/ui/KeyPositions.h"/>
+        <FILE id="MotuiKeyPositionsh" name="KeyPositions.h" compile="0" resource="0"
+              file="Source/motion/ui/KeyPositions.h"/>
         <FILE id="MotuiLuaSourceEditorh" name="LuaSourceEditor.h" compile="0"
               resource="0" file="Source/motion/ui/LuaSourceEditor.h"/>
         <FILE id="MotuiMarkerPanelh" name="MarkerPanel.h" compile="0" resource="0"
@@ -754,10 +758,10 @@
               file="Source/motion/ui/MotionPath.h"/>
         <FILE id="MotuiMotionStyleh" name="MotionStyle.h" compile="0" resource="0"
               file="Source/motion/ui/MotionStyle.h"/>
-        <FILE id="MotuiPlayheadStriph" name="PlayheadStrip.h" compile="0"
-              resource="0" file="Source/motion/ui/PlayheadStrip.h"/>
-        <FILE id="MotuiPopoverKeysh" name="PopoverKeys.h" compile="0"
-              resource="0" file="Source/motion/ui/PopoverKeys.h"/>
+        <FILE id="MotuiPlayheadStriph" name="PlayheadStrip.h" compile="0" resource="0"
+              file="Source/motion/ui/PlayheadStrip.h"/>
+        <FILE id="MotuiPopoverKeysh" name="PopoverKeys.h" compile="0" resource="0"
+              file="Source/motion/ui/PopoverKeys.h"/>
         <FILE id="MotuiPreviewGestureh" name="PreviewGesture.h" compile="0"
               resource="0" file="Source/motion/ui/PreviewGesture.h"/>
         <FILE id="MotuiPropertyEditingh" name="PropertyEditing.h" compile="0"
