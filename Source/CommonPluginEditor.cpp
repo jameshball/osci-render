@@ -806,9 +806,9 @@ bool CommonPluginEditor::startOfflineVideoRender(const juce::File& inputSignal, 
 void CommonPluginEditor::resetToDefault() {
     juce::StandaloneFilterWindow* window = findParentComponentOfClass<juce::StandaloneFilterWindow>();
     if (window != nullptr) {
+        // This deletes this editor and its processor, so nothing of theirs may
+        // be touched after it. The new ones start unedited and title the window.
         window->resetToDefaultState();
-        audioProcessor.projectEdited = false;
-        updateTitle();
     }
 }
 
