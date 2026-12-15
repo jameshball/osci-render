@@ -68,7 +68,8 @@ inline juce::File appFFmpeg() {
 //   {"name": "Dragon 5", "file": "dragon.lsystem", "fractalDepth": 5, "track": "Dragon", "start": 4, "duration": 1}
 //   {"name": "Loop", "file": "loop.mp4", "raster": {"mode": "hilbert", "shading": "density", "threshold": 0.1, "invert": false,
 //    "resolution": 256, "pointsPerFrame": 4096, "frameRate": 30}}   (an image or a video, traced as Import does)
-//   (objects naming the same "track" share it, one after another)
+//   (objects naming the same "track" share it, one after another; "offset" starts one that far into its
+//   source, "rate" plays it faster or slower)
 //   "effects": [{"type": "vortex", "properties": {"strength": 1}, "keys": {"strength": [[0, 1], [2, 0]]}}]
 // "effects" on the recipe itself apply to everything. Several cameras, cut
 // between in time (each cut {"camera", "start", "duration"}):
@@ -263,6 +264,11 @@ private:
         if (name.isNotEmpty()) { clip.name = name.toStdString(); }
         // A sound plays as long as it is unless told otherwise.
         clip.duration = number(object, "duration", asset->audio != nullptr ? std::min(clip.duration, project.duration - clip.start) : project.duration - clip.start);
+        // Where in its source it starts playing, and how fast.
+        clip.offset = number(object, "offset", clip.offset);
+        clip.rate = number(object, "rate", clip.rate);
+        if (!std::isfinite(clip.offset) || clip.offset < 0) { return juce::Result::fail("A clip's offset is 0 or more seconds."); }
+        if (!std::isfinite(clip.rate) || clip.rate <= 0) { return juce::Result::fail("A clip's rate is more than 0."); }
         const auto set = setProperties(clip.properties, object, clip.duration);
         if (set.failed()) { return set; }
         if (object.hasProperty("effects")) {
