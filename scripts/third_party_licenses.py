@@ -8,6 +8,20 @@ C = R / 'modules/osci_gui/third_party/chowdsp_utils/modules'
 OUT = R / 'Resources/licenses'
 ALL = ('osci-render', 'sosci', 'osci-motion'); RM = ('osci-render', 'osci-motion'); RS = ('osci-render', 'sosci')
 
+
+def file_element(fid, fn):
+    """A FILE element wrapped as Projucer writes it, so resaving changes nothing:
+    a new line starts once the attributes on a line pass 60 characters."""
+    out, line = '        <FILE', 0
+    for name, value in (('id', fid), ('name', fn), ('compile', '0'), ('resource', '1'), ('file', f'Resources/licenses/{fn}')):
+        if line > 60:
+            out += '\n' + ' ' * 13
+            line = 0
+        att = f' {name}="{value}"'
+        out += att
+        line += len(att)
+    return out + '/>\n'
+
 def f(p): return Path(p).read_text(errors='replace')
 def lines(p, a, b): return '\n'.join(f(p).split('\n')[a - 1:b])
 def comment(p, a, b):  # strip // or leading comment decoration
@@ -103,7 +117,7 @@ gid = {'osci-render': '{6B1D2C3E-4F50-4A61-8B72-9C83D4E5F601}', 'sosci': '{6B1D2
 for product, files in per.items():
     p = R / jucers[product]; s = p.read_text()
     s = re.sub(r'      <GROUP id="[^"]*" name="licenses">.*?</GROUP>\n', '', s, flags=re.S)
-    entries = ''.join(f'        <FILE id="{hashlib.md5((product + fn).encode()).hexdigest()[:6]}" name="{fn}" compile="0" resource="1"\n              file="Resources/licenses/{fn}"/>\n' for fn in sorted(files))
+    entries = ''.join(file_element(hashlib.md5((product + fn).encode()).hexdigest()[:6], fn) for fn in sorted(files))
     m = re.search(r'      <GROUP id="[^"]*" name="fonts">.*?      </GROUP>\n', s, flags=re.S)
     s = s[:m.end()] + f'      <GROUP id="{gid[product]}" name="licenses">\n{entries}      </GROUP>\n' + s[m.end():]
     p.write_text(s)

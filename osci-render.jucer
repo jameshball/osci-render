@@ -25,12 +25,12 @@
       <GROUP id="{6B1D2C3E-4F50-4A61-8B72-9C83D4E5F601}" name="licenses">
         <FILE id="53c26e" name="third-party-audiounitsdk.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-audiounitsdk.txt"/>
-        <FILE id="386c4a" name="third-party-chinese-postman.txt" compile="0" resource="1"
-              file="Resources/licenses/third-party-chinese-postman.txt"/>
-        <FILE id="33800f" name="third-party-chowdsp-utils.txt" compile="0" resource="1"
-              file="Resources/licenses/third-party-chowdsp-utils.txt"/>
-        <FILE id="ea52a2" name="third-party-chromium-cubic-bezier.txt" compile="0" resource="1"
-              file="Resources/licenses/third-party-chromium-cubic-bezier.txt"/>
+        <FILE id="386c4a" name="third-party-chinese-postman.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-chinese-postman.txt"/>
+        <FILE id="33800f" name="third-party-chowdsp-utils.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-chowdsp-utils.txt"/>
+        <FILE id="ea52a2" name="third-party-chromium-cubic-bezier.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-chromium-cubic-bezier.txt"/>
         <FILE id="7e5426" name="third-party-fira-sans.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-fira-sans.txt"/>
         <FILE id="30ebdd" name="third-party-flac.txt" compile="0" resource="1"
@@ -43,8 +43,8 @@
               file="Resources/licenses/third-party-harfbuzz.txt"/>
         <FILE id="439e74" name="third-party-ijg-jpeg.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-ijg-jpeg.txt"/>
-        <FILE id="6ade64" name="third-party-jux-switchbutton.txt" compile="0" resource="1"
-              file="Resources/licenses/third-party-jux-switchbutton.txt"/>
+        <FILE id="6ade64" name="third-party-jux-switchbutton.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-jux-switchbutton.txt"/>
         <FILE id="c2c3f1" name="third-party-libogg.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-libogg.txt"/>
         <FILE id="7ab845" name="third-party-libopusenc.txt" compile="0" resource="1"
@@ -53,20 +53,20 @@
               file="Resources/licenses/third-party-libvorbis.txt"/>
         <FILE id="470736" name="third-party-libwebp.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-libwebp.txt"/>
-        <FILE id="3c66c6" name="third-party-lottie-samples.txt" compile="0" resource="1"
-              file="Resources/licenses/third-party-lottie-samples.txt"/>
+        <FILE id="3c66c6" name="third-party-lottie-samples.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-lottie-samples.txt"/>
         <FILE id="519176" name="third-party-lottiefiles.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-lottiefiles.txt"/>
         <FILE id="0ef876" name="third-party-luajit.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-luajit.txt"/>
         <FILE id="bcdc0b" name="third-party-lunasvg.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-lunasvg.txt"/>
-        <FILE id="20ced4" name="third-party-material-design-icons.txt" compile="0" resource="1"
-              file="Resources/licenses/third-party-material-design-icons.txt"/>
-        <FILE id="a2cc4e" name="third-party-material-symbols.txt" compile="0" resource="1"
-              file="Resources/licenses/third-party-material-symbols.txt"/>
-        <FILE id="507936" name="third-party-melatonin-blur.txt" compile="0" resource="1"
-              file="Resources/licenses/third-party-melatonin-blur.txt"/>
+        <FILE id="20ced4" name="third-party-material-design-icons.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-material-design-icons.txt"/>
+        <FILE id="a2cc4e" name="third-party-material-symbols.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-material-symbols.txt"/>
+        <FILE id="507936" name="third-party-melatonin-blur.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-melatonin-blur.txt"/>
         <FILE id="1d2ba7" name="third-party-moodycamel.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-moodycamel.txt"/>
         <FILE id="67d28b" name="third-party-opus.txt" compile="0" resource="1"
@@ -85,20 +85,20 @@
               file="Resources/licenses/third-party-spout2.txt"/>
         <FILE id="0f1607" name="third-party-syphon.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-syphon.txt"/>
-        <FILE id="a3b9fc" name="third-party-text-apache-2.0.txt" compile="0" resource="1"
-              file="Resources/licenses/third-party-text-apache-2.0.txt"/>
+        <FILE id="a3b9fc" name="third-party-text-apache-2.0.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-text-apache-2.0.txt"/>
         <FILE id="105ce2" name="third-party-thorvg.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-thorvg.txt"/>
-        <FILE id="272418" name="third-party-tinyobjloader.txt" compile="0" resource="1"
-              file="Resources/licenses/third-party-tinyobjloader.txt"/>
+        <FILE id="272418" name="third-party-tinyobjloader.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-tinyobjloader.txt"/>
         <FILE id="27767c" name="third-party-types-list.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-types-list.txt"/>
         <FILE id="08c700" name="third-party-vst3-sdk.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-vst3-sdk.txt"/>
         <FILE id="c0271e" name="third-party-xsimd.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-xsimd.txt"/>
-        <FILE id="3122f0" name="third-party-xxy-oscilloscope.txt" compile="0" resource="1"
-              file="Resources/licenses/third-party-xxy-oscilloscope.txt"/>
+        <FILE id="3122f0" name="third-party-xxy-oscilloscope.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-xxy-oscilloscope.txt"/>
       </GROUP>
       <GROUP id="{F3815953-00C0-3876-5552-BDE98F3233D9}" name="gpla">
         <FILE id="euGQq0" name="fallback.gpla" compile="0" resource="1" file="Resources/gpla/fallback.gpla"/>
