@@ -184,12 +184,9 @@ private:
 class Component final : public juce::Component {
 public:
     explicit Component(const juce::String& productName) : list(load()) {
-        intro.setText(productName + " is free software under the GNU General Public License v3 (gnu.org/licenses/gpl-3.0), with no warranty. Its source code is at github.com/jameshball/osci-render. It is built with the open-source software below, each used under the license that follows it.", juce::dontSendNotification);
-        intro.setFont(juce::FontOptions(13.0f));
-        intro.setColour(juce::Label::textColourId, osci::Colours::textMuted());
-        intro.setJustificationType(juce::Justification::topLeft);
-        intro.setBorderSize({});
-        addAndMakeVisible(intro);
+        // A word joiner after each slash keeps the links on one line.
+        const auto link = [](const juce::String& url) { return url.replace("/", juce::String(juce::CharPointer_UTF8("/\xe2\x81\xa0"))); };
+        introText.append(juce::String(juce::CharPointer_UTF8("\xc2\xa9 ")) + ProjectInfo::companyName + " and contributors. " + productName + " is open-source software: you may share and modify it under the GNU General Public License v3 (" + link("gnu.org/licenses/gpl-3.0") + "). It comes with no warranty. Its source code is at " + link("github.com/jameshball/osci-render") + ". It is built with the open-source software below, each used under the license that follows it.", juce::FontOptions(13.0f), osci::Colours::textMuted());
 
         viewport.setViewedComponent(&list, false);
         viewport.setScrollBarsShown(true, false);
@@ -199,13 +196,15 @@ public:
     }
 
     void paint(juce::Graphics& g) override {
+        intro.draw(g, juce::Rectangle<float>(0.0f, 0.0f, (float)getWidth(), intro.getHeight()));
         g.setColour(osci::Colours::darkerer());
         g.fillRoundedRectangle(card.toFloat(), 6.0f);
     }
 
     void resized() override {
         auto area = getLocalBounds();
-        intro.setBounds(area.removeFromTop(58));
+        intro.createLayout(introText, (float)area.getWidth());
+        area.removeFromTop((int)std::ceil(intro.getHeight()) + 16);
         card = area;
         viewport.setBounds(card.reduced(2, 6));
         list.layOut(viewport.getWidth() - viewport.getScrollBarThickness());
@@ -214,7 +213,8 @@ public:
     static constexpr juce::Point<int> preferredSize { 640, 540 };
 
 private:
-    juce::Label intro;
+    juce::AttributedString introText;
+    juce::TextLayout intro;
     juce::Viewport viewport;
     List list;
     juce::Rectangle<int> card;
