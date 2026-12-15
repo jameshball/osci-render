@@ -1,0 +1,10 @@
+Name: GCE-Math
+License: Apache-2.0
+URL: https://github.com/kthohr/gcem
+
+GCE-Math: A C++ generalized constant expression-based math library
+Copyright 2016-2022 Keith O'Hara
+
+This product includes software developed by Keith O'Hara (http://www.kthohr.com)
+
+Licensed under the Apache License, Version 2.0, whose full text is at the end of this list.

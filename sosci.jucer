@@ -23,8 +23,72 @@
               file="Resources/fonts/FiraSans-SemiBold.ttf"/>
       </GROUP>
       <GROUP id="{6B1D2C3E-4F50-4A61-8B72-9C83D4E5F602}" name="licenses">
+        <FILE id="c4071d" name="third-party-audiounitsdk.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-audiounitsdk.txt"/>
+        <FILE id="8dfde2" name="third-party-chinese-postman.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-chinese-postman.txt"/>
+        <FILE id="5f6028" name="third-party-chowdsp-utils.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-chowdsp-utils.txt"/>
+        <FILE id="54974d" name="third-party-chromium-cubic-bezier.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-chromium-cubic-bezier.txt"/>
         <FILE id="2c632f" name="third-party-fira-sans.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-fira-sans.txt"/>
+        <FILE id="eb050d" name="third-party-flac.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-flac.txt"/>
+        <FILE id="9b2f32" name="third-party-gcem.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-gcem.txt"/>
+        <FILE id="b26b1b" name="third-party-gin-blur.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-gin-blur.txt"/>
+        <FILE id="34758b" name="third-party-harfbuzz.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-harfbuzz.txt"/>
+        <FILE id="9f3fb0" name="third-party-ijg-jpeg.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-ijg-jpeg.txt"/>
+        <FILE id="2bb5cd" name="third-party-jux-switchbutton.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-jux-switchbutton.txt"/>
+        <FILE id="a538c6" name="third-party-libogg.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-libogg.txt"/>
+        <FILE id="e0d769" name="third-party-libopusenc.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-libopusenc.txt"/>
+        <FILE id="a416a3" name="third-party-libvorbis.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-libvorbis.txt"/>
+        <FILE id="9e038a" name="third-party-libwebp.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-libwebp.txt"/>
+        <FILE id="bc2666" name="third-party-lunasvg.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-lunasvg.txt"/>
+        <FILE id="974ff1" name="third-party-material-design-icons.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-material-design-icons.txt"/>
+        <FILE id="92dacc" name="third-party-material-symbols.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-material-symbols.txt"/>
+        <FILE id="ea3214" name="third-party-melatonin-blur.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-melatonin-blur.txt"/>
+        <FILE id="a4027d" name="third-party-moodycamel.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-moodycamel.txt"/>
+        <FILE id="79f5c9" name="third-party-opus.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-opus.txt"/>
+        <FILE id="0e3530" name="third-party-opusfile.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-opusfile.txt"/>
+        <FILE id="d7205a" name="third-party-plutovg.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-plutovg.txt"/>
+        <FILE id="9594ee" name="third-party-sheenbidi.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-sheenbidi.txt"/>
+        <FILE id="f783ee" name="third-party-short-alloc.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-short-alloc.txt"/>
+        <FILE id="b60363" name="third-party-spout2.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-spout2.txt"/>
+        <FILE id="af2d01" name="third-party-syphon.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-syphon.txt"/>
+        <FILE id="f45cf8" name="third-party-text-apache-2.0.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-text-apache-2.0.txt"/>
+        <FILE id="4f616c" name="third-party-tinyobjloader.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-tinyobjloader.txt"/>
+        <FILE id="7656a2" name="third-party-types-list.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-types-list.txt"/>
+        <FILE id="39b78f" name="third-party-vst3-sdk.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-vst3-sdk.txt"/>
+        <FILE id="a595ff" name="third-party-xsimd.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-xsimd.txt"/>
+        <FILE id="42b8c6" name="third-party-xxy-oscilloscope.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-xxy-oscilloscope.txt"/>
       </GROUP>
       <GROUP id="{525C568C-29E9-D0A2-9773-8A04981C5575}" name="images">
         <FILE id="vNhqT4" name="sosci_logo.png" compile="0" resource="1" file="Resources/images/sosci_logo.png"/>
