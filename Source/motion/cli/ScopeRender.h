@@ -24,19 +24,7 @@ struct ScopeRender {
         return newest;
     }
     // FFmpeg as the app downloads it.
-    static juce::File ffmpeg() {
-#if JUCE_WINDOWS
-        const juce::String name = "ffmpeg.exe";
-#else
-        const juce::String name = "ffmpeg";
-#endif
-#if JUCE_MAC
-        const juce::String folder = "Application Support/osci-render";
-#else
-        const juce::String folder = "osci-render";
-#endif
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile(folder).getChildFile(name);
-    }
+    static juce::File ffmpeg() { return appFFmpeg(); }
 
     // `project` (a recipe is made into one first) rendered to `destination`
     // by `app`: all of it, or with `stills` only the stretches up to them

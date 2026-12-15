@@ -7,6 +7,21 @@
 #include <map>
 
 namespace motion::cli {
+// FFmpeg as the app downloads it, which reads a video source as the app does.
+inline juce::File appFFmpeg() {
+#if JUCE_WINDOWS
+    const juce::String name = "ffmpeg.exe";
+#else
+    const juce::String name = "ffmpeg";
+#endif
+#if JUCE_MAC
+    const juce::String folder = "Application Support/osci-render";
+#else
+    const juce::String folder = "osci-render";
+#endif
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile(folder).getChildFile(name);
+}
+
 // A project described in JSON, built as it would be built by hand in the app:
 // each object a clip on its own track, from a generator (a box, a sphere, a
 // light) or a file, with its properties set and keyed ("solid": 0 makes a
@@ -51,6 +66,8 @@ namespace motion::cli {
 //   {"name": "Song", "file": "song.wav"}                      (an audio file: a soundtrack track)
 //   {"name": "Sketch", "file": "sketch.lua", "bake": {"duration": 4, "pointsPerFrame": 2048}}
 //   {"name": "Dragon 5", "file": "dragon.lsystem", "fractalDepth": 5, "track": "Dragon", "start": 4, "duration": 1}
+//   {"name": "Loop", "file": "loop.mp4", "raster": {"mode": "hilbert", "shading": "density", "threshold": 0.1, "invert": false,
+//    "resolution": 256, "pointsPerFrame": 4096, "frameRate": 30}}   (an image or a video, traced as Import does)
 //   (objects naming the same "track" share it, one after another)
 //   "effects": [{"type": "vortex", "properties": {"strength": 1}, "keys": {"strength": [[0, 1], [2, 0]]}}]
 // "effects" on the recipe itself apply to everything. Several cameras, cut
@@ -221,7 +238,25 @@ private:
             const auto invalid = asset->bakeSettings.validate();
             if (!invalid.empty()) { return juce::Result::fail(juce::String(invalid)); }
         }
-        const auto decoded = decodeAsset(*asset);
+        // How an image or a video is traced.
+        const auto& raster = object["raster"];
+        if (raster.isObject()) {
+            auto& settings = asset->rasterSettings;
+            const auto mode = raster.getProperty("mode", "contours").toString();
+            if (mode != "contours" && mode != "scanlines" && mode != "hilbert") { return juce::Result::fail("A raster's mode is contours, scanlines or hilbert."); }
+            settings.mode = mode == "hilbert" ? RasterSettings::Mode::hilbert : mode == "scanlines" ? RasterSettings::Mode::scanlines : RasterSettings::Mode::contours;
+            const auto shading = raster.getProperty("shading", "density").toString();
+            if (shading != "density" && shading != "colour") { return juce::Result::fail("A raster's shading is density or colour."); }
+            settings.shading = shading == "colour" ? RasterSettings::Shading::colour : RasterSettings::Shading::density;
+            settings.threshold = number(raster, "threshold", settings.threshold);
+            settings.invert = static_cast<bool>(raster.getProperty("invert", settings.invert));
+            settings.resolution = static_cast<int>(number(raster, "resolution", settings.resolution));
+            settings.pointsPerFrame = static_cast<std::size_t>(number(raster, "pointsPerFrame", static_cast<double>(settings.pointsPerFrame)));
+            settings.videoFrameRate = number(raster, "frameRate", settings.videoFrameRate);
+            const auto invalid = settings.validate();
+            if (!invalid.empty()) { return juce::Result::fail(juce::String(invalid)); }
+        }
+        const auto decoded = decodeAsset(*asset, nullptr, nullptr, appFFmpeg());
         if (decoded.failed()) { return decoded; }
         auto clip = Document::makeClip(next++, *asset, number(object, "start", 0));
         const auto name = object["name"].toString();
