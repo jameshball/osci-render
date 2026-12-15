@@ -43,6 +43,8 @@
               file="Resources/licenses/third-party-harfbuzz.txt"/>
         <FILE id="9f3fb0" name="third-party-ijg-jpeg.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-ijg-jpeg.txt"/>
+        <FILE id="23749e" name="third-party-juce.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-juce.txt"/>
         <FILE id="2bb5cd" name="third-party-jux-switchbutton.txt" compile="0"
               resource="1" file="Resources/licenses/third-party-jux-switchbutton.txt"/>
         <FILE id="a538c6" name="third-party-libogg.txt" compile="0" resource="1"
@@ -77,6 +79,8 @@
               file="Resources/licenses/third-party-spout2.txt"/>
         <FILE id="af2d01" name="third-party-syphon.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-syphon.txt"/>
+        <FILE id="a5f151" name="third-party-text-agpl-3.0.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-text-agpl-3.0.txt"/>
         <FILE id="f45cf8" name="third-party-text-apache-2.0.txt" compile="0"
               resource="1" file="Resources/licenses/third-party-text-apache-2.0.txt"/>
         <FILE id="4f616c" name="third-party-tinyobjloader.txt" compile="0"

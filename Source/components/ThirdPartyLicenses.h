@@ -184,7 +184,7 @@ private:
 class Component final : public juce::Component {
 public:
     explicit Component(const juce::String& productName) : list(load()) {
-        intro.setText(productName + " is built with the open-source software below. Each is used under the license that follows it.", juce::dontSendNotification);
+        intro.setText(productName + " is free software under the GNU General Public License v3 (gnu.org/licenses/gpl-3.0), with no warranty. Its source code is at github.com/jameshball/osci-render. It is built with the open-source software below, each used under the license that follows it.", juce::dontSendNotification);
         intro.setFont(juce::FontOptions(13.0f));
         intro.setColour(juce::Label::textColourId, osci::Colours::textMuted());
         intro.setJustificationType(juce::Justification::topLeft);
@@ -205,7 +205,7 @@ public:
 
     void resized() override {
         auto area = getLocalBounds();
-        intro.setBounds(area.removeFromTop(32));
+        intro.setBounds(area.removeFromTop(58));
         card = area;
         viewport.setBounds(card.reduced(2, 6));
         list.layOut(viewport.getWidth() - viewport.getScrollBarThickness());

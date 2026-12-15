@@ -1,0 +1,8 @@
+Name: JUCE
+License: AGPL-3.0
+Version: 9.0.7
+URL: https://juce.com
+
+Copyright (c) Raw Material Software Limited
+
+Licensed under the GNU Affero General Public License, Version 3, whose full text is at the end of this list.

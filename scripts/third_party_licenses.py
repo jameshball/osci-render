@@ -45,10 +45,12 @@ BSD3 = """Redistribution and use in source and binary forms, with or without mod
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."""
 MIT = section(R / 'modules/osci_gui/THIRD_PARTY_NOTICES.md', 'Copyright (c) Neil Thapen\n', '## SwitchButton')
 APACHE_REF = 'Licensed under the Apache License, Version 2.0, whose full text is at the end of this list.'
+AGPL_REF = 'Licensed under the GNU Affero General Public License, Version 3, whose full text is at the end of this list.'
 
 # id: (name, version, license, url, products, platform, text)
 E = {
  'harfbuzz': ('HarfBuzz', '15.0.0', 'MIT', 'https://harfbuzz.github.io', ALL, None, f(J / 'juce_graphics/fonts/harfbuzz/COPYING')),
+ 'juce': ('JUCE', '9.0.7', 'AGPL-3.0', 'https://juce.com', ALL, None, 'Copyright (c) Raw Material Software Limited\n\n' + AGPL_REF),
  'sheenbidi': ('SheenBidi', '2.9.0', 'Apache-2.0', 'https://github.com/Tehreer/SheenBidi', ALL, None, 'Copyright (C) Muhammad Tayyab Akram.\n\n' + APACHE_REF),
  'lunasvg': ('LunaSVG', '3.5.0', 'MIT', 'https://github.com/sammycage/lunasvg', ALL, None, f(J / 'juce_graphics/drawables/lunasvg/LICENSE')),
  'plutovg': ('PlutoVG', '1.3.2', 'MIT', 'https://github.com/sammycage/plutovg', ALL, None, f(J / 'juce_graphics/drawables/lunasvg/plutovg/LICENSE')),
@@ -68,7 +70,8 @@ E = {
  'luajit': ('LuaJIT', '2.1', 'MIT', 'https://luajit.org', RM, None, f(R / 'modules/osci_scripting/third_party/LuaJIT/COPYRIGHT')),
  'melatonin-blur': ('melatonin_blur', '1.4.0', 'MIT', 'https://github.com/sudara/melatonin_blur', ALL, None, f(R / 'modules/melatonin_blur/LICENSE')),
  'gin-blur': ('Gin', '', 'BSD-3-Clause', 'https://github.com/FigBug/Gin', ALL, None, comment(R / 'modules/melatonin_blur/melatonin/implementations/gin.h', 3, 30)),
- 'chowdsp-utils': ('chowdsp_utils', '2.3.0', 'BSD-3-Clause', 'https://github.com/Chowdhury-DSP/chowdsp_utils', ALL, None, 'Copyright (c) Jatin Chowdhury\n\n' + BSD3),
+ 'chowdsp-utils': ('chowdsp_utils', '2.3.0', 'BSD-3-Clause, GPL-3.0', 'https://github.com/Chowdhury-DSP/chowdsp_utils', ALL, None,
+    'Copyright (c) Jatin Chowdhury\n\nchowdsp_dsp_data_structures, chowdsp_dsp_utils and chowdsp_filters are licensed under the GNU General Public License v3. The other modules are licensed as follows:\n\n' + BSD3),
  'types-list': ('types_list', '', 'MIT', 'https://github.com/jatinchowdhury18/types_list', ALL, None, f(C / 'common/chowdsp_core/third_party/types_list/LICENSE')),
  'short-alloc': ('short_alloc', '', 'MIT', 'https://howardhinnant.github.io/stack_alloc.html', ALL, None, comment(C / 'common/chowdsp_data_structures/third_party/short_alloc.h', 4, 24)),
  'xsimd': ('xsimd', '', 'BSD-3-Clause', 'https://github.com/xtensor-stack/xsimd', ALL, None, f(C / 'dsp/chowdsp_simd/third_party/xsimd/LICENSE')),
@@ -91,8 +94,17 @@ E = {
  'spout2': ('Spout2', '2.007.017', 'BSD-2-Clause', 'https://github.com/leadedge/Spout2/releases/tag/2.007.017', ALL, 'Windows',
     'SpoutLibrary.dll is the unchanged file from the Spout-SDK-binaries_2-007-017_1.zip release (SHA-256 31f12268169397bacd9048903d9ad711fae58b788e90a860598b21b1daae62eb).\n\n' + section(R / 'modules/osci_texture_interop/THIRD_PARTY_NOTICES.md', '## Spout2 License\n').replace('BSD 2-Clause License\n\n', '')),
 }
-APACHE = f(J / 'juce_graphics/unicode/sheenbidi/LICENSE')
-TEXTS = {'apache-2.0': ('Apache License 2.0', APACHE[:APACHE.index('END OF TERMS AND CONDITIONS') + len('END OF TERMS AND CONDITIONS')])}
+def terms(text):  # the license itself, without the appendix on applying it to your own work
+    return text[:text.index('END OF TERMS AND CONDITIONS') + len('END OF TERMS AND CONDITIONS')]
+def unmarkdown(text):
+    text = re.sub(r'^#+ ', '', text, flags=re.M)
+    text = re.sub(r'^-   ', '\n', text, flags=re.M)
+    return re.sub(r'<(https?://[^>]+)>', r'\1', text)
+# Texts several components share, shown once at the end: (name, SPDX id of the users, text).
+TEXTS = {
+    'apache-2.0': ('Apache License 2.0', 'Apache-2.0', terms(f(J / 'juce_graphics/unicode/sheenbidi/LICENSE'))),
+    'agpl-3.0': ('GNU Affero General Public License v3', 'AGPL-3.0', unmarkdown(terms(f(J / 'juce_gui_extra/native/typescript/webview-interop/LICENSE-AGPL.md')))),
+}
 
 for old in OUT.glob('third-party-*.txt'):
     old.unlink()
@@ -106,10 +118,10 @@ for key, (name, version, lic, url, products, platform, text) in E.items():
     fn = f'third-party-{key}.txt'
     (OUT / fn).write_text('\n'.join(head) + '\n\n' + text.strip() + '\n')
     for p in products: per[p].append(fn)
-for key, (name, text) in TEXTS.items():
+for key, (name, spdx, text) in TEXTS.items():
     fn = f'third-party-text-{key}.txt'
     (OUT / fn).write_text(f'Name: {name}\nKind: text\n\n' + text.strip() + '\n')
-    users = {p for k, e in E.items() if 'Apache' in e[2] for p in e[4]}
+    users = {p for e in E.values() if e[2] == spdx for p in e[4]}
     for p in users: per[p].append(fn)
 
 jucers = {'osci-render': 'osci-render.jucer', 'sosci': 'sosci.jucer', 'osci-motion': 'osci-motion.jucer'}
