@@ -26,6 +26,8 @@
               resource="1" file="Resources/motion/examples/First_lines.osci-motion"/>
         <FILE id="ExPrTitleCard" name="Title_card.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/Title_card.osci-motion"/>
+        <FILE id="ExPrTextAnims" name="Text_animations.osci-motion" compile="0"
+              resource="1" file="Resources/motion/examples/Text_animations.osci-motion"/>
         <FILE id="ExPrLogoSting" name="Logo_sting.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/Logo_sting.osci-motion"/>
         <FILE id="ExPrDragonCurve" name="Dragon_curve.osci-motion" compile="0"
