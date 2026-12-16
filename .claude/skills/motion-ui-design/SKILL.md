@@ -227,17 +227,18 @@ Make it interruptible:
 - Change the state on the click; the animation only shows it.
 - Never ignore or queue input while something is moving.
 
-### 9. Check the app's frames
+### 9. Check the app
 
-1. Launch with `OSCI_MOTION_SLOW_ANIMATIONS=20`
-   (`session.launch_app(label, env={...})`).
-2. Take clipped Jucewright screenshots in a loop, stamping each with the
-   elapsed time ÷ 20.
-3. Pick the frames nearest the mockup's times and compare them side by side.
-   `research/mockups/toolbar/probe_app_frames.py` and `sheet.py` show how.
-4. Repeat the reversal and retarget scenarios in the app.
-5. Zoom one settled frame (nearest neighbour) to check the 1 px details:
-   rings, hairlines and text centring.
+The app runs its animations at real speed only, so judge their timing on the
+mockup's frames, which the app's numbers come from. In the app:
+
+1. Compare a settled frame with the mockup and with the app before the
+   change (`render.py compare`); zoom it (nearest neighbour) to check the
+   1 px details: rings, hairlines and text centring.
+2. Try the reversal, the quick toggles and the retarget by hand.
+3. For a window of its own (a popup, a call-out), Jucewright's
+   `screenshot --source native` keeps its alpha, to composite it over a
+   capture of the editor.
 
 ### 10. Test and commit
 

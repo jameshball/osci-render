@@ -446,7 +446,7 @@ void MotionEditor::closeSearch(bool byMouse) {
             }
         };
         if (byMouse) {
-            juce::Timer::callAfterDelay(motion::style::animationMilliseconds(200), [owner, closing, gone] {
+            juce::Timer::callAfterDelay(200, [owner, closing, gone] {
                 if (owner != nullptr && owner->searchPopupClosing.get() == closing) {
                     closing->hide(gone);
                 }

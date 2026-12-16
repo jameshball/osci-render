@@ -22,9 +22,9 @@ public:
         if (shown == animation.getTargetState()) { return; }
         if (shown) {
             component.setVisible(true);
-            animation.animateTo(true, animationMilliseconds(140), juce::Easings::createEaseOut());
+            animation.animateTo(true, 140, juce::Easings::createEaseOut());
         } else {
-            animation.animateTo(false, animationMilliseconds(100), juce::Easings::createEaseIn(), [this] {
+            animation.animateTo(false, 100, juce::Easings::createEaseIn(), [this] {
                 if (!animation.getTargetState()) { component.setVisible(false); }
             });
         }

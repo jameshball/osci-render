@@ -74,8 +74,7 @@ People change their mind halfway, so every animation must handle it.
   - toggle it five times quickly (it must end in the last state asked for);
   - retarget it mid-glide.
 
-  Do this in the mockup's scenarios and in the app with
-  `OSCI_MOTION_SLOW_ANIMATIONS`.
+  Do this in the mockup's scenarios, then by hand in the app.
 
 ## Hover and pointer
 
