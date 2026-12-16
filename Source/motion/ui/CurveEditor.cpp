@@ -992,6 +992,7 @@ void MotionCurveEditor::mouseWheelMove(const juce::MouseEvent& event, const juce
     if (drag.has_value()) {
         return;
     }
+    if (smoothWheel.take(event, wheel)) { return; }
     userView = true;
     follow.userMoved();
     using Gesture = motion::ui::WheelGesture;

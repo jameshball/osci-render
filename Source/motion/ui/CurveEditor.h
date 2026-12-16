@@ -83,6 +83,7 @@ public:
     void zoomTime(float x, double factor);
 
 private:
+    osci::SmoothWheel smoothWheel {*this};
     using KeyRef = motion::CurveKey;
     bool userView = false;
     enum class DragMode { key, incoming, outgoing, scaleLeft, scaleRight };

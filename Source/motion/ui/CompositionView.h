@@ -203,6 +203,7 @@ public:
     bool keyPressed(const juce::KeyPress& key) override;
 
 private:
+    osci::SmoothWheel smoothWheel {*this};
     motion::Id selected = 0;
     // Why the scene is empty at the playhead, and where the next visual starts.
     juce::String emptyMessage() const;

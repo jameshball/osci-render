@@ -211,6 +211,7 @@ void MotionTimelineView::scrollAtEdge() {
 void MotionTimelineView::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) {
     ensureTrackRows();
     if (dragging()) { return; }
+    if (smoothWheel.take(event, wheel)) { return; }
     using Gesture = motion::ui::WheelGesture;
     const Gesture gesture(event.mods, wheel);
     if (gesture.kind == Gesture::Kind::zoomTime) {

@@ -1140,7 +1140,9 @@ void MotionCompositionView::mouseWheelMove(const juce::MouseEvent& event, const 
     if (navigating || edit.active()) { return; }
     // Over a handle with a count, scrolling steps it.
     hoverGeneratorHandle = handleAt(event.position);
-    if (hoverGeneratorHandle >= 0 && !wheel.isInertial && stepHandleCount(std::abs(wheel.deltaY) >= std::abs(wheel.deltaX) ? wheel.deltaY : -wheel.deltaX)) { return; }
+    if (!smoothWheel.isSlice() && hoverGeneratorHandle >= 0 && !wheel.isInertial && stepHandleCount(std::abs(wheel.deltaY) >= std::abs(wheel.deltaX) ? wheel.deltaY : -wheel.deltaX)) { return; }
+    // A mouse wheel's clicks dolly in a glide rather than a jump.
+    if (smoothWheel.take(event, wheel)) { return; }
     const auto pixels = juce::Point<double>(wheel.deltaX, wheel.deltaY) * 256.0;
     // Orbiting and panning carry on with the trackpad's momentum once the
     // fingers lift, as scrolling does anywhere; zooming stops where it is let go.

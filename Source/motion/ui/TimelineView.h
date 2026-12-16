@@ -225,6 +225,7 @@ public:
     bool setSelectedInterpolation(motion::Interpolation shape);
 
 private:
+    osci::SmoothWheel smoothWheel {*this};
     double pixelsPerSecond = 70;
     std::uint64_t viewGeneration = 0;
     double scrollTime = 0;
