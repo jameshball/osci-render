@@ -138,8 +138,10 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
         content.addAndMakeVisible(*button);
     }
     more.onClick = [this] {
+        const auto before = motion::style::shownChildren(content);
         showMore = more.getToggleState();
         refresh();
+        motion::style::fadeInAppeared(content, before);
     };
     content.addAndMakeVisible(more);
     for (auto [chip, beats] : {std::pair {&hertz, false}, std::pair {&beatsChip, true}}) {

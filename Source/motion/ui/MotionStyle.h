@@ -232,20 +232,36 @@ private:
 };
 
 // A fold's chevron in `arrow` (8 px square): down when open, right when folded.
-inline void drawFold(juce::Graphics& g, juce::Rectangle<float> arrow, bool open, juce::Colour colour) {
-    juce::Path chevron;
-    if (open) {
-        chevron.startNewSubPath(arrow.getX(), arrow.getY() + 2);
-        chevron.lineTo(arrow.getCentreX(), arrow.getBottom() - 2);
-        chevron.lineTo(arrow.getRight(), arrow.getY() + 2);
-    } else {
-        chevron.startNewSubPath(arrow.getX() + 2, arrow.getY());
-        chevron.lineTo(arrow.getRight() - 2, arrow.getCentreY());
-        chevron.lineTo(arrow.getX() + 2, arrow.getBottom());
+// What of `parent`'s children shows now, to tell what a change brings in.
+inline std::vector<juce::Component*> shownChildren(juce::Component& parent) {
+    std::vector<juce::Component*> shown;
+    for (auto* child : parent.getChildren()) {
+        if (child->isVisible()) { shown.push_back(child); }
     }
+    return shown;
+}
+// Fades in, quickly (120 ms), the children of `parent` shown now that were
+// not in `before`: rows a fold opened read as revealed, not swapped in.
+inline void fadeInAppeared(juce::Component& parent, const std::vector<juce::Component*>& before) {
+    for (auto* child : parent.getChildren()) {
+        if (!child->isVisible() || std::find(before.begin(), before.end(), child) != before.end()) { continue; }
+        // From nothing: fadeIn leaves a component already shown as it is.
+        child->setAlpha(0.0f);
+        juce::Desktop::getInstance().getAnimator().fadeIn(child, animationMilliseconds(120));
+    }
+}
+
+// `open` 0 points right (folded), 1 down; between, it is turning.
+inline void drawFold(juce::Graphics& g, juce::Rectangle<float> arrow, float open, juce::Colour colour) {
+    juce::Path chevron;
+    chevron.startNewSubPath(arrow.getX() + 2, arrow.getY());
+    chevron.lineTo(arrow.getRight() - 2, arrow.getCentreY());
+    chevron.lineTo(arrow.getX() + 2, arrow.getBottom());
+    chevron.applyTransform(juce::AffineTransform::rotation(open * juce::MathConstants<float>::halfPi, arrow.getCentreX(), arrow.getCentreY()));
     g.setColour(colour);
     g.strokePath(chevron, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
+inline void drawFold(juce::Graphics& g, juce::Rectangle<float> arrow, bool open, juce::Colour colour) { drawFold(g, arrow, open ? 1.0f : 0.0f, colour); }
 
 // "More" / "Less" (or its own words): a caption with a chevron that folds a
 // section open.
@@ -266,13 +282,38 @@ public:
     void paintButton(juce::Graphics& g, bool highlighted, bool) override {
         auto area = getLocalBounds().toFloat();
         const auto open = getToggleState();
-        drawFold(g, area.removeFromLeft(12).withSizeKeepingCentre(8, 8), open, highlighted ? osci::Colours::text() : osci::Colours::textMuted());
+        // Set from elsewhere (a panel rebuilt open), it is simply open.
+        if (turnTo != (open ? 1.0f : 0.0f)) {
+            turnFrom = turnTo = open ? 1.0f : 0.0f;
+            turning.reset();
+        }
+        drawFold(g, area.removeFromLeft(12).withSizeKeepingCentre(8, 8), turn(animationClock()), highlighted ? osci::Colours::text() : osci::Colours::textMuted());
         g.setFont(caption());
         g.drawText(open ? opened : closed, area.withTrimmedLeft(2), juce::Justification::centredLeft, false);
     }
 
 private:
+    static constexpr double turnTime = 150.0;
+    // Clicked, the fold turns to its new way from wherever it had got to.
+    void clicked() override {
+        const auto now = animationClock();
+        turnFrom = turn(now);
+        turnTo = getToggleState() ? 1.0f : 0.0f;
+        turnStart = now;
+        turning.emplace(this, [this] {
+            repaint();
+            if (animationClock() - turnStart >= turnTime) { turning.reset(); }
+        });
+    }
+    float turn(double now) const {
+        const auto t = static_cast<float>(juce::jlimit(0.0, 1.0, (now - turnStart) / turnTime));
+        return turnFrom + (turnTo - turnFrom) * curve(t);
+    }
     juce::String closed, opened;
+    float turnFrom = 0.0f, turnTo = 0.0f;
+    double turnStart = 0.0;
+    std::optional<juce::VBlankAttachment> turning;
+    std::function<float(float)> curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
 };
 
 // Properties' rows share one grid: three value columns, then a gutter

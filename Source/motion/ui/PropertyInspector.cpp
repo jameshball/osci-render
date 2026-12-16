@@ -581,8 +581,10 @@ void MotionPropertyInspector::build() {
     const auto making = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return !row->first; });
     if (making <= surfaceBegin) { std::rotate(making, surfaceBegin, surfaceEnd); }
     advanced.onClick = [this] {
+        const auto before = motion::style::shownChildren(content);
         refreshValues();
         layoutContent();
+        motion::style::fadeInAppeared(content, before);
     };
     content.addChildComponent(advanced);
     surfaceTiles.reset();
