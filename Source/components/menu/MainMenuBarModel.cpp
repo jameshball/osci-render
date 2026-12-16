@@ -257,12 +257,24 @@ void MainMenuBarModel::addItemsTo(juce::PopupMenu& menu, int topLevelMenuIndex, 
 }
 
 void MainMenuBarModel::menuItemSelected(int menuItemID, int topLevelMenuIndex) {
-    if (customMenuSelectedLogic && customMenuSelectedLogic(menuItemID, topLevelMenuIndex)) {
+    // Copied, as the item's own handler may rebuild the menus and replace this one while it runs.
+    const auto customLogic = customMenuSelectedLogic;
+    if (customLogic && customLogic(menuItemID, topLevelMenuIndex)) {
         return;
     }
-    auto& mi = menuItems[topLevelMenuIndex][menuItemID - 1];
-    if (mi.action)
-        mi.action();
+    // An item a custom menu built but refused (a rate the device can no longer run) has no entry here.
+    if (topLevelMenuIndex < 0 || topLevelMenuIndex >= (int) menuItems.size()) {
+        return;
+    }
+    const auto& items = menuItems[(size_t) topLevelMenuIndex];
+    if (menuItemID < 1 || menuItemID > (int) items.size()) {
+        return;
+    }
+    // Copied: an action may rebuild the menus, and with them this item.
+    const auto action = items[(size_t) menuItemID - 1].action;
+    if (action) {
+        action();
+    }
 }
 
 void MainMenuBarModel::setMenuItemEnabled(int topLevelMenuIndex, const juce::String& name, std::function<bool()> isEnabled) {
