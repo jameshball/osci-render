@@ -138,7 +138,9 @@ private:
             }
         }
         const auto fill = [](juce::ComboBox& box, std::vector<std::pair<motion::Id, juce::String>>& listed, std::vector<std::pair<motion::Id, juce::String>> items, motion::Id current) {
-            if (items != listed) {
+            // Filled at first even when there is nothing to list, so None is
+            // a choice drawn as any other, not the empty box's placeholder.
+            if (items != listed || box.getNumItems() == 0) {
                 listed = std::move(items);
                 box.clear(juce::dontSendNotification);
                 box.addItem("None", 1);
