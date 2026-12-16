@@ -23,6 +23,17 @@ namespace {
         return preferredSize;
     }
 
+    constexpr double kDefaultLuaLayoutSize = -0.7;
+
+    // Projects saved before the Lua panel had been laid out hold a size that is not a number.
+    double sanitiseLuaLayoutSize(double preferredSize) {
+        if (!std::isfinite(preferredSize) || preferredSize >= 0.0) {
+            return kDefaultLuaLayoutSize;
+        }
+
+        return preferredSize;
+    }
+
     bool isBinaryFile(const juce::String& name) {
         return !osci::files::isCodeEditable(name);
     }
@@ -109,7 +120,7 @@ OscirenderAudioProcessorEditor::OscirenderAudioProcessorEditor(OscirenderAudioPr
     }
 
     double codeEditorLayoutPreferredSize = sanitiseCodeEditorMainPanelSize(std::any_cast<double>(audioProcessor.getProperty("codeEditorLayoutPreferredSize", kDefaultCodeEditorMainPanelSize)));
-    double luaLayoutPreferredSize = std::any_cast<double>(audioProcessor.getProperty("luaLayoutPreferredSize", -0.7));
+    double luaLayoutPreferredSize = sanitiseLuaLayoutSize(std::any_cast<double>(audioProcessor.getProperty("luaLayoutPreferredSize", kDefaultLuaLayoutSize)));
 
     layout.setItemLayout(0, -0.3, -1.0, codeEditorLayoutPreferredSize);
     layout.setItemLayout(1, RESIZER_BAR_SIZE, RESIZER_BAR_SIZE, RESIZER_BAR_SIZE);
@@ -592,7 +603,11 @@ void OscirenderAudioProcessorEditor::resized() {
     if (editorVisible) {
         audioProcessor.setProperty("codeEditorLayoutPreferredSize", sanitiseCodeEditorMainPanelSize(layout.getItemCurrentRelativeSize(0)));
     }
-    audioProcessor.setProperty("luaLayoutPreferredSize", luaLayout.getItemCurrentRelativeSize(0));
+    // Until a Lua file has been laid out the layout has no size, and so no proportion to keep.
+    const double luaLayoutSize = luaLayout.getItemCurrentRelativeSize(0);
+    if (std::isfinite(luaLayoutSize)) {
+        audioProcessor.setProperty("luaLayoutPreferredSize", luaLayoutSize);
+    }
 
     repaint();
 }
@@ -818,13 +833,12 @@ void OscirenderAudioProcessorEditor::resetWindowSizeAndPosition() {
     layout.setItemLayout(1, RESIZER_BAR_SIZE, RESIZER_BAR_SIZE, RESIZER_BAR_SIZE);
     layout.setItemLayout(2, -0.0, -1.0, -(1.0 + kDefaultCodeEditorMainPanelSize));
 
-    constexpr double defaultLuaLayoutSize = -0.7;
-    luaLayout.setItemLayout(0, -0.3, -1.0, defaultLuaLayoutSize);
+    luaLayout.setItemLayout(0, -0.3, -1.0, kDefaultLuaLayoutSize);
     luaLayout.setItemLayout(1, RESIZER_BAR_SIZE, RESIZER_BAR_SIZE, RESIZER_BAR_SIZE);
-    luaLayout.setItemLayout(2, -0.1, -1.0, -(1.0 + defaultLuaLayoutSize));
+    luaLayout.setItemLayout(2, -0.1, -1.0, -(1.0 + kDefaultLuaLayoutSize));
 
     audioProcessor.setProperty("codeEditorLayoutPreferredSize", kDefaultCodeEditorMainPanelSize);
-    audioProcessor.setProperty("luaLayoutPreferredSize", defaultLuaLayoutSize);
+    audioProcessor.setProperty("luaLayoutPreferredSize", kDefaultLuaLayoutSize);
     settings.resetLayoutToDefault();
     resized();
 }

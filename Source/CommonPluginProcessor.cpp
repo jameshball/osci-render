@@ -761,6 +761,12 @@ void CommonAudioProcessor::saveProperties(juce::XmlElement& xml) {
     auto propertiesXml = xml.createNewChildElement("properties");
 
     for (auto& property : properties) {
+        // A size worked out before its panel was laid out can be NaN: such a value is left unsaved.
+        const auto* floatValue = std::any_cast<float>(&property.second);
+        const auto* doubleValue = std::any_cast<double>(&property.second);
+        if ((floatValue != nullptr && !std::isfinite(*floatValue)) || (doubleValue != nullptr && !std::isfinite(*doubleValue))) {
+            continue;
+        }
         auto element = propertiesXml->createNewChildElement("property");
         element->setAttribute("key", property.first);
         if (std::any_cast<int>(&property.second) != nullptr) {
