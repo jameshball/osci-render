@@ -34,6 +34,9 @@ MotionProcessor::MotionProcessor()
     // A parameter dragged after a document edit is its own undo step, never
     // joined to the edit's.
     document.onUndoStep = [this] { lastUndoParamId = {}; };
+    fullBake.start = [this] {
+        if (publishedBake != nullptr) { hiddenLineBaker.start(publishedBake, preparationSampleRate, publishedBake->frameOf(position.load())); }
+    };
     document.onChanged = [this] {
         // The loop range reaches the audio thread with every edit, editor or not.
         const auto& project = document.project();
@@ -89,6 +92,7 @@ MotionProcessor::~MotionProcessor() {
     visualiserParameters.applyExternalModulation = nullptr;
     recordingParameters.canvasWidth.removeListener(this);
     recordingParameters.canvasHeight.removeListener(this);
+    fullBake.stopTimer();
     blender.reset();
     textures.reset();
     preparationWorker.reset();
@@ -139,8 +143,10 @@ void MotionProcessor::handleAsyncUpdate() {
         if (publishedBake != nullptr && previous != nullptr) { publishedBake->inherit(*previous); }
         composition.publish(std::move(result->composition));
         if (publishedBake != nullptr) {
-            hiddenLineBaker.start(publishedBake, preparationSampleRate, publishedBake->frameOf(position.load()));
+            hiddenLineBaker.start(publishedBake, preparationSampleRate, publishedBake->frameOf(position.load()), 1);
+            fullBake.startTimer(fullBakeDelayMilliseconds);
         } else {
+            fullBake.stopTimer();
             hiddenLineBaker.stop();
         }
     }

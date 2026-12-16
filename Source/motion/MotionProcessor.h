@@ -208,4 +208,14 @@ private:
     std::uint64_t unrestoredGeneration = 0, unrestoredRevision = 0;
     juce::String restoreError;
     motion::hidden::Baker hiddenLineBaker;
+    // Edits in quick succession (a drag) bake on one thread, the frame being
+    // shown first; every core joins once the edits pause.
+    static constexpr int fullBakeDelayMilliseconds = 300;
+    struct FullBake : juce::Timer {
+        std::function<void()> start;
+        void timerCallback() override {
+            stopTimer();
+            start();
+        }
+    } fullBake;
 };

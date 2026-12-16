@@ -19,15 +19,15 @@ public:
     }
 
     // Replaces any bake in progress. Its workers run at low priority, so they
-    // can use every core but two without the editor, the Scope or the audio
-    // waiting on them.
-    void start(std::shared_ptr<Bake> bake, double sampleRate, std::size_t firstFrame) {
+    // can use every core but two (at most `most`) without the editor, the
+    // Scope or the audio waiting on them.
+    void start(std::shared_ptr<Bake> bake, double sampleRate, std::size_t firstFrame, unsigned most = 8) {
         stop();
         if (bake == nullptr || bake->project == nullptr || bake->complete()) { return; }
         bake->focusOn(firstFrame);
         cancel = std::make_shared<std::atomic<bool>>(false);
         const auto cores = std::thread::hardware_concurrency();
-        const auto threads = std::clamp<unsigned>(cores > 2 ? cores - 2 : 1u, 1u, 8u);
+        const auto threads = std::clamp<unsigned>(cores > 2 ? cores - 2 : 1u, 1u, std::max(1u, most));
         for (unsigned index = 0; index < threads; ++index) {
             auto done = std::make_shared<std::atomic<bool>>(false);
             auto thread = std::make_unique<WorkerThread>([bake, sampleRate, flag = cancel, done] {
