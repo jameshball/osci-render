@@ -404,9 +404,13 @@ void MotionEditor::openSearch(const juce::String& query) {
         refreshSearch();
         return;
     }
-    searchPopupClosing.reset();
     buildSearchIndex();
-    searchPopup = std::make_unique<motion::ui::SearchPopup>(searchField);
+    // One still going turns back from where it has got to.
+    if (searchPopupClosing != nullptr) {
+        searchPopup = std::move(searchPopupClosing);
+    } else {
+        searchPopup = std::make_unique<motion::ui::SearchPopup>(searchField);
+    }
     searchPopup->results.onRun = [this](const motion::search::Result& result, bool byMouse) { runSearchResult(result, byMouse); };
     searchPopup->onClickedAway = [this] {
         // After the click has gone where it was meant to.
@@ -427,19 +431,30 @@ void MotionEditor::openSearch(const juce::String& query) {
 }
 
 void MotionEditor::closeSearch(bool byMouse) {
-    if (byMouse && searchPopup != nullptr) {
-        // The chosen row stays lit a moment, as a menu's does, so a second
+    if (searchPopup != nullptr) {
+        // It fades out where it is, kept until gone; closed by a click, the
+        // chosen row stays lit a moment first, as a menu's does, so a second
         // click of a double-click lands on it.
         searchPopupClosing = std::move(searchPopup);
         searchPopupClosing->onClickedAway = nullptr;
         searchPopupClosing->results.onRun = nullptr;
-        juce::Timer::callAfterDelay(300, [owner = juce::Component::SafePointer<MotionEditor>(this)] {
-            if (owner != nullptr) {
+        auto* closing = searchPopupClosing.get();
+        const auto owner = juce::Component::SafePointer<MotionEditor>(this);
+        const auto gone = [owner, closing] {
+            if (owner != nullptr && owner->searchPopupClosing.get() == closing) {
                 owner->searchPopupClosing.reset();
             }
-        });
+        };
+        if (byMouse) {
+            juce::Timer::callAfterDelay(motion::style::animationMilliseconds(200), [owner, closing, gone] {
+                if (owner != nullptr && owner->searchPopupClosing.get() == closing) {
+                    closing->hide(gone);
+                }
+            });
+        } else {
+            closing->hide(gone);
+        }
     }
-    searchPopup.reset();
     // Closed with nothing run: the words that found nothing to run, and the
     // words searched last.
     if (!searchRan) {

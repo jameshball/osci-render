@@ -115,6 +115,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     osci::SmoothWheel::slowdown = motion::style::animationSlowdown();
     osci::HoverFade::slowdown = motion::style::animationSlowdown();
     osci::Glide::slowdown = motion::style::animationSlowdown();
+    osci::WindowEntrance::slowdown = motion::style::animationSlowdown();
     cameraRig.onOrbit = [this](const juce::String& text) { statusBar.show(text, MotionStatusBar::Kind::notice); };
     sliderBakes.onStatus = [this](const juce::String& text, bool error) {
         statusBar.show(text, error ? MotionStatusBar::Kind::error : MotionStatusBar::Kind::notice);
@@ -438,6 +439,29 @@ void MotionEditor::showPopover(std::unique_ptr<juce::Component> content, juce::R
     if (popover != nullptr) { popover->removeKeyListener(&popoverKeys); }
     popover = &box;
     box.addKeyListener(&popoverKeys);
+    // It comes away from its anchor: down when below it, up when above,
+    // and so on.
+    const auto screenAnchor = localAreaToGlobal(anchor);
+    const auto placed = box.getScreenBounds();
+    juce::Point<float> from;
+    if (placed.getY() >= screenAnchor.getCentreY() && placed.getX() < screenAnchor.getRight() && placed.getRight() > screenAnchor.getX()) {
+        from = {0.0f, -4.0f};
+    } else if (placed.getBottom() <= screenAnchor.getCentreY() && placed.getX() < screenAnchor.getRight() && placed.getRight() > screenAnchor.getX()) {
+        from = {0.0f, 4.0f};
+    } else {
+        from = {placed.getCentreX() < screenAnchor.getCentreX() ? 4.0f : -4.0f, 0.0f};
+    }
+    popoverOffset = {};
+    box.setAlpha(0.0f);
+    popoverEntrance.onFrame = [this, shown = juce::Component::SafePointer<juce::CallOutBox>(&box)] {
+        if (shown == nullptr) { return; }
+        const auto offset = popoverEntrance.offset();
+        shown->setBounds(shown->getBounds() - popoverOffset + offset);
+        popoverOffset = offset;
+        shown->setAlpha(popoverEntrance.alpha());
+    };
+    popoverEntrance.reset();
+    popoverEntrance.enter(from);
     // Escape in a field closes the popover, as it does anywhere else in it.
     std::vector<juce::TextEditor*> fields;
     for (auto* child : panel->getChildren()) {

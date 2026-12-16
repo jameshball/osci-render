@@ -593,6 +593,10 @@ private:
     std::optional<QueuedSourceSettings> queuedSourceSettings;
     void applySourceSettings(motion::Id asset, motion::RasterSettings settings);
     juce::Component::SafePointer<juce::CallOutBox> popover;
+    // The popover coming in: quickly there, sliding a few pixels away from
+    // what it points at.
+    osci::WindowEntrance popoverEntrance {*this};
+    juce::Point<int> popoverOffset;
     // A popover's window passes on the keys nothing in it used, for the
     // shortcuts that work behind it (behindPopover).
     struct PopoverKeys final : juce::KeyListener {

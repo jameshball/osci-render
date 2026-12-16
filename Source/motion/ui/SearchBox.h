@@ -222,6 +222,7 @@ public:
         selected = firstRow();
         list.setSize(getWidth(), contentHeight());
         viewport.setViewPosition(0, 0);
+        list.snap();
         repaint();
         list.repaint();
         // Read out: how many there are and the first.
@@ -245,7 +246,12 @@ public:
             next = (next + delta + static_cast<int>(lines.size())) % static_cast<int>(lines.size());
             if (lines[static_cast<size_t>(next)].row >= 0) { break; }
         }
+        // Held down, the keys repeat faster than a glide: it keeps up.
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        const auto repeating = now - lastMove < 120.0;
+        lastMove = now;
         select(next);
+        if (repeating) { list.chosen.snap(list.boundsOf(selected)); }
         if (!rowNote.isEmpty()) {
             rowNote = {};
             repaint();
@@ -413,7 +419,7 @@ private:
                 viewport.setViewPosition(0, top + rowHeight - view.getHeight());
             }
         }
-        list.repaint();
+        list.aim();
     }
 
     // The title with the typed letters marked, in at most `width`.
@@ -551,6 +557,18 @@ private:
         SearchResults* owner = nullptr;
         int hovered = -1;
         void paint(juce::Graphics& g) override {
+            // The pointer's wash, then the chosen row's fill and bar: each
+            // one thing that glides from row to row.
+            if (pointer.alpha() > 0.0f) {
+                g.setColour(style::hoverFill().withMultipliedAlpha(pointer.alpha()));
+                g.fillRoundedRectangle(pointer.bounds(), style::radiusControl);
+            }
+            if (chosen.alpha() > 0.0f) {
+                g.setColour(style::accentFill().withMultipliedAlpha(chosen.alpha()));
+                g.fillRoundedRectangle(chosen.bounds(), style::radiusControl);
+                g.setColour(style::accent().withMultipliedAlpha(chosen.alpha()));
+                g.fillRoundedRectangle(juce::Rectangle<float>(5.0f, chosen.bounds().getCentreY() - 9.0f, 2.0f, 18.0f), 1.0f);
+            }
             const auto clip = g.getClipBounds();
             int y = 0;
             bool first = true;
@@ -576,16 +594,7 @@ private:
                 first = false;
                 if (!area.intersects(clip)) { continue; }
                 const auto& result = *owner->resultOf(line);
-                const auto chosen = static_cast<int>(index) == owner->selected;
                 const auto dimmed = result.unavailable.isNotEmpty();
-                if (chosen || static_cast<int>(index) == hovered) {
-                    g.setColour(chosen ? style::accentFill() : style::hoverFill());
-                    g.fillRoundedRectangle(area.reduced(4, 1).toFloat(), style::radiusControl);
-                    if (chosen) {
-                        g.setColour(style::accent());
-                        g.fillRoundedRectangle(juce::Rectangle<float>(5.0f, static_cast<float>(area.getCentreY() - 9), 2.0f, 18.0f), 1.0f);
-                    }
-                }
                 drawMark(g, *result.entry, {static_cast<float>(search_style::markCentre), static_cast<float>(area.getCentreY())}, osci::Colours::textMuted().withMultipliedAlpha(dimmed ? .5f : 1.0f));
                 auto row = area.withTrimmedLeft(search_style::textStart).withTrimmedRight(10);
                 const auto rightWidth = drawRight(g, result, row, dimmed);
@@ -614,21 +623,48 @@ private:
             const auto line = owner->lineAt(event.y);
             if (line < 0 || owner->lines[static_cast<size_t>(line)].row < 0 || !event.mouseWasClicked()) { return; }
             owner->selected = line;
-            repaint();
+            aim();
             if (owner->onRun != nullptr) { owner->onRun(*owner->resultOf(owner->lines[static_cast<size_t>(line)]), true); }
         }
         void setHovered(int line) {
             if (line >= 0 && owner->lines[static_cast<size_t>(line)].row < 0) { line = -1; }
             if (line == hovered) { return; }
             hovered = line;
-            repaint();
+            aim();
         }
+        // Where a line's highlight goes, or nothing for none.
+        std::optional<juce::Rectangle<float>> boundsOf(int line) const {
+            if (line < 0 || line >= static_cast<int>(owner->lines.size())) { return std::nullopt; }
+            return juce::Rectangle<int>(0, owner->lineTop(line), getWidth(), rowHeight).reduced(4, 1).toFloat();
+        }
+        // The pointer's wash shows on any row but the chosen one.
+        std::optional<juce::Rectangle<float>> pointed() const { return hovered == owner->selected ? std::nullopt : boundsOf(hovered); }
+        void aim() {
+            chosen.aim(boundsOf(owner->selected));
+            pointer.aim(pointed());
+        }
+        // New results are there at once: so are their highlights.
+        void snap() {
+            if (hovered >= static_cast<int>(owner->lines.size()) || (hovered >= 0 && owner->lines[static_cast<size_t>(hovered)].row < 0)) { hovered = -1; }
+            chosen.snap(boundsOf(owner->selected));
+            pointer.snap(pointed());
+        }
+        void resized() override {
+            if (getWidth() != width) {
+                width = getWidth();
+                snap();
+            }
+        }
+        // Quick, as arrows are pressed and held through a list.
+        osci::Glide chosen {*this, 120.0}, pointer {*this, 120.0};
+        int width = 0;
     };
 
     std::vector<Group> groups;
     std::vector<Line> lines;
     juce::String query, listNote, rowNote;
     int selected = -1;
+    double lastMove = 0.0;
     osci::ScrollFadeViewport viewport;
     List list;
 };
@@ -649,6 +685,7 @@ public:
         juce::Desktop::getInstance().addGlobalMouseListener(&clicks);
         setLookAndFeel(&field.getLookAndFeel());
         watch.startTimerHz(5);
+        entrance.onFrame = [this] { layout(); };
     }
     ~SearchWindow() override {
         juce::Desktop::getInstance().removeGlobalMouseListener(&clicks);
@@ -656,13 +693,26 @@ public:
         setLookAndFeel(nullptr);
     }
 
+    // Comes in from the field, dropping the last few pixels into place
+    // (osci::WindowEntrance). Shown again while going, it turns back from
+    // where it is.
     void show() {
         if (!isOnDesktop()) {
             addToDesktop(juce::ComponentPeer::windowIsTemporary | juce::ComponentPeer::windowIgnoresKeyPresses | juce::ComponentPeer::windowHasDropShadow);
         }
+        if (!isVisible()) { setAlpha(0.0f); }
         place();
         setVisible(true);
         toFront(false);
+        entrance.enter({0.0f, -6.0f});
+    }
+    // Fades out where it is, then `hidden` is called (later, once it is
+    // out of sight).
+    void hide(std::function<void()> hidden = {}) {
+        entrance.leave([safe = juce::Component::SafePointer<SearchWindow>(this), hidden = std::move(hidden)] {
+            if (safe != nullptr) { safe->setVisible(false); }
+            if (hidden) { hidden(); }
+        });
     }
     // Under the field, at least as wide as a readable row (at most 640):
     // when wider than the field, lined up with its right edge; kept within
@@ -679,7 +729,10 @@ public:
         if (display != nullptr) {
             bounds = bounds.constrainedWithin(display->userArea.reduced(8));
         }
-        setBounds(bounds);
+        // Its height follows the results at once, as they change with each
+        // key typed.
+        placed = bounds;
+        layout();
     }
     void paint(juce::Graphics& g) override { style::fillFloatingPanel(g, getLocalBounds().toFloat(), style::popoverSurface()); }
 
@@ -690,6 +743,10 @@ protected:
     juce::Component& field;
 
 private:
+    void layout() {
+        setBounds(placed + entrance.offset());
+        setAlpha(entrance.alpha());
+    }
     void componentMovedOrResized(juce::Component&, bool, bool) override { place(); }
     void away() {
         if (onClickedAway) { onClickedAway(); }
@@ -716,6 +773,8 @@ private:
     juce::Component::SafePointer<juce::Component> top;
     Clicks clicks {*this};
     Watch watch {*this};
+    juce::Rectangle<int> placed;
+    osci::WindowEntrance entrance {*this};
 };
 
 // The results, under the field.
@@ -755,7 +814,7 @@ public:
         addChildComponent(action);
         onClickedAway = [this] {
             stopTimer();
-            setVisible(false);
+            hide();
         };
     }
     // Says `text` for a few seconds, with `actionLabel` doing `act` if given.
@@ -764,7 +823,7 @@ public:
         action.setButtonText(actionLabel);
         action.setVisible(actionLabel.isNotEmpty());
         action.onClick = [this, act] {
-            setVisible(false);
+            hide();
             if (act) { act(); }
         };
         // Long enough to read: a second for every few words, and more with
@@ -800,7 +859,7 @@ private:
         remaining -= getTimerInterval();
         if (remaining <= 0) {
             stopTimer();
-            setVisible(false);
+            hide();
         }
     }
     int remaining = 0;
