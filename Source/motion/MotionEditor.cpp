@@ -300,7 +300,6 @@ void MotionEditor::setUpCompositionNavigation() {
 
 void MotionEditor::setUpTransport() {
     // In the status bar, as wide as its routing says.
-    outputButton.setInStatusBar(true);
     outputButton.onWidthChanged = [this] { resized(); };
     outputButton.setRouting(processor.getRouting(), outputDevice().outputs > 0);
     outputButton.onClick = [this] { showOutputPanel(); };

@@ -88,41 +88,43 @@ public:
         repaint();
         if (onWidthChanged) { onWidthChanged(); }
     }
-    // In the status bar, by the rates: smaller, and naming itself, as it
-    // has no label beside it there.
-    void setInStatusBar(bool value) {
-        inStatusBar = value;
-        repaint();
+    // Short of room, the field drops its own name (its tooltip has it).
+    void setLabelled(bool value) {
+        if (labelled != value) {
+            labelled = value;
+            repaint();
+        }
     }
-    // As wide as what it says (in the status bar).
-    int idealWidth() const {
+    // As wide as what it says, with its name or not.
+    int idealWidth(bool withLabel = true) const {
         using namespace motion::ui::output;
-        const auto font = motion::style::caption();
+        const auto font = motion::style::body();
         const auto width = [&](const juce::String& text) { return static_cast<int>(std::ceil(juce::TextLayout::getStringWidth(font, text))) + 2; };
         // The insets paintButton keeps: 8 either side, and the chevron's 16.
-        int needed = 8 + width("Output") + 8 + 16 + 8;
+        int needed = 8 + (withLabel ? width("Output") + 8 : 0) + 16 + 8;
         if (!open || (!routing.soundOn() && !routing.beamOn())) { return needed + width(open ? "Nothing" : "No audio device"); }
         if (routing.soundOn()) { needed += 12 + width("Sound " + range(routing.sound, 2)) + 10; }
         if (routing.beamOn()) { needed += 12 + width(beamText()) + 10; }
         return needed;
     }
-    void paintButton(juce::Graphics& g, bool highlighted, bool down) override {
+    void buttonStateChanged() override { fade.follow(*this); }
+    // A field in the top bar beside search: its fill, and an edge that
+    // brightens on hover.
+    void paintButton(juce::Graphics& g, bool, bool down) override {
         using namespace motion::ui::output;
-        const auto bounds = getLocalBounds().toFloat();
-        g.setColour(inStatusBar ? (highlighted ? motion::style::restFill() : motion::style::hoverFill()) : osci::Colours::surfaceRaised().brighter(down ? .08f : 0.0f));
+        const auto bounds = getLocalBounds().toFloat().reduced(.5f);
+        g.setColour(osci::Colours::surfaceRaised().brighter(down ? .08f : 0.0f));
         g.fillRoundedRectangle(bounds, motion::style::radiusControl);
-        if (highlighted || hasKeyboardFocus(true)) {
-            g.setColour(hasKeyboardFocus(true) ? motion::style::accent().withAlpha(.8f) : osci::Colours::outlineSubtle().withAlpha(.8f));
-            g.drawRoundedRectangle(bounds.reduced(.5f), motion::style::radiusControl, 1.0f);
-        }
+        const auto hover = fade.value();
+        g.setColour(hasKeyboardFocus(true) ? motion::style::accent().withAlpha(.8f) : motion::style::hairline().interpolatedWith(osci::Colours::textMuted().withAlpha(.35f), hover));
+        g.drawRoundedRectangle(bounds, motion::style::radiusControl, 1.0f);
         // Each part after its own colour's dot, as the panel's outputs show
         // them; short of room, the sound's name goes (its dot says it).
         auto area = getLocalBounds().reduced(8, 0).withTrimmedRight(16);
-        g.setFont(inStatusBar ? motion::style::caption() : motion::style::body());
-        if (inStatusBar) {
+        g.setFont(motion::style::body());
+        if (labelled) {
             const auto label = juce::String("Output");
-            // As quiet as the rates beside it.
-            g.setColour(osci::Colours::textSubtle());
+            g.setColour(osci::Colours::textSubtle().interpolatedWith(osci::Colours::textMuted(), hover));
             g.drawText(label, area.removeFromLeft(static_cast<int>(std::ceil(juce::TextLayout::getStringWidth(g.getCurrentFont(), label))) + 2), juce::Justification::centredLeft, false);
             area.removeFromLeft(8);
         }
@@ -142,8 +144,8 @@ public:
         if (open && routing.soundOn()) { part(soundColour(), soundText); }
         if (open && routing.beamOn()) { part(beamColour(), beamText); }
         if (!open || (!routing.soundOn() && !routing.beamOn())) {
-            // Nothing plays: said plainly, in red where it is easy to miss.
-            g.setColour(inStatusBar ? motion::style::error() : osci::Colours::textMuted());
+            // Nothing plays: said plainly, in red.
+            g.setColour(motion::style::error());
             g.drawText(open ? "Nothing" : "No audio device", area, juce::Justification::centredLeft, true);
         }
         const auto centre = juce::Point<float>(static_cast<float>(getWidth()) - 12.0f, static_cast<float>(getHeight()) * .5f);
@@ -151,7 +153,7 @@ public:
         chevron.startNewSubPath(centre.x - 3.5f, centre.y - 1.75f);
         chevron.lineTo(centre.x, centre.y + 1.75f);
         chevron.lineTo(centre.x + 3.5f, centre.y - 1.75f);
-        g.setColour(osci::Colours::text().withAlpha(highlighted ? .85f : .55f));
+        g.setColour(osci::Colours::text().withAlpha(.55f + .3f * hover));
         g.strokePath(chevron, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
@@ -163,7 +165,8 @@ private:
         return shortFormName(routing.beam) + " " + range(routing.beamFirst, routing.beamChannels()) + (wiring.isEmpty() ? juce::String() : ", " + wiring);
     }
     motion::OutputRouting routing {motion::OutputRouting::off, motion::OutputMode::soundtrack, 0};
-    bool open = false, inStatusBar = false;
+    bool open = false, labelled = true;
+    motion::style::Fade fade {*this};
 };
 
 // Where the project plays: its sound on a pair of the interface's outputs,

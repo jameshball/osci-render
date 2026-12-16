@@ -50,6 +50,17 @@ void MotionEditor::resized() {
         motion::style::tooltipWhenCut(undoDescription);
     }
     top.removeFromRight(12);
+    // Where the project plays, by undo at the end of the bar: routing set
+    // once, but never hidden.
+    {
+        // Its name goes before search would be too narrow to read.
+        constexpr int searchRoom = 24 + 378 + 24 + 280 + 12;
+        const auto labelled = top.getWidth() - menuWidth - searchRoom >= outputButton.idealWidth();
+        outputButton.setLabelled(labelled);
+        const auto width = std::clamp(outputButton.idealWidth(labelled), 96, 280);
+        outputButton.setBounds(top.removeFromRight(width).withSizeKeepingCentre(width, motion::style::controlHeight));
+        top.removeFromRight(12);
+    }
     constexpr int transportGap = 24, searchGap = 24, widestSearch = 640, narrowestSearch = 280;
     // The transport goes compact (a tighter readout) before search would be
     // too narrow to say what it is for.
@@ -82,12 +93,8 @@ void MotionEditor::resized() {
     tapButton.setBounds(transport.removeFromLeft(38).reduced(1, 4));
     area.removeFromTop(gutter);
     auto statusArea = area.removeFromBottom(20);
-    // Where the project plays, in the status bar beside its rates: routing
-    // set once, and the audio state it belongs with.
-    // Clear of the window's corner, and never so narrow it reads as a chip.
+    // Clear of the window's corner.
     statusArea.removeFromRight(6);
-    outputButton.setBounds(statusArea.removeFromRight(std::clamp(outputButton.idealWidth(), 160, 280)).reduced(0, 1));
-    statusArea.removeFromRight(8);
     statusBar.setBounds(statusArea);
     area.removeFromBottom(2);
     workspaceHeight = area.getHeight();
