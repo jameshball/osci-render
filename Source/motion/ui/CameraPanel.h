@@ -2,6 +2,7 @@
 
 #include "MotionStyle.h"
 #include "KeyframeButton.h"
+#include "EditorTransformFrame.h"
 
 #include "../MotionProcessor.h"
 #include "../model/KeyEdit.h"
@@ -22,6 +23,12 @@ public:
         lookAt.setTooltip("Aim this camera at an object or group; its Z rotation becomes roll");
         parent.setName("Camera parent");
         parent.setTitle("Camera parent");
+        // Circling what it looks at is one click from where it's chosen.
+        orbit.setButtonText("Orbit");
+        orbit.setName("Orbit camera");
+        orbit.setTitle("Orbit camera");
+        orbit.onClick = [this] { makeOrbit(); };
+        addAndMakeVisible(orbit);
         lookAt.onChange = [this] { applyRig(); };
         parent.onChange = [this] { applyRig(); };
         motion::style::inspector::styleHeading(title, "Rig");
@@ -50,6 +57,9 @@ public:
         nextKey.onClick = [this] { jumpToKey(true); };
         for (auto* button : std::initializer_list<juce::Component*> {&keyButton, &previousKey, &nextKey}) { addAndMakeVisible(button); }
     }
+
+    // What an orbit did, or why it couldn't, for the status bar.
+    std::function<void(const juce::String&)> onOrbit;
 
     void setCamera(motion::Id id) {
         camera = id;
@@ -90,8 +100,10 @@ public:
         const motion::style::PropertyGrid grid(area.getWidth());
         const auto right = grid.value + grid.column, left = grid.column + motion::style::gap;
         for (auto [label, box] : {std::pair<juce::Label*, juce::Component*> {&lookAtLabel, &lookAt}, {&parentLabel, &parent}}) {
-            auto row = area.removeFromTop(motion::style::controlHeight).withWidth(right);
+            auto row = area.removeFromTop(motion::style::controlHeight);
             area.removeFromTop(motion::style::gap);
+            if (box == &lookAt) { orbit.setBounds(row.withTrimmedLeft(right + motion::style::gap)); }
+            row = row.withWidth(right);
             label->setBounds(row.removeFromLeft(left));
             box->setBounds(row);
         }
@@ -136,6 +148,9 @@ private:
             box.setSelectedId(at == listed.end() ? 1 : static_cast<int>(at - listed.begin()) + 2, juce::dontSendNotification);
         };
         fill(lookAt, listedTargets, std::move(targets), found != nullptr ? found->target : 0);
+        const auto aims = found != nullptr && found->target != 0;
+        orbit.setEnabled(aims);
+        orbit.setTooltip(aims ? "Circle what it looks at, once every " + juce::String(orbitBeats) + " beats, from where it is now" : "Choose what to look at, then orbit it");
         fill(parent, listedParents, std::move(parents), found != nullptr ? found->parent : 0);
         parent.setEnabled(!listedParents.empty());
     }
@@ -146,6 +161,40 @@ private:
         };
         processor.document.setCameraRig(camera, choice(lookAt, listedTargets), choice(parent, listedParents));
         refresh();
+    }
+
+    // A new group at what it looks at carries it round, turned by a saw,
+    // starting from where it is at the playhead.
+    static constexpr double orbitBeats = 16;
+    void makeOrbit() {
+        auto& document = processor.document;
+        const auto& project = document.project();
+        const auto* found = findCamera(project, camera);
+        if (found == nullptr || found->target == 0) { return; }
+        const auto time = frameTime();
+        const auto pose = motion::editor::gizmoFrameForCamera(project, camera, time);
+        auto centre = motion::editor::clipTransformFrame(project, found->target, time);
+        if (!centre.has_value()) { centre = motion::editor::groupTransformFrame(project, found->target, time); }
+        if (!pose.has_value() || !centre.has_value()) {
+            report(juce::Result::fail("Couldn't find where the camera or what it looks at is right now."));
+            return;
+        }
+        // The saw is at 0 (no turn) at the playhead, so the camera starts where it is.
+        const auto beats = project.tempo().beats(time) / orbitBeats;
+        const auto phase = 0.5 - (beats - std::floor(beats));
+        const auto keyed = std::any_of(found->properties.begin(), found->properties.end(), [](const auto& item) { return juce::String(item.first).startsWith("position.") && item.second.animated(); });
+        // The edit replaces the project, and `found` with it.
+        const auto said = juce::String(found->name) + " orbits " + lookAt.getText() + " once every " + juce::String(orbitBeats) + " beats" + (keyed ? ". Its position keys made way; Undo brings them back." : ".");
+        motion::Id group = 0;
+        const auto made = document.orbitCamera(camera, found->target, centre->worldOrigin, pose->parent.worldOrigin - centre->worldOrigin, orbitBeats, phase, group);
+        if (made.failed()) {
+            report(made);
+            return;
+        }
+        if (onOrbit) { onOrbit(said); }
+    }
+    void report(const juce::Result& result) {
+        if (onOrbit && result.failed()) { onOrbit(result.getErrorMessage()); }
     }
 
     // A key on every camera property at the playhead (linked ones follow
@@ -203,6 +252,7 @@ private:
     MotionProcessor& processor;
     motion::Id camera = 0;
     juce::ComboBox lookAt, parent;
+    juce::TextButton orbit;
     juce::Label title, lookAtLabel, parentLabel, shotLabel, covers;
     std::vector<std::pair<motion::Id, juce::String>> listedTargets, listedParents;
     motion::ui::KeyframeButton keyButton;

@@ -20,6 +20,7 @@
 #include "PreparedAudio.h"
 #include <atomic>
 #include "PreparedDrawing.h"
+#include "Vec3.h"
 
 namespace motion {
 struct Asset {
@@ -400,6 +401,11 @@ public:
     // Aims a camera at a clip or group origin (0: free) and/or places it in a
     // group's space (0: world).
     juce::Result setCameraRig(Id camera, Id target, Id parent);
+    // Sends `camera` round `target`, in one step, from ordinary parts: a new
+    // group at `centre` carries it at `offset` (its position, which loses
+    // its keys), Look at aims it, and a saw turns the group once every
+    // `beats`, `phase` degrees in. `group` is the new group's id.
+    juce::Result orbitCamera(Id camera, Id target, Vec3 centre, Vec3 offset, double beats, double phase, Id& group);
     // Shared modulators and their routes live in the scope being edited.
     juce::Result addModulator(Modulator modulator, Id& id);
     juce::Result setModulator(Modulator modulator);

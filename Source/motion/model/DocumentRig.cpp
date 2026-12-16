@@ -170,6 +170,50 @@ juce::Result Document::setCameraRig(Id camera, Id target, Id parent) {
     return juce::Result::ok();
 }
 
+juce::Result Document::orbitCamera(Id camera, Id target, Vec3 centre, Vec3 offset, double beats, double phase, Id& group) {
+    const auto& current = project();
+    if (!hasCamera(current, camera)) { return juce::Result::fail("The camera no longer exists."); }
+    if (target == 0 || !isVisualClipOrGroup(current, target, false)) { return juce::Result::fail("Orbit an object or group."); }
+    if (!centre.finite() || !offset.finite()) { return juce::Result::fail("Couldn't find where the object is."); }
+    Group carrier;
+    carrier.id = newId();
+    const auto* clip = findClip(current, target);
+    const auto* aimed = findGroup(current, target);
+    carrier.name = "Orbit " + (clip != nullptr ? clip->name : aimed != nullptr ? aimed->name : std::string("object"));
+    carrier.properties["position.x"] = Curve(centre.x);
+    carrier.properties["position.y"] = Curve(centre.y);
+    carrier.properties["position.z"] = Curve(centre.z);
+    Modulator turn;
+    turn.id = newId();
+    turn.shape.waveform = ModulationWaveform::saw;
+    turn.shape.tempoSync = true;
+    turn.shape.beatsPerCycle = beats;
+    turn.shape.phase = phase - std::floor(phase);
+    for (int number = 1;; ++number) {
+        turn.name = number == 1 ? std::string("Orbit") : "Orbit " + std::to_string(number);
+        if (std::none_of(current.modulators.begin(), current.modulators.end(), [&turn](const auto& item) { return item.name == turn.name; })) { break; }
+    }
+    const ModulationRoute route {newId(), turn.id, carrier.id, "rotation.y", halfTurn, ModulationMode::add};
+    if (!turn.valid() || !route.valid() || !carrier.valid()) { return juce::Result::fail("Couldn't set up the orbit."); }
+    const auto made = tryEdit("Orbit camera", [camera, target, offset, carrier, turn, route](Project& updated) {
+        updated.groups.push_back(carrier);
+        updated.modulators.push_back(turn);
+        updated.routes.push_back(route);
+        for (auto& item : updated.cameras) {
+            if (item.id != camera) { continue; }
+            item.target = target;
+            item.parent = carrier.id;
+            item.properties["position.x"] = Curve(offset.x);
+            item.properties["position.y"] = Curve(offset.y);
+            item.properties["position.z"] = Curve(offset.z);
+        }
+        return validGroupHierarchy(updated);
+    });
+    if (!made) { return juce::Result::fail("Couldn't set up the orbit."); }
+    group = carrier.id;
+    return juce::Result::ok();
+}
+
 juce::Result Document::addModulator(Modulator modulator, Id& id) {
     modulator.id = newId();
     if (!modulator.valid()) { return juce::Result::fail("Invalid modulator settings."); }
