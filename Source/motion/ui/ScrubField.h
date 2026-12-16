@@ -77,10 +77,7 @@ public:
         // A driven value is tinted in the colour of what drives it.
         g.setColour(accent.has_value() ? fill.interpolatedWith(*accent, isEnabled() ? .2f : .1f) : fill);
         g.fillRoundedRectangle(bounds, motion::style::radiusControl);
-        if (hovered || dragging || hasKeyboardFocus(false)) {
-            g.setColour((hasKeyboardFocus(false) ? motion::style::accent() : osci::Colours::outlineSubtle()).withAlpha(.8f));
-            g.drawRoundedRectangle(bounds.reduced(.5f), motion::style::radiusControl, 1.0f);
-        }
+        motion::style::paintFieldEdge(g, *this, bounds, isEnabled() && (hovered || dragging), hasKeyboardFocus(false));
         // Clear of a caption laid over it (see style::captionWidth): a value
         // too long for the rest is shortened rather than run into it.
         auto text = getLocalBounds().reduced(5, 0).withTrimmedLeft(static_cast<int>(getProperties()[motion::style::captionWidth]));

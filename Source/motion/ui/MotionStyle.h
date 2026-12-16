@@ -387,23 +387,32 @@ inline void drawDiamond(juce::Graphics& g, juce::Point<float> centre, float radi
     addDiamond(diamond, centre, radius);
     if (filled) { g.fillPath(diamond); } else { g.strokePath(diamond, juce::PathStrokeType(stroke)); }
 }
+// A field's edge: a quiet outline fading in under the pointer and the accent
+// fading in with keyboard focus, each eased (osci::HoverFade).
+inline void paintFieldEdge(juce::Graphics& g, juce::Component& field, juce::Rectangle<float> bounds, bool hovered, bool focused, juce::Colour quiet = osci::Colours::outlineSubtle().withAlpha(.8f), juce::Colour rest = juce::Colours::transparentBlack) {
+    const auto hover = osci::HoverFade::amount(field, hovered, 0);
+    const auto focus = osci::HoverFade::amount(field, focused, 1);
+    const auto edge = rest.interpolatedWith(quiet, hover).interpolatedWith(accent().withAlpha(.8f), focus);
+    if (edge.getAlpha() == 0) { return; }
+    g.setColour(edge);
+    g.drawRoundedRectangle(bounds.reduced(.5f), radiusControl, 1.0f);
+}
+
 // A dropdown: the field fill with a small stroked chevron, quiet until
 // hovered, like the rest of the field-style controls.
 inline void paintComboBox(juce::Graphics& g, int width, int height, juce::ComboBox& box) {
     const auto bounds = juce::Rectangle<float>(0, 0, static_cast<float>(width), static_cast<float>(height));
     g.setColour(box.findColour(juce::ComboBox::backgroundColourId));
     g.fillRoundedRectangle(bounds, radiusControl);
-    const auto hover = box.isEnabled() && box.isMouseOver(true);
-    if (hover || box.hasKeyboardFocus(true)) {
-        g.setColour(box.hasKeyboardFocus(true) ? accent().withAlpha(.8f) : osci::Colours::outlineSubtle().withAlpha(.8f));
-        g.drawRoundedRectangle(bounds.reduced(.5f), radiusControl, 1.0f);
-    }
+    const auto hovered = box.isEnabled() && box.isMouseOver(true);
+    paintFieldEdge(g, box, bounds, hovered, box.hasKeyboardFocus(true));
+    const auto hover = osci::HoverFade::amount(box, hovered, 0);
     const auto centre = juce::Point<float>(static_cast<float>(width) - 12.0f, static_cast<float>(height) * .5f);
     juce::Path chevron;
     chevron.startNewSubPath(centre.x - 3.5f, centre.y - 1.75f);
     chevron.lineTo(centre.x, centre.y + 1.75f);
     chevron.lineTo(centre.x + 3.5f, centre.y - 1.75f);
-    g.setColour(osci::Colours::text().withAlpha(!box.isEnabled() ? .25f : hover ? .85f : .55f));
+    g.setColour(osci::Colours::text().withAlpha(!box.isEnabled() ? .25f : .55f + .3f * hover));
     g.strokePath(chevron, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
@@ -419,11 +428,13 @@ inline void paintButtonBackground(juce::Graphics& g, juce::Button& button, juce:
         g.drawRoundedRectangle(bounds.reduced(.5f), radiusControl, 1.0f);
         return;
     }
+    // Hover eases in and out; a press shows at once.
+    const auto hover = osci::HoverFade::amount(button, highlighted);
     if (colour.isTransparent()) {
-        if (!down && !highlighted) { return; }
-        g.setColour(wash(1.0f, down));
+        if (!down && hover <= 0.0f) { return; }
+        g.setColour(wash(hover, down));
     } else {
-        g.setColour(down ? colour.brighter(.25f) : highlighted ? colour.brighter(.12f) : colour);
+        g.setColour(down ? colour.brighter(.25f) : colour.brighter(.12f * hover));
     }
     g.fillRoundedRectangle(bounds, radiusControl);
 }
@@ -451,12 +462,14 @@ public:
     static constexpr int menuPadding = 8;
     int getMenuBarItemWidth(juce::MenuBarComponent&, int, const juce::String& text) override { return juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(body(), text))) + 2 * menuPadding; }
     // Quiet like the transport's icons until hovered; an open menu lifts.
-    void drawMenuBarItem(juce::Graphics& g, int width, int height, int, const juce::String& text, bool over, bool open, bool, juce::MenuBarComponent& bar) override {
-        if (open || (over && bar.isEnabled())) {
-            g.setColour(wash(1.0f, open));
+    void drawMenuBarItem(juce::Graphics& g, int width, int height, int item, const juce::String& text, bool over, bool open, bool, juce::MenuBarComponent& bar) override {
+        // Hover eases in and out item by item; an open menu shows at once.
+        const auto hover = osci::HoverFade::amount(bar, over && bar.isEnabled(), item);
+        if (open || hover > 0.0f) {
+            g.setColour(wash(hover, open));
             g.fillRoundedRectangle(juce::Rectangle<float>(static_cast<float>(width), static_cast<float>(height)).reduced(0.0f, 4.0f), radiusControl);
         }
-        g.setColour(osci::Colours::text().withAlpha(bar.isEnabled() ? (open || over ? 1.0f : .72f) : .4f));
+        g.setColour(osci::Colours::text().withAlpha(bar.isEnabled() ? (open ? 1.0f : .72f + .28f * hover) : .4f));
         g.setFont(body());
         g.drawFittedText(text, 0, 0, width, height, juce::Justification::centred, 1);
     }

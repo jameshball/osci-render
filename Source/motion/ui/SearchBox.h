@@ -78,7 +78,10 @@ public:
         // The same fill focused or not: the edge says which.
         g.setColour(osci::Colours::surfaceRaised());
         g.fillRoundedRectangle(bounds, style::radiusControl);
-        auto edge = focused ? style::accent().withAlpha(.8f) : (isMouseOver(true) ? osci::Colours::textMuted().withAlpha(.35f) : style::hairline());
+        // The edge eases between rest, hover and focus.
+        const auto hover = osci::HoverFade::amount(*this, isMouseOver(true), 0);
+        const auto focus = osci::HoverFade::amount(*this, focused, 1);
+        auto edge = style::hairline().interpolatedWith(osci::Colours::textMuted().withAlpha(.35f), hover).interpolatedWith(style::accent().withAlpha(.8f), focus);
         if (pulseStart > 0) {
             const auto t = (juce::Time::getMillisecondCounterHiRes() - pulseStart) / 1200.0;
             edge = edge.interpolatedWith(style::accent(), static_cast<float>(std::sin(juce::MathConstants<double>::pi * std::fmod(t * 2.0, 1.0))));
