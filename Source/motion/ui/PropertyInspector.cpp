@@ -202,16 +202,23 @@ void MotionPropertyInspector::refreshValues() {
     const auto found = motion::findPropertyTarget(processor.document.project(), target);
     if (!found.has_value() || found->kind == motion::TargetKind::effect) { return; }
     const auto time = editing.editTime(*found);
+    // A camera aimed by Look at turns to face its target, so only Z (roll)
+    // of its rotation does anything.
+    const auto& cameras = processor.document.project().cameras;
+    const auto camera = std::find_if(cameras.begin(), cameras.end(), [this](const auto& item) { return item.id == target; });
+    const auto aimed = found->kind == motion::TargetKind::camera && camera != cameras.end() && camera->target != 0;
     for (auto& row : rows) {
         const auto shown = editing.state(target, propertiesOf(*row));
         for (auto& field : row->fields) {
             const auto property = std::string(field->spec.id);
+            const auto overridden = aimed && (property == "rotation.x" || property == "rotation.y");
             // A driven value says so down its left edge, in the Graph's lilac.
             field->editor.setAccent(isDriven(property) ? std::optional<juce::Colour>(motion::style::result()) : std::nullopt);
             // A property the project never stored shows its default.
             field->editor.setValue(editing.value(target, property, field->spec.defaultValue));
             // A locked track's values show but do not edit.
-            field->editor.setEnabled(!shown.locked);
+            field->editor.setEnabled(!shown.locked && !overridden);
+            if (property == "rotation.x" || property == "rotation.y") { field->editor.setTooltip(overridden ? "Look at aims this camera, so it ignores this. Z still rolls it." : juce::String()); }
         }
         row->key.setEnabled(!shown.locked);
         if (row->swatch != nullptr) { row->swatch->setEnabled(!shown.locked); }
