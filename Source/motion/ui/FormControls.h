@@ -12,7 +12,6 @@ public:
         setName(name);
         setTitle(name);
         setWantsKeyboardFocus(true);
-        setRepaintsOnMouseActivity(true);
     }
 
     std::function<void(int)> onChange;
@@ -20,7 +19,11 @@ public:
     void setSelected(int index, juce::NotificationType notification = juce::dontSendNotification) {
         index = std::clamp(index, 0, labels.size() - 1);
         if (index == selected) { return; }
+        previous = selected;
         selected = index;
+        // The chosen segment's fill glides to it, and the wash leaves it.
+        chosen.aim(segmentBounds(selected).toFloat());
+        pointer.aim(std::nullopt);
         repaint();
         if (notification != juce::dontSendNotification && onChange) { onChange(selected); }
     }
@@ -35,32 +38,57 @@ public:
         const auto bounds = getLocalBounds().toFloat();
         g.setColour(fill);
         g.fillRoundedRectangle(bounds, style::radiusControl);
-        const auto hover = isMouseOver(true) ? segmentAt(getMouseXYRelative().x) : -1;
+        // The wash under the pointer and the chosen segment's fill glide
+        // between segments; the names ease with them.
+        if (pointer.alpha() > 0.0f && isEnabled()) {
+            g.setColour(style::hoverFill().withMultipliedAlpha(pointer.alpha()));
+            g.fillRoundedRectangle(pointer.bounds(), style::radiusSmall);
+        }
+        const auto pill = chosen.bounds();
+        // Disabled, the choice still shows, faintly, with no edge to press.
+        if (!isEnabled()) {
+            g.setColour(style::hoverFill());
+            g.fillRoundedRectangle(pill, style::radiusSmall);
+        } else {
+            g.setColour(osci::Colours::surfaceRaised().brighter(.12f));
+            g.fillRoundedRectangle(pill, style::radiusSmall);
+            g.setColour(style::hairline());
+            g.drawRoundedRectangle(pill.reduced(.5f), style::radiusSmall, 1.0f);
+        }
+        const auto over = isMouseOver(true) ? segmentAt(getMouseXYRelative().x) : -1;
         for (int index = 0; index < labels.size(); ++index) {
             const auto segment = segmentBounds(index).toFloat();
-            // Disabled, the choice still shows, faintly, with no edge to press.
-            if (index == selected && !isEnabled()) {
-                g.setColour(style::hoverFill());
-                g.fillRoundedRectangle(segment, style::radiusSmall);
-            } else if (index == selected) {
-                g.setColour(osci::Colours::surfaceRaised().brighter(.12f));
-                g.fillRoundedRectangle(segment, style::radiusSmall);
-                g.setColour(style::hairline());
-                g.drawRoundedRectangle(segment.reduced(.5f), style::radiusSmall, 1.0f);
-            } else if (index == hover && isEnabled()) {
-                g.setColour(style::hoverFill());
-                g.fillRoundedRectangle(segment, style::radiusSmall);
-            }
             g.setFont(compact ? style::caption() : style::body());
-            const auto alpha = !isEnabled() ? (index == selected ? .5f : .25f) : index == selected ? 1.0f : index == hover ? .9f : .62f;
+            // Lit as far as the chosen fill covers it.
+            const auto passes = index != selected && index != previous;
+            const auto on = segment.getWidth() > 0.0f && !passes ? segment.getIntersection(pill).getWidth() / segment.getWidth() : 0.0f;
+            const auto hover = osci::HoverFade::amount(*this, index == over && isEnabled(), index);
+            const auto alpha = !isEnabled() ? (index == selected ? .5f : .25f) : juce::jmin(1.0f, .62f + .28f * hover + .38f * on);
             g.setColour(osci::Colours::text().withAlpha(alpha));
             g.drawText(labels[index], segment, juce::Justification::centred, true);
         }
-        if (hasKeyboardFocus(false)) {
+        // Only when reached by Tab: a click needs no ring.
+        if (hasKeyboardFocus(false) && keyboardFocus) {
             g.setColour(style::accent().withAlpha(.6f));
             g.drawRoundedRectangle(bounds.reduced(.5f), style::radiusControl, 1.0f);
         }
     }
+    void resized() override {
+        chosen.snap(segmentBounds(selected).toFloat());
+        pointer.snap(std::nullopt);
+    }
+    void mouseEnter(const juce::MouseEvent& event) override { pointAt(event.x); }
+    void mouseMove(const juce::MouseEvent& event) override { pointAt(event.x); }
+    void mouseExit(const juce::MouseEvent&) override {
+        pointer.aim(std::nullopt);
+        repaint();
+    }
+    void enablementChanged() override { repaint(); }
+    void focusGained(FocusChangeType cause) override {
+        keyboardFocus = cause == focusChangedByTabKey;
+        repaint();
+    }
+    void focusLost(FocusChangeType) override { repaint(); }
     void mouseDown(const juce::MouseEvent& event) override {
         if (!isEnabled()) { return; }
         const auto index = segmentAt(event.x);
@@ -68,6 +96,7 @@ public:
     }
     bool keyPressed(const juce::KeyPress& key) override {
         if (!isEnabled()) { return false; }
+        keyboardFocus = true;
         if (key.getKeyCode() == juce::KeyPress::leftKey) { setSelected(selected - 1, juce::sendNotification); return true; }
         if (key.getKeyCode() == juce::KeyPress::rightKey) { setSelected(selected + 1, juce::sendNotification); return true; }
         return false;
@@ -94,6 +123,16 @@ public:
     }
 
 private:
+    void pointAt(int x) {
+        const auto index = segmentAt(x);
+        // No wash on the chosen segment: its own fill already says it.
+        pointer.aim(index >= 0 && index != selected ? std::optional(segmentBounds(index).toFloat()) : std::nullopt);
+        repaint();
+    }
+    osci::Glide chosen {*this}, pointer {*this};
+    bool keyboardFocus = false;
+    // The segment the fill is leaving, lit as it goes.
+    int previous = -1;
     static constexpr int inset = 2, segmentPadding = 12;
     int padding() const { return compact ? segmentPadding / 2 + 2 : segmentPadding; }
     int labelWidth(int index) const {

@@ -398,6 +398,15 @@ inline void paintFieldEdge(juce::Graphics& g, juce::Component& field, juce::Rect
     g.drawRoundedRectangle(bounds.reduced(.5f), radiusControl, 1.0f);
 }
 
+// The ring that shows which of several choices is under the pointer, as it
+// glides between them (osci::Glide): the Scene's tools, tiles, segments.
+inline void paintLens(juce::Graphics& g, juce::Rectangle<float> ring, float alpha, float radius = radiusControl) {
+    g.setColour(juce::Colours::white.withAlpha(.04f * alpha));
+    g.fillRoundedRectangle(ring, radius);
+    g.setColour(juce::Colours::white.withAlpha(.26f * alpha));
+    g.drawRoundedRectangle(ring.reduced(.5f), radius, 1.0f);
+}
+
 // A dropdown: the field fill with a small stroked chevron, quiet until
 // hovered, like the rest of the field-style controls.
 inline void paintComboBox(juce::Graphics& g, int width, int height, juce::ComboBox& box) {

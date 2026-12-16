@@ -33,6 +33,7 @@ public:
             tile->onClick = [this, index] {
                 if (onClick) { onClick(index); }
             };
+            tile->onHover = [this](Tile& over, bool hovered) { pointerOn(over, hovered); };
             addAndMakeVisible(*tile);
             tiles.push_back(std::move(tile));
         }
@@ -74,7 +75,28 @@ public:
         const auto rows = (static_cast<int>(tiles.size()) + columns - 1) / columns;
         return rows * tileHeight(width) + (rows - 1) * motion::style::gap;
     }
+    // The ring under the pointer, over the tiles, as over the Scene's tools.
+    void paintOverChildren(juce::Graphics& g) override {
+        if (lens.alpha() > 0.0f) { motion::style::paintLens(g, lens.bounds(), lens.alpha()); }
+    }
     void resized() override {
+        layoutTiles();
+        if (hovered != nullptr) { lens.retarget(hovered->getBounds().toFloat()); }
+    }
+
+private:
+    struct Tile;
+    // Between tiles the ring glides; leaving the grid, it fades where it is.
+    void pointerOn(Tile& tile, bool over) {
+        if (over) {
+            hovered = &tile;
+            lens.aim(tile.getBounds().toFloat());
+        } else if (hovered == &tile) {
+            hovered = nullptr;
+            lens.aim(std::nullopt);
+        }
+    }
+    void layoutTiles() {
         const auto width = getWidth();
         const auto columns = columnsFor(width);
         const auto tileWidth = (width - (columns - 1) * motion::style::gap) / columns;
@@ -88,7 +110,6 @@ public:
         }
     }
 
-private:
     // A picture tile's picture is as tall as it is wide less its margins
     // (or its limit), with its name below; a chip is a control's height.
     static constexpr int nameHeight = 18, compactNameHeight = 14, compactInset = 2, chipHeight = motion::style::controlHeight + 2;
@@ -121,7 +142,8 @@ private:
             const auto on = getToggleState();
             const auto hover = fade.value();
             // The same card as the libraries'.
-            motion::style::paintCard(g, getLocalBounds().toFloat(), hover, on, down);
+            // The grid's ring shows the pointer; the card stays as it is.
+            motion::style::paintCard(g, getLocalBounds().toFloat(), 0.0f, on, down);
             const auto ink = on ? motion::style::key() : osci::Colours::text().withAlpha(.5f + .3f * hover);
             if (look == Look::chips) {
                 // A small icon, then the name.
@@ -158,7 +180,16 @@ private:
             g.drawText(choice.name, name, juce::Justification::centred, true);
             if (paintsCorner()) { paintCorner(g, area.reduced(3).toFloat().removeFromTop(12), juce::Justification::topRight); }
         }
-        void buttonStateChanged() override { fade.follow(*this); }
+        void buttonStateChanged() override {
+            fade.follow(*this);
+            const auto over = isOver() && isEnabled();
+            if (over != pointed && onHover) {
+                pointed = over;
+                onHover(*this, over);
+            }
+        }
+        std::function<void(Tile&, bool)> onHover;
+        bool pointed = false;
         bool paintsCorner() const { return moves != Moves::no || amount.isNotEmpty(); }
         // That it moves, as the modulate wave or the key diamond of a
         // property's row; else how much.
@@ -189,5 +220,7 @@ private:
     int columnCount, pictureLimit = 0, narrowTileWidth = 0, narrowColumnCount = 0;
     Look look;
     std::vector<std::unique_ptr<Tile>> tiles;
+    Tile* hovered = nullptr;
+    osci::Glide lens {*this};
 };
 }

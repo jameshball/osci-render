@@ -114,6 +114,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     if (std::abs(size - 1.0f) > .001f) { setInterfaceSize(size, false); }
     osci::SmoothWheel::slowdown = motion::style::animationSlowdown();
     osci::HoverFade::slowdown = motion::style::animationSlowdown();
+    osci::Glide::slowdown = motion::style::animationSlowdown();
     cameraRig.onOrbit = [this](const juce::String& text) { statusBar.show(text, MotionStatusBar::Kind::notice); };
     sliderBakes.onStatus = [this](const juce::String& text, bool error) {
         statusBar.show(text, error ? MotionStatusBar::Kind::error : MotionStatusBar::Kind::notice);

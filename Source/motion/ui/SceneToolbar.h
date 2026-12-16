@@ -97,13 +97,8 @@ public:
     void paintOverChildren(juce::Graphics& g) override {
         const auto bounds = panel();
         g.reduceClipRegion(bounds.reduced(1));
-        if (lens.alpha > 0.0f) {
-            const auto ring = juce::Rectangle<float>(bounds.getX() + inset + 1.0f, bounds.getY() + lens.y + 1.0f, bounds.getWidth() - 2.0f * inset - 2.0f, cell - 2.0f);
-            g.setColour(juce::Colours::white.withAlpha(.04f * lens.alpha));
-            g.fillRoundedRectangle(ring, motion::style::radiusControl);
-            g.setColour(juce::Colours::white.withAlpha(.26f * lens.alpha));
-            g.drawRoundedRectangle(ring.reduced(.5f), motion::style::radiusControl, 1.0f);
-        }
+        // Only its height glides: its width follows the strip's.
+        if (lens.alpha() > 0.0f) { motion::style::paintLens(g, juce::Rectangle<float>(bounds.getX() + inset + 1.0f, bounds.getY() + lens.bounds().getY() + 1.0f, bounds.getWidth() - 2.0f * inset - 2.0f, cell - 2.0f), lens.alpha()); }
         if (open <= 0.0f) { return; }
         int row = 0;
         for (auto* tool : tools()) {
@@ -134,7 +129,7 @@ private:
     // Timings and curves as in the mockup (research/mockups/toolbar).
     static constexpr int shadowMargin = 30, nameGap = 4, keysGap = 12, keysInset = 9, tipGap = 8;
     static constexpr double restBeforeOpening = 180.0, restBeforeClosing = 150.0;
-    static constexpr double opening = 220.0, closing = 170.0, namesDelay = 60.0, namesStagger = 10.0, namesIn = 160.0, namesOut = 80.0, lensGlide = 170.0, lensFade = 120.0;
+    static constexpr double opening = 220.0, closing = 170.0, namesDelay = 60.0, namesStagger = 10.0, namesIn = 160.0, namesOut = 80.0;
 
     std::array<Tool*, 10> tools() { return {&move, &rotate, &scale, &anchor, &parts, &path, &faces, &fly, &frame, &lookThrough}; }
     juce::Rectangle<int> panel() const { return {origin.x, origin.y, panelWidth, preferredHeight()}; }
@@ -183,20 +178,13 @@ private:
         if (shouldOpen) { toFront(false); }
         animate();
     }
+    // Coming in, the ring appears where the pointer is; between tools it glides.
     void aimLens(Tool* tool) {
-        if (tool == lens.target) { return; }
-        lens.target = tool;
-        const auto t = now();
-        lens.alphaFrom = lens.alpha;
-        lens.alphaStart = t;
-        if (tool != nullptr) {
-            const auto y = static_cast<float>(tool->getY() - origin.y);
-            // Coming in, it appears where the pointer is; between tools it glides.
-            lens.yFrom = lens.alpha > 0.0f ? lens.y : y;
-            lens.yTo = y;
-            lens.yStart = t;
+        if (tool == nullptr) {
+            lens.aim(std::nullopt);
+            return;
         }
-        animate();
+        lens.aim(juce::Rectangle<float>(0.0f, static_cast<float>(tool->getY() - origin.y), 1.0f, static_cast<float>(cell)));
     }
 
     void animate() {
@@ -233,34 +221,20 @@ private:
                 moving |= since < namesOut;
             }
         }
-        // The ring.
-        const auto lensTarget = lens.target != nullptr ? 1.0f : 0.0f;
-        const auto fade = clamp01((t - lens.alphaStart) / lensFade);
-        lens.alpha = lens.alphaFrom + (lensTarget - lens.alphaFrom) * easeCurve(fade);
-        const auto glide = clamp01((t - lens.yStart) / lensGlide);
-        lens.y = lens.yFrom + (lens.yTo - lens.yFrom) * glideCurve(glide);
-        moving |= fade < 1.0f || glide < 1.0f;
-
         place(anchorPoint);
         repaint();
         if (!moving) { frames.reset(); }
     }
 
     struct Label { float alpha = 0.0f, from = 0.0f, shift = -5.0f; };
-    struct Lens {
-        Tool* target = nullptr;
-        float alpha = 0.0f, alphaFrom = 0.0f, y = 0.0f, yFrom = 0.0f, yTo = 0.0f;
-        double alphaStart = 0.0, yStart = 0.0;
-    };
     const std::map<Tool*, std::pair<juce::String, juce::String>> names {
         {&move, {"Move", "G"}}, {&rotate, {"Rotate", "R"}}, {&scale, {"Scale", "S"}}, {&anchor, {"Anchor", "Y"}}, {&parts, {"Pick parts", "Tab"}},
         {&path, {"Motion path", "P"}}, {&faces, {"Solid view", ""}}, {&fly, {"Free look", "N"}}, {&frame, {"Frame selection", "F"}}, {&lookThrough, {"Look through camera", ""}}};
     std::function<float(float)> openCurve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
     std::function<float(float)> closeCurve = juce::Easings::createCubicBezier(.4f, 0.0f, .2f, 1.0f);
-    std::function<float(float)> glideCurve = juce::Easings::createCubicBezier(.25f, .9f, .3f, 1.0f);
     std::function<float(float)> easeCurve = juce::Easings::createEase();
     std::array<Label, 10> labels;
-    Lens lens;
+    osci::Glide lens {*this};
     juce::Point<int> anchorPoint;
     int panelWidth = cell + 2 * inset;
     float open = 0.0f, openFrom = 0.0f;
