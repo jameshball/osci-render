@@ -375,6 +375,8 @@ private:
         }
     };
     motion::Id lockedCamera = 0;
+    // A keyed camera's view was moved during this playback (said once).
+    bool toldKeyedWhilePlaying = false;
     bool followingOutput = false;
     double lastPaintMilliseconds = 0;
     std::optional<Pose> lastPose;

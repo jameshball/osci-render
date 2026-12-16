@@ -253,8 +253,10 @@ void MotionCompositionView::paint(juce::Graphics& g) {
         double started = juce::Time::getMillisecondCounterHiRes();
         ~Timed() { last = juce::Time::getMillisecondCounterHiRes() - started; }
     } timed {lastPaintMilliseconds};
-    // Looking through, the view moves with the camera at the display's rate.
-    if (lockedCamera != 0) { followCamera(); }
+    // Looking through, the view moves with the camera at the display's rate,
+    // unless it has just been moved: syncCamera decides what that does first.
+    const auto viewMoved = lastPose.has_value() && !(viewPose() == *lastPose);
+    if (lockedCamera != 0 && !viewMoved) { followCamera(); }
     const auto liveFrames = processor.liveSourcePreview();
     g.fillAll(osci::Colours::veryDark());
     // The ground grid; its two axes take X's and Y's colours. Seen edge-on
@@ -1563,8 +1565,23 @@ void MotionCompositionView::syncCamera() {
         setDrivenCamera(0);
         return;
     }
-    // The view drives the camera only while the transport is stopped.
-    if (lastPose.has_value() && !(view == *lastPose) && !processor.playing.load() && documentPose(lockedCamera).has_value()) {
+    const auto& cameras = processor.document.project().cameras;
+    const auto shown = std::find_if(cameras.begin(), cameras.end(), [this](const auto& item) { return item.id == lockedCamera; });
+    const auto keyedCamera = shown != cameras.end() && std::any_of(shown->properties.begin(), shown->properties.end(), [](const auto& entry) { return entry.second.animated(); });
+    const auto playing = processor.playing.load();
+    if (!playing) { toldKeyedWhilePlaying = false; }
+    // While playing, a keyed camera follows its keys: moving the view says
+    // so and the view goes back to the camera, rather than keying the camera
+    // later, wherever playback stops.
+    if (lastPose.has_value() && !(view == *lastPose) && playing && keyedCamera && documentPose(lockedCamera).has_value()) {
+        if (!std::exchange(toldKeyedWhilePlaying, true) && onStatus) {
+            onStatus(juce::String(shown->name) + " follows its keys while playing. Pause to move it, which keys it at the playhead.");
+        }
+        lastPose.reset();
+    }
+    // Otherwise the view drives the camera: one without keys has the same
+    // pose throughout, so it moves while playing too.
+    if (lastPose.has_value() && !(view == *lastPose) && documentPose(lockedCamera).has_value()) {
         const auto id = lockedCamera;
         const auto time = cameraTime();
         processor.document.editCoalesced("Move camera", "camera-view:" + juce::String(static_cast<juce::int64>(id)), [id, time, view](motion::Project& project) {
