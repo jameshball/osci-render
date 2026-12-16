@@ -134,6 +134,7 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
         auto& button = shapes[index];
         button = std::make_unique<ShapeButton>(kind.name, kind.waveform);
         button->onClick = [this, index] { setKind(index); };
+        button->onHover = [this](ShapeButton& shape, bool over) { content.pointerOn(shape, over); };
         content.addAndMakeVisible(*button);
     }
     more.onClick = [this] {
@@ -326,10 +327,20 @@ MotionModulatorLibrary::ShapeButton::ShapeButton(const juce::String& text, motio
     shape.shape.seed = 3;
 }
 
+void MotionModulatorLibrary::ShapeButton::buttonStateChanged() {
+    fade.follow(*this);
+    const auto over = isOver() && isEnabled();
+    if (over != pointed && onHover) {
+        pointed = over;
+        onHover(*this, over);
+    }
+}
+
 void MotionModulatorLibrary::ShapeButton::paintButton(juce::Graphics& g, bool, bool down) {
     const auto bounds = getLocalBounds().toFloat();
     const auto on = getToggleState();
-    g.setColour(on ? motion::style::onFill().withMultipliedAlpha(down ? 1.3f : 1.0f) : down ? motion::style::pressFill() : motion::style::hoverFill().withMultipliedAlpha(1.0f + fade.value()));
+    // The ring over the shapes shows the pointer; the fill stays as it is.
+    g.setColour(on ? motion::style::onFill().withMultipliedAlpha(down ? 1.3f : 1.0f) : down ? motion::style::pressFill() : motion::style::hoverFill());
     g.fillRoundedRectangle(bounds, motion::style::radiusControl);
     motion::ui::paintModulatorShape(g, shape, bounds.reduced(5, 8), on ? juce::Colours::white : osci::Colours::text().withAlpha(.6f + .4f * fade.value()), 1.3f);
 }

@@ -168,9 +168,15 @@ private:
     class ShapeButton final : public juce::Button {
     public:
         ShapeButton(const juce::String& text, motion::ModulationWaveform waveform);
-        void buttonStateChanged() override { fade.follow(*this); }
+        void buttonStateChanged() override;
+        // Laid out again while under the pointer: the ring follows.
+        void moved() override {
+            if (pointed && onHover) { onHover(*this, true); }
+        }
         void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+        std::function<void(ShapeButton&, bool)> onHover;
     private:
+        bool pointed = false;
         motion::Modulator shape;
         motion::style::Fade fade {*this};
     };
@@ -192,7 +198,22 @@ private:
     public:
         explicit Content(MotionModulatorLibrary& library) : owner(library) {}
         void paint(juce::Graphics& g) override;
+        // The shapes share the Scene tools' ring, gliding between them.
+        void paintOverChildren(juce::Graphics& g) override {
+            if (lens.alpha() > 0.0f) { motion::style::paintLens(g, lens.bounds(), lens.alpha()); }
+        }
+        void pointerOn(juce::Component& shape, bool over) {
+            if (over) {
+                hovered = &shape;
+                lens.aim(shape.getBounds().toFloat());
+            } else if (hovered == &shape) {
+                hovered = nullptr;
+                lens.aim(std::nullopt);
+            }
+        }
     private:
+        osci::Glide lens {*this};
+        juce::Component* hovered = nullptr;
         MotionModulatorLibrary& owner;
     };
 
