@@ -187,10 +187,13 @@ inline const std::array<TrackLabel, 9>& trackLabels() {
 // The clock animations run on, in milliseconds. OSCI_MOTION_SLOW_ANIMATIONS=20
 // in the environment slows it twenty times, to check an animation frame by
 // frame.
-inline double animationClock() {
+inline double animationSlowdown() {
     static const auto slowdown = std::max(1.0, juce::SystemStats::getEnvironmentVariable("OSCI_MOTION_SLOW_ANIMATIONS", "1").getDoubleValue());
-    return juce::Time::getMillisecondCounterHiRes() / slowdown;
+    return slowdown;
 }
+inline double animationClock() { return juce::Time::getMillisecondCounterHiRes() / animationSlowdown(); }
+// A duration on that clock, for animators that keep their own time.
+inline int animationMilliseconds(int milliseconds) { return juce::roundToInt(milliseconds * animationSlowdown()); }
 
 // A short eased fade for hover feedback. It runs only while changing.
 class Fade final {
@@ -199,7 +202,7 @@ public:
         animation.setValueChangedCallback([&owner](float) { owner.repaint(); });
     }
     void setTarget(bool on) {
-        if (on != animation.getTargetState()) { animation.animateTo(on, 120, juce::Easings::createEaseOut()); }
+        if (on != animation.getTargetState()) { animation.animateTo(on, animationMilliseconds(120), juce::Easings::createEaseOut()); }
     }
     // Buttons call this from buttonStateChanged(): lit while hovered and enabled.
     void follow(const juce::Button& button) { setTarget(button.isOver() && button.isEnabled()); }

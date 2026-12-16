@@ -197,13 +197,13 @@ void MotionEditor::resized() {
     composition.setCoveredLeft(sceneTools.isVisible() ? sceneTools.restingRight() - composition.getX() : 0);
     sceneTools.toFront(false);
     // The ways of picking parts open beside the parts tool while it is on.
-    partPickTools.setVisible(sceneTools.isVisible() && composition.inPartMode());
-    partPickTools.setBounds(sceneTools.restingRight() + 4, sceneTools.getY() + sceneTools.parts.getY() - motion::icons::ToolStrip::inset, partPickTools.preferredWidth(), partPickTools.preferredHeight());
-    partPickTools.toFront(false);
+    partPickTools.setShown(sceneTools.isVisible() && composition.inPartMode());
+    placePartPick();
     // A drawing or text being edited takes over the Scene.
     if (sceneEditor != nullptr) {
         sceneEditor->setBounds(viewportBounds);
-        for (auto* component : std::initializer_list<juce::Component*> {&composition, &sceneTools, &partPickTools, &compositionTitle, &viewportHeader}) { component->setVisible(false); }
+        for (auto* component : std::initializer_list<juce::Component*> {&composition, &sceneTools, &compositionTitle, &viewportHeader}) { component->setVisible(false); }
+        partPickTools.hideNow();
     }
     // Full screen, the Scope covers everything with its transport along the
     // foot (the tool strip is hidden); the recording stopwatch, which stays,
@@ -270,6 +270,13 @@ void MotionEditor::paint(juce::Graphics& graphics) {
 
 // The column fills the side, the selected key above Routing; it scrolls
 // only when its content is taller.
+// The ways of picking parts sit just past the Scene's tool strip, level with
+// the parts tool, following its edge as it widens and staying in front of it.
+void MotionEditor::placePartPick() {
+    partPickTools.setBounds(sceneTools.currentRight() + 4, sceneTools.getY() + sceneTools.parts.getY() - motion::icons::ToolStrip::inset, partPickTools.preferredWidth(), partPickTools.preferredHeight());
+    partPickTools.toFront(false);
+}
+
 void MotionEditor::layoutGraphSide() {
     const auto keyHeight = keyPanel.isVisible() ? keyPanel.preferredHeight() + 1 : 0;
     const auto scrolls = keyHeight + routingPanel.preferredHeight() > graphSideViewport.getHeight();

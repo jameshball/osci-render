@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "MotionIcons.h"
 #include "KeyPositions.h"
+#include "Flyout.h"
 
 // Blender-style tools inside the Scene: a vertical strip with the transform
 // tools, the motion path, free look and framing, and Look through. Rest the
@@ -58,7 +59,12 @@ public:
         panelWidth = juce::roundToInt(juce::jmap(open, static_cast<float>(preferredWidth()), static_cast<float>(wideWidth())));
         setBounds(point.x - margin, point.y - margin, panelWidth + 2 * margin, preferredHeight() + 2 * margin);
         resized();
+        if (onPlaced) { onPlaced(); }
     }
+    // Called whenever it moves or widens, for what opens beside it.
+    std::function<void()> onPlaced;
+    // Where the panel ends now, widened or not, in the parent.
+    int currentRight() const { return anchorPoint.x + panelWidth; }
     // Where the panel ends at rest: what the Scene keeps clear of.
     int restingRight() const { return anchorPoint.x + preferredWidth(); }
     // How far it has widened, from 0 to 1.
@@ -278,8 +284,15 @@ public:
         connected.setTooltip("Pieces: click to pick a whole piece, such as a letter");
         box.setToggleState(true, juce::dontSendNotification);
         setGroups({{&box, &lasso, &connected}});
+        setVisible(false);
     }
+    // Out of the strip beside it, as the parts tool turns on and off.
+    void setShown(bool shown) { flyout.setShown(shown); }
+    void hideNow() { flyout.snapHidden(); }
     Tool box {"Box pick", motion::icons::Icon::box}, lasso {"Lasso pick", motion::icons::Icon::lasso}, connected {"Pick pieces", motion::icons::Icon::connected};
+
+private:
+    motion::style::Flyout flyout {*this, motion::style::Flyout::From::left};
 };
 
 // The Scope's controls: sharing its picture with other apps (lit while it

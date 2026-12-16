@@ -18,6 +18,7 @@
 #include "../model/KeyEasing.h"
 #include "BeamShares.h"
 #include "MotionIcons.h"
+#include "ModeBar.h"
 #include "DocumentMenu.h"
 
 class MotionTimelineView : public juce::Component, public juce::DragAndDropTarget, public juce::SettableTooltipClient {
@@ -691,6 +692,8 @@ private:
     motion::icons::Button snapButton {"Snapping", motion::icons::Icon::magnet};
     motion::icons::Button selectTool {"Select tool", motion::icons::Icon::select}, slipTool {"Slip tool", motion::icons::Icon::slip};
     motion::icons::Button stretchTool {"Stretch tool", motion::icons::Icon::stretch}, rippleTool {"Ripple trim tool", motion::icons::Icon::ripple};
+    // Names a tool other than Select while it's in use, with the way back.
+    MotionModeBar toolBar;
     std::vector<std::unique_ptr<MotionTrackHeader>> headers;
     juce::Component headerArea;
     // View state kept in step with the document. Undo or a load can replace

@@ -537,6 +537,7 @@ private:
     osci::ScrollFadeViewport graphSideViewport;
     juce::Component graphSide;
     void layoutGraphSide();
+    void placePartPick();
     void refreshKeyPanel();
     MotionModulatorLibrary modulatorLibrary;
     osci::TabBar libraryTabs;

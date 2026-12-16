@@ -32,6 +32,8 @@ MotionTimelineView::MotionTimelineView(MotionProcessor& ownerProcessor) : proces
         addAndMakeVisible(button);
     }
     snapButton.iconSize = motion::style::iconMedium;
+    toolBar.onDone = [this] { setTool(Tool::move); };
+    addChildComponent(toolBar);
     headerArea.setInterceptsMouseClicks(false, true);
     addAndMakeVisible(headerArea);
     // Add track sits under the last track and scrolls with the list. Its
@@ -323,6 +325,18 @@ void MotionTimelineView::setTool(Tool next) {
     cancelClipGesture();
     tool = next;
     updateToolButtons();
+    // Any tool but Select says so where the clips are, so it's never a
+    // mystery why a drag slips or stretches instead of moving.
+    const auto back = "Back to Select (V or Esc)";
+    if (tool == Tool::slip) {
+        toolBar.show("Slip", "Drag a clip to move what's inside it", back);
+    } else if (tool == Tool::stretch) {
+        toolBar.show("Stretch", "Drag a clip's edge to change its length and speed", back);
+    } else if (tool == Tool::ripple) {
+        toolBar.show("Ripple trim", "Trimming a clip moves the clips after it", back);
+    } else {
+        toolBar.hide();
+    }
     repaint();
 }
 
@@ -446,6 +460,10 @@ void MotionTimelineView::resized() {
     auto tools = juce::Rectangle<int>(cardInset - 1, 2, 4 * 22, 22);
     for (auto* button : {&selectTool, &slipTool, &stretchTool, &rippleTool}) { button->setBounds(tools.removeFromLeft(22)); }
     snapButton.setBounds(tools.getX() + 9, 2, 22, 22);
+    // The tool's bar floats over the foot of the clips, centred under them.
+    const auto barWidth = std::min(toolBar.idealWidth(), std::max(0, getWidth() - namesWidth - 16));
+    toolBar.setBounds(namesWidth + (getWidth() - namesWidth - barWidth) / 2, rulerHeight + viewHeight() - 8 - MotionModeBar::idealHeight(), barWidth, MotionModeBar::idealHeight());
+    toolBar.toFront(false);
     scrollY = std::clamp(scrollY, 0, maximumScrollY());
     // Headers live in a container clipped below the ruler, so rows scroll
     // smoothly under it.
@@ -1253,6 +1271,10 @@ bool MotionTimelineView::keyPressed(const juce::KeyPress& key) {
     }
     if (escape && clipGesture()) {
         cancelClipGesture();
+        return true;
+    }
+    if (escape && tool != Tool::move) {
+        setTool(Tool::move);
         return true;
     }
     if (!key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() && !key.getModifiers().isAltDown() && !key.getModifiers().isShiftDown()) {

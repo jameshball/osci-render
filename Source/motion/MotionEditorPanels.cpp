@@ -42,6 +42,7 @@ void MotionEditor::setUpScene() {
     composition.onToolChanged = [showTool](MotionTransformTool tool) { showTool(tool, false); };
     sceneTools.parts.onClick = [this] { composition.setPartMode(true); };
     addChildComponent(partPickTools);
+    sceneTools.onPlaced = [this] { placePartPick(); };
     partPickTools.box.onClick = [this] { composition.setPartPick(MotionCompositionView::PartPick::box); };
     partPickTools.lasso.onClick = [this] { composition.setPartPick(MotionCompositionView::PartPick::lasso); };
     partPickTools.connected.onClick = [this] { composition.setPartPick(MotionCompositionView::PartPick::pieces); };
