@@ -708,6 +708,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             owner->assetLibrary.refresh();
             owner->assetLibrary.selectAsset(asset->id);
             owner->select(clip.id);
+            if (asset->audio != nullptr) { owner->offerTempoFrom(clip.id, asset->audio); }
             // A picture is added as it comes; how it's traced is changed
             // where its clip's other settings are.
             if (MotionSourceSettingsPanel::holds(*asset)) {

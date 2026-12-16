@@ -907,6 +907,42 @@ bool MotionEditor::applyTiming(int result) {
     return false;
 }
 
+void MotionEditor::offerTempoFrom(motion::Id id, std::shared_ptr<const motion::PreparedAudio> audio) {
+    if (audio == nullptr || processor.document.editingComposition() != 0) { return; }
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    const auto beatsPerBar = processor.document.mainProject().beatsPerBar;
+    juce::Thread::launch([owner, audio, id, beatsPerBar] {
+        std::vector<float> mono(audio->frameCount());
+        const auto channels = audio->channelCount();
+        for (std::size_t channel = 0; channel < channels; ++channel) {
+            const auto samples = audio->channel(channel);
+            for (std::size_t i = 0; i < mono.size(); ++i) { mono[i] += samples[i] / static_cast<float>(channels); }
+        }
+        const auto estimate = motion::TempoDetection::estimate(mono, audio->sampleRate(), beatsPerBar);
+        juce::MessageManager::callAsync([owner, estimate, id] {
+            if (owner == nullptr || !estimate.has_value() || estimate->confidence < 0.4) { return; }
+            auto& document = owner->processor.document;
+            const auto& project = document.mainProject();
+            const auto* clip = motion::findClip(project, id);
+            // Already at the tempo, or the clip went (undone, deleted) meanwhile.
+            if (clip == nullptr || document.editingComposition() != 0 || std::abs(project.bpm - estimate->bpm) < 0.5) { return; }
+            const auto bpm = estimate->bpm, downbeat = estimate->firstDownbeat;
+            const auto name = juce::String(clip->name);
+            owner->statusBar.show(name + " is at " + motion::style::bpm(bpm) + ".", MotionStatusBar::Kind::notice, "Use " + motion::style::bpm(bpm), [owner, id, bpm, downbeat] {
+                if (owner == nullptr) { return; }
+                double moved = 0;
+                const auto result = owner->processor.document.setTempoFromAudio(id, bpm, downbeat, moved);
+                if (result.failed()) {
+                    owner->statusBar.show(result.getErrorMessage());
+                    return;
+                }
+                owner->refreshTiming();
+                owner->statusBar.show("Tempo is now " + motion::style::bpm(bpm) + (moved > 0 ? ". The audio moved " + juce::String(moved, 3) + " s so its first downbeat falls on a bar." : juce::String(".")), MotionStatusBar::Kind::notice);
+            });
+        });
+    });
+}
+
 void MotionEditor::tap() {
     if (tapTempo.count() == 0) {
         tapGeneration = processor.document.generation();

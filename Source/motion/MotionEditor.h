@@ -669,6 +669,9 @@ private:
     juce::Component* visualiserControls = nullptr;
     motion::Id soundtrackClip() const;
     void detectTempo();
+    // Audio just imported: if it has a clear tempo other than the project's,
+    // the status bar offers to use it.
+    void offerTempoFrom(motion::Id clip, std::shared_ptr<const motion::PreparedAudio> audio);
     void tap();
     MotionOutputButton outputButton;
     juce::Component::SafePointer<MotionOutputPanel> outputPanel;
