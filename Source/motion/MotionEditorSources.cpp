@@ -1295,16 +1295,27 @@ void MotionEditor::extractParts(const std::map<motion::Id, MotionCompositionView
     for (const auto& [clipId, chosen] : picks) {
         const auto* clip = motion::findClip(project, clipId);
         const auto asset = clip != nullptr ? motion::findAsset(project.assets, clip->asset) : nullptr;
-        const auto* drawing = asset != nullptr ? motion::parts::drawingOf(*asset) : nullptr;
-        // The picks index the shapes the Scene showed; a source prepared
-        // since then may hold others.
-        if (drawing == nullptr || asset->source != chosen.source) {
-            statusBar.show("The object changed. Pick its parts again.", MotionStatusBar::Kind::notice);
+        if (asset == nullptr) {
+            statusBar.show("The clip no longer exists.", MotionStatusBar::Kind::warning);
+            return;
+        }
+        // A generator or L-system draws each clip from the clip's own values,
+        // so its parts are the ones the Scene drew; any other source's are its own.
+        const auto drawnByClip = motion::generatorOf(*asset) != nullptr || motion::isFractal(asset->extension);
+        const auto* drawing = drawnByClip ? composition.partDrawingOf(clipId) : motion::parts::drawingOf(*asset);
+        if (drawing == nullptr && !drawnByClip && motion::parts::unavailableReason(*asset).isNotEmpty()) {
+            statusBar.show(motion::parts::unavailableReason(*asset), MotionStatusBar::Kind::warning);
+            return;
+        }
+        // The picks index the shapes the Scene showed; a drawing made since
+        // then may hold others.
+        if (drawing == nullptr || chosen.source == nullptr || chosen.source->drawingAt(0) != drawing) {
+            statusBar.show("The object changed. Pick its parts again.", MotionStatusBar::Kind::warning);
             return;
         }
         const auto split = motion::parts::split(*drawing, chosen.shapes);
         if (!split.has_value()) {
-            statusBar.show("Pick some of the object's parts, not all of them.", MotionStatusBar::Kind::notice);
+            statusBar.show("Pick some of the object's parts, not all of them.", MotionStatusBar::Kind::warning);
             return;
         }
         // Both halves are small vector sources, prepared here so the split

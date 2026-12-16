@@ -57,6 +57,9 @@ public:
         refreshPartBar();
     }
     void extractPicked();
+    // The drawing whose parts can be picked in a clip as the Scene shows it
+    // now, or null.
+    const motion::PreparedDrawing* partDrawingOf(motion::Id clip) const;
     // Puts the anchor at the middle of the object's geometry, keeping the
     // object in place; a reason when it cannot.
     juce::String centreAnchor(motion::Id id);
