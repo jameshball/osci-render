@@ -15,6 +15,8 @@ inline constexpr PropertySpec beatsSpec {"beats", "Beats", "", "", 0.0625, 64, 1
 inline constexpr PropertySpec phaseSpec {"phase", "Phase", "", "", 0, 360, 0, 1, 1, "\xc2\xb0"};
 inline constexpr PropertySpec seedSpec {"seed", "Seed", "", "", 0, 4294967295.0, 0, 1, 0, ""};
 inline constexpr PropertySpec amountSpec {"amount", "Amount", "", "", -unbounded, unbounded, 1, .01, 3, ""};
+// An angle's amount, in degrees each way.
+inline constexpr PropertySpec angleAmountSpec {"amount", "Amount", "", "", -unbounded, unbounded, 1, 1, 1, "\xc2\xb0"};
 inline constexpr PropertySpec delaySpec {"delay", "Delay", "", "", -3600, 3600, 0, .01, 3, "s"};
 
 // A labelled scrub row; owners set the spec and callbacks.
@@ -44,6 +46,7 @@ public:
     static void showAll(std::vector<std::unique_ptr<RouteRow>>& rows, juce::Component& parent, const std::vector<std::pair<ModulationRoute, juce::String>>& routes, Document& document, const std::function<void(const juce::Result&)>& report);
 
 private:
+    bool showsDegrees = false;
     void apply(double value, ModulationMode next);
 
     Document& document;

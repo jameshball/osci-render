@@ -12,6 +12,8 @@
 #include <set>
 
 namespace motion {
+// A saw over ±180° turns an angle once round with no jump at the wrap.
+static constexpr double halfTurn = 180.0;
 
 static bool hasCamera(const Project& project, Id id) {
     return std::any_of(project.cameras.begin(), project.cameras.end(), [id](const auto& camera) { return camera.id == id; });
@@ -176,15 +178,34 @@ juce::Result Document::addModulator(Modulator modulator, Id& id) {
     return juce::Result::ok();
 }
 
+static double defaultRouteAmount(const std::string& property) {
+    // A quarter unit keeps a moved or scaled object on the canvas; rotations
+    // swing 45 degrees; a hue a sixth of the way round.
+    if (property.starts_with("rotation.")) { return 45.0; }
+    if (property == "colour.hue") { return 60.0; }
+    return 0.25;
+}
+
 juce::Result Document::setModulator(Modulator modulator) {
     const auto& list = project().modulators;
     const auto found = std::find_if(list.begin(), list.end(), [&](const auto& item) { return item.id == modulator.id; });
     if (found == list.end()) { return juce::Result::fail("The modulator no longer exists."); }
     if (!modulator.valid()) { return juce::Result::fail("Invalid modulator settings."); }
     if (*found == modulator) { return juce::Result::ok(); }
-    editCoalesced("Change modulator", "modulator:" + juce::String(modulator.id), [modulator](Project& project) {
+    // A saw driving an angle turns it all the way round, seamlessly: an
+    // angle it drives by the default swing turns a whole turn (±180°), and
+    // back when it stops being a saw.
+    const auto before = found->shape.waveform, after = modulator.shape.waveform;
+    const auto toSaw = after == ModulationWaveform::saw && before != ModulationWaveform::saw;
+    const auto fromSaw = before == ModulationWaveform::saw && after != ModulationWaveform::saw;
+    editCoalesced("Change modulator", "modulator:" + juce::String(modulator.id), [modulator, toSaw, fromSaw](Project& project) {
         for (auto& item : project.modulators) {
             if (item.id == modulator.id) { item = modulator; }
+        }
+        for (auto& route : project.routes) {
+            if (route.modulator != modulator.id || route.mode != ModulationMode::add || !route.property.starts_with("rotation.")) { continue; }
+            if (toSaw && route.amount == defaultRouteAmount(route.property)) { route.amount = halfTurn; }
+            if (fromSaw && route.amount == halfTurn) { route.amount = defaultRouteAmount(route.property); }
         }
     });
     return juce::Result::ok();
@@ -214,13 +235,6 @@ juce::Result Document::addRoute(ModulationRoute route, Id& id) {
     return juce::Result::ok();
 }
 
-static double defaultRouteAmount(const std::string& property) {
-    // A quarter unit keeps a moved or scaled object on the canvas; rotations
-    // swing 45 degrees; a hue a sixth of the way round.
-    if (property.starts_with("rotation.")) { return 45.0; }
-    if (property == "colour.hue") { return 60.0; }
-    return 0.25;
-}
 
 // A quarter of a property's range when it has one (a percentage moves by 25),
 // rotations and colours as defaultRouteAmount says, and a quarter unit for
@@ -245,7 +259,10 @@ static std::vector<ModulationRoute> newRoutes(const Project& project, Id modulat
     };
     for (const auto& property : properties) {
         if (drives(project.routes, property) || drives(added, property) || !drivableProperty(project, target, property)) { continue; }
-        added.push_back({nextId(), modulator, target, property, Document::routeAmount(project, target, property), ModulationMode::add});
+        // A saw turns an angle a whole turn, as setModulator explains.
+        const auto source = std::find_if(project.modulators.begin(), project.modulators.end(), [&](const auto& item) { return item.id == modulator; });
+        const auto turns = source != project.modulators.end() && source->shape.waveform == ModulationWaveform::saw && property.starts_with("rotation.");
+        added.push_back({nextId(), modulator, target, property, turns ? halfTurn : Document::routeAmount(project, target, property), ModulationMode::add});
     }
     return added;
 }

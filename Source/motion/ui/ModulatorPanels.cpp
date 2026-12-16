@@ -48,6 +48,14 @@ void RouteRow::show(const ModulationRoute& value, const juce::String& text) {
             component->setTitle(name + text);
         }
     }
+    // Added to an angle, the amount is in degrees, either way of the value.
+    const auto degrees = route.mode == ModulationMode::add && (route.property.starts_with("rotation.") || route.property == "colour.hue");
+    if (degrees != showsDegrees) {
+        showsDegrees = degrees;
+        amount.setSpec(degrees ? angleAmountSpec : amountSpec);
+    }
+    amount.setTooltip(route.mode == ModulationMode::add ? "How far the modulator moves the value either way" + juce::String(degrees ? juce::String::fromUTF8(": \xc2\xb1") + juce::String(route.amount, 1) + juce::String::fromUTF8("\xc2\xb0") : juce::String())
+                                                         : "How much the modulator scales the value either way");
     amount.setValue(route.amount);
     mode.setSelected(route.mode == ModulationMode::multiply ? 1 : 0);
 }
@@ -564,6 +572,13 @@ void MotionRoutingPanel::showModulateMenu() {
     static constexpr std::array<std::pair<const char*, ModulationWaveform>, 3> kinds {{
         {"New LFO", ModulationWaveform::sine}, {"New random", ModulationWaveform::noiseSmooth}, {"New audio loudness", ModulationWaveform::soundtrack}}};
     juce::PopupMenu menu;
+    // An angle can spin: a saw, once round every 4 beats, with no jump.
+    constexpr int spinItem = 1000;
+    const auto angle = juce::String(propertyName).startsWith("rotation.");
+    if (angle) {
+        menu.addItem(spinItem, "Spin: a turn every 4 beats");
+        menu.addSeparator();
+    }
     for (std::size_t index = 0; index < kinds.size(); ++index) { menu.addItem(static_cast<int>(index) + 1, kinds[index].first); }
     std::vector<motion::Id> existing;
     for (const auto& modulator : project.modulators) {
@@ -579,6 +594,22 @@ void MotionRoutingPanel::showModulateMenu() {
     motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(&modulate), [this, id, property, existing](int result) {
         if (result <= 0) { return; }
         auto& document = processor.document;
+        if (result == spinItem) {
+            auto modulator = motion::ui::newModulator(document.project(), ModulationWaveform::saw);
+            const auto& modulators = document.project().modulators;
+            for (int number = 1;; ++number) {
+                modulator.name = number == 1 ? std::string("Spin") : "Spin " + std::to_string(number);
+                if (std::none_of(modulators.begin(), modulators.end(), [&modulator](const auto& item) { return item.name == modulator.name; })) { break; }
+            }
+            modulator.shape.tempoSync = true;
+            modulator.shape.beatsPerCycle = 4;
+            const motion::ModulationRoute route {0, 0, id, property, 180.0, motion::ModulationMode::add};
+            motion::Id made = 0;
+            const auto added = document.addRoutedModulator(modulator, route, made);
+            report(added);
+            if (added.wasOk() && onShowModulator) { onShowModulator(made); }
+            return;
+        }
         if (result > static_cast<int>(kinds.size())) {
             const auto index = static_cast<std::size_t>(result) - kinds.size() - 1;
             if (index < existing.size()) { report(document.routeModulator(existing[index], id, {property})); }
