@@ -274,6 +274,8 @@
             file="tests/ObjLoadingTests.cpp"/>
       <FILE id="LotTst" name="LottieParserTests.cpp" compile="1" resource="0"
             file="tests/LottieParserTests.cpp"/>
+      <FILE id="LnArtT" name="LineArtParserTests.cpp" compile="1" resource="0"
+            file="tests/LineArtParserTests.cpp"/>
       <FILE id="UndoRedo" name="UndoRedoTests.cpp" compile="1" resource="0"
             file="tests/UndoRedoTests.cpp"/>
       <FILE id="LuBnH" name="LuaBenchmarkHelpers.h" compile="0" resource="0"
