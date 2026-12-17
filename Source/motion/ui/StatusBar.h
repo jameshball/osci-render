@@ -15,7 +15,7 @@ public:
     MotionStatusBar() {
         setName("Status bar");
         dismiss.setIconPadding(2);
-        dismiss.onClick = [this] { clear(); };
+        dismiss.onClick = [this] { fadeAway(); };
         addChildComponent(dismiss);
         message.setName("Status message");
         message.setFont(motion::style::caption());
@@ -83,6 +83,14 @@ public:
             taskLine = {message.getText(), Kind::notice, action.getButtonText(), std::move(onAction), true};
         }
         if (text.isEmpty()) { clear(); return; }
+        // Onto an empty line it fades in from nothing; while the last one
+        // fades away it comes back from where that had got to; replacing
+        // another it is there at once.
+        const auto arriving = message.getText().isEmpty() || presenceTarget == 0.0f;
+        if (message.getText().isEmpty()) {
+            presenceTarget = 0.0f;
+            presenceStart = motion::style::animationClock() - 1000.0;
+        }
         current = kind;
         onAction = std::move(act);
         action.setButtonText(actionLabel);
@@ -101,6 +109,7 @@ public:
         } else {
             frames.reset();
         }
+        fadeTo(1.0f, arriving);
         resized();
         repaint();
     }
@@ -176,6 +185,7 @@ public:
         }
         stopTimer();
         frames.reset();
+        fadeTo(1.0f, false);
         message.setText({}, juce::dontSendNotification);
         message.setTooltip({});
         dismiss.setVisible(false);
@@ -216,9 +226,10 @@ public:
         }
         if (message.getText().isEmpty() || current == Kind::notice) { return; }
         const auto colour = current == Kind::error ? osci::Colours::danger() : osci::Colours::warning();
-        g.setColour(colour.withAlpha(problemFill()));
+        const auto alpha = message.getAlpha();
+        g.setColour(colour.withAlpha(problemFill() * alpha));
         g.fillRoundedRectangle(pill.toFloat(), pill.getHeight() * .5f);
-        g.setColour(colour);
+        g.setColour(colour.withMultipliedAlpha(alpha));
         g.fillEllipse(juce::Rectangle<float>(6, 6).withCentre({static_cast<float>(pill.getX()) + 10.0f, static_cast<float>(pill.getCentreY())}));
     }
     void resized() override {
@@ -257,7 +268,51 @@ public:
     }
 
 private:
-    void timerCallback() override { clear(); }
+    void timerCallback() override {
+        stopTimer();
+        fadeAway();
+    }
+    // The message goes by fading (200 ms), then is cleared; shown again
+    // meanwhile, it stays.
+    void fadeAway() {
+        if (task || message.getText().isEmpty()) {
+            clear();
+            return;
+        }
+        fadeTo(0.0f, true);
+    }
+    // The message, its pill, action and dismiss at `target` presence, eased
+    // there (`animate`) or at once.
+    void fadeTo(float target, bool animate) {
+        const auto now = motion::style::animationClock();
+        presenceFrom = presence(now);
+        presenceTarget = target;
+        presenceStart = animate ? now : now - 1000.0;
+        if (!animate) {
+            fading.reset();
+            applyPresence();
+            return;
+        }
+        if (!fading.has_value()) { fading.emplace(this, [this] { fadeStep(); }); }
+        fadeStep();
+    }
+    float presence(double now) const {
+        const auto duration = presenceTarget > presenceFrom ? 150.0 : 200.0;
+        const auto t = static_cast<float>(juce::jlimit(0.0, 1.0, (now - presenceStart) / duration));
+        static const auto ease = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+        return presenceFrom + (presenceTarget - presenceFrom) * ease(t);
+    }
+    void applyPresence() {
+        const auto alpha = presence(motion::style::animationClock());
+        for (auto* part : std::initializer_list<juce::Component*> {&message, &action, &dismiss}) { part->setAlpha(alpha); }
+        repaint(pill.expanded(2));
+    }
+    void fadeStep() {
+        applyPresence();
+        if (motion::style::animationClock() - presenceStart < 200.0) { return; }
+        fading.reset();
+        if (presenceTarget == 0.0f) { clear(); }
+    }
     // A problem's pill: its peak held for 250 ms, then easing to the resting
     // tint over 550 ms. An error's peak is stronger, as red is darker than
     // orange, so the two flash equally bright.
@@ -316,6 +371,8 @@ private:
     bool interrupted = false;
     Held taskLine;
     double flashStart = 0;
-    std::optional<juce::VBlankAttachment> frames;
+    std::optional<juce::VBlankAttachment> frames, fading;
+    float presenceFrom = 1.0f, presenceTarget = 1.0f;
+    double presenceStart = 0.0;
 };
 

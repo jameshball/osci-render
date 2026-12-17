@@ -592,6 +592,8 @@ private:
     };
     std::optional<QueuedSourceSettings> queuedSourceSettings;
     void applySourceSettings(motion::Id asset, motion::RasterSettings settings);
+    // The tabs whose pages show, to bring a new page in from its side.
+    int shownLibraryTab = 0, shownTimelineTab = 0;
     juce::Component::SafePointer<juce::CallOutBox> popover;
     // The popover coming in: quickly there, sliding a few pixels away from
     // what it points at.

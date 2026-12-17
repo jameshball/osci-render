@@ -243,6 +243,55 @@ inline void fadeInAppeared(juce::Component& parent, const std::vector<juce::Comp
     }
 }
 
+// Brings `component` in: from `offset` pixels away to its place (150 ms)
+// while it fades in from nothing (90 ms), so new content reads as arriving
+// rather than swapped. It moves by its transform, so nothing is laid out
+// again; a second entrance on it takes over from the first.
+class Entrance final : private juce::ComponentListener {
+public:
+    static void start(juce::Component& component, juce::Point<float> offset) {
+        auto& running = all();
+        const auto found = running.find(&component);
+        if (found != running.end()) { delete found->second; }
+        running[&component] = new Entrance(component, offset);
+    }
+
+private:
+    static std::map<juce::Component*, Entrance*>& all() {
+        static std::map<juce::Component*, Entrance*> running;
+        return running;
+    }
+    Entrance(juce::Component& entering, juce::Point<float> from) : component(entering), offset(from), started(animationClock()) {
+        component.addComponentListener(this);
+        frames.emplace(&component, [this] { step(); });
+        step();
+    }
+    ~Entrance() override {
+        all().erase(&component);
+        component.removeComponentListener(this);
+        component.setTransform({});
+        component.setAlpha(1.0f);
+    }
+    void step() {
+        static const auto curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+        const auto elapsed = animationClock() - started;
+        const auto moved = curve(static_cast<float>(juce::jlimit(0.0, 1.0, elapsed / 150.0)));
+        const auto shown = curve(static_cast<float>(juce::jlimit(0.0, 1.0, elapsed / 90.0)));
+        component.setTransform(juce::AffineTransform::translation(offset * (1.0f - moved)));
+        component.setAlpha(shown);
+        if (elapsed >= 150.0) { delete this; }
+    }
+    void componentBeingDeleted(juce::Component&) override {
+        frames.reset();
+        delete this;
+    }
+    juce::Component& component;
+    juce::Point<float> offset;
+    double started;
+    std::optional<juce::VBlankAttachment> frames;
+};
+inline void enter(juce::Component& component, juce::Point<float> offset) { Entrance::start(component, offset); }
+
 // `open` 0 points right (folded), 1 down; between, it is turning.
 inline void drawFold(juce::Graphics& g, juce::Rectangle<float> arrow, float open, juce::Colour colour) {
     juce::Path chevron;

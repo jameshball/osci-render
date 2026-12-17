@@ -825,6 +825,8 @@ Editor& MotionEditor::openSceneEditor(std::unique_ptr<Editor> editor) {
     sceneEditorGeneration = processor.document.generation();
     assetLibrary.setEditingSource(true);
     addAndMakeVisible(opened);
+    // It rises into the Scene's place.
+    motion::style::enter(opened, {0.0f, 6.0f});
     opened.onCancel = [this] { juce::MessageManager::callAsync([owner = juce::Component::SafePointer<MotionEditor>(this)] { if (owner != nullptr) { owner->closeSceneEditor(); } }); };
     return opened;
 }
@@ -851,6 +853,10 @@ void MotionEditor::closeSceneEditor() {
     // Drop the preview of what was being edited.
     processor.prepareComposition(processor.document.project());
     resized();
+    // The Scene and its tools come back down into place.
+    for (auto* view : std::initializer_list<juce::Component*> {&composition, &sceneTools, &partPickTools}) {
+        if (view->isVisible()) { motion::style::enter(*view, {0.0f, -6.0f}); }
+    }
     showNextPreparationSettings();
 }
 

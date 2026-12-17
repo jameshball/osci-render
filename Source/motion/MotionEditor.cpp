@@ -894,6 +894,10 @@ void MotionEditor::enterComposition(motion::Id id, bool fromLibrary) {
     timeline.revealTime(time);
     timelineTabs.setSelectedIndex(0);
     refreshFromDocument();
+    // In, a level down: the Scene and timeline rise into place.
+    for (auto* view : std::initializer_list<juce::Component*> {&composition, &sceneTools, &timeline}) {
+        if (view->isVisible()) { motion::style::enter(*view, {0.0f, 6.0f}); }
+    }
 }
 
 void MotionEditor::leaveComposition() {
@@ -913,6 +917,10 @@ void MotionEditor::leaveComposition() {
     composition.restoreView(previous.preview);
     curveEditor.restoreView(previous.graph);
     refreshFromDocument();
+    // Back out, a level up: they come down into place.
+    for (auto* view : std::initializer_list<juce::Component*> {&composition, &sceneTools, &timeline, &curveEditor}) {
+        if (view->isVisible()) { motion::style::enter(*view, {0.0f, -6.0f}); }
+    }
 }
 
 void MotionEditor::select(motion::Id id) {

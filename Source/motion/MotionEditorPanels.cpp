@@ -202,6 +202,12 @@ void MotionEditor::setUpLibrary() {
         modulatorLibrary.setVisible(index == 2);
         if (index == 2) { modulatorLibrary.refresh(); }
         resized();
+        // The page comes in from the side its tab is on.
+        const auto from = juce::Point<float>(index > shownLibraryTab ? 8.0f : -8.0f, 0.0f);
+        shownLibraryTab = index;
+        for (auto* page : std::initializer_list<juce::Component*> {&assetLibrary, &importButton, &effectLibrary, &modulatorLibrary}) {
+            if (page->isVisible()) { motion::style::enter(*page, from); }
+        }
     };
     // Double-clicking an effect adds it to what Properties shows.
     effectLibrary.onInsert = [this](const std::string& type) { effectStack.addEffect(type); };
@@ -564,6 +570,8 @@ void MotionEditor::setUpTimeline() {
         curveEditor.setVisible(index == 1);
         if (index == 1) { refreshCurveList(); }
         resized();
+        motion::style::enter(index == 0 ? static_cast<juce::Component&>(timeline) : curveEditor, {index > shownTimelineTab ? 8.0f : -8.0f, 0.0f});
+        shownTimelineTab = index;
     };
     timelineDivider.onStart = [this] { dividerStart = timelineFraction; };
     timelineDivider.onDrag = [this](int delta) {
