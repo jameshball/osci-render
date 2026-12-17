@@ -912,6 +912,7 @@ void MotionEditor::leaveComposition() {
     select(previous.selection);
     timelineTabs.setSelectedIndex(previous.timelineTab);
     selectCurveTarget(previous.curveTarget, previous.property, previous.cameraCurve);
+    fractionGlide.reset();
     timelineFraction = previous.timelineFraction;
     timeline.restoreView(previous.timeline);
     composition.restoreView(previous.preview);

@@ -548,6 +548,12 @@ private:
     osci::PanelDivider timelineDivider { false }, previewDivider { true };
     double timelineFraction = 0.34, previewFraction = 0.5;
     double dividerStart = 0;
+    // A divider's double-click glides its panels back (200 ms) rather than
+    // jumping; a drag takes over at once.
+    void glideFraction(double& fraction, double target);
+    double* glidingFraction = nullptr;
+    double glideFrom = 0, glideTo = 0, glideStart = 0;
+    std::optional<juce::VBlankAttachment> fractionGlide;
     int previewWidth = 1, workspaceHeight = 1;
     juce::Label compositionTitle;
     MotionSceneToolbar sceneTools;

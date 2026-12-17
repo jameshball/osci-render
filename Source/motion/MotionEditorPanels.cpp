@@ -573,18 +573,24 @@ void MotionEditor::setUpTimeline() {
         motion::style::enter(index == 0 ? static_cast<juce::Component&>(timeline) : curveEditor, {index > shownTimelineTab ? 8.0f : -8.0f, 0.0f});
         shownTimelineTab = index;
     };
-    timelineDivider.onStart = [this] { dividerStart = timelineFraction; };
+    timelineDivider.onStart = [this] {
+        fractionGlide.reset();
+        dividerStart = timelineFraction;
+    };
     timelineDivider.onDrag = [this](int delta) {
         timelineFraction = std::clamp(dividerStart - static_cast<double>(delta) / workspaceHeight, 0.25, 0.65);
         resized();
     };
-    timelineDivider.onReset = [this] { timelineFraction = 0.34; resized(); };
-    previewDivider.onStart = [this] { dividerStart = previewFraction; };
+    timelineDivider.onReset = [this] { glideFraction(timelineFraction, 0.34); };
+    previewDivider.onStart = [this] {
+        fractionGlide.reset();
+        dividerStart = previewFraction;
+    };
     previewDivider.onDrag = [this](int delta) {
         previewFraction = std::clamp(dividerStart + static_cast<double>(delta) / previewWidth, 0.25, 0.75);
         resized();
     };
-    previewDivider.onReset = [this] { previewFraction = 0.5; resized(); };
+    previewDivider.onReset = [this] { glideFraction(previewFraction, 0.5); };
     timeline.onOpenSource = [this](motion::Id id) { composition.onOpenSource(id); };
     timeline.onEditTempo = [this](double beat, double bpm, std::optional<double> replacing) {
         const auto& changes = processor.document.project().tempoChanges;
@@ -724,4 +730,18 @@ void MotionEditor::setModelOriginalSize(motion::Id asset, bool original) {
     request.generation = processor.document.generation();
     request.originalSize = original;
     beginSourceImport(std::move(request));
+}
+
+void MotionEditor::glideFraction(double& fraction, double target) {
+    glidingFraction = &fraction;
+    glideFrom = fraction;
+    glideTo = target;
+    glideStart = motion::style::animationClock();
+    fractionGlide.emplace(this, [this] {
+        static const auto curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+        const auto t = std::clamp((motion::style::animationClock() - glideStart) / 200.0, 0.0, 1.0);
+        *glidingFraction = glideFrom + (glideTo - glideFrom) * curve(static_cast<float>(t));
+        resized();
+        if (t >= 1.0) { fractionGlide.reset(); }
+    });
 }
