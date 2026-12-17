@@ -250,6 +250,12 @@ private:
     // Frames the clip, every key time and the values of the group's curves, or
     // of the primary curve alone.
     void fit(bool primaryOnly = false);
+    // Frame, asked for (F, the button, the menu): the view glides there
+    // (200 ms) rather than jumping; panning or zooming meanwhile takes over.
+    void frame(bool primaryOnly = false);
+    std::array<double, 4> glideFrom {}, glideTo {}, glideLast {};
+    double glideStart = 0;
+    std::optional<juce::VBlankAttachment> viewGlide;
 
 public:
     // Every key on the group's curves; the primary curve's first key leads.

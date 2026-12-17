@@ -12,8 +12,7 @@ MotionCurveEditor::MotionCurveEditor(MotionProcessor& processor) : processor(pro
     frameButton.setTooltip("Frame every curve (F). Shift+F frames only the edited curve.");
     frameButton.onClick = [this] {
         userView = false;
-        fit();
-        repaint();
+        frame();
     };
     addChildComponent(frameButton);
 }
@@ -947,8 +946,7 @@ bool MotionCurveEditor::keyPressed(const juce::KeyPress& key) {
         const auto primaryOnly = key.getModifiers().isShiftDown();
         // Framing the group is the automatic view, so later edits keep it framed.
         userView = primaryOnly;
-        fit(primaryOnly);
-        repaint();
+        frame(primaryOnly);
         return true;
     }
     if (key.getModifiers().isCommandDown() && osci::shortcutKey(key) == 'Z' && drag.has_value()) {
@@ -1415,6 +1413,34 @@ std::optional<MotionCurveEditor::KeyRef> MotionCurveEditor::hitKey(const motion:
     return hit;
 }
 
+void MotionCurveEditor::frame(bool primaryOnly) {
+    viewGlide.reset();
+    glideFrom = {viewStart, viewEnd, low, high};
+    fit(primaryOnly);
+    glideTo = {viewStart, viewEnd, low, high};
+    if (glideFrom == glideTo) {
+        repaint();
+        return;
+    }
+    glideStart = motion::style::animationClock();
+    glideLast = glideFrom;
+    std::tie(viewStart, viewEnd, low, high) = std::tuple(glideFrom[0], glideFrom[1], glideFrom[2], glideFrom[3]);
+    viewGlide.emplace(this, [this] {
+        // Moved some other way meanwhile: that wins.
+        if (std::array<double, 4> {viewStart, viewEnd, low, high} != glideLast) {
+            viewGlide.reset();
+            return;
+        }
+        static const auto curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+        const auto t = std::clamp((motion::style::animationClock() - glideStart) / 200.0, 0.0, 1.0);
+        const auto eased = static_cast<double>(curve(static_cast<float>(t)));
+        for (std::size_t index = 0; index < glideLast.size(); ++index) { glideLast[index] = t >= 1.0 ? glideTo[index] : std::lerp(glideFrom[index], glideTo[index], eased); }
+        std::tie(viewStart, viewEnd, low, high) = std::tuple(glideLast[0], glideLast[1], glideLast[2], glideLast[3]);
+        repaint();
+        if (t >= 1.0) { viewGlide.reset(); }
+    });
+}
+
 void MotionCurveEditor::fit(bool primaryOnly) {
     const auto clip = motion::findPropertyTarget(processor.document.project(), targetId);
     const auto* curve = findCurve(clip, propertyName);
@@ -1573,8 +1599,8 @@ void MotionCurveEditor::showSpaceMenu(juce::Point<float> position) {
     motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [owner, position](int result) {
         if (owner == nullptr) { return; }
         if (result == 1) { owner->addKeyAt(position, {}); }
-        if (result == 2) { owner->fit(); }
-        if (result == 3) { owner->fit(true); }
+        if (result == 2) { owner->frame(); }
+        if (result == 3) { owner->frame(true); }
     });
 }
 
