@@ -365,6 +365,13 @@ private:
     std::optional<juce::Point<float>> lastClick;
     bool cycleOnRelease = false;
     motion::editor::Camera camera, cameraAtDown;
+    // Framing glides the view to its new place (220 ms) rather than
+    // jumping, as Blender's smooth view does; any other move of the view
+    // meanwhile takes over from it.
+    void glideCameraFrom(const motion::editor::Camera& from);
+    motion::editor::Camera glideFrom, glideTo, glideLast;
+    double glideStart = 0;
+    std::optional<juce::VBlankAttachment> cameraGlide;
     struct Pose {
         double x = 0, y = 0, z = 0, pitch = 0, yaw = 0, fov = 0;
         bool operator==(const Pose&) const = default;

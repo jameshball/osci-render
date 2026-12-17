@@ -111,6 +111,8 @@ void MotionCompositionView::frameSelection() {
     cancelGesture();
     setDrivenCamera(0);
     if (prepared == nullptr) { return; }
+    cameraGlide.reset();
+    const auto before = camera;
     const auto time = editingTime();
     const auto hasSelection = std::any_of(prepared->clips.begin(), prepared->clips.end(), [&](const auto& clip) { return clip.editorId() == selected && clip.active(time); });
     motion::Vec3 minimum { 1e12, 1e12, 1e12 }, maximum { -1e12, -1e12, -1e12 };
@@ -148,8 +150,41 @@ void MotionCompositionView::frameSelection() {
         const auto clear = view.withLeft(std::max(view.getX(), static_cast<float>(coveredLeft + 8)));
         const auto radius = std::max(0.05, (maximum - minimum).length() * 0.5) * view.getWidth() / std::max(1.0f, clear.getWidth());
         if (camera.frame((minimum + maximum) * 0.5, radius)) { camera.pan(clear.getCentreX() - view.getCentreX(), 0, view.getHeight()); }
+        glideCameraFrom(before);
     }
     repaint();
+}
+
+void MotionCompositionView::glideCameraFrom(const motion::editor::Camera& from) {
+    // Only between free views looking the same way, which framing keeps.
+    const auto steerable = !from.rig.has_value() && !camera.rig.has_value() && from.valid() && camera.valid();
+    if (!steerable || std::abs(from.yaw - camera.yaw) > 1e-9 || std::abs(from.pitch - camera.pitch) > 1e-9 || from.distance() <= 0 || camera.distance() <= 0) { return; }
+    glideFrom = from;
+    glideTo = camera;
+    glideStart = motion::style::animationClock();
+    camera = from;
+    glideLast = camera;
+    cameraGlide.emplace(this, [this] {
+        const auto same = [](const motion::editor::Camera& a, const motion::editor::Camera& b) {
+            return (a.position - b.position).length() < 1e-12 && (a.pivot - b.pivot).length() < 1e-12 && a.yaw == b.yaw && a.pitch == b.pitch && a.fovDegrees == b.fovDegrees;
+        };
+        // Moved some other way meanwhile: that wins.
+        if (!same(camera, glideLast)) {
+            cameraGlide.reset();
+            return;
+        }
+        static const auto curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+        const auto t = std::clamp((motion::style::animationClock() - glideStart) / 220.0, 0.0, 1.0);
+        const auto eased = static_cast<double>(curve(static_cast<float>(t)));
+        auto next = glideTo;
+        next.pivot = glideFrom.pivot + (glideTo.pivot - glideFrom.pivot) * eased;
+        const auto distance = std::exp(std::lerp(std::log(glideFrom.distance()), std::log(glideTo.distance()), eased));
+        next.position = next.pivot - glideTo.forward() * distance;
+        camera = t >= 1.0 ? glideTo : next;
+        glideLast = camera;
+        repaint();
+        if (t >= 1.0) { cameraGlide.reset(); }
+    });
 }
 
 juce::String MotionCompositionView::driveBlocker(motion::Id id) const {
