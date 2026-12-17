@@ -456,8 +456,11 @@ void MotionTimelineView::updateBake() {
     const auto finished = bake == nullptr || bake->complete();
     const auto wasShown = bakeShown;
     if (bake.get() != bakeSeen) {
-        // A new bake goes on from what the strip showed of the last one.
-        bakeShown = bakeShown && !finished && bakeFinishedAt == 0;
+        // A new bake goes on from what the strip showed of the last one,
+        // unless edits are coming quickly (a drag): then it waits until they
+        // pause, instead of flickering with every step.
+        const auto quick = now - bakeSeenAt < bakeShowAfterMs;
+        bakeShown = bakeShown && !quick && !finished && bakeFinishedAt == 0;
         bakeSeen = bake.get();
         bakeSeenAt = now;
         bakeFinishedAt = 0;

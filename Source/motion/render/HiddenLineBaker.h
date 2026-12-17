@@ -4,6 +4,7 @@
 #include "HiddenLines.h"
 #include <atomic>
 #include <functional>
+#include <limits>
 #include <thread>
 
 namespace motion::hidden {
@@ -20,18 +21,26 @@ public:
 
     // Replaces any bake in progress. Its workers run at low priority, so they
     // can use every core but two (at most `most`) without the editor, the
-    // Scope or the audio waiting on them.
-    void start(std::shared_ptr<Bake> bake, double sampleRate, std::size_t firstFrame, unsigned most = 8) {
+    // Scope or the audio waiting on them. `frames` caps how many it bakes
+    // (from the first on) before stopping.
+    void start(std::shared_ptr<Bake> bake, double sampleRate, std::size_t firstFrame, unsigned most = 8, std::size_t frames = std::numeric_limits<std::size_t>::max()) {
         stop();
         if (bake == nullptr || bake->project == nullptr || bake->complete()) { return; }
         bake->focusOn(firstFrame);
         cancel = std::make_shared<std::atomic<bool>>(false);
         const auto cores = std::thread::hardware_concurrency();
         const auto threads = std::clamp<unsigned>(cores > 2 ? cores - 2 : 1u, 1u, std::max(1u, most));
+        auto left = std::make_shared<std::atomic<std::size_t>>(frames);
         for (unsigned index = 0; index < threads; ++index) {
             auto done = std::make_shared<std::atomic<bool>>(false);
-            auto thread = std::make_unique<WorkerThread>([bake, sampleRate, flag = cancel, done] {
-                run(*bake, sampleRate, [&baking = *bake] { return baking.claim(); }, *flag);
+            auto thread = std::make_unique<WorkerThread>([bake, sampleRate, flag = cancel, done, left] {
+                run(*bake, sampleRate, [&baking = *bake, &left = *left]() -> std::optional<std::size_t> {
+                    auto count = left.load(std::memory_order_relaxed);
+                    do {
+                        if (count == 0) { return std::nullopt; }
+                    } while (!left.compare_exchange_weak(count, count - 1, std::memory_order_relaxed));
+                    return baking.claim();
+                }, *flag);
                 done->store(true);
             });
             thread->startThread(juce::Thread::Priority::low);

@@ -143,7 +143,9 @@ void MotionProcessor::handleAsyncUpdate() {
         if (publishedBake != nullptr && previous != nullptr) { publishedBake->inherit(*previous); }
         composition.publish(std::move(result->composition));
         if (publishedBake != nullptr) {
-            hiddenLineBaker.start(publishedBake, preparationSampleRate, publishedBake->frameOf(position.load()), 1);
+            // Only the frame being shown bakes at once; the rest waits for
+            // the edits to pause, so a drag isn't restarting bakes.
+            hiddenLineBaker.start(publishedBake, preparationSampleRate, publishedBake->frameOf(position.load()), 1, 1);
             fullBake.startTimer(fullBakeDelayMilliseconds);
         } else {
             fullBake.stopTimer();
