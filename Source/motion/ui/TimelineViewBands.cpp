@@ -564,13 +564,6 @@ void MotionTimelineView::paintLoop(juce::Graphics& g) const {
     brace.addRoundedRectangle(bar.getX(), top, tick, bar.getY() - top + 2.0f, tick * .5f);
     brace.addRoundedRectangle(bar.getRight() - tick, top, tick, bar.getY() - top + 2.0f, tick * .5f);
     brace.setUsingNonZeroWinding(true);
-    const juce::Graphics::ScopedSaveState state(g);
-    // A hairline apart from the middle marks each end's handle, where a
-    // drag moves that end.
-    if (bounds.getWidth() >= 2 * loopHandle + 8) {
-        g.excludeClipRegion({bounds.getX() + loopHandle, loopTop, 1, loopHeight});
-        g.excludeClipRegion({bounds.getRight() - loopHandle - 1, loopTop, 1, loopHeight});
-    }
     // Barely raised: a faint shadow under it and a light-to-dark shade.
     g.setColour(juce::Colours::black.withAlpha(.25f));
     g.fillPath(brace, juce::AffineTransform::translation(0.0f, 1.0f));
