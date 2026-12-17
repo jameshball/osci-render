@@ -565,9 +565,23 @@ private:
         const auto& drag = std::get<TrackDrag>(gesture);
         return std::clamp(drag.pointer - drag.grab, rulerHeight - drag.height / 2, rulerHeight + viewHeight() - drag.height / 2);
     }
+    // While rows settle after a fold (no drag), the highest top of the rows
+    // below each row, which may be covering it; empty otherwise.
+    std::vector<int> coverTops() const {
+        if (rowShift.size() != rows.size() || active<TrackDrag>() != nullptr) { return {}; }
+        std::vector<int> tops(rows.size() + 1, std::numeric_limits<int>::max());
+        for (auto row = static_cast<int>(rows.size()) - 1; row >= 0; --row) {
+            tops[static_cast<std::size_t>(row)] = std::min(tops[static_cast<std::size_t>(row) + 1], rowY(row) + shiftOf(row));
+        }
+        return tops;
+    }
     int shiftOf(int row) const {
         return rowShift.size() == rows.size() && row >= 0 && row < static_cast<int>(rows.size()) ? juce::roundToInt(rowShift[static_cast<std::size_t>(row)]) : 0;
     }
+    // Where each row is now, to slide the rows that stay from there into a
+    // new layout (a group folding, lanes showing) rather than jumping.
+    std::map<std::pair<motion::Id, std::string>, int> rowPlaces();
+    void slideRowsFrom(const std::map<std::pair<motion::Id, std::string>, int>& places);
     void dragTrack(motion::Id id, int y, bool finished);
     bool inLiftedBlock(int row) const;
     // Where the dragged block would land, as a row boundary in the current

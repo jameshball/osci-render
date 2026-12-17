@@ -402,15 +402,19 @@ void MotionTimelineView::refreshTracks() {
             header->onSelect = [this](motion::Id id, juce::ModifierKeys mods) { pickTrack(id, mods); };
             header->isPicked = [this](motion::Id id) { return selectedTracks.contains(id) || (selectedTracks.empty() && selected == id); };
             header->onCollapse = [this](motion::Id id) {
+                const auto places = rowPlaces();
                 if (collapsedGroups.contains(id)) { collapsedGroups.erase(id); } else { collapsedGroups.insert(id); }
                 refreshTracks();
                 selectClip(id);
+                slideRowsFrom(places);
             };
             header->onReorder = [this](motion::Id id, juce::Point<int> screen, bool finished) { dragTrack(id, getLocalPoint(nullptr, screen).y, finished); };
             header->onLanes = [this](motion::Id id) {
+                const auto places = rowPlaces();
                 toggleLanes(id);
                 layoutRevision.reset();
                 refreshTracks();
+                slideRowsFrom(places);
             };
             header->onLock = [this](motion::Id id) { toggleLock(id); };
             header->onMute = [this](motion::Id id) { toggleTrack(id, false); };
@@ -433,9 +437,11 @@ void MotionTimelineView::refreshTracks() {
             header->onSelect = [this](motion::Id, juce::ModifierKeys) { showCompositionEffects(); };
             header->onMenu = [this](motion::Id) { showCompositionEffects(); };
             header->onLanes = [this](motion::Id id) {
+                const auto places = rowPlaces();
                 toggleLanes(id);
                 layoutRevision.reset();
                 refreshTracks();
+                slideRowsFrom(places);
             };
             headerArea.addAndMakeVisible(*header);
             headers.push_back(std::move(header));
@@ -474,6 +480,7 @@ void MotionTimelineView::resized() {
     // smoothly under it.
     headerArea.setBounds(0, rulerHeight, namesWidth - 5, viewHeight());
     const auto* trackDrag = active<TrackDrag>();
+    const auto coverTop = coverTops();
     for (auto& header : headers) {
         const auto found = headerRow(header->id);
         if (found < 0) { header->setVisible(false); continue; }
@@ -490,12 +497,22 @@ void MotionTimelineView::resized() {
         const auto top = lifted ? liftedTop() - rulerHeight + rowY(static_cast<int>(row)) - rowY(trackDrag->first) : y + shiftOf(static_cast<int>(row));
         header->setBounds(indent, top + (resizeStrip - bandGap) / 2, namesWidth - 5 - indent, height - resizeStrip);
         header->setLifted(lifted);
+        // While rows slide (a group unfolding), a header fades in over the
+        // last 40% of its row being uncovered, so its name never shows
+        // through the sliding one's.
+        if (!coverTop.empty()) {
+            const auto below = coverTop[row + 1] - rulerHeight;
+            const auto uncovered = height > 0 ? static_cast<float>(below - top) / static_cast<float>(height) : 1.0f;
+            header->setAlpha(std::clamp(uncovered * 2.5f - 1.5f, 0.0f, 1.0f));
+        }
         if (lifted) { header->setVisible(true); header->toFront(false); }
     }
     // While an asset is dragged below the tracks, the new track's preview
     // takes this place.
     addTrack.setVisible(!dropPosition.has_value());
-    addTrack.setBounds(cardInset, rowY(static_cast<int>(rows.size())) - rulerHeight + addTrackGap, addTrack.idealWidth(), addTrackHeight);
+    // It slides with the last row.
+    const auto lastShift = trackDrag == nullptr && !rows.empty() ? shiftOf(static_cast<int>(rows.size()) - 1) : 0;
+    addTrack.setBounds(cardInset, rowY(static_cast<int>(rows.size())) - rulerHeight + addTrackGap + lastShift, addTrack.idealWidth(), addTrackHeight);
 }
 
 void MotionTimelineView::paintOverChildren(juce::Graphics& g) {
@@ -607,12 +624,15 @@ void MotionTimelineView::paint(juce::Graphics& g) {
     // While rows slide (dragging or settling) some come from off screen.
     const auto sliding = dragging || !rowShift.empty();
     const auto reach = sliding ? (dragging ? trackDrag->height : getHeight()) : 0;
+    const auto coverTop = coverTops();
     for (int visible = sliding ? 0 : firstVisibleRow(); visible < static_cast<int>(rows.size()); ++visible) {
         if (rowY(visible) - reach >= getHeight()) { break; }
         if (dragging && visible >= trackDrag->first && visible < trackDrag->last) { continue; }
         // Only rows in the repainted region: during playback, the playhead's strip.
         if (!g.clipRegionIntersects({0, rowY(visible) + shiftOf(visible), getWidth(), heightOf(static_cast<std::size_t>(visible))})) { continue; }
         juce::Graphics::ScopedSaveState shifted(g);
+        // A row appearing as others slide shows only where they have uncovered.
+        if (!coverTop.empty()) { g.reduceClipRegion(0, 0, getWidth(), std::max(0, coverTop[static_cast<std::size_t>(visible) + 1])); }
         g.addTransform(juce::AffineTransform::translation(0.0f, static_cast<float>(shiftOf(visible))));
         paintRow(g, visible);
         if (dragging && trackDrag->group != 0 && rows[static_cast<std::size_t>(visible)].group() && rows[static_cast<std::size_t>(visible)].id == trackDrag->group) {

@@ -252,6 +252,32 @@ void MotionTimelineView::validateTrackDrag() {
     }
 }
 
+std::map<std::pair<motion::Id, std::string>, int> MotionTimelineView::rowPlaces() {
+    ensureTrackRows();
+    std::map<std::pair<motion::Id, std::string>, int> places;
+    for (std::size_t row = 0; row < rows.size(); ++row) { places[{rows[row].id, rows[row].lane}] = rowY(static_cast<int>(row)) + shiftOf(static_cast<int>(row)); }
+    return places;
+}
+
+void MotionTimelineView::slideRowsFrom(const std::map<std::pair<motion::Id, std::string>, int>& places) {
+    if (active<TrackDrag>() != nullptr) { return; }
+    ensureTrackRows();
+    rowShift.assign(rows.size(), 0.0f);
+    bool moved = false;
+    for (std::size_t row = 0; row < rows.size(); ++row) {
+        const auto found = places.find({rows[row].id, rows[row].lane});
+        if (found == places.end()) { continue; }
+        rowShift[row] = static_cast<float>(found->second - rowY(static_cast<int>(row)));
+        moved |= rowShift[row] != 0.0f;
+    }
+    if (!moved) {
+        rowShift.clear();
+        return;
+    }
+    rowAnimation.startTimerHz(60);
+    stepRows();
+}
+
 void MotionTimelineView::dragTrack(motion::Id id, int y, bool finished) {
     ensureTrackRows();
     if (active<TrackDrag>() == nullptr) {
@@ -389,6 +415,7 @@ void MotionTimelineView::stepRows() {
     if (trackDrag == nullptr && !moving) {
         rowShift.clear();
         rowAnimation.stopTimer();
+        for (auto& header : headers) { header->setAlpha(1.0f); }
     }
     resized();
     repaint();
