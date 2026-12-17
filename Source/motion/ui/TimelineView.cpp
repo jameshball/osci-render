@@ -1010,7 +1010,7 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
     const auto loop = loopBounds();
     if (!loop.isEmpty() && event.y >= loopTop - 4 && event.y < loopTop + loopHeight && event.x >= loop.getX() - 5 && event.x <= loop.getRight() + 5) {
         setHover(0, 0, event.x);
-        const auto edge = std::abs(event.x - loop.getX()) <= 5 || std::abs(event.x - loop.getRight()) <= 5;
+        const auto edge = loopEndAt(event.x) != LoopEnd::none;
         setMouseCursor(edge ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::DraggingHandCursor);
         setTooltip("Double-click to switch looping on or off");
         return;

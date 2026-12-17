@@ -82,6 +82,8 @@ public:
     std::function<motion::Id()> chosenSource;
     std::function<void(const juce::String&)> onHint;
     std::function<void(motion::Id, double)> onEditMarker;
+    // The ruler's menu: a loop start (or end) where it was opened, looping on.
+    std::function<void(bool start, double time)> onSetLoopEdge;
     // (beat, current bpm, beat of the change being edited, if any)
     std::function<void(double, double, std::optional<double>)> onEditTempo;
     // The tempo change at (or nearest a beat to) `seconds`, as the ruler's menu edits it.
@@ -308,8 +310,11 @@ private:
     void barDragged(const juce::MouseEvent& event);
 
     // The loop brace: a bar along the bottom of the time ruler.
-    static constexpr int loopTop = 20, loopHeight = 6;
+    static constexpr int loopTop = 20, loopHeight = 6, loopHandle = 8;
     juce::Rectangle<int> loopBounds() const;
+    // The loop end a drag at `x` moves: its handle, or just outside it.
+    enum class LoopEnd { none, start, end };
+    LoopEnd loopEndAt(int x) const;
     void paintLoop(juce::Graphics& g) const;
     struct LoopDrag { enum class Mode { move, left, right } mode; double start, end; int downX; };
     bool loopDown(const juce::MouseEvent& event);

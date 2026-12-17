@@ -606,6 +606,7 @@ void MotionEditor::setUpTimeline() {
         };
         showPopover(std::move(panel), getLocalArea(&timeline, timeline.rulerAnchor(processor.document.project().tempo().seconds(beat))));
     };
+    timeline.onSetLoopEdge = [this](bool start, double time) { setLoopEdgeAt(start, time, true); };
     timeline.onEditMarker = [this](motion::Id id, double time) {
         const auto& project = processor.document.project();
         juce::String name = "Marker";

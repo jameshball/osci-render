@@ -474,13 +474,19 @@ void MotionEditor::toggleLoop() {
 }
 
 void MotionEditor::setLoopEdge(bool start) {
+    // Like a DAW's loop markers, I and O move the range; L switches looping.
+    setLoopEdgeAt(start, processor.position.load(), processor.document.project().looping);
+}
+
+void MotionEditor::setLoopEdgeAt(bool start, double at, bool enabled) {
     const auto& project = processor.document.project();
-    const auto time = std::clamp(processor.position.load(), 0.0, project.duration);
-    const auto first = start ? time : (project.hasLoop() ? project.loopStart : 0.0);
+    const auto time = std::clamp(at, 0.0, project.duration);
+    // The other end stays where it is unless that would turn the loop inside
+    // out; then it goes to the composition's start or end.
+    const auto first = start ? time : (project.hasLoop() && project.loopStart < time ? project.loopStart : 0.0);
     const auto last = start ? (project.hasLoop() && project.loopEnd > time ? project.loopEnd : project.duration) : time;
     if (last - first < 1 / std::max(1.0, project.frameRate)) { statusBar.show(start ? "The loop start must be at least a frame before its end." : "The loop end must be at least a frame after its start."); return; }
-    // Like a DAW's loop markers, I and O move the range; L switches looping.
-    setLoop(first, last, project.looping, start ? "Set loop start" : "Set loop end");
+    setLoop(first, last, enabled, start ? "Set loop start" : "Set loop end");
 }
 
 void MotionEditor::loopSelection() {

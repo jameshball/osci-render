@@ -387,6 +387,8 @@ private:
     void seekAndReveal(double time);
     void toggleLoop();
     void setLoopEdge(bool start);
+    // One end of the loop at `at`, the other kept (or the composition's).
+    void setLoopEdgeAt(bool start, double at, bool enabled);
     void loopSelection();
     bool setLoop(double start, double end, bool enabled, juce::String label);
     void loadLayout();

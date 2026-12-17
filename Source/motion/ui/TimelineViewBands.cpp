@@ -400,6 +400,9 @@ void MotionTimelineView::showMarkerMenu(motion::Id id, double time) {
         menu.addItem(2, "Delete marker");
         menu.addSeparator();
     }
+    menu.addItem(10, "Set loop start here");
+    menu.addItem(11, "Set loop end here");
+    menu.addSeparator();
     menu.addItem(3, "Add marker here...");
     menu.addItem(4, "Previous marker", !processor.document.project().markers.empty());
     menu.addItem(5, "Next marker", !processor.document.project().markers.empty());
@@ -418,6 +421,7 @@ void MotionTimelineView::showMarkerMenu(motion::Id id, double time) {
         if ((result == 1 || result == 3) && onEditMarker) { onEditMarker(result == 1 ? id : 0, time); }
         if (result == 2) { report(processor.document.removeMarker(id)); }
         if (result == 4 || result == 5) { jumpMarker(result == 5); }
+        if ((result == 10 || result == 11) && onSetLoopEdge) { onSetLoopEdge(result == 10, time); }
         if (result == 6 || result == 7) { editTempoChange(time); }
         if (result == 9) {
             const auto* existing = tempoChangeNear(time);
@@ -531,6 +535,16 @@ juce::Rectangle<int> MotionTimelineView::loopBounds() const {
     return right > left ? juce::Rectangle<int>(left, loopTop, right - left, loopHeight) : juce::Rectangle<int>();
 }
 
+MotionTimelineView::LoopEnd MotionTimelineView::loopEndAt(int x) const {
+    const auto bounds = loopBounds();
+    if (bounds.isEmpty()) { return LoopEnd::none; }
+    // A loop too short for both handles splits at its middle.
+    const auto reach = bounds.getWidth() >= 2 * loopHandle + 8 ? loopHandle : std::min(5, bounds.getWidth() / 2);
+    if (x >= bounds.getX() - 5 && x <= bounds.getX() + reach) { return LoopEnd::start; }
+    if (x <= bounds.getRight() + 5 && x >= bounds.getRight() - reach) { return LoopEnd::end; }
+    return LoopEnd::none;
+}
+
 void MotionTimelineView::paintLoop(juce::Graphics& g) const {
     const auto bounds = loopBounds();
     if (bounds.isEmpty()) { return; }
@@ -540,13 +554,28 @@ void MotionTimelineView::paintLoop(juce::Graphics& g) const {
         g.setColour(colour.withAlpha(.05f));
         g.fillRect(bounds.getX(), rulerHeight, bounds.getWidth(), getHeight() - rulerHeight);
     }
-    // One opaque shape (bar and end brackets), so nothing overlaps.
+    // One opaque shape (bar and end brackets), so nothing overlaps. The
+    // brackets' tops are rounded and stop above the bar's foot, so its
+    // rounded corners show.
+    const auto bar = bounds.toFloat();
+    const auto top = static_cast<float>(loopTop - 4), tick = 2.0f;
     juce::Path brace;
-    brace.addRoundedRectangle(bounds.toFloat(), motion::style::radiusSmall);
-    brace.addRectangle(static_cast<float>(bounds.getX()), static_cast<float>(loopTop - 4), 2.0f, static_cast<float>(loopHeight + 4));
-    brace.addRectangle(static_cast<float>(bounds.getRight() - 2), static_cast<float>(loopTop - 4), 2.0f, static_cast<float>(loopHeight + 4));
+    brace.addRoundedRectangle(bar, motion::style::radiusSmall);
+    brace.addRoundedRectangle(bar.getX(), top, tick, bar.getY() - top + 2.0f, tick * .5f);
+    brace.addRoundedRectangle(bar.getRight() - tick, top, tick, bar.getY() - top + 2.0f, tick * .5f);
     brace.setUsingNonZeroWinding(true);
-    g.setColour(osci::Colours::surfaceRaised().interpolatedWith(colour, on ? .8f : .55f));
+    const juce::Graphics::ScopedSaveState state(g);
+    // A hairline apart from the middle marks each end's handle, where a
+    // drag moves that end.
+    if (bounds.getWidth() >= 2 * loopHandle + 8) {
+        g.excludeClipRegion({bounds.getX() + loopHandle, loopTop, 1, loopHeight});
+        g.excludeClipRegion({bounds.getRight() - loopHandle - 1, loopTop, 1, loopHeight});
+    }
+    // Barely raised: a faint shadow under it and a light-to-dark shade.
+    g.setColour(juce::Colours::black.withAlpha(.25f));
+    g.fillPath(brace, juce::AffineTransform::translation(0.0f, 1.0f));
+    const auto fill = osci::Colours::surfaceRaised().interpolatedWith(colour, on ? .8f : .55f);
+    g.setGradientFill(juce::ColourGradient(fill.brighter(.12f), 0.0f, top, fill.darker(.1f), 0.0f, bar.getBottom(), false));
     g.fillPath(brace);
 }
 
@@ -558,7 +587,8 @@ bool MotionTimelineView::loopDown(const juce::MouseEvent& event) {
         processor.document.changeView([](motion::Composition& state) { state.looping = !state.looping; });
         return true;
     }
-    const auto mode = std::abs(event.x - bounds.getX()) <= 5 ? LoopDrag::Mode::left : std::abs(event.x - bounds.getRight()) <= 5 ? LoopDrag::Mode::right : LoopDrag::Mode::move;
+    const auto end = loopEndAt(event.x);
+    const auto mode = end == LoopEnd::start ? LoopDrag::Mode::left : end == LoopEnd::end ? LoopDrag::Mode::right : LoopDrag::Mode::move;
     edit.begin();
     gesture = LoopDrag {mode, project.loopStart, project.loopEnd, event.x};
     return true;
