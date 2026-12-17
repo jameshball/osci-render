@@ -63,6 +63,8 @@ public:
 
     // What an orbit did, or why it couldn't, for the status bar.
     std::function<void(const juce::String&)> onOrbit;
+    // The modulator a new orbit made, to open where its speed is set.
+    std::function<void(motion::Id)> onShowModulator;
 
     void setCamera(motion::Id id) {
         camera = id;
@@ -188,11 +190,12 @@ private:
         // The saw is at 0 (no turn) at the playhead, so the camera starts where it is.
         const auto beats = project.tempo().beats(frameTime()) / orbitBeats;
         const auto phase = 0.5 - (beats - std::floor(beats));
-        const auto said = name + " orbits " + lookAt.getText() + " once every " + juce::String(orbitBeats) + " beats. Change its speed from the wave beside Orbit, under Transform.";
+        const auto said = name + " orbits " + lookAt.getText() + " once every " + juce::String(orbitBeats) + " beats. Its speed is the Orbit modulator's rate.";
         motion::Id modulator = 0;
         const auto made = document.orbitCamera(camera, orbitBeats, phase, modulator);
         if (onOrbit) { onOrbit(made.wasOk() ? said : made.getErrorMessage()); }
         refresh();
+        if (made.wasOk() && onShowModulator) { onShowModulator(modulator); }
     }
 
     // A key on every camera property at the playhead (linked ones follow
