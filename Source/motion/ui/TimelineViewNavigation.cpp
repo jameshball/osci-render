@@ -15,21 +15,29 @@ void MotionTimelineView::zoomBy(double factor) {
 void MotionTimelineView::animateView(double zoom, double scroll) {
     animationFrom = {pixelsPerSecond, scrollTime};
     animationTo = {zoom, scroll};
-    animationStart = juce::Time::getMillisecondCounterHiRes();
+    animationStart = motion::style::animationClock();
     viewAnimation.startTimerHz(60);
 }
 
-void MotionTimelineView::revealTime(double seconds) {
+void MotionTimelineView::revealTime(double seconds, bool glide) {
     cancelClipGesture();
     if (!std::isfinite(seconds) || seconds < 0) { return; }
-    // A zoom or Fit gliding on would undo the reveal.
-    viewAnimation.stopTimer();
-    const auto visible = std::max(1, getWidth() - namesWidth - 20) / pixelsPerSecond;
-    if (seconds < scrollTime || seconds > scrollTime + visible) {
-        scrollTime = std::max(0.0, seconds - visible * .5);
-        fitRowsToBar();
-        repaint();
+    // Judged against where a zoom or Fit gliding on is going, which the
+    // reveal then takes over.
+    const auto zoom = viewAnimation.isTimerRunning() ? animationTo.first : pixelsPerSecond;
+    const auto scroll = viewAnimation.isTimerRunning() ? animationTo.second : scrollTime;
+    const auto visible = std::max(1, getWidth() - namesWidth - 20) / zoom;
+    if (seconds >= scroll && seconds <= scroll + visible) { return; }
+    const auto target = std::max(0.0, seconds - visible * .5);
+    if (glide) {
+        animateView(zoom, target);
+        return;
     }
+    viewAnimation.stopTimer();
+    pixelsPerSecond = zoom;
+    scrollTime = target;
+    fitRowsToBar();
+    repaint();
 }
 
 double MotionTimelineView::contentEnd() const {

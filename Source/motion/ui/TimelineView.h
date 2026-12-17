@@ -139,7 +139,8 @@ public:
     // Zooms and scrolls so the whole composition fits.
     void fitProject();
 
-    void revealTime(double seconds);
+    // Scrolls `seconds` into view, gliding there unless `glide` is false.
+    void revealTime(double seconds, bool glide = true);
     // While auto-key is on, a red edge says so, as a recording would.
     void setAutoKey(bool on) {
         autoKey = on;
@@ -251,7 +252,7 @@ private:
     // than jumping; wheel and pinch zoom stay immediate.
     void animateView(double zoom, double scroll);
     juce::TimedCallback viewAnimation {[this] {
-        const auto t = std::clamp((juce::Time::getMillisecondCounterHiRes() - animationStart) / 140.0, 0.0, 1.0);
+        const auto t = std::clamp((motion::style::animationClock() - animationStart) / 140.0, 0.0, 1.0);
         const auto eased = 1 - std::pow(1 - t, 3);
         // Zoom moves in log space so it feels even at any scale.
         pixelsPerSecond = std::exp(std::lerp(std::log(animationFrom.first), std::log(animationTo.first), eased));

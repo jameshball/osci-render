@@ -891,7 +891,7 @@ void MotionEditor::enterComposition(motion::Id id, bool fromLibrary) {
     composition.restoreView({});
     select(0);
     timeline.scrollToStart();
-    timeline.revealTime(time);
+    timeline.revealTime(time, false);
     timelineTabs.setSelectedIndex(0);
     refreshFromDocument();
     // In, a level down: the Scene and timeline rise into place.
