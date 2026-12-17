@@ -696,6 +696,8 @@ private:
     // Names a tool other than Select while it's in use, with the way back.
     MotionModeBar toolBar;
     std::vector<std::unique_ptr<MotionTrackHeader>> headers;
+    // The track Add track just made, whose header fades in when it appears.
+    motion::Id arrivingTrack = 0;
     juce::Component headerArea;
     // View state kept in step with the document. Undo or a load can replace
     // the document before its change message arrives, so every row lookup,

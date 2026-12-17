@@ -8,6 +8,7 @@ MotionTimelineView::MotionTimelineView(MotionProcessor& ownerProcessor) : proces
         motion::Track track;
         track.id = processor.document.newId();
         track.name = "Track " + std::to_string(processor.document.project().tracks.size() + 1);
+        arrivingTrack = track.id;
         processor.document.edit("Add track", [track](motion::Project& project) { project.tracks.push_back(track); });
     };
     snapButton.setName("Snapping");
@@ -415,6 +416,10 @@ void MotionTimelineView::refreshTracks() {
             header->onMute = [this](motion::Id id) { toggleTrack(id, false); };
             header->onSolo = [this](motion::Id id) { toggleTrack(id, true); };
             headerArea.addAndMakeVisible(*header);
+            if (track.id == arrivingTrack) {
+                motion::style::enter(*header, {0.0f, -4.0f});
+                arrivingTrack = 0;
+            }
             headers.push_back(std::move(header));
             found = headers.end() - 1;
         }

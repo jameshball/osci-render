@@ -192,13 +192,19 @@ void MotionModulatorLibrary::refresh() {
         listing.emplace_back(modulator, routeCount);
     }
     if (listing != listedCards) {
-        listedCards = listing;
+        // One modulator more than before: its card rises into place.
+        const auto grew = !listedCards.empty() && listing.size() == listedCards.size() + 1;
+        const auto known = [this](motion::Id id) { return std::any_of(listedCards.begin(), listedCards.end(), [id](const auto& item) { return item.first.id == id; }); };
+        juce::Component* arrived = nullptr;
         cards.clear();
         for (const auto& [modulator, routeCount] : listing) {
             auto card = std::make_unique<Card>(*this, modulator, routeCount);
             content.addAndMakeVisible(*card);
+            if (grew && !known(modulator.id)) { arrived = card.get(); }
             cards.push_back(std::move(card));
         }
+        listedCards = listing;
+        if (arrived != nullptr) { motion::style::enter(*arrived, {0.0f, 6.0f}); }
     }
     for (auto& card : cards) { card->setSelected(card->id() == selected); }
     const auto* modulator = current();

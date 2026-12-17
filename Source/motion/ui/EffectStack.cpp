@@ -59,9 +59,12 @@ void MotionEffectStack::refresh() {
     refreshStages();
     resized();
     if (onHeightChanged) { onHeightChanged(); }
-    if (added.has_value() && onReveal) {
+    if (added.has_value()) {
         for (auto& card : cards) {
-            if (card->getEffectId() == *added) { onReveal(*card); }
+            if (card->getEffectId() != *added) { continue; }
+            // The new card rises into its place as it fades in.
+            motion::style::enter(*card, {0.0f, 6.0f});
+            if (onReveal) { onReveal(*card); }
         }
     }
     repaint();
