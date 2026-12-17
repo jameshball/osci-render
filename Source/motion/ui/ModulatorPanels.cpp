@@ -49,7 +49,7 @@ void RouteRow::show(const ModulationRoute& value, const juce::String& text) {
         }
     }
     // Added to an angle, the amount is in degrees, either way of the value.
-    const auto degrees = route.mode == ModulationMode::add && (route.property.starts_with("rotation.") || route.property == "colour.hue");
+    const auto degrees = route.mode == ModulationMode::add && (motion::turnsRound(route.property) || route.property == "colour.hue");
     if (degrees != showsDegrees) {
         showsDegrees = degrees;
         amount.setSpec(degrees ? angleAmountSpec : amountSpec);
@@ -594,9 +594,9 @@ void MotionRoutingPanel::showModulateMenu() {
     juce::PopupMenu menu;
     // An angle can spin: a saw, once round every 4 beats, with no jump.
     constexpr int spinItem = 1000;
-    const auto angle = juce::String(propertyName).startsWith("rotation.");
+    const auto angle = motion::turnsRound(propertyName);
     if (angle) {
-        menu.addItem(spinItem, "Spin: a turn every 4 beats");
+        menu.addItem(spinItem, propertyName == "orbit" ? "Orbit: once round every 4 beats" : "Spin: a turn every 4 beats");
         menu.addSeparator();
     }
     for (std::size_t index = 0; index < kinds.size(); ++index) { menu.addItem(static_cast<int>(index) + 1, kinds[index].first); }
@@ -618,7 +618,8 @@ void MotionRoutingPanel::showModulateMenu() {
             auto modulator = motion::ui::newModulator(document.project(), ModulationWaveform::saw);
             const auto& modulators = document.project().modulators;
             for (int number = 1;; ++number) {
-                modulator.name = number == 1 ? std::string("Spin") : "Spin " + std::to_string(number);
+                const std::string base = property == "orbit" ? "Orbit" : "Spin";
+                modulator.name = number == 1 ? base : base + " " + std::to_string(number);
                 if (std::none_of(modulators.begin(), modulators.end(), [&modulator](const auto& item) { return item.name == modulator.name; })) { break; }
             }
             modulator.shape.tempoSync = true;

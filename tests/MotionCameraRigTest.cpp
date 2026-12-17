@@ -68,6 +68,57 @@ public:
             expectWithinAbsoluteError(carried.x, equivalent.x, 1.0e-5f);
             expect(f.document.setCameraRig(f.first, 0, f.clip).failed(), "only groups can parent a camera");
         }
+        beginTest("Orbit turns a camera round what it looks at");
+        {
+            Fixture f; f.initialise();
+            expect(f.document.setCameraRig(f.first, f.clip, 0).wasOk());
+            // From (0, 0, 4), half way to the object at (2, 0, 0) is on the view's axis.
+            const auto before = f.prepare().projectPoint({1, 0, 2}, 1);
+            expectWithinAbsoluteError(before.x, 0.0f, 1.0e-5f);
+            f.document.edit("Orbit", [&](motion::Project& project) { project.cameras[0].properties["orbit"].base = 90; });
+            auto turned = f.prepare();
+            // A quarter turn round the object puts the camera at (6, 0, 2).
+            const auto between = turned.projectPoint({4, 0, 1}, 1);
+            expectWithinAbsoluteError(between.x, 0.0f, 1.0e-5f);
+            expectWithinAbsoluteError(between.y, 0.0f, 1.0e-5f);
+            const auto object = turned.projectPoint({2, 0, 0}, 1);
+            expectWithinAbsoluteError(object.x, 0.0f, 1.0e-5f);
+            expect(std::abs(turned.projectPoint({1, 0, 2}, 1).x) > 0.05f, "the old view's axis is off centre");
+            // Without Look at there is nothing to go round.
+            expect(f.document.setCameraRig(f.first, 0, 0).wasOk());
+            const auto free = f.prepare().projectPoint({0, 0, 0}, 1);
+            expectWithinAbsoluteError(free.x, 0.0f, 1.0e-6f);
+        }
+        beginTest("Orbiting adds a saw on the camera's Orbit, and stopping takes it away");
+        {
+            Fixture f; f.initialise();
+            motion::Id modulator = 0;
+            expect(f.document.orbitCamera(f.first, 16, 0.5, modulator).failed(), "a camera that looks at nothing can't orbit");
+            expect(f.document.setCameraRig(f.first, f.clip, 0).wasOk());
+            const auto groups = f.document.project().groups.size();
+            expect(f.document.orbitCamera(f.first, 16, 0.5, modulator).wasOk());
+            const auto& project = f.document.project();
+            expectEquals(project.groups.size(), groups, "no group is made");
+            expectEquals(static_cast<int>(project.modulators.size()), 1);
+            expect(project.modulators[0].id == modulator && project.modulators[0].name == "Orbit" && project.modulators[0].shape.waveform == motion::ModulationWaveform::saw);
+            expectEquals(static_cast<int>(project.routes.size()), 1);
+            expect(project.routes[0].target == f.first && project.routes[0].property == "orbit" && project.routes[0].amount == 180.0);
+            expect(motion::Document::orbits(project, f.first) && !motion::Document::orbits(project, f.second));
+            expect(f.document.orbitCamera(f.first, 16, 0.5, modulator).failed(), "one orbit at a time");
+            // Turning, it still looks straight at what it circles.
+            const auto at = f.prepare().projectPoint({2, 0, 0}, 3);
+            expectWithinAbsoluteError(at.x, 0.0f, 1.0e-5f);
+            expect(f.document.stopOrbit(f.first).wasOk());
+            expect(f.document.project().routes.empty() && f.document.project().modulators.empty());
+            expect(f.document.stopOrbit(f.first).failed());
+            // A modulator that drives something else as well stays.
+            expect(f.document.orbitCamera(f.first, 16, 0.5, modulator).wasOk());
+            motion::Id other = 0;
+            expect(f.document.addRoute({0, modulator, f.clip, "rotation.z", 45.0, motion::ModulationMode::add}, other).wasOk());
+            expect(f.document.stopOrbit(f.first).wasOk());
+            expectEquals(static_cast<int>(f.document.project().modulators.size()), 1);
+            expectEquals(static_cast<int>(f.document.project().routes.size()), 1);
+        }
         beginTest("Camera cuts split, move, trim, change camera and delete without overlap");
         {
             Fixture f; f.initialise();

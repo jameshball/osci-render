@@ -207,11 +207,14 @@ void MotionPropertyInspector::refreshValues() {
     const auto& cameras = processor.document.project().cameras;
     const auto camera = std::find_if(cameras.begin(), cameras.end(), [this](const auto& item) { return item.id == target; });
     const auto aimed = found->kind == motion::TargetKind::camera && camera != cameras.end() && camera->target != 0;
+    const auto camerasRow = found->kind == motion::TargetKind::camera;
     for (auto& row : rows) {
         const auto shown = editing.state(target, propertiesOf(*row));
         for (auto& field : row->fields) {
             const auto property = std::string(field->spec.id);
-            const auto overridden = aimed && (property == "rotation.x" || property == "rotation.y");
+            // Orbit turns it round what it looks at, so it needs Look at.
+            const auto unaimedOrbit = camerasRow && !aimed && property == "orbit";
+            const auto overridden = (aimed && (property == "rotation.x" || property == "rotation.y")) || unaimedOrbit;
             // A driven value says so down its left edge, in the Graph's lilac.
             field->editor.setAccent(isDriven(property) ? std::optional<juce::Colour>(motion::style::result()) : std::nullopt);
             // A property the project never stored shows its default.
@@ -219,6 +222,7 @@ void MotionPropertyInspector::refreshValues() {
             // A locked track's values show but do not edit.
             field->editor.setEnabled(!shown.locked && !overridden);
             if (property == "rotation.x" || property == "rotation.y") { field->editor.setTooltip(overridden ? "Look at aims this camera, so it ignores this. Z still rolls it." : juce::String()); }
+            if (property == "orbit") { field->editor.setTooltip(unaimedOrbit ? "Orbit turns this camera round what it looks at. Choose Look at first." : "How far round what it looks at this camera has turned"); }
         }
         row->key.setEnabled(!shown.locked);
         if (row->swatch != nullptr) { row->swatch->setEnabled(!shown.locked); }

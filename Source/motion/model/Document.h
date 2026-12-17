@@ -401,11 +401,15 @@ public:
     // Aims a camera at a clip or group origin (0: free) and/or places it in a
     // group's space (0: world).
     juce::Result setCameraRig(Id camera, Id target, Id parent);
-    // Sends `camera` round `target`, in one step, from ordinary parts: a new
-    // group at `centre` carries it at `offset` (its position, which loses
-    // its keys), Look at aims it, and a saw turns the group once every
-    // `beats`, `phase` degrees in. `group` is the new group's id.
-    juce::Result orbitCamera(Id camera, Id target, Vec3 centre, Vec3 offset, double beats, double phase, Id& group);
+    // Sends `camera` round what it looks at: a new saw modulator, `phase`
+    // of a cycle in, turns its Orbit once round every `beats`. `modulator`
+    // is the new modulator's id.
+    juce::Result orbitCamera(Id camera, double beats, double phase, Id& modulator);
+    // Stops it: the routes on its Orbit go, with any modulator that then
+    // drives nothing. Orbit's own value stays.
+    juce::Result stopOrbit(Id camera);
+    // Whether anything drives `camera`'s Orbit.
+    static bool orbits(const Project& project, Id camera);
     // Shared modulators and their routes live in the scope being edited.
     juce::Result addModulator(Modulator modulator, Id& id);
     juce::Result setModulator(Modulator modulator);

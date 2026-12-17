@@ -20,6 +20,9 @@ struct PropertySpec {
 };
 
 inline constexpr double unbounded = 1.0e6;
+// Properties that are angles a turn can go all the way round: rotations and
+// a camera's orbit.
+inline constexpr bool turnsRound(std::string_view id) { return id.starts_with("rotation.") || id == "orbit"; }
 // The most one object's beam time can be scaled by.
 inline constexpr double maximumBeam = 16;
 // 2 atan(1/4), in degrees: a 0.5-wide frame fills the view at the default
@@ -168,11 +171,15 @@ inline constexpr auto cameraPropertySpecs = std::to_array<PropertySpec>({
     {"rotation.x", "Rotation X", "Rotation", "X", -unbounded, unbounded, 0, 1, 1, "°"},
     {"rotation.y", "Rotation Y", "Rotation", "Y", -unbounded, unbounded, 0, 1, 1, "°"},
     {"rotation.z", "Rotation Z", "Rotation", "Z", -unbounded, unbounded, 0, 1, 1, "°"},
+    // How far round what it looks at it has turned, about the vertical: a
+    // saw on it circles the target.
+    {"orbit", "Orbit", "Orbit", "", -unbounded, unbounded, 0, 1, 1, "°"},
     {"fov", "Field of view", "Field of view", "", 1, 179, defaultCameraFieldOfView, .5, 1, "°"},
     {"hatching", "Hatching", "Hatching", "", 0, 100, 0, 1, 0, "%"},
     {"hatchDetail", "Hatch detail", "Hatch detail", "", 8, 256, 64, 1, 0, ""},
 });
 inline constexpr auto cameraHatchingIndex = specIndex(cameraPropertySpecs, "hatching"), cameraHatchDetailIndex = specIndex(cameraPropertySpecs, "hatchDetail");
+inline constexpr auto cameraOrbitIndex = specIndex(cameraPropertySpecs, "orbit"), cameraFovIndex = specIndex(cameraPropertySpecs, "fov");
 
 // The Scope's picture: one row each, in the visualiser's own ranges.
 inline constexpr auto beamPropertySpecs = std::to_array<PropertySpec>({
@@ -197,7 +204,7 @@ inline constexpr auto beamFrequencyIndex = specIndex(beamPropertySpecs, "frequen
 // generator's own numbers, a Lua script's sliders and an L-system's depth sit
 // under what makes the clip; the Scope's under Picture.
 inline constexpr auto propertySections = std::to_array<std::pair<std::string_view, std::string_view>>({
-    {"Position", "Transform"}, {"Rotation", "Transform"}, {"Scale", "Transform"}, {"Anchor", "Transform"}, {"Field of view", "Lens"},
+    {"Position", "Transform"}, {"Rotation", "Transform"}, {"Scale", "Transform"}, {"Anchor", "Transform"}, {"Orbit", "Transform"}, {"Field of view", "Lens"},
     {"Colour", "Appearance"}, {"Opacity", "Appearance"}, {"Lit by lights", "Appearance"}, {"Beam share", "Appearance"},
     {"Solid", "Surface"}, {"Edges", "Surface"}, {"Outline", "Surface"}, {"Spiral", "Surface"}, {"Noise", "Surface"}, {"Slices", "Surface"}, {"Rings", "Surface"},
     {"Fill detail", "Surface"}, {"Noise phase", "Surface"}, {"Noise flow", "Surface"}, {"Mirror", "Surface"},

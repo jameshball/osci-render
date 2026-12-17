@@ -28,6 +28,9 @@ public:
         orbit.setName("Orbit camera");
         orbit.setTitle("Orbit camera");
         orbit.onClick = [this] { makeOrbit(); };
+        // On while it orbits, as any toggle is: neutral, and plainly lit.
+        orbit.setColour(juce::TextButton::buttonOnColourId, motion::style::onFill());
+        orbit.setColour(juce::TextButton::textColourOnId, osci::Colours::text());
         addAndMakeVisible(orbit);
         lookAt.onChange = [this] { applyRig(); };
         parent.onChange = [this] { applyRig(); };
@@ -151,8 +154,10 @@ private:
         };
         fill(lookAt, listedTargets, std::move(targets), found != nullptr ? found->target : 0);
         const auto aims = found != nullptr && found->target != 0;
-        orbit.setEnabled(aims);
-        orbit.setTooltip(aims ? "Circle what it looks at, once every " + juce::String(orbitBeats) + " beats, from where it is now" : "Choose what to look at, then orbit it");
+        const auto orbiting = found != nullptr && motion::Document::orbits(project, camera);
+        orbit.setEnabled(aims || orbiting);
+        orbit.setToggleState(orbiting, juce::dontSendNotification);
+        orbit.setTooltip(orbiting ? "Stop orbiting" : aims ? "Circle what it looks at, once every " + juce::String(orbitBeats) + " beats, from where it is now" : "Choose what to look at, then orbit it");
         fill(parent, listedParents, std::move(parents), found != nullptr ? found->parent : 0);
         parent.setEnabled(!listedParents.empty());
     }
@@ -165,38 +170,29 @@ private:
         refresh();
     }
 
-    // A new group at what it looks at carries it round, turned by a saw,
-    // starting from where it is at the playhead.
+    // A saw on its Orbit takes it round what it looks at, starting from
+    // where it is at the playhead; clicked again, it stops.
     static constexpr double orbitBeats = 16;
     void makeOrbit() {
         auto& document = processor.document;
         const auto& project = document.project();
         const auto* found = findCamera(project, camera);
         if (found == nullptr || found->target == 0) { return; }
-        const auto time = frameTime();
-        const auto pose = motion::editor::gizmoFrameForCamera(project, camera, time);
-        auto centre = motion::editor::clipTransformFrame(project, found->target, time);
-        if (!centre.has_value()) { centre = motion::editor::groupTransformFrame(project, found->target, time); }
-        if (!pose.has_value() || !centre.has_value()) {
-            report(juce::Result::fail("Couldn't find where the camera or what it looks at is right now."));
+        const auto name = juce::String(found->name);
+        if (motion::Document::orbits(project, camera)) {
+            const auto stopped = document.stopOrbit(camera);
+            if (onOrbit) { onOrbit(stopped.wasOk() ? name + " stopped orbiting." : stopped.getErrorMessage()); }
+            refresh();
             return;
         }
         // The saw is at 0 (no turn) at the playhead, so the camera starts where it is.
-        const auto beats = project.tempo().beats(time) / orbitBeats;
+        const auto beats = project.tempo().beats(frameTime()) / orbitBeats;
         const auto phase = 0.5 - (beats - std::floor(beats));
-        const auto keyed = std::any_of(found->properties.begin(), found->properties.end(), [](const auto& item) { return juce::String(item.first).startsWith("position.") && item.second.animated(); });
-        // The edit replaces the project, and `found` with it.
-        const auto said = juce::String(found->name) + " orbits " + lookAt.getText() + " once every " + juce::String(orbitBeats) + " beats" + (keyed ? ". Its position keys made way; Undo brings them back." : ".");
-        motion::Id group = 0;
-        const auto made = document.orbitCamera(camera, found->target, centre->worldOrigin, pose->parent.worldOrigin - centre->worldOrigin, orbitBeats, phase, group);
-        if (made.failed()) {
-            report(made);
-            return;
-        }
-        if (onOrbit) { onOrbit(said); }
-    }
-    void report(const juce::Result& result) {
-        if (onOrbit && result.failed()) { onOrbit(result.getErrorMessage()); }
+        const auto said = name + " orbits " + lookAt.getText() + " once every " + juce::String(orbitBeats) + " beats. Change its speed from the wave beside Orbit, under Transform.";
+        motion::Id modulator = 0;
+        const auto made = document.orbitCamera(camera, orbitBeats, phase, modulator);
+        if (onOrbit) { onOrbit(made.wasOk() ? said : made.getErrorMessage()); }
+        refresh();
     }
 
     // A key on every camera property at the playhead (linked ones follow

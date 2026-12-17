@@ -100,8 +100,19 @@ struct TransformFrame {
         return true;
     }
 
+    // Turns the frame round the vertical through `centre`, as a camera's
+    // orbit turns it round what it looks at.
+    bool addTurn(Vec3 centre, double radians) {
+        if (parentCount >= parents.size() || !centre.finite() || !std::isfinite(radians)) { return false; }
+        const transform_detail::Affine turn {centre, {0, radians, 0}, {1, 1, 1}, centre};
+        parents[parentCount++] = turn;
+        worldOrigin = turn.point(worldOrigin);
+        for (auto& basis : parentBasis) { basis = turn.direction(basis); }
+        return worldOrigin.finite();
+    }
+
 private:
-    std::array<transform_detail::Affine, maximumGroupDepth> parents {};
+    std::array<transform_detail::Affine, maximumGroupDepth + 1> parents {};
     std::size_t parentCount = 0;
 };
 
@@ -234,6 +245,14 @@ std::optional<EulerGizmoFrame> gizmoFrameForCamera(const ProjectType& project, I
     TransformFrame frame;
     frame.worldOrigin = own->position;
     if (!frame.addGroups(project, camera->parent, projectTime)) { return std::nullopt; }
+    // Its orbit turns it round what it looks at.
+    const auto orbit = camera->properties.find("orbit");
+    const auto degrees = orbit != camera->properties.end() && orbit->second.valid() ? orbit->second.evaluate(projectTime) : 0.0;
+    if (camera->target != 0 && std::isfinite(degrees) && degrees != 0.0) {
+        auto centre = clipTransformFrame(project, camera->target, projectTime);
+        if (!centre.has_value()) { centre = groupTransformFrame(project, camera->target, projectTime); }
+        if (centre.has_value() && !frame.addTurn(centre->worldOrigin, degrees * std::numbers::pi / 180.0)) { return std::nullopt; }
+    }
     return EulerGizmoFrame { frame, own->rotation, { 1, 1, 1 }, {} };
 }
 

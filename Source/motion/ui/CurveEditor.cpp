@@ -1492,7 +1492,7 @@ void MotionCurveEditor::fit(bool primaryOnly) {
     // A flat curve shows on an axis sized to its property (a hundred of its
     // steps: 10 dB for a gain, 100% for an opacity), kept within its range.
     const auto spec = motion::specFor(processor.document.project(), clip->id, propertyName);
-    const auto minimumSpan = propertyName.starts_with("rotation.") ? 90.0 : spec.has_value() ? std::max(spec->step * 100, 1.0e-6) : 1.0;
+    const auto minimumSpan = motion::turnsRound(propertyName) ? 90.0 : spec.has_value() ? std::max(spec->step * 100, 1.0e-6) : 1.0;
     if (high - low < minimumSpan) {
         const auto middle = low * 0.5 + high * 0.5;
         low = middle - minimumSpan * 0.5;

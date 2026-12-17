@@ -1566,7 +1566,7 @@ void MotionEditor::indexObjects() {
         if (camera.id == selection) {
             continue;
         }
-        for (const auto& [group, property] : std::initializer_list<std::pair<const char*, const char*>> {{"Position", "position.x"}, {"Rotation", "rotation.x"}, {"Field of view", "fov"}}) {
+        for (const auto& [group, property] : std::initializer_list<std::pair<const char*, const char*>> {{"Position", "position.x"}, {"Rotation", "rotation.x"}, {"Orbit", "orbit"}, {"Field of view", "fov"}}) {
             addProperty(camera.id, name, group, property);
         }
     }

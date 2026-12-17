@@ -63,16 +63,18 @@ struct PreparedCamera {
     static Frame fixedFrame() { return {{0, 0, 4}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1}, 4}; }
     // The camera's world position and orthonormal basis at `time`: authored
     // position/rotation (X, then Y, then Z), carried by the parent group,
-    // then aimed at the target's anchor with Z rotation kept as roll.
+    // turned by its orbit about the target's anchor (round the vertical),
+    // then aimed at that anchor with Z rotation kept as roll.
     std::optional<Frame> frame(double time) const {
-        // Where it is and how it sees: its first seven.
-        std::array<double, 7> values;
+        // Where it is and how it sees: position, rotation, orbit and lens.
+        std::array<double, cameraFovIndex + 1> values;
         for (std::size_t index = 0; index < values.size(); ++index) {
             values[index] = curves[index].evaluate(time);
             if (!std::isfinite(values[index])) { return std::nullopt; }
         }
         // Cubic interpolation can overshoot otherwise valid FOV key values.
-        if (values[6] <= 0.0 || values[6] >= 180.0) { return std::nullopt; }
+        const auto fov = values[cameraFovIndex];
+        if (fov <= 0.0 || fov >= 180.0) { return std::nullopt; }
         constexpr auto radians = std::numbers::pi / 180.0;
         const auto axis = [&](float x, float y, float z) {
             osci::Point point(x, y, z);
@@ -84,7 +86,7 @@ struct PreparedCamera {
         result.right = axis(1, 0, 0);
         result.up = axis(0, 1, 0);
         result.forward = axis(0, 0, -1);
-        result.focalLength = 1.0 / std::tan(values[6] * radians * 0.5);
+        result.focalLength = 1.0 / std::tan(fov * radians * 0.5);
         if (!parent.empty()) {
             const auto origin = parent.apply(result.position, time);
             const auto ahead = parent.apply(result.position + result.forward, time);
@@ -98,8 +100,16 @@ struct PreparedCamera {
             result.right = *right;
             result.up = right->cross(*forward);
         }
+        const auto centre = target.empty() ? Vec3 {} : target.apply(target.anchor(time), time);
+        const auto orbit = values[cameraOrbitIndex] * radians;
+        if (!target.empty() && orbit != 0.0) {
+            result.position = centre + orbited(result.position - centre, orbit);
+            result.forward = orbited(result.forward, orbit);
+            result.right = orbited(result.right, orbit);
+            result.up = orbited(result.up, orbit);
+        }
         if (!target.empty()) {
-            const auto aim = (target.apply(target.anchor(time), time) - result.position).normalized(minimumAxis);
+            const auto aim = (centre - result.position).normalized(minimumAxis);
             if (aim.has_value()) {
                 // Level to world up unless looking straight up or down.
                 auto right = aim->cross({0, 1, 0}).normalized(minimumAxis);
@@ -115,6 +125,11 @@ struct PreparedCamera {
             }
         }
         return result;
+    }
+    // Turned round the vertical as an object's Y rotation turns it.
+    static Vec3 orbited(Vec3 value, double angle) {
+        const auto c = std::cos(angle), s = std::sin(angle);
+        return {c * value.x + s * value.z, value.y, -s * value.x + c * value.z};
     }
     // Shorter axes are degenerate: a parent scaled flat, or a target at the camera.
     static constexpr double minimumAxis = 1.0e-9;

@@ -170,19 +170,16 @@ juce::Result Document::setCameraRig(Id camera, Id target, Id parent) {
     return juce::Result::ok();
 }
 
-juce::Result Document::orbitCamera(Id camera, Id target, Vec3 centre, Vec3 offset, double beats, double phase, Id& group) {
+bool Document::orbits(const Project& project, Id camera) {
+    return std::any_of(project.routes.begin(), project.routes.end(), [camera](const auto& route) { return route.target == camera && route.property == "orbit"; });
+}
+
+juce::Result Document::orbitCamera(Id camera, double beats, double phase, Id& modulator) {
     const auto& current = project();
-    if (!hasCamera(current, camera)) { return juce::Result::fail("The camera no longer exists."); }
-    if (target == 0 || !isVisualClipOrGroup(current, target, false)) { return juce::Result::fail("Orbit an object or group."); }
-    if (!centre.finite() || !offset.finite()) { return juce::Result::fail("Couldn't find where the object is."); }
-    Group carrier;
-    carrier.id = newId();
-    const auto* clip = findClip(current, target);
-    const auto* aimed = findGroup(current, target);
-    carrier.name = "Orbit " + (clip != nullptr ? clip->name : aimed != nullptr ? aimed->name : std::string("object"));
-    carrier.properties["position.x"] = Curve(centre.x);
-    carrier.properties["position.y"] = Curve(centre.y);
-    carrier.properties["position.z"] = Curve(centre.z);
+    const auto found = std::find_if(current.cameras.begin(), current.cameras.end(), [camera](const auto& item) { return item.id == camera; });
+    if (found == current.cameras.end()) { return juce::Result::fail("The camera no longer exists."); }
+    if (found->target == 0) { return juce::Result::fail("Choose what the camera looks at, then orbit it."); }
+    if (orbits(current, camera)) { return juce::Result::fail("This camera already orbits."); }
     Modulator turn;
     turn.id = newId();
     turn.shape.waveform = ModulationWaveform::saw;
@@ -193,25 +190,31 @@ juce::Result Document::orbitCamera(Id camera, Id target, Vec3 centre, Vec3 offse
         turn.name = number == 1 ? std::string("Orbit") : "Orbit " + std::to_string(number);
         if (std::none_of(current.modulators.begin(), current.modulators.end(), [&turn](const auto& item) { return item.name == turn.name; })) { break; }
     }
-    const ModulationRoute route {newId(), turn.id, carrier.id, "rotation.y", halfTurn, ModulationMode::add};
-    if (!turn.valid() || !route.valid() || !carrier.valid()) { return juce::Result::fail("Couldn't set up the orbit."); }
-    const auto made = tryEdit("Orbit camera", [camera, target, offset, carrier, turn, route](Project& updated) {
-        updated.groups.push_back(carrier);
+    const ModulationRoute route {newId(), turn.id, camera, "orbit", halfTurn, ModulationMode::add};
+    if (!turn.valid() || !route.valid()) { return juce::Result::fail("Couldn't set up the orbit."); }
+    edit("Orbit camera", [turn, route](Project& updated) {
         updated.modulators.push_back(turn);
         updated.routes.push_back(route);
-        for (auto& item : updated.cameras) {
-            if (item.id != camera) { continue; }
-            item.target = target;
-            item.parent = carrier.id;
-            item.properties["position.x"] = Curve(offset.x);
-            item.properties["position.y"] = Curve(offset.y);
-            item.properties["position.z"] = Curve(offset.z);
-        }
-        return validGroupHierarchy(updated);
     });
-    if (!made) { return juce::Result::fail("Couldn't set up the orbit."); }
-    group = carrier.id;
+    modulator = turn.id;
     return juce::Result::ok();
+}
+
+juce::Result Document::stopOrbit(Id camera) {
+    const auto stopped = tryEdit("Stop orbit", [camera](Project& updated) {
+        std::vector<Id> drivers;
+        for (const auto& route : updated.routes) {
+            if (route.target == camera && route.property == "orbit") { drivers.push_back(route.modulator); }
+        }
+        std::erase_if(updated.routes, [camera](const auto& route) { return route.target == camera && route.property == "orbit"; });
+        // A modulator that only turned it goes with it.
+        std::erase_if(updated.modulators, [&](const auto& item) {
+            const auto drove = std::find(drivers.begin(), drivers.end(), item.id) != drivers.end();
+            return drove && std::none_of(updated.routes.begin(), updated.routes.end(), [&item](const auto& route) { return route.modulator == item.id; });
+        });
+        return !drivers.empty();
+    });
+    return stopped ? juce::Result::ok() : juce::Result::fail("This camera doesn't orbit.");
 }
 
 juce::Result Document::addModulator(Modulator modulator, Id& id) {
@@ -225,7 +228,7 @@ juce::Result Document::addModulator(Modulator modulator, Id& id) {
 static double defaultRouteAmount(const std::string& property) {
     // A quarter unit keeps a moved or scaled object on the canvas; rotations
     // swing 45 degrees; a hue a sixth of the way round.
-    if (property.starts_with("rotation.")) { return 45.0; }
+    if (turnsRound(property)) { return 45.0; }
     if (property == "colour.hue") { return 60.0; }
     return 0.25;
 }
@@ -247,7 +250,7 @@ juce::Result Document::setModulator(Modulator modulator) {
             if (item.id == modulator.id) { item = modulator; }
         }
         for (auto& route : project.routes) {
-            if (route.modulator != modulator.id || route.mode != ModulationMode::add || !route.property.starts_with("rotation.")) { continue; }
+            if (route.modulator != modulator.id || route.mode != ModulationMode::add || !turnsRound(route.property)) { continue; }
             if (toSaw && route.amount == defaultRouteAmount(route.property)) { route.amount = halfTurn; }
             if (fromSaw && route.amount == halfTurn) { route.amount = defaultRouteAmount(route.property); }
         }
@@ -289,7 +292,7 @@ double Document::routeAmount(const Project& project, Id target, const std::strin
     if (beam != nullptr) { return 0.25 * (beam->maximum - beam->minimum); }
     const auto spec = specFor(project, target, property);
     const auto bounded = spec.has_value() && spec->minimum > -unbounded && spec->maximum < unbounded && spec->maximum > spec->minimum;
-    if (bounded && !property.starts_with("rotation.")) { return 0.25 * (spec->maximum - spec->minimum); }
+    if (bounded && !turnsRound(property)) { return 0.25 * (spec->maximum - spec->minimum); }
     return defaultRouteAmount(property);
 }
 
@@ -305,7 +308,7 @@ static std::vector<ModulationRoute> newRoutes(const Project& project, Id modulat
         if (drives(project.routes, property) || drives(added, property) || !drivableProperty(project, target, property)) { continue; }
         // A saw turns an angle a whole turn, as setModulator explains.
         const auto source = std::find_if(project.modulators.begin(), project.modulators.end(), [&](const auto& item) { return item.id == modulator; });
-        const auto turns = source != project.modulators.end() && source->shape.waveform == ModulationWaveform::saw && property.starts_with("rotation.");
+        const auto turns = source != project.modulators.end() && source->shape.waveform == ModulationWaveform::saw && turnsRound(property);
         added.push_back({nextId(), modulator, target, property, turns ? halfTurn : Document::routeAmount(project, target, property), ModulationMode::add});
     }
     return added;
