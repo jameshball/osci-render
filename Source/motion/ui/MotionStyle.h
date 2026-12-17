@@ -835,8 +835,8 @@ public:
         // Focus and progress in motion's green, not the shared accent.
         setColour(juce::TextEditor::focusedOutlineColourId, accent());
         setColour(juce::ProgressBar::foregroundColourId, accent());
-        // A menu's gliding highlight is a quiet wash, not the accent.
-        setColour(juce::PopupMenu::highlightedBackgroundColourId, hoverFill());
+        // A menu's gliding highlight is motion's green, as it always was.
+        setColour(juce::PopupMenu::highlightedBackgroundColourId, accent().withAlpha(.6f));
         // Scroll thumbs are quiet grey everywhere, never as bright as text.
         setColour(juce::ScrollBar::thumbColourId, juce::Colours::white.withAlpha(.16f));
     }
@@ -919,7 +919,7 @@ public:
     DialogLookAndFeel() {
         setColour(juce::TextEditor::highlightColourId, accent().withAlpha(.35f));
         setColour(juce::TextEditor::focusedOutlineColourId, accent().withAlpha(.9f));
-        setColour(juce::PopupMenu::highlightedBackgroundColourId, hoverFill());
+        setColour(juce::PopupMenu::highlightedBackgroundColourId, accent().withAlpha(.6f));
         setColour(juce::TextEditor::highlightedTextColourId, juce::Colours::white);
         setColour(juce::ScrollBar::thumbColourId, juce::Colours::white.withAlpha(.16f));
     }
