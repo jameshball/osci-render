@@ -1418,7 +1418,7 @@ void MotionCurveEditor::frame(bool primaryOnly) {
     glideFrom = {viewStart, viewEnd, low, high};
     fit(primaryOnly);
     glideTo = {viewStart, viewEnd, low, high};
-    if (glideFrom == glideTo) {
+    if (glideFrom == glideTo || osci::reduceMotion()) {
         repaint();
         return;
     }
@@ -1431,8 +1431,8 @@ void MotionCurveEditor::frame(bool primaryOnly) {
             viewGlide.reset();
             return;
         }
-        static const auto curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
-        const auto t = std::clamp((motion::style::animationClock() - glideStart) / 200.0, 0.0, 1.0);
+        static const auto curve = juce::Easings::createCubicBezier(.25f, .9f, .3f, 1.0f);
+        const auto t = std::clamp((motion::style::animationClock() - glideStart) / 170.0, 0.0, 1.0);
         const auto eased = static_cast<double>(curve(static_cast<float>(t)));
         for (std::size_t index = 0; index < glideLast.size(); ++index) { glideLast[index] = t >= 1.0 ? glideTo[index] : std::lerp(glideFrom[index], glideTo[index], eased); }
         std::tie(viewStart, viewEnd, low, high) = std::tuple(glideLast[0], glideLast[1], glideLast[2], glideLast[3]);

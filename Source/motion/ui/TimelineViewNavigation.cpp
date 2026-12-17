@@ -13,6 +13,16 @@ void MotionTimelineView::zoomBy(double factor) {
 }
 
 void MotionTimelineView::animateView(double zoom, double scroll) {
+    // With Reduce motion on, the view goes straight there.
+    if (osci::reduceMotion()) {
+        viewAnimation.stopTimer();
+        pixelsPerSecond = zoom;
+        scrollTime = scroll;
+        fitRowsToBar();
+        resized();
+        repaint();
+        return;
+    }
     animationFrom = {pixelsPerSecond, scrollTime};
     animationTo = {zoom, scroll};
     animationStart = motion::style::animationClock();
@@ -29,7 +39,9 @@ void MotionTimelineView::revealTime(double seconds, bool glide) {
     const auto visible = std::max(1, getWidth() - namesWidth - 20) / zoom;
     if (seconds >= scroll && seconds <= scroll + visible) { return; }
     const auto target = std::max(0.0, seconds - visible * .5);
-    if (glide) {
+    // Only a short way glides: across more than a view's width it would be a
+    // blur, so it jumps.
+    if (glide && std::abs(target - scroll) <= visible) {
         animateView(zoom, target);
         return;
     }

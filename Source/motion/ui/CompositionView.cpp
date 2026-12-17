@@ -157,7 +157,7 @@ void MotionCompositionView::frameSelection() {
 
 void MotionCompositionView::glideCameraFrom(const motion::editor::Camera& from) {
     // Only between free views looking the same way, which framing keeps.
-    const auto steerable = !from.rig.has_value() && !camera.rig.has_value() && from.valid() && camera.valid();
+    const auto steerable = !osci::reduceMotion() && !from.rig.has_value() && !camera.rig.has_value() && from.valid() && camera.valid();
     if (!steerable || std::abs(from.yaw - camera.yaw) > 1e-9 || std::abs(from.pitch - camera.pitch) > 1e-9 || from.distance() <= 0 || camera.distance() <= 0) { return; }
     glideFrom = from;
     glideTo = camera;
@@ -173,8 +173,8 @@ void MotionCompositionView::glideCameraFrom(const motion::editor::Camera& from) 
             cameraGlide.reset();
             return;
         }
-        static const auto curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
-        const auto t = std::clamp((motion::style::animationClock() - glideStart) / 220.0, 0.0, 1.0);
+        static const auto curve = juce::Easings::createCubicBezier(.25f, .9f, .3f, 1.0f);
+        const auto t = std::clamp((motion::style::animationClock() - glideStart) / 170.0, 0.0, 1.0);
         const auto eased = static_cast<double>(curve(static_cast<float>(t)));
         auto next = glideTo;
         next.pivot = glideFrom.pivot + (glideTo.pivot - glideFrom.pivot) * eased;

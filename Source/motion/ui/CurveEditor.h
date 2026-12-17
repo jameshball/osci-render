@@ -251,7 +251,7 @@ private:
     // of the primary curve alone.
     void fit(bool primaryOnly = false);
     // Frame, asked for (F, the button, the menu): the view glides there
-    // (200 ms) rather than jumping; panning or zooming meanwhile takes over.
+    // (170 ms) rather than jumping; panning or zooming meanwhile takes over.
     void frame(bool primaryOnly = false);
     std::array<double, 4> glideFrom {}, glideTo {}, glideLast {};
     double glideStart = 0;

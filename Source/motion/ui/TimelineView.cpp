@@ -8,7 +8,7 @@ MotionTimelineView::MotionTimelineView(MotionProcessor& ownerProcessor) : proces
         motion::Track track;
         track.id = processor.document.newId();
         track.name = "Track " + std::to_string(processor.document.project().tracks.size() + 1);
-        arrivingTrack = track.id;
+        placesBeforeAdd = rowPlaces();
         processor.document.edit("Add track", [track](motion::Project& project) { project.tracks.push_back(track); });
     };
     snapButton.setName("Snapping");
@@ -420,10 +420,6 @@ void MotionTimelineView::refreshTracks() {
             header->onMute = [this](motion::Id id) { toggleTrack(id, false); };
             header->onSolo = [this](motion::Id id) { toggleTrack(id, true); };
             headerArea.addAndMakeVisible(*header);
-            if (track.id == arrivingTrack) {
-                motion::style::enter(*header, {0.0f, -4.0f});
-                arrivingTrack = 0;
-            }
             headers.push_back(std::move(header));
             found = headers.end() - 1;
         }
@@ -462,6 +458,11 @@ void MotionTimelineView::refreshTracks() {
     layoutRevision = processor.document.revision();
     resized();
     repaint();
+    if (placesBeforeAdd.has_value()) {
+        const auto places = std::move(*placesBeforeAdd);
+        placesBeforeAdd.reset();
+        slideRowsFrom(places);
+    }
 }
 
 void MotionTimelineView::resized() {
@@ -500,19 +501,15 @@ void MotionTimelineView::resized() {
         // While rows slide (a group unfolding), a header fades in over the
         // last 40% of its row being uncovered, so its name never shows
         // through the sliding one's.
-        if (!coverTop.empty()) {
-            const auto below = coverTop[row + 1] - rulerHeight;
-            const auto uncovered = height > 0 ? static_cast<float>(below - top) / static_cast<float>(height) : 1.0f;
-            header->setAlpha(std::clamp(uncovered * 2.5f - 1.5f, 0.0f, 1.0f));
-        }
+        if (!coverTop.empty()) { header->setAlpha(revealed(static_cast<int>(row), coverTop)); }
         if (lifted) { header->setVisible(true); header->toFront(false); }
     }
     // While an asset is dragged below the tracks, the new track's preview
     // takes this place.
     addTrack.setVisible(!dropPosition.has_value());
-    // It slides with the last row.
-    const auto lastShift = trackDrag == nullptr && !rows.empty() ? shiftOf(static_cast<int>(rows.size()) - 1) : 0;
-    addTrack.setBounds(cardInset, rowY(static_cast<int>(rows.size())) - rulerHeight + addTrackGap + lastShift, addTrack.idealWidth(), addTrackHeight);
+    // It slides with the end of the rows.
+    const auto endOffset = trackDrag == nullptr && !rowShift.empty() ? juce::roundToInt(endShift) : 0;
+    addTrack.setBounds(cardInset, rowY(static_cast<int>(rows.size())) - rulerHeight + addTrackGap + endOffset, addTrack.idealWidth(), addTrackHeight);
 }
 
 void MotionTimelineView::paintOverChildren(juce::Graphics& g) {
@@ -631,10 +628,15 @@ void MotionTimelineView::paint(juce::Graphics& g) {
         // Only rows in the repainted region: during playback, the playhead's strip.
         if (!g.clipRegionIntersects({0, rowY(visible) + shiftOf(visible), getWidth(), heightOf(static_cast<std::size_t>(visible))})) { continue; }
         juce::Graphics::ScopedSaveState shifted(g);
-        // A row appearing as others slide shows only where they have uncovered.
+        // A row appearing as others slide shows only where they have
+        // uncovered, fading in with its header.
+        const auto shown = coverTop.empty() ? 1.0f : revealed(visible, coverTop);
+        if (shown <= 0.0f) { continue; }
         if (!coverTop.empty()) { g.reduceClipRegion(0, 0, getWidth(), std::max(0, coverTop[static_cast<std::size_t>(visible) + 1])); }
         g.addTransform(juce::AffineTransform::translation(0.0f, static_cast<float>(shiftOf(visible))));
+        if (shown < 1.0f) { g.beginTransparencyLayer(shown); }
         paintRow(g, visible);
+        if (shown < 1.0f) { g.endTransparencyLayer(); }
         if (dragging && trackDrag->group != 0 && rows[static_cast<std::size_t>(visible)].group() && rows[static_cast<std::size_t>(visible)].id == trackDrag->group) {
             // The group it will join.
             g.setColour(motion::style::accent().withAlpha(.7f));

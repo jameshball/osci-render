@@ -825,8 +825,8 @@ Editor& MotionEditor::openSceneEditor(std::unique_ptr<Editor> editor) {
     sceneEditorGeneration = processor.document.generation();
     assetLibrary.setEditingSource(true);
     addAndMakeVisible(opened);
-    // It rises into the Scene's place.
-    motion::style::enter(opened, {0.0f, 6.0f});
+    // It fades in where the Scene was; its Cancel and Done stay put.
+    motion::style::enter(opened, {});
     opened.onCancel = [this] { juce::MessageManager::callAsync([owner = juce::Component::SafePointer<MotionEditor>(this)] { if (owner != nullptr) { owner->closeSceneEditor(); } }); };
     return opened;
 }

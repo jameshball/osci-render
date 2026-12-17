@@ -272,7 +272,7 @@ private:
         stopTimer();
         fadeAway();
     }
-    // The message goes by fading (200 ms), then is cleared; shown again
+    // The message goes by fading (120 ms), then is cleared; shown again
     // meanwhile, it stays.
     void fadeAway() {
         if (task || message.getText().isEmpty()) {
@@ -297,10 +297,10 @@ private:
         fadeStep();
     }
     float presence(double now) const {
-        const auto duration = presenceTarget > presenceFrom ? 150.0 : 200.0;
-        const auto t = static_cast<float>(juce::jlimit(0.0, 1.0, (now - presenceStart) / duration));
-        static const auto ease = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
-        return presenceFrom + (presenceTarget - presenceFrom) * ease(t);
+        const auto arriving = presenceTarget > presenceFrom;
+        const auto t = static_cast<float>(juce::jlimit(0.0, 1.0, (now - presenceStart) / (arriving ? 150.0 : 120.0)));
+        static const auto in = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f), out = juce::Easings::createCubicBezier(.4f, 0.0f, .2f, 1.0f);
+        return presenceFrom + (presenceTarget - presenceFrom) * (arriving ? in(t) : out(t));
     }
     void applyPresence() {
         const auto alpha = presence(motion::style::animationClock());
@@ -309,7 +309,7 @@ private:
     }
     void fadeStep() {
         applyPresence();
-        if (motion::style::animationClock() - presenceStart < 200.0) { return; }
+        if (motion::style::animationClock() - presenceStart < (presenceTarget > 0.0f ? 150.0 : 120.0)) { return; }
         fading.reset();
         if (presenceTarget == 0.0f) { clear(); }
     }

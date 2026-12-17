@@ -246,14 +246,15 @@ inline void fadeInAppeared(juce::Component& parent, const std::vector<juce::Comp
 // Brings `component` in: from `offset` pixels away to its place (150 ms)
 // while it fades in from nothing (90 ms), so new content reads as arriving
 // rather than swapped. It moves by its transform, so nothing is laid out
-// again; a second entrance on it takes over from the first.
+// again; a second entrance on it takes over from the first. With Reduce
+// motion on, it only fades.
 class Entrance final : private juce::ComponentListener {
 public:
     static void start(juce::Component& component, juce::Point<float> offset) {
         auto& running = all();
         const auto found = running.find(&component);
         if (found != running.end()) { delete found->second; }
-        running[&component] = new Entrance(component, offset);
+        running[&component] = new Entrance(component, osci::reduceMotion() ? juce::Point<float>() : offset);
     }
 
 private:
@@ -341,6 +342,12 @@ private:
         turnFrom = turn(now);
         turnTo = getToggleState() ? 1.0f : 0.0f;
         turnStart = now;
+        // With Reduce motion on, it points the new way at once.
+        if (osci::reduceMotion()) {
+            turnStart = now - turnTime;
+            repaint();
+            return;
+        }
         turning.emplace(this, [this] {
             repaint();
             if (animationClock() - turnStart >= turnTime) { turning.reset(); }

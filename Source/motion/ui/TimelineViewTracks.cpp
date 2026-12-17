@@ -256,14 +256,21 @@ std::map<std::pair<motion::Id, std::string>, int> MotionTimelineView::rowPlaces(
     ensureTrackRows();
     std::map<std::pair<motion::Id, std::string>, int> places;
     for (std::size_t row = 0; row < rows.size(); ++row) { places[{rows[row].id, rows[row].lane}] = rowY(static_cast<int>(row)) + shiftOf(static_cast<int>(row)); }
+    // The end of the rows, under a key no row has.
+    places[{0, "\n"}] = rowY(static_cast<int>(rows.size())) + (rowShift.empty() ? 0 : juce::roundToInt(endShift));
     return places;
 }
 
 void MotionTimelineView::slideRowsFrom(const std::map<std::pair<motion::Id, std::string>, int>& places) {
-    if (active<TrackDrag>() != nullptr) { return; }
+    // With Reduce motion on, the rows are simply in their new places; and
+    // rows going away go at once rather than leaving a gap to close.
+    if (active<TrackDrag>() != nullptr || osci::reduceMotion()) { return; }
     ensureTrackRows();
+    if (rows.size() + 1 < places.size()) { return; }
     rowShift.assign(rows.size(), 0.0f);
-    bool moved = false;
+    const auto end = places.find({0, "\n"});
+    endShift = end != places.end() ? static_cast<float>(end->second - rowY(static_cast<int>(rows.size()))) : 0.0f;
+    bool moved = endShift != 0.0f;
     for (std::size_t row = 0; row < rows.size(); ++row) {
         const auto found = places.find({rows[row].id, rows[row].lane});
         if (found == places.end()) { continue; }
@@ -412,6 +419,8 @@ void MotionTimelineView::stepRows() {
             if (scrollY != before) { trackDrag->boundary = dropBoundary(trackDrag->group); }
         }
     }
+    endShift += (0.0f - endShift) * .3f;
+    if (std::abs(endShift) < .5f) { endShift = 0.0f; } else { moving = true; }
     if (trackDrag == nullptr && !moving) {
         rowShift.clear();
         rowAnimation.stopTimer();

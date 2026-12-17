@@ -557,6 +557,8 @@ private:
     };
     motion::ui::PlayheadStrip playheadStrip;
     std::vector<float> rowShift;
+    // As rowShift, for the end of the rows (where Add track sits).
+    float endShift = 0.0f;
     juce::TimedCallback rowAnimation {[this] { stepRows(); }};
     // A drag ends where it began if the document changes under it (an undo,
     // a load) or its track goes away.
@@ -570,10 +572,20 @@ private:
     std::vector<int> coverTops() const {
         if (rowShift.size() != rows.size() || active<TrackDrag>() != nullptr) { return {}; }
         std::vector<int> tops(rows.size() + 1, std::numeric_limits<int>::max());
+        tops.back() = rowY(static_cast<int>(rows.size())) + juce::roundToInt(endShift);
         for (auto row = static_cast<int>(rows.size()) - 1; row >= 0; --row) {
             tops[static_cast<std::size_t>(row)] = std::min(tops[static_cast<std::size_t>(row) + 1], rowY(row) + shiftOf(row));
         }
         return tops;
+    }
+    // How far a row shows while others slide over it: it fades in over the
+    // last 40% of being uncovered, header and lane alike, so a clip never
+    // sits beside a missing name and no name shows through a sliding one's.
+    float revealed(int row, const std::vector<int>& coverTop) const {
+        const auto height = heightOf(static_cast<std::size_t>(row));
+        const auto top = rowY(row) + shiftOf(row);
+        const auto uncovered = height > 0 ? static_cast<float>(coverTop[static_cast<std::size_t>(row) + 1] - top) / static_cast<float>(height) : 1.0f;
+        return std::clamp(uncovered * 2.5f - 1.5f, 0.0f, 1.0f);
     }
     int shiftOf(int row) const {
         return rowShift.size() == rows.size() && row >= 0 && row < static_cast<int>(rows.size()) ? juce::roundToInt(rowShift[static_cast<std::size_t>(row)]) : 0;
@@ -711,8 +723,9 @@ private:
     // Names a tool other than Select while it's in use, with the way back.
     MotionModeBar toolBar;
     std::vector<std::unique_ptr<MotionTrackHeader>> headers;
-    // The track Add track just made, whose header fades in when it appears.
-    motion::Id arrivingTrack = 0;
+    // Where the rows were when Add track was clicked, to open the new track
+    // like a drawer once it appears.
+    std::optional<std::map<std::pair<motion::Id, std::string>, int>> placesBeforeAdd;
     juce::Component headerArea;
     // View state kept in step with the document. Undo or a load can replace
     // the document before its change message arrives, so every row lookup,

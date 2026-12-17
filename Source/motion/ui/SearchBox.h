@@ -246,12 +246,9 @@ public:
             next = (next + delta + static_cast<int>(lines.size())) % static_cast<int>(lines.size());
             if (lines[static_cast<size_t>(next)].row >= 0) { break; }
         }
-        // Held down, the keys repeat faster than a glide: it keeps up.
-        const auto now = juce::Time::getMillisecondCounterHiRes();
-        const auto repeating = now - lastMove < 120.0;
-        lastMove = now;
+        // A key moves the choice at once; only the pointer's choice glides.
         select(next);
-        if (repeating) { list.chosen.snap(list.boundsOf(selected)); }
+        list.chosen.snap(list.boundsOf(selected));
         if (!rowNote.isEmpty()) {
             rowNote = {};
             repaint();
@@ -664,7 +661,6 @@ private:
     std::vector<Line> lines;
     juce::String query, listNote, rowNote;
     int selected = -1;
-    double lastMove = 0.0;
     osci::ScrollFadeViewport viewport;
     List list;
 };
