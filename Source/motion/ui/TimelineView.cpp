@@ -402,7 +402,7 @@ void MotionTimelineView::refreshTracks() {
             header->onSelect = [this](motion::Id id, juce::ModifierKeys mods) { pickTrack(id, mods); };
             header->isPicked = [this](motion::Id id) { return selectedTracks.contains(id) || (selectedTracks.empty() && selected == id); };
             header->onCollapse = [this](motion::Id id) {
-                const auto places = rowPlaces();
+                const auto places = rowPlaces(true);
                 if (collapsedGroups.contains(id)) { collapsedGroups.erase(id); } else { collapsedGroups.insert(id); }
                 refreshTracks();
                 selectClip(id);
@@ -410,7 +410,7 @@ void MotionTimelineView::refreshTracks() {
             };
             header->onReorder = [this](motion::Id id, juce::Point<int> screen, bool finished) { dragTrack(id, getLocalPoint(nullptr, screen).y, finished); };
             header->onLanes = [this](motion::Id id) {
-                const auto places = rowPlaces();
+                const auto places = rowPlaces(true);
                 toggleLanes(id);
                 layoutRevision.reset();
                 refreshTracks();
@@ -433,7 +433,7 @@ void MotionTimelineView::refreshTracks() {
             header->onSelect = [this](motion::Id, juce::ModifierKeys) { showCompositionEffects(); };
             header->onMenu = [this](motion::Id) { showCompositionEffects(); };
             header->onLanes = [this](motion::Id id) {
-                const auto places = rowPlaces();
+                const auto places = rowPlaces(true);
                 toggleLanes(id);
                 layoutRevision.reset();
                 refreshTracks();

@@ -559,6 +559,10 @@ private:
     std::vector<float> rowShift;
     // As rowShift, for the end of the rows (where Add track sits).
     float endShift = 0.0f;
+    // The rows as they looked when rowPlaces() was taken, and what a closing
+    // fold hid, drawn from that until the rows below slide up over it.
+    motion::style::Snapshot rowPicture;
+    std::unique_ptr<motion::style::FoldGhost> foldGhost;
     juce::TimedCallback rowAnimation {[this] { stepRows(); }};
     // A drag ends where it began if the document changes under it (an undo,
     // a load) or its track goes away.
@@ -592,7 +596,8 @@ private:
     }
     // Where each row is now, to slide the rows that stay from there into a
     // new layout (a group folding, lanes showing) rather than jumping.
-    std::map<std::pair<motion::Id, std::string>, int> rowPlaces();
+    // Before a fold, it also keeps a picture of the rows for what it may hide.
+    std::map<std::pair<motion::Id, std::string>, int> rowPlaces(bool folding = false);
     void slideRowsFrom(const std::map<std::pair<motion::Id, std::string>, int>& places);
     void dragTrack(motion::Id id, int y, bool finished);
     bool inLiftedBlock(int row) const;

@@ -252,21 +252,50 @@ void MotionTimelineView::validateTrackDrag() {
     }
 }
 
-std::map<std::pair<motion::Id, std::string>, int> MotionTimelineView::rowPlaces() {
+std::map<std::pair<motion::Id, std::string>, int> MotionTimelineView::rowPlaces(bool folding) {
     ensureTrackRows();
     std::map<std::pair<motion::Id, std::string>, int> places;
     for (std::size_t row = 0; row < rows.size(); ++row) { places[{rows[row].id, rows[row].lane}] = rowY(static_cast<int>(row)) + shiftOf(static_cast<int>(row)); }
     // The end of the rows, under a key no row has.
     places[{0, "\n"}] = rowY(static_cast<int>(rows.size())) + (rowShift.empty() ? 0 : juce::roundToInt(endShift));
+    // A fold may close: what it hides is drawn from this as the rows below
+    // slide up over it.
+    rowPicture = folding && !osci::reduceMotion() ? motion::style::Snapshot::of(*this) : motion::style::Snapshot();
     return places;
 }
 
 void MotionTimelineView::slideRowsFrom(const std::map<std::pair<motion::Id, std::string>, int>& places) {
-    // With Reduce motion on, the rows are simply in their new places; and
-    // rows going away go at once rather than leaving a gap to close.
+    // With Reduce motion on, the rows are simply in their new places.
+    foldGhost.reset();
+    auto picture = std::move(rowPicture);
+    rowPicture = {};
     if (active<TrackDrag>() != nullptr || osci::reduceMotion()) { return; }
     ensureTrackRows();
-    if (rows.size() + 1 < places.size()) { return; }
+    // Rows going away (a group or lanes closing) stay drawn as they were
+    // until the rows below slide up over them.
+    std::set<std::pair<motion::Id, std::string>> kept;
+    for (const auto& row : rows) { kept.insert({row.id, row.lane}); }
+    std::optional<juce::Range<int>> gone;
+    for (const auto& [key, y] : places) {
+        if (key.second == "\n" || kept.contains(key)) { continue; }
+        gone = gone.has_value() ? gone->getUnionWith({y, y + 1}) : juce::Range<int>(y, y + 1);
+    }
+    if (gone.has_value()) {
+        auto below = std::numeric_limits<int>::max();
+        for (const auto& [key, y] : places) {
+            if ((key.second == "\n" || kept.contains(key)) && y > gone->getEnd() - 1) { below = std::min(below, y); }
+        }
+        const auto top = std::max(gone->getStart(), rulerHeight);
+        if (below != std::numeric_limits<int>::max() && below > top && picture.image.isValid()) {
+            // The first row below what went slides up over it.
+            foldGhost = std::make_unique<motion::style::FoldGhost>(*this, std::move(picture), juce::Rectangle<int>(0, top, getWidth(), below - top), [this, start = gone->getStart()] {
+                for (std::size_t row = 0; row < rows.size(); ++row) {
+                    if (rowY(static_cast<int>(row)) >= start) { return rowY(static_cast<int>(row)) + shiftOf(static_cast<int>(row)); }
+                }
+                return rowY(static_cast<int>(rows.size())) + juce::roundToInt(endShift);
+            });
+        }
+    }
     rowShift.assign(rows.size(), 0.0f);
     const auto end = places.find({0, "\n"});
     endShift = end != places.end() ? static_cast<float>(end->second - rowY(static_cast<int>(rows.size()))) : 0.0f;
@@ -279,6 +308,7 @@ void MotionTimelineView::slideRowsFrom(const std::map<std::pair<motion::Id, std:
     }
     if (!moved) {
         rowShift.clear();
+        foldGhost.reset();
         return;
     }
     rowAnimation.startTimerHz(60);
@@ -296,6 +326,7 @@ void MotionTimelineView::dragTrack(motion::Id id, int y, bool finished) {
         // A track lifts with its lanes; a group with everything under it.
         auto last = first + 1;
         while (last < static_cast<int>(rows.size()) && (head.group() ? rows[static_cast<std::size_t>(last)].depth > head.depth : rows[static_cast<std::size_t>(last)].isLane())) { ++last; }
+        foldGhost.reset();
         gesture = TrackDrag {id, first, last, rowY(last) - rowY(first), y - rowY(first), y, processor.document.revision(), first};
         rowShift.assign(rows.size(), 0.0f);
         rowAnimation.startTimerHz(60);
@@ -423,6 +454,7 @@ void MotionTimelineView::stepRows() {
     if (std::abs(endShift) < .5f) { endShift = 0.0f; } else { moving = true; }
     if (trackDrag == nullptr && !moving) {
         rowShift.clear();
+        foldGhost.reset();
         rowAnimation.stopTimer();
         for (auto& header : headers) { header->setAlpha(1.0f); }
     }
