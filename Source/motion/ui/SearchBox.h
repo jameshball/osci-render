@@ -697,14 +697,17 @@ public:
             addToDesktop(juce::ComponentPeer::windowIsTemporary | juce::ComponentPeer::windowIgnoresKeyPresses | juce::ComponentPeer::windowHasDropShadow);
         }
         if (!isVisible()) { setAlpha(0.0f); }
+        setInterceptsMouseClicks(true, true);
         place();
         setVisible(true);
         toFront(false);
         entrance.enter({0.0f, -6.0f});
     }
-    // Fades out where it is, then `hidden` is called (later, once it is
-    // out of sight).
+    // Fades out, drawing back towards the field, then `hidden` is called
+    // (later, once it is out of sight). Going, it lets clicks through to
+    // nothing rather than running a row.
     void hide(std::function<void()> hidden = {}) {
+        setInterceptsMouseClicks(false, false);
         entrance.leave([safe = juce::Component::SafePointer<SearchWindow>(this), hidden = std::move(hidden)] {
             if (safe != nullptr) { safe->setVisible(false); }
             if (hidden) { hidden(); }
