@@ -77,7 +77,9 @@ public:
         return {};
     }
 
-    bool hitTest(int x, int y) override { return panel().contains(x, y); }
+    // An open strip also takes the gap before the flyout beside it, so it
+    // still hears the pointer leave from there.
+    bool hitTest(int x, int y) override { return panel().contains(x, y) || (wanted && gap().contains(x, y)); }
     void resized() override {
         across = panelWidth - 2 * inset;
         ToolStrip::resized();
@@ -125,7 +127,7 @@ public:
     void mouseMove(const juce::MouseEvent& event) override { pointerAt(event.getEventRelativeTo(this).getPosition()); }
     void mouseExit(const juce::MouseEvent& event) override { pointerAt(event.getEventRelativeTo(this).getPosition()); }
     // What flies out beside it (how parts are picked) counts as part of it:
-    // with the pointer there, the strip stays open, names and all.
+    // with the pointer there, an open strip stays open, names and all.
     void keepOpenOver(juce::Component& beside) {
         companion = &beside;
         beside.addMouseListener(this, true);
@@ -142,6 +144,14 @@ private:
 
     std::array<Tool*, 10> tools() { return {&move, &rotate, &scale, &anchor, &parts, &path, &faces, &fly, &frame, &lookThrough}; }
     juce::Rectangle<int> panel() const { return {origin.x, origin.y, panelWidth, preferredHeight()}; }
+    juce::Rectangle<int> flyout() const {
+        if (companion == nullptr || !companion->isVisible()) { return {}; }
+        return getLocalArea(companion->getParentComponent(), companion->getBounds());
+    }
+    juce::Rectangle<int> gap() const {
+        const auto beside = flyout();
+        return beside.isEmpty() ? juce::Rectangle<int>() : beside.withLeft(panel().getRight()).withRight(beside.getX());
+    }
     int wideWidth() const {
         float widest = 0.0f;
         for (const auto& [tool, name] : names) {
@@ -152,8 +162,10 @@ private:
     }
 
     void pointerAt(juce::Point<int> point) {
-        const auto besideIt = companion != nullptr && companion->isVisible() && getLocalArea(companion->getParentComponent(), companion->getBounds()).contains(point);
-        const auto inside = panel().contains(point) || besideIt;
+        // The flyout beside it, and the gap between them, keep it open (or
+        // opening), but never open it: opening moves the flyout away.
+        const auto besideIt = flyout().withLeft(panel().getX()).contains(point);
+        const auto inside = panel().contains(point) || (besideIt && wanted);
         Tool* over = nullptr;
         if (panel().contains(point)) {
             for (auto* tool : tools()) {
