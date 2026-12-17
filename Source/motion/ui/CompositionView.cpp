@@ -186,7 +186,7 @@ void MotionCompositionView::glideCameraFrom(const motion::editor::Camera& from) 
         next.pitch = glideFrom.pitch + (glideTo.pitch - glideFrom.pitch) * eased;
         next.pivot = glideFrom.pivot + (glideTo.pivot - glideFrom.pivot) * eased;
         const auto distance = std::exp(std::lerp(std::log(glideFrom.distance()), std::log(glideTo.distance()), eased));
-        next.position = next.pivot - glideTo.forward() * distance;
+        next.position = next.pivot - next.forward() * distance;
         camera = t >= 1.0 ? glideTo : next;
         glideLast = camera;
         repaint();
@@ -248,11 +248,11 @@ void MotionCompositionView::setViewPreset(ViewPreset preset) {
     setNavigating(false);
     // A view chosen outright is the Scene's own, not a camera's.
     setDrivenCamera(0);
+    const auto before = camera;
     const auto distance = std::clamp(camera.distance() > 0 ? camera.distance() : 4.0, motion::editor::Camera::minimumDistance, motion::editor::Camera::maximumDistance);
     const auto pi = juce::MathConstants<double>::pi;
     const auto limit = motion::editor::Camera::pitchLimit;
     camera.pitch = preset == ViewPreset::top ? -limit : preset == ViewPreset::bottom ? limit : 0.0;
-    const auto before = camera;
     camera.yaw = preset == ViewPreset::back ? pi : preset == ViewPreset::right ? -pi / 2 : preset == ViewPreset::left ? pi / 2 : 0.0;
     camera.position = camera.pivot - camera.forward() * distance;
     glideCameraFrom(before);
