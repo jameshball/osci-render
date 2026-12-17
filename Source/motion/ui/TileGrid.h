@@ -86,14 +86,15 @@ public:
 
 private:
     struct Tile;
-    // Between tiles the ring glides; leaving the grid, it fades where it is.
+    // Between tiles the ring glides, waiting over the gaps; leaving the
+    // grid, it fades where it is.
     void pointerOn(Tile& tile, bool over) {
         if (over) {
             hovered = &tile;
             lens.aim(tile.getBounds().toFloat());
         } else if (hovered == &tile) {
             hovered = nullptr;
-            lens.aim(std::nullopt);
+            lens.leave(getLocalBounds());
         }
     }
     void layoutTiles() {

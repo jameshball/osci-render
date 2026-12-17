@@ -204,13 +204,19 @@ private:
         }
         // More slides what is below it down as it opens.
         motion::style::Unfold unfold {*this};
+        // Between shapes it waits over the gaps, fading once the pointer
+        // leaves them all.
         void pointerOn(juce::Component& shape, bool over) {
             if (over) {
                 hovered = &shape;
                 lens.aim(shape.getBounds().toFloat());
             } else if (hovered == &shape) {
                 hovered = nullptr;
-                lens.aim(std::nullopt);
+                juce::Rectangle<int> shapes;
+                for (auto* child : getChildren()) {
+                    if (child->isVisible() && dynamic_cast<ShapeButton*>(child) != nullptr) { shapes = shapes.isEmpty() ? child->getBounds() : shapes.getUnion(child->getBounds()); }
+                }
+                lens.leave(shapes);
             }
         }
     private:

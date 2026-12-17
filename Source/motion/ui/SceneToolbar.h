@@ -160,7 +160,12 @@ private:
                 if (tool->isVisible() && tool->getBounds().contains(point)) { over = tool; }
             }
         }
-        aimLens(over);
+        // Between tools (the gaps between groups) the ring waits.
+        if (over == nullptr && panel().contains(point)) {
+            lens.leave(panel());
+        } else {
+            aimLens(over);
+        }
         if (inside == wanted) { return; }
         wanted = inside;
         // Back in while it is still open: no wait.
