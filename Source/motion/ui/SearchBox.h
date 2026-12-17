@@ -627,6 +627,8 @@ private:
             if (line >= 0 && owner->lines[static_cast<size_t>(line)].row < 0) { line = -1; }
             if (line == hovered) { return; }
             hovered = line;
+            // A row runs when clicked, so it shows the hand; headings don't.
+            setMouseCursor(line >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
             aim();
         }
         // Where a line's highlight goes, or nothing for none.

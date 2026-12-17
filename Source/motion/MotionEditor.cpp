@@ -279,6 +279,8 @@ void MotionEditor::setUpMenus() {
     menus.endSubMenu(helpMenu);
     initialiseMenuBar(menus);
     menuBar.setLookAndFeel(&motionLookAndFeel);
+    // Its names are pressed like the bar's other controls, so show the hand.
+    menuBar.setMouseCursor(juce::MouseCursor::PointingHandCursor);
 }
 
 void MotionEditor::setUpCompositionNavigation() {
