@@ -124,6 +124,15 @@ public:
     void mouseEnter(const juce::MouseEvent& event) override { pointerAt(event.getEventRelativeTo(this).getPosition()); }
     void mouseMove(const juce::MouseEvent& event) override { pointerAt(event.getEventRelativeTo(this).getPosition()); }
     void mouseExit(const juce::MouseEvent& event) override { pointerAt(event.getEventRelativeTo(this).getPosition()); }
+    // What flies out beside it (how parts are picked) counts as part of it:
+    // with the pointer there, the strip stays open, names and all.
+    void keepOpenOver(juce::Component& beside) {
+        companion = &beside;
+        beside.addMouseListener(this, true);
+    }
+    ~MotionSceneToolbar() override {
+        if (companion != nullptr) { companion->removeMouseListener(this); }
+    }
 
 private:
     // Timings and curves as in the mockup (research/mockups/toolbar).
@@ -143,9 +152,10 @@ private:
     }
 
     void pointerAt(juce::Point<int> point) {
-        const auto inside = panel().contains(point);
+        const auto besideIt = companion != nullptr && companion->isVisible() && getLocalArea(companion->getParentComponent(), companion->getBounds()).contains(point);
+        const auto inside = panel().contains(point) || besideIt;
         Tool* over = nullptr;
-        if (inside) {
+        if (panel().contains(point)) {
             for (auto* tool : tools()) {
                 if (tool->isVisible() && tool->getBounds().contains(point)) { over = tool; }
             }
@@ -240,6 +250,7 @@ private:
     float open = 0.0f, openFrom = 0.0f;
     bool wanted = false, opened = false;
     double phaseStart = 0.0;
+    juce::Component::SafePointer<juce::Component> companion;
     std::optional<juce::VBlankAttachment> frames;
 };
 
