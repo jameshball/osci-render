@@ -156,9 +156,14 @@ void MotionCompositionView::frameSelection() {
 }
 
 void MotionCompositionView::glideCameraFrom(const motion::editor::Camera& from) {
-    // Only between free views looking the same way, which framing keeps.
+    // Only between free views: it orbits round its centre as that moves,
+    // turning the shorter way, as Blender's smooth view does.
+    cameraGlide.reset();
     const auto steerable = !osci::reduceMotion() && !from.rig.has_value() && !camera.rig.has_value() && from.valid() && camera.valid();
-    if (!steerable || std::abs(from.yaw - camera.yaw) > 1e-9 || std::abs(from.pitch - camera.pitch) > 1e-9 || from.distance() <= 0 || camera.distance() <= 0) { return; }
+    if (!steerable || from.distance() <= 0 || camera.distance() <= 0 || std::abs(from.fovDegrees - camera.fovDegrees) > 1e-9) { return; }
+    const auto pi = juce::MathConstants<double>::pi;
+    const auto turn = std::max(std::abs(std::remainder(camera.yaw - from.yaw, 2 * pi)), std::abs(camera.pitch - from.pitch));
+    glideTime = 170.0 + 80.0 * std::min(1.0, turn / pi);
     glideFrom = from;
     glideTo = camera;
     glideStart = motion::style::animationClock();
@@ -174,9 +179,11 @@ void MotionCompositionView::glideCameraFrom(const motion::editor::Camera& from) 
             return;
         }
         static const auto curve = juce::Easings::createCubicBezier(.25f, .9f, .3f, 1.0f);
-        const auto t = std::clamp((motion::style::animationClock() - glideStart) / 170.0, 0.0, 1.0);
+        const auto t = std::clamp((motion::style::animationClock() - glideStart) / glideTime, 0.0, 1.0);
         const auto eased = static_cast<double>(curve(static_cast<float>(t)));
         auto next = glideTo;
+        next.yaw = glideFrom.yaw + std::remainder(glideTo.yaw - glideFrom.yaw, 2 * juce::MathConstants<double>::pi) * eased;
+        next.pitch = glideFrom.pitch + (glideTo.pitch - glideFrom.pitch) * eased;
         next.pivot = glideFrom.pivot + (glideTo.pivot - glideFrom.pivot) * eased;
         const auto distance = std::exp(std::lerp(std::log(glideFrom.distance()), std::log(glideTo.distance()), eased));
         next.position = next.pivot - glideTo.forward() * distance;
@@ -245,8 +252,10 @@ void MotionCompositionView::setViewPreset(ViewPreset preset) {
     const auto pi = juce::MathConstants<double>::pi;
     const auto limit = motion::editor::Camera::pitchLimit;
     camera.pitch = preset == ViewPreset::top ? -limit : preset == ViewPreset::bottom ? limit : 0.0;
+    const auto before = camera;
     camera.yaw = preset == ViewPreset::back ? pi : preset == ViewPreset::right ? -pi / 2 : preset == ViewPreset::left ? pi / 2 : 0.0;
     camera.position = camera.pivot - camera.forward() * distance;
+    glideCameraFrom(before);
     repaint();
 }
 

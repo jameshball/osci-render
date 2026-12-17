@@ -97,7 +97,9 @@ public:
     void resetView() {
         cancelGesture();
         setDrivenCamera(0);
+        const auto before = camera;
         camera = {};
+        glideCameraFrom(before);
         repaint();
     }
 
@@ -368,9 +370,11 @@ private:
     // Framing glides the view to its new place (170 ms) rather than
     // jumping, as Blender's smooth view does; any other move of the view
     // meanwhile takes over from it.
+    // Turning (a view along an axis, the view reset) takes a little longer,
+    // up to 250 ms for a half turn.
     void glideCameraFrom(const motion::editor::Camera& from);
     motion::editor::Camera glideFrom, glideTo, glideLast;
-    double glideStart = 0;
+    double glideStart = 0, glideTime = 170;
     std::optional<juce::VBlankAttachment> cameraGlide;
     struct Pose {
         double x = 0, y = 0, z = 0, pitch = 0, yaw = 0, fov = 0;
