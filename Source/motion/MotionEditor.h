@@ -691,7 +691,8 @@ private:
     juce::String routingDevice;
     // Where the sound and the beam play: the Output panel, and applying a
     // routing (the device opened with outputs enough for it).
-    void showOutputPanel();
+    // `guide`: what to do first, said in the panel until the beam is on.
+    void showOutputPanel(const juce::String& guide = {});
     juce::Result applyRouting(motion::OutputRouting routing);
     bool restoreRouting();
     MotionOutputPanel::Device outputDevice() const;

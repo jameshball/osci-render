@@ -2091,7 +2091,7 @@ void MotionEditor::indexGoals() {
         }));
     goal("oscilloscope", "Set up my oscilloscope", "Scope", {"connect scope", "oscilloscope", "hardware", "real scope", "xy mode", "wiring", "audio interface"},
         acting([](MotionEditor& editor) {
-            editor.showOutputPanel();
-            editor.sayAfterSearch("Set Beam to XY, then connect X to the scope's horizontal input and Y to its vertical one, with the scope in XY mode");
+            // Said in the panel, where it is done, rather than over it.
+            editor.showOutputPanel("Set Beam to XY, then connect X to your scope's horizontal input and Y to its vertical one, in XY mode.");
         }));
 }

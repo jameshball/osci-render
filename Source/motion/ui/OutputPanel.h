@@ -259,6 +259,13 @@ public:
         paintStrip(g);
     }
 
+    // What to do first, opened for a task (connecting a scope): said at its
+    // foot until the beam is on, when the panel's own hints take over.
+    void setGuide(const juce::String& text) {
+        guide = text;
+        rebuild();
+    }
+
 protected:
     void layoutBody(juce::Rectangle<int> area) override {
         // Captions clear of the colour dots painted at their left.
@@ -297,6 +304,7 @@ protected:
     }
 
 private:
+    juce::String guide;
     static constexpr int stripHeight = 46, noteHeight = 30, cellLimit = 16, dotSpace = 12;
 
     void chooseSound() {
@@ -451,6 +459,7 @@ private:
     // What the panel can't show by itself.
     juce::String explain() const {
         if (device.outputs <= 0) { return "No audio device is open. Choose one in Audio settings."; }
+        if (guide.isNotEmpty() && !routing.beamOn()) { return guide; }
         if (device.outputs < 4 && (routing.soundOn() || routing.beamOn())) { return device.name + " has " + juce::String(device.outputs) + " outputs, room for the sound or the beam: whichever you choose plays. A device with more plays both."; }
         if (routing.beam == motion::OutputMode::xyz || routing.beam == motion::OutputMode::xyzInverted || routing.beam == motion::OutputMode::xyrgb) {
             return "Brightness needs a DC-coupled interface: through AC-coupled outputs the beam drifts and its light flickers.";

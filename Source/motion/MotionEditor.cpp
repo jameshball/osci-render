@@ -1349,9 +1349,10 @@ MotionOutputPanel::Device MotionEditor::outputDevice() const {
     return device != nullptr ? MotionOutputPanel::Device {device->getName(), std::min(device->getOutputChannelNames().size(), MotionProcessor::mostOutputs)} : MotionOutputPanel::Device {};
 }
 
-void MotionEditor::showOutputPanel() {
+void MotionEditor::showOutputPanel(const juce::String& guide) {
     auto panel = std::make_unique<MotionOutputPanel>(processor.getRouting(), outputDevice(), soundtrackClip() != 0);
     auto* raw = panel.get();
+    if (guide.isNotEmpty()) { raw->setGuide(guide); }
     outputPanel = raw;
     raw->onChange = [this](motion::OutputRouting routing) { return applyRouting(routing); };
     raw->onDone = [raw] { dismissPopover(raw); };
