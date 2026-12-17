@@ -422,9 +422,11 @@ void MotionPropertyInspector::Row::resized() {
 
 void MotionPropertyInspector::Content::paint(juce::Graphics& g) {
     for (const auto& section : sections) {
+        // With the rows below it while a fold opens above.
+        const auto y = section.y + unfold.offsetAt(section.y);
         g.setColour(motion::style::hairline());
-        g.fillRect(0, section.y, getWidth(), 1);
-        auto line = juce::Rectangle<int>(motion::style::padding, section.y + sectionGap, getWidth() - motion::style::padding * 2, sectionHeading - sectionGap);
+        g.fillRect(0, y, getWidth(), 1);
+        auto line = juce::Rectangle<int>(motion::style::padding, y + sectionGap, getWidth() - motion::style::padding * 2, sectionHeading - sectionGap);
         g.setFont(motion::style::heading());
         g.setColour(osci::Colours::text());
         const auto titleWidth = juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(motion::style::heading(), section.title)));
@@ -581,10 +583,10 @@ void MotionPropertyInspector::build() {
     const auto making = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return !row->first; });
     if (making <= surfaceBegin) { std::rotate(making, surfaceBegin, surfaceEnd); }
     advanced.onClick = [this] {
-        const auto before = motion::style::shownChildren(content);
+        content.unfold.before();
         refreshValues();
         layoutContent();
-        motion::style::fadeInAppeared(content, before);
+        content.unfold.after();
     };
     content.addChildComponent(advanced);
     surfaceTiles.reset();
@@ -861,6 +863,9 @@ void MotionPropertyInspector::layoutContent() {
         y += trailing > 0 ? trailing + motion::style::padding : 0;
     }
     content.setSize(std::max(0, width), y + motion::style::padding);
+    std::vector<int> headings;
+    for (const auto& section : content.sections) { headings.push_back(section.y); }
+    content.unfold.setPainted(std::move(headings));
     content.repaint();
 }
 

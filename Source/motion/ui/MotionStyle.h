@@ -224,24 +224,209 @@ private:
 };
 
 // A fold's chevron in `arrow` (8 px square): down when open, right when folded.
-// What of `parent`'s children shows now, to tell what a change brings in.
-inline std::vector<juce::Component*> shownChildren(juce::Component& parent) {
-    std::vector<juce::Component*> shown;
-    for (auto* child : parent.getChildren()) {
-        if (child->isVisible()) { shown.push_back(child); }
+// Opens a fold like a drawer, wherever something folds open between other
+// content: what was below slides down to its new place (180 ms) and what the
+// fold brings in shows as it is uncovered, so nothing jumps. Closing is
+// instant, the content below simply in its new place, rather than sliding
+// up through an empty gap. Call before() just before the change and after()
+// once laid out again; a panel that paints things itself (headings,
+// hairlines) draws each at offsetAt(its y) from where it is laid out. A
+// fold nested deeper (a card in a stack in a panel) finds the panel's with
+// around(). With Reduce motion on, the new content only fades in.
+class Unfold final {
+public:
+    static constexpr double slideTime = 180.0, fadeTime = 120.0;
+
+    explicit Unfold(juce::Component& area) : owner(area) { owner.getProperties().set(key(), juce::var(static_cast<juce::int64>(reinterpret_cast<juce::pointer_sized_int>(this)))); }
+    ~Unfold() {
+        stop();
+        owner.getProperties().remove(key());
     }
-    return shown;
-}
-// Fades in, quickly (120 ms), the children of `parent` shown now that were
-// not in `before`: rows a fold opened read as revealed, not swapped in.
-inline void fadeInAppeared(juce::Component& parent, const std::vector<juce::Component*>& before) {
-    for (auto* child : parent.getChildren()) {
-        if (!child->isVisible() || std::find(before.begin(), before.end(), child) != before.end()) { continue; }
-        // From nothing: fadeIn leaves a component already shown as it is.
-        child->setAlpha(0.0f);
-        juce::Desktop::getInstance().getAnimator().fadeIn(child, 120);
+
+    // The Unfold of the nearest panel holding `component`, if any.
+    static Unfold* around(juce::Component& component) {
+        for (auto* parent = component.getParentComponent(); parent != nullptr; parent = parent->getParentComponent()) {
+            const auto found = parent->getProperties()[key()];
+            if (!found.isVoid()) { return reinterpret_cast<Unfold*>(static_cast<juce::pointer_sized_int>(static_cast<juce::int64>(found))); }
+        }
+        return nullptr;
     }
-}
+
+    // Where everything shows now, from wherever a running unfold has got to.
+    void before() {
+        was.clear();
+        visit([this](juce::Component& component) { was[&component] = top(component); });
+    }
+    // Moves what moved back to where it was and starts it towards its new
+    // place; what is new shows as that uncovers it.
+    void after() {
+        if (was.empty()) { return; }
+        std::vector<juce::Component::SafePointer<juce::Component>> carried;
+        for (auto& item : newcomers) {
+            if (item.component != nullptr) { carried.push_back(item.component); }
+        }
+        stop();
+        std::map<juce::Component*, int> now;
+        visit([&now, this](juce::Component& component) { now[&component] = top(component); });
+        const auto closing = std::any_of(was.begin(), was.end(), [&now](const auto& item) { return !now.contains(item.first); });
+        std::map<juce::Component*, int> shifts;
+        for (const auto& [component, y] : now) {
+            const auto found = was.find(component);
+            if (found != was.end() && found->second != y) { shifts[component] = found->second - y; }
+        }
+        for (const auto& [component, y] : now) {
+            const auto isNew = !was.contains(component) || std::any_of(carried.begin(), carried.end(), [component](const auto& item) { return item.getComponent() == component; });
+            // Only the outermost of what is new: its children come with it.
+            if (isNew && (component->getParentComponent() == &owner || was.contains(component->getParentComponent()))) {
+                // What it is inside (an effect's card) grows as the rest slides, so it shows only within that too.
+                std::vector<int> within;
+                for (auto* parent = component->getParentComponent(); parent != nullptr && parent != &owner; parent = parent->getParentComponent()) {
+                    const auto found = now.find(parent);
+                    if (found != now.end()) { within.push_back(found->second + parent->getHeight()); }
+                }
+                newcomers.push_back({component, y, component->getHeight(), std::move(within)});
+            }
+        }
+        wasShown.clear();
+        for (const auto& item : was) { wasShown.insert(item.first); }
+        was.clear();
+        if (closing) {
+            newcomers.clear();
+            return;
+        }
+        // Nothing below to slide (or Reduce motion on): what is new fades in.
+        if (osci::reduceMotion() || shifts.empty()) {
+            if (newcomers.empty()) { return; }
+            for (auto& item : newcomers) { item.component->setAlpha(0.0f); }
+            fadeOnly = true;
+            run();
+            return;
+        }
+        const auto shiftOf = [&shifts](juce::Component* component) {
+            const auto found = shifts.find(component);
+            return found != shifts.end() ? found->second : 0;
+        };
+        for (const auto& [component, y] : now) {
+            if (std::any_of(newcomers.begin(), newcomers.end(), [component](const auto& item) { return item.component.getComponent() == component; }) || !wasShown.contains(component)) { continue; }
+            const auto shift = shiftOf(component);
+            places.push_back({component, y, shift, shift - shiftOf(component->getParentComponent())});
+        }
+        std::sort(places.begin(), places.end(), [](const auto& a, const auto& b) { return a.top < b.top; });
+        run();
+    }
+
+    // Where the panel paints things of its own (headings, hairlines) in its
+    // new layout, so what a fold brings in shows only once uncovered by them
+    // too. Set with each layout.
+    void setPainted(std::vector<int> tops) { painted = std::move(tops); }
+
+    // How far from its laid-out `y` something the panel paints itself shows
+    // now: with whatever is laid out next below it.
+    int offsetAt(int y) const {
+        for (const auto& place : places) {
+            if (place.top >= y) { return juce::roundToInt(static_cast<float>(place.shift) * (1.0f - eased)); }
+        }
+        return 0;
+    }
+    // The same for something `painter` (inside the panel) paints at its own `y`.
+    int offsetAt(juce::Component& painter, int y) const {
+        for (auto* parent = &painter; parent != nullptr && parent != &owner; parent = parent->getParentComponent()) { y += parent->getY(); }
+        return offsetAt(y);
+    }
+    bool moving() const { return frames.has_value(); }
+
+private:
+    // Each thing laid out before and after: its new top, how far it moved
+    // (shift) and how far within its parent (own, which its transform takes).
+    struct Place {
+        juce::Component::SafePointer<juce::Component> component;
+        int top = 0, shift = 0, own = 0;
+    };
+    struct Newcomer {
+        juce::Component::SafePointer<juce::Component> component;
+        int top = 0, height = 0;
+        std::vector<int> within; // the bottoms of what holds it
+    };
+    static juce::Identifier key() {
+        static const juce::Identifier name("motionUnfold");
+        return name;
+    }
+    template <typename Visit> void visit(Visit&& each) {
+        std::function<void(juce::Component&)> walk = [&](juce::Component& parent) {
+            for (auto* child : parent.getChildren()) {
+                if (!child->isVisible()) { continue; }
+                each(*child);
+                walk(*child);
+            }
+        };
+        walk(owner);
+    }
+    // Where it shows in the panel, its unfold's own move included.
+    int top(juce::Component& component) const { return owner.getLocalArea(&component, component.getLocalBounds()).getY(); }
+
+    void run() {
+        start = animationClock();
+        eased = 0.0f;
+        frames.emplace(&owner, [this] { step(); });
+        step();
+    }
+    void step() {
+        static const auto curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+        const auto elapsed = animationClock() - start;
+        const auto t = static_cast<float>(juce::jlimit(0.0, 1.0, elapsed / slideTime));
+        eased = curve(t);
+        for (const auto& place : places) {
+            if (place.component == nullptr || place.own == 0) { continue; }
+            place.component->setTransform(juce::AffineTransform::translation(0.0f, static_cast<float>(place.own) * (1.0f - eased)));
+        }
+        const auto fade = static_cast<float>(juce::jlimit(0.0, 1.0, elapsed / fadeTime));
+        for (const auto& item : newcomers) {
+            if (item.component == nullptr) { continue; }
+            item.component->setAlpha(fadeOnly ? fade : revealed(item));
+        }
+        owner.repaint();
+        if (t >= 1.0f && (!fadeOnly || fade >= 1.0f)) { stop(); }
+    }
+    // As the rows below slide off it: it fades in over the last 20% of
+    // being uncovered, so nothing shows through what slides over it.
+    float revealed(const Newcomer& item) const {
+        auto cover = std::numeric_limits<float>::max();
+        for (const auto& place : places) {
+            if (place.top >= item.top) { cover = std::min(cover, static_cast<float>(place.top) + static_cast<float>(place.shift) * (1.0f - eased)); }
+        }
+        for (const auto y : painted) {
+            if (y >= item.top) { cover = std::min(cover, static_cast<float>(y + offsetAt(y))); }
+        }
+        for (const auto bottom : item.within) { cover = std::min(cover, static_cast<float>(bottom + offsetAt(bottom))); }
+        if (cover == std::numeric_limits<float>::max()) { return 1.0f; }
+        const auto uncovered = item.height > 0 ? (cover - static_cast<float>(item.top)) / static_cast<float>(item.height) : 1.0f;
+        return juce::jlimit(0.0f, 1.0f, uncovered * 5.0f - 4.0f);
+    }
+    void stop() {
+        frames.reset();
+        for (const auto& place : places) {
+            if (place.component != nullptr && place.own != 0) { place.component->setTransform({}); }
+        }
+        for (const auto& item : newcomers) {
+            if (item.component != nullptr) { item.component->setAlpha(1.0f); }
+        }
+        places.clear();
+        newcomers.clear();
+        fadeOnly = false;
+        eased = 1.0f;
+    }
+
+    juce::Component& owner;
+    std::map<juce::Component*, int> was;
+    std::set<juce::Component*> wasShown;
+    std::vector<int> painted;
+    std::vector<Place> places;
+    std::vector<Newcomer> newcomers;
+    std::optional<juce::VBlankAttachment> frames;
+    double start = 0.0;
+    float eased = 1.0f;
+    bool fadeOnly = false;
+};
 
 // Brings `component` in: from `offset` pixels away to its place (150 ms)
 // while it fades in from nothing (90 ms), so new content reads as arriving
@@ -305,6 +490,49 @@ inline void drawFold(juce::Graphics& g, juce::Rectangle<float> arrow, float open
 }
 inline void drawFold(juce::Graphics& g, juce::Rectangle<float> arrow, bool open, juce::Colour colour) { drawFold(g, arrow, open ? 1.0f : 0.0f, colour); }
 
+// A fold's chevron turning: clicked, it turns from right to down (150 ms)
+// from wherever it had got to; set from elsewhere (a panel rebuilt open), it
+// simply points the new way, as it does with Reduce motion on. Its owner
+// paints it with drawFold(…, at(open), …).
+class FoldTurn final {
+public:
+    static constexpr double turnTime = 150.0;
+    explicit FoldTurn(juce::Component& component) : owner(component) {}
+
+    void turnTo(bool open) {
+        const auto now = animationClock();
+        turnFrom = turn(now);
+        target = open ? 1.0f : 0.0f;
+        turnStart = osci::reduceMotion() ? now - turnTime : now;
+        if (osci::reduceMotion()) {
+            owner.repaint();
+            return;
+        }
+        turning.emplace(&owner, [this] {
+            owner.repaint();
+            if (animationClock() - turnStart >= turnTime) { turning.reset(); }
+        });
+    }
+    float at(bool open) {
+        if (target != (open ? 1.0f : 0.0f)) {
+            turnFrom = target = open ? 1.0f : 0.0f;
+            turning.reset();
+        }
+        return turn(animationClock());
+    }
+
+private:
+    float turn(double now) const {
+        static const auto curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+        const auto t = static_cast<float>(juce::jlimit(0.0, 1.0, (now - turnStart) / turnTime));
+        return turnFrom + (target - turnFrom) * curve(t);
+    }
+    juce::Component& owner;
+    float turnFrom = 0.0f, target = 0.0f;
+    double turnStart = 0.0;
+    std::optional<juce::VBlankAttachment> turning;
+};
+
 // "More" / "Less" (or its own words): a caption with a chevron that folds a
 // section open.
 class Disclosure final : public juce::Button {
@@ -324,44 +552,15 @@ public:
     void paintButton(juce::Graphics& g, bool highlighted, bool) override {
         auto area = getLocalBounds().toFloat();
         const auto open = getToggleState();
-        // Set from elsewhere (a panel rebuilt open), it is simply open.
-        if (turnTo != (open ? 1.0f : 0.0f)) {
-            turnFrom = turnTo = open ? 1.0f : 0.0f;
-            turning.reset();
-        }
-        drawFold(g, area.removeFromLeft(12).withSizeKeepingCentre(8, 8), turn(animationClock()), highlighted ? osci::Colours::text() : osci::Colours::textMuted());
+        drawFold(g, area.removeFromLeft(12).withSizeKeepingCentre(8, 8), fold.at(open), highlighted ? osci::Colours::text() : osci::Colours::textMuted());
         g.setFont(caption());
         g.drawText(open ? opened : closed, area.withTrimmedLeft(2), juce::Justification::centredLeft, false);
     }
 
 private:
-    static constexpr double turnTime = 150.0;
-    // Clicked, the fold turns to its new way from wherever it had got to.
-    void clicked() override {
-        const auto now = animationClock();
-        turnFrom = turn(now);
-        turnTo = getToggleState() ? 1.0f : 0.0f;
-        turnStart = now;
-        // With Reduce motion on, it points the new way at once.
-        if (osci::reduceMotion()) {
-            turnStart = now - turnTime;
-            repaint();
-            return;
-        }
-        turning.emplace(this, [this] {
-            repaint();
-            if (animationClock() - turnStart >= turnTime) { turning.reset(); }
-        });
-    }
-    float turn(double now) const {
-        const auto t = static_cast<float>(juce::jlimit(0.0, 1.0, (now - turnStart) / turnTime));
-        return turnFrom + (turnTo - turnFrom) * curve(t);
-    }
+    void clicked() override { fold.turnTo(getToggleState()); }
     juce::String closed, opened;
-    float turnFrom = 0.0f, turnTo = 0.0f;
-    double turnStart = 0.0;
-    std::optional<juce::VBlankAttachment> turning;
-    std::function<float(float)> curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+    FoldTurn fold {*this};
 };
 
 // Properties' rows share one grid: three value columns, then a gutter

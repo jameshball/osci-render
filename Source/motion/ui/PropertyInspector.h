@@ -133,6 +133,8 @@ private:
         };
         std::vector<Section> sections;
         void paint(juce::Graphics& g) override;
+        // Opening a fold (Advanced, an effect's card) slides what is below.
+        motion::style::Unfold unfold {*this};
     };
     static constexpr int sectionGap = 10, sectionHeading = 26;
     // How a surface draws itself, as tiles: its edges, outline and patterns,

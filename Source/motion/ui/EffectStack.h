@@ -110,6 +110,7 @@ private:
         // The header and rows sit this far inside the card's outline.
         static constexpr int inset = motion::style::padding;
         bool folded() const { return stack.folded.contains(id); }
+        motion::style::FoldTurn foldTurn {*this};
         // A parameter, drawn as a property's row: its name, muted, then its
         // value in the grid's last column, beside its keys.
         struct Row final : motion::ui::PropertyRow {

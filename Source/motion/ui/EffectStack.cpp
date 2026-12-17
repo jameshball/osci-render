@@ -95,7 +95,10 @@ void MotionEffectStack::paint(juce::Graphics& g) {
     if (!stages.empty()) {
         g.setColour(osci::Colours::textMuted().withAlpha(.6f));
         g.setFont(motion::style::caption());
-        g.drawText("Also applied", stagesCaption, juce::Justification::centredLeft, false);
+        // With its chips while a card opens above.
+        auto* unfold = motion::style::Unfold::around(*this);
+        const auto caption = unfold != nullptr ? stagesCaption.translated(0, unfold->offsetAt(*this, stagesCaption.getY())) : stagesCaption;
+        g.drawText("Also applied", caption, juce::Justification::centredLeft, false);
     }
     if (!dropZone.isEmpty()) {
         g.setColour(motion::style::accent().withAlpha(dropHover ? .18f : .07f));
@@ -288,7 +291,10 @@ void MotionEffectStack::Card::resized() {
 
 void MotionEffectStack::Card::paint(juce::Graphics& g) {
     // Each effect is a card of its own, set off from the panel and the next.
-    const auto frame = getLocalBounds().toFloat();
+    // Opening, it grows with the cards sliding down below it.
+    auto frame = getLocalBounds().toFloat();
+    auto* unfold = motion::style::Unfold::around(*this);
+    if (unfold != nullptr) { frame.setHeight(std::max(static_cast<float>(headerHeight), frame.getHeight() + static_cast<float>(unfold->offsetAt(*this, getHeight())))); }
     g.setColour(osci::Colours::text().withAlpha(.025f));
     g.fillRoundedRectangle(frame, motion::style::radiusPanel);
     g.setColour(motion::style::hairline());
@@ -296,7 +302,7 @@ void MotionEffectStack::Card::paint(juce::Graphics& g) {
     const auto header = getLocalBounds().reduced(inset, 0).removeFromTop(headerHeight);
     // Hovered, the header brightens: it folds at a click, and drags.
     const auto hovered = isMouseOver(true) && getMouseXYRelative().y < headerHeight;
-    motion::style::drawFold(g, fold.withSizeKeepingCentre(8, 8), !folded(), hovered ? osci::Colours::text() : osci::Colours::textMuted());
+    motion::style::drawFold(g, fold.withSizeKeepingCentre(8, 8), foldTurn.at(!folded()), hovered ? osci::Colours::text() : osci::Colours::textMuted());
     g.setColour(osci::Colours::text().withAlpha(enabled ? (hovered ? 1.0f : .9f) : .45f));
     g.setFont(motion::style::heading());
     const auto nameArea = header.withLeft(power.getRight() + 8).withRight(close.getX() - 4);
@@ -335,10 +341,15 @@ void MotionEffectStack::Card::mouseUp(const juce::MouseEvent& event) {
     if (event.getMouseDownY() >= headerHeight || event.mods.isPopupMenu() || event.mouseWasDraggedSinceMouseDown()) { return; }
     // A click on the header (not its switch or remove) folds the card.
     if (event.x < power.getX() || (event.x > power.getRight() && event.x < close.getX())) {
+        // Opening, it slides what is below it down like a drawer.
+        auto* unfold = motion::style::Unfold::around(*this);
+        if (unfold != nullptr) { unfold->before(); }
         if (folded()) { stack.folded.erase(id); } else { stack.folded.insert(id); }
+        foldTurn.turnTo(!folded());
         update();
         stack.resized();
         if (stack.onHeightChanged) { stack.onHeightChanged(); }
+        if (unfold != nullptr) { unfold->after(); }
     }
 }
 

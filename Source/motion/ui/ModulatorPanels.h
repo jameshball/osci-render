@@ -202,6 +202,8 @@ private:
         void paintOverChildren(juce::Graphics& g) override {
             if (lens.alpha() > 0.0f) { motion::style::paintLens(g, lens.bounds(), lens.alpha()); }
         }
+        // More slides what is below it down as it opens.
+        motion::style::Unfold unfold {*this};
         void pointerOn(juce::Component& shape, bool over) {
             if (over) {
                 hovered = &shape;
