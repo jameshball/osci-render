@@ -138,6 +138,9 @@ public:
         selected = id;
         refresh();
     }
+    // Selects a modulator shown from elsewhere (Orbit, search, a property's
+    // modulation) and scrolls its settings into view.
+    void reveal(motion::Id id);
 
     void refresh();
     // Adds a modulator of a kind (a sine unless asked), selected and named for it.

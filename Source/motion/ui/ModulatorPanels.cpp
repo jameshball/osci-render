@@ -389,6 +389,19 @@ void MotionModulatorLibrary::reshape(const std::function<void(motion::Modulator&
     });
 }
 
+void MotionModulatorLibrary::reveal(motion::Id id) {
+    select(id);
+    // Its card and its settings together when they fit; otherwise from the
+    // top of its settings. Moves no further than it must.
+    const auto view = viewport.getViewHeight();
+    const auto settings = separatorY - motion::style::padding;
+    const auto card = std::find_if(cards.begin(), cards.end(), [id](const auto& item) { return item->id() == id; });
+    const auto top = card != cards.end() ? (*card)->getY() - motion::style::gap : settings;
+    const auto lowest = std::max(0, content.getHeight() - view);
+    const auto y = lowest <= top ? juce::jlimit(lowest, top, viewport.getViewPositionY()) : settings;
+    viewport.setViewPosition(0, std::max(0, y));
+}
+
 void MotionModulatorLibrary::add(motion::ModulationWaveform waveform) {
     motion::Id id = 0;
     const auto result = processor.document.addModulator(motion::ui::newModulator(processor.document.project(), waveform), id);

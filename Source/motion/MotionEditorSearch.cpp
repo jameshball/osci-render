@@ -1578,7 +1578,7 @@ void MotionEditor::indexObjects() {
         entries.push_back({.id = "object:" + juce::String(modulator.id), .title = juce::String(modulator.name), .kind = Kind::object, .path = "Modulator", .keywords = {"modulator"},
             .run = acting([id = modulator.id](MotionEditor& editor) {
                 editor.libraryTabs.setSelectedIndex(2);
-                editor.modulatorLibrary.select(id);
+                editor.modulatorLibrary.reveal(id);
             }),
             .literal = true});
     }

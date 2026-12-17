@@ -692,7 +692,7 @@ void MotionEditor::setUpGraph() {
     routingPanel.onError = [this](const juce::String& text) { statusBar.show(text); };
     routingPanel.onShowModulator = [this](motion::Id id) {
         libraryTabs.setSelectedIndex(2);
-        modulatorLibrary.select(id);
+        modulatorLibrary.reveal(id);
     };
     curveEditor.setVisible(false);
     for (const auto& spec : motion::objectPropertySpecs) { curveProperties.emplace_back(spec.id); }
