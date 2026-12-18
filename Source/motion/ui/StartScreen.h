@@ -92,7 +92,7 @@ public:
         viewport.setViewedComponent(&grid, false);
         motion::style::fadeScrolling(viewport, osci::OverlayComponent::panelColour());
         addAndMakeVisible(viewport);
-        addAndMakeVisible(mark);
+        addAndMakeVisible(logo);
         setSize(width, height);
     }
     ~StartScreen() override {
@@ -133,14 +133,9 @@ public:
 
     void paint(juce::Graphics& g) override {
         const auto header = getLocalBounds().removeFromTop(headerHeight);
-        auto text = header.withTrimmedLeft(mark.getRight() + 10);
-        g.setColour(osci::Colours::text());
-        g.setFont(style::display());
-        const auto nameWidth = juce::roundToInt(juce::TextLayout::getStringWidth(style::display(), "osci-motion")) + 2;
-        g.drawText("osci-motion", text.removeFromLeft(nameWidth), juce::Justification::centredLeft, false);
         g.setFont(style::caption());
         g.setColour(osci::Colours::textMuted().withAlpha(.7f));
-        g.drawText(versionText, text.withTrimmedLeft(8).withTrimmedTop(4), juce::Justification::centredLeft, false);
+        g.drawText(versionText, header.withTrimmedLeft(logo.getRight() + 10).withTrimmedTop(4), juce::Justification::centredLeft, false);
         // The rail and the grid, set apart by a rule.
         g.setColour(style::hairline());
         g.fillRect(railWidth + railGap / 2, header.getBottom() + headerGap, 1, getHeight() - header.getBottom() - headerGap);
@@ -155,7 +150,8 @@ public:
     void resized() override {
         auto area = getLocalBounds();
         auto header = area.removeFromTop(headerHeight);
-        mark.setBounds(header.removeFromLeft(34).withSizeKeepingCentre(34, 30));
+        const auto logoWidth = juce::roundToInt(logoHeight * logo.aspect());
+        logo.setBounds(header.removeFromLeft(logoWidth).withSizeKeepingCentre(logoWidth, logoHeight));
         // Clear of the overlay's close button.
         header.removeFromRight(40);
         search.setBounds(header.removeFromRight(232).withSizeKeepingCentre(232, 28));
@@ -180,7 +176,7 @@ public:
     }
 
 private:
-    static constexpr int headerHeight = 32, headerGap = 22, railWidth = 196, railGap = 25, scrollGutter = 10;
+    static constexpr int headerHeight = 32, headerGap = 22, railWidth = 196, railGap = 25, scrollGutter = 10, logoHeight = 36;
     juce::Rectangle<int> railRows() const {
         juce::Rectangle<int> all;
         for (auto* row : rows) { all = all.isEmpty() ? row->getBounds() : all.getUnion(row->getBounds()); }
@@ -323,43 +319,50 @@ private:
         style::Fade fade {*this};
     };
 
-    // osci-motion's mark beside its name: the torus of its icon, drawn by
-    // the beam, with its glow.
-    class Mark final : public juce::Component {
+    // osci-motion's logo, its mark and its name, drawn from the brand's
+    // picture: made once at the size it shows at, halving as it goes so its
+    // lines stay smooth.
+    class Logo final : public juce::Component {
     public:
-        Mark() {
+        Logo() {
             setInterceptsMouseClicks(false, false);
-            const auto svg = juce::String::createStringFromData(BinaryData::motion_mark_svg, BinaryData::motion_mark_svgSize);
-            const auto xml = juce::parseXML(svg);
-            if (xml != nullptr) {
-                for (auto* path : xml->getChildWithTagNameIterator("path")) {
-                    figure = juce::Drawable::parseSVGPath(path->getStringAttribute("d"));
-                    break;
-                }
-            }
-        }
-        void paint(juce::Graphics& g) override {
-            if (figure.isEmpty()) {
+            setTitle("osci-motion");
+            const auto image = juce::ImageCache::getFromMemory(BinaryData::motion_logo_png, BinaryData::motion_logo_pngSize);
+            if (!image.isValid()) {
                 return;
             }
-            const auto area = getLocalBounds().toFloat().reduced(1);
-            const auto placed = figure.getTransformToScaleToFit(area, true);
-            auto path = figure;
-            path.applyTransform(placed);
-            // As the icon draws it: a ribbon, bright edges either side of a
-            // solid green body, over a faint haze.
-            const auto green = style::brand();
-            const auto width = std::max(1.6f, area.getWidth() * 34.0f / 1024.0f * 1.3f);
-            const auto stroke = [&](float thickness, juce::Colour colour) {
-                g.setColour(colour);
-                g.strokePath(path, juce::PathStrokeType(thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            };
-            stroke(width * 2.4f, green.withAlpha(.12f));
-            stroke(width, juce::Colour(0xffaaf58c));
-            stroke(width * .74f, green);
+            // Without the empty margin at its right.
+            const juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
+            auto right = image.getWidth();
+            while (right > 1) {
+                bool empty = true;
+                for (int y = 0; y < image.getHeight() && empty; ++y) { empty = pixels.getPixelColour(right - 1, y).getAlpha() == 0; }
+                if (!empty) {
+                    break;
+                }
+                --right;
+            }
+            source = image.getClippedImage(image.getBounds().withWidth(right));
+        }
+        float aspect() const { return source.isValid() ? static_cast<float>(source.getWidth()) / static_cast<float>(source.getHeight()) : 5.0f; }
+        void paint(juce::Graphics& g) override {
+            if (!source.isValid()) {
+                return;
+            }
+            const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+            const auto width = juce::roundToInt(static_cast<float>(getWidth()) * scale), height = juce::roundToInt(static_cast<float>(getHeight()) * scale);
+            if (width <= 0 || height <= 0) {
+                return;
+            }
+            if (shown.getWidth() != width || shown.getHeight() != height) {
+                auto image = source;
+                while (image.getWidth() / 2 >= width) { image = image.rescaled(image.getWidth() / 2, image.getHeight() / 2, juce::Graphics::highResamplingQuality); }
+                shown = image.rescaled(width, height, juce::Graphics::highResamplingQuality);
+            }
+            g.drawImage(shown, getLocalBounds().toFloat());
         }
     private:
-        juce::Path figure;
+        juce::Image source, shown;
     };
 
     // The cards: projects opened lately, then the examples, each a picture
@@ -740,7 +743,7 @@ private:
     juce::Label startupLabel;
     juce::TextEditor search;
     osci::ScrollFadeViewport viewport;
-    Mark mark;
+    Logo logo;
     Grid grid;
     osci::OverlayComponent* host = nullptr;
     bool finishing = false;

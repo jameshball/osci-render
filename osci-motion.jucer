@@ -915,8 +915,6 @@
             file="Resources/images/motion_small.png"/>
       <FILE id="MotionLogo" name="motion_logo.png" compile="0" resource="1"
             file="Resources/images/motion_logo.png"/>
-      <FILE id="MotionMark" name="motion_mark.svg" compile="0" resource="1"
-            file="Resources/images/motion_mark.svg"/>
     </GROUP>
   </MAINGROUP>
   <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_WEB_BROWSER="0" JUCE_USE_MP3AUDIOFORMAT="1"
