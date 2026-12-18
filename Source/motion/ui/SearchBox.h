@@ -214,6 +214,7 @@ public:
         listNote = note;
         rowNote = {};
         lines.clear();
+        titleLayouts.clear();
         for (std::size_t group = 0; group < groups.size(); ++group) {
             if (groups[group].results.empty()) { continue; }
             if (groups[group].heading.isNotEmpty()) { lines.push_back({static_cast<int>(group), -1}); }
@@ -420,7 +421,7 @@ private:
     }
 
     // The title with the typed letters marked, in at most `width`.
-    static void drawTitle(juce::Graphics& g, const search::Result& result, juce::Rectangle<int> area, bool dimmed) {
+    void drawTitle(juce::Graphics& g, const search::Result& result, juce::Rectangle<int> area, bool dimmed) const {
         const auto& title = result.entry->title;
         const auto plain = osci::Colours::text().withAlpha(dimmed ? .45f : 1.0f);
         // The typed letters bold and bright; green is kept for the selection.
@@ -431,17 +432,21 @@ private:
             g.drawText(title, area, juce::Justification::centredLeft, true);
             return;
         }
-        juce::AttributedString text;
-        std::size_t next = 0;
-        for (int index = 0; index < title.length(); ++index) {
-            const auto mark = next < result.highlights.size() && result.highlights[next] == index;
-            if (mark) { ++next; }
-            text.append(juce::String::charToString(title[index]), mark ? style::title() : style::body(), mark ? osci::Colours::text() : rest);
+        // Laid out once for these results, not on every frame of a glide.
+        auto [found, made] = titleLayouts.try_emplace(&result);
+        auto& layout = found->second;
+        if (made) {
+            juce::AttributedString text;
+            std::size_t next = 0;
+            for (int index = 0; index < title.length(); ++index) {
+                const auto mark = next < result.highlights.size() && result.highlights[next] == index;
+                if (mark) { ++next; }
+                text.append(juce::String::charToString(title[index]), mark ? style::title() : style::body(), mark ? osci::Colours::text() : rest);
+            }
+            text.setJustification(juce::Justification::centredLeft);
+            text.setWordWrap(juce::AttributedString::none);
+            layout.createLayout(text, 4000.0f);
         }
-        text.setJustification(juce::Justification::centredLeft);
-        text.setWordWrap(juce::AttributedString::none);
-        juce::TextLayout layout;
-        layout.createLayout(text, 4000.0f);
         if (layout.getWidth() > static_cast<float>(area.getWidth())) {
             // Too long: the plain title, cut with an ellipsis.
             g.setFont(style::body());
@@ -551,6 +556,11 @@ private:
     }
 
     struct List final : juce::Component {
+        // A glide repaints only the rows it crosses.
+        List() {
+            chosen.repaintOnlyItsArea();
+            pointer.repaintOnlyItsArea();
+        }
         SearchResults* owner = nullptr;
         int hovered = -1;
         void paint(juce::Graphics& g) override {
@@ -599,7 +609,7 @@ private:
                 // The title first; then, as room allows, why it can't run,
                 // the word that found it, and where it lives.
                 const auto titleSpace = std::min(row.getWidth(), titleWidth(result));
-                drawTitle(g, result, row.removeFromLeft(titleSpace), dimmed);
+                owner->drawTitle(g, result, row.removeFromLeft(titleSpace), dimmed);
                 row.removeFromLeft(10);
                 auto detail = result.entry->path;
                 if (result.via.isNotEmpty()) {
@@ -661,6 +671,8 @@ private:
 
     std::vector<Group> groups;
     std::vector<Line> lines;
+    // Each result's marked title, laid out (see drawTitle); cleared with the results.
+    mutable std::unordered_map<const search::Result*, juce::TextLayout> titleLayouts;
     juce::String query, listNote, rowNote;
     int selected = -1;
     osci::ScrollFadeViewport viewport;

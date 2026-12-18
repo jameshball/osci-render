@@ -199,7 +199,7 @@ private:
     // The selected modulator's output over two cycles, above its settings.
     class Content final : public juce::Component {
     public:
-        explicit Content(MotionModulatorLibrary& library) : owner(library) {}
+        explicit Content(MotionModulatorLibrary& library) : owner(library) { lens.repaintOnlyItsArea(); }
         void paint(juce::Graphics& g) override;
         // The shapes share the Scene tools' ring, gliding between them.
         void paintOverChildren(juce::Graphics& g) override {

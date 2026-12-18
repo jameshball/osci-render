@@ -38,6 +38,7 @@ public:
         : actions(std::move(toTake)), versionText(version), grid(*this) {
         setName("Start screen");
         setWantsKeyboardFocus(false);
+        railLens.repaintOnlyItsArea();
         grid.recents = std::move(recentCards);
         grid.examples = std::move(exampleCards);
         rows.add(new RailRow("New project", icons::Icon::newProject, "Cmd+N", true));
@@ -376,6 +377,8 @@ private:
             setMouseClickGrabsKeyboardFocus(false);
             setName("Projects");
             setTitle("Projects");
+            pointerRing.onFrame = [this] { ringFrame(pointerRing, pointerPainted); };
+            chosenRing.onFrame = [this] { ringFrame(chosenRing, chosenPainted); };
         }
         std::vector<StartCard> recents, examples;
 
@@ -678,9 +681,8 @@ private:
                 g.fillRect(picture);
                 if (card.picture.isValid()) {
                     // Brighter as the ring reaches it.
-                    g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
                     g.setOpacity(.84f + .16f * lit);
-                    g.drawImage(card.picture, picture, juce::RectanglePlacement::fillDestination);
+                    g.drawImage(scaledPicture(card, picture, g.getInternalContext().getPhysicalPixelScaleFactor()), picture);
                     g.setOpacity(1.0f);
                 } else {
                     paintPlaceholder(g, picture, card.name);
@@ -727,6 +729,39 @@ private:
         int hovered = -1, pressed = -1, selected = -1;
         double appearedAt = 0;
         osci::Glide pointerRing {*this}, chosenRing {*this};
+        juce::Rectangle<int> pointerPainted, chosenPainted;
+        // Each card's picture, cut to fill its card and scaled to its pixels
+        // once, not resampled from the whole picture on every frame.
+        struct Scaled { juce::Image source, image; };
+        std::map<const StartCard*, Scaled> scaledPictures;
+        const juce::Image& scaledPicture(const StartCard& card, juce::Rectangle<float> area, float scale) {
+            const auto width = std::max(1, juce::roundToInt(area.getWidth() * scale)), height = std::max(1, juce::roundToInt(area.getHeight() * scale));
+            auto& cached = scaledPictures[&card];
+            if (cached.source == card.picture && cached.image.getWidth() == width && cached.image.getHeight() == height) { return cached.image; }
+            // The middle of the picture, as filling the card shows it.
+            const auto source = card.picture.getBounds().toFloat();
+            const auto fit = std::max(area.getWidth() / source.getWidth(), area.getHeight() / source.getHeight());
+            const auto shown = juce::Rectangle<float>(area.getWidth() / fit, area.getHeight() / fit).withCentre(source.getCentre()).toNearestInt().getIntersection(card.picture.getBounds());
+            auto image = card.picture.getClippedImage(shown);
+            // Halved first, so the last step loses nothing.
+            while (image.getWidth() / 2 >= width && image.getHeight() / 2 >= height) { image = image.rescaled(image.getWidth() / 2, image.getHeight() / 2, juce::Graphics::highResamplingQuality); }
+            cached = {card.picture, image.rescaled(width, height, juce::Graphics::highResamplingQuality)};
+            return cached.image;
+        }
+        // A frame of a ring repaints where it was and is, and all of each card
+        // it touches, as a card lights as far as the ring covers it.
+        void ringFrame(const osci::Glide& ring, juce::Rectangle<int>& painted) {
+            const auto now = ring.alpha() > 0.0f ? ring.bounds().expanded(2.0f).getSmallestIntegerContainer() : juce::Rectangle<int>();
+            auto area = painted.isEmpty() ? now : now.isEmpty() ? painted : painted.getUnion(now);
+            painted = now;
+            if (area.isEmpty()) { return; }
+            const auto swept = area;
+            for (int index = 0; index < static_cast<int>(placed.size()); ++index) {
+                const auto card = ringOf(index).getSmallestIntegerContainer();
+                if (card.intersects(swept)) { area = area.getUnion(card); }
+            }
+            repaint(area);
+        }
         // The cards rise in once; runs only while they do.
         void timerCallback() override {
             repaint();

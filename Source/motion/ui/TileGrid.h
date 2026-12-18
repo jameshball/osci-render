@@ -21,6 +21,7 @@ public:
 
     TileGrid(const juce::String& name, std::vector<Choice> choices, int columns, Look look = Look::pictures, bool oneOf = false) : columnCount(columns), look(look) {
         setName(name);
+        lens.repaintOnlyItsArea();
         for (auto& choice : choices) {
             auto tile = std::make_unique<Tile>(std::move(choice), look);
             // Named for automation and access by its grid too: "Surface styles: Spiral".
