@@ -116,6 +116,27 @@ public:
         }
         expect(drewCulled, "the planned drawing is the baked one");
 
+        beginTest("The editor's bake keeps its workers: restarted part way and stopped, it still finishes once started again");
+        {
+            const motion::PreparedComposition fresh(project);
+            const auto bake = fresh.hiddenLines;
+            const auto finished = [&bake] {
+                const auto until = juce::Time::getMillisecondCounterHiRes() + 30000.0;
+                while (!bake->complete() && juce::Time::getMillisecondCounterHiRes() < until) { juce::Thread::sleep(5); }
+                return bake->complete();
+            };
+            motion::hidden::Baker baker;
+            // As an edit does: the shown frame alone, on one worker.
+            baker.start(bake, 48000, bake->frameOf(1), 1, 1);
+            baker.start(bake, 48000, 0);
+            baker.stop();
+            baker.start(bake, 48000, 0);
+            expect(finished(), "every frame is baked");
+            // Gone while baking another, it waits only for the step each worker is on.
+            const motion::PreparedComposition other(project);
+            baker.start(other.hiddenLines, 48000, 0);
+        }
+
         beginTest("A bent mesh hides exactly what its bent faces hide");
         {
             auto bent = cubeProject(true);
