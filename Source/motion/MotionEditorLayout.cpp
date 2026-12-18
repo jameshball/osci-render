@@ -233,15 +233,26 @@ void MotionEditor::paintOverChildren(juce::Graphics& graphics) {
     }
     graphics.setColour(osci::Colours::veryDark());
     // What sits under a panel's header is rounded at its top as well as its
-    // foot: the Preview's picture, the libraries and Properties.
+    // foot: the Preview's picture, the libraries, Properties, the Timeline and the Graph.
     const auto underHeader = [](juce::Rectangle<int> panel) { return panel.withTrimmedTop(osci::PanelHeader::height); };
-    for (const auto& panel : {libraryBounds, viewportBounds, scope, visualiser.getBounds(), underHeader(libraryBounds), inspectorBounds, underHeader(inspectorBounds), timelineBounds}) {
+    for (const auto& panel : {libraryBounds, viewportBounds, scope, visualiser.getBounds(), underHeader(libraryBounds), inspectorBounds, underHeader(inspectorBounds), timelineBounds, underHeader(timelineBounds)}) {
         if (panel.isEmpty()) { continue; }
         juce::Path corners;
         corners.addRectangle(panel.toFloat());
         corners.addRoundedRectangle(panel.toFloat(), motion::style::radiusPanel);
         corners.setUsingNonZeroWinding(false);
         graphics.fillPath(corners);
+    }
+    // On the Graph, its lists either side are rounded all round, on the
+    // plot's dark.
+    if (graphShown()) {
+        for (const auto& side : {curveList.getBounds(), graphSideViewport.getBounds()}) {
+            juce::Path corners;
+            corners.addRectangle(side.toFloat());
+            corners.addRoundedRectangle(side.toFloat(), motion::style::radiusPanel);
+            corners.setUsingNonZeroWinding(false);
+            graphics.fillPath(corners);
+        }
     }
     // Over the timeline's header, which paints its own background.
     graphics.setColour(motion::style::hairline());
@@ -270,6 +281,12 @@ void MotionEditor::paint(juce::Graphics& graphics) {
     graphics.fillAll(osci::Colours::veryDark());
     for (const auto& panel : {libraryBounds, viewportBounds, inspectorBounds, timelineBounds}) {
         motion::style::fillPanel(graphics, panel);
+    }
+    // The Graph's ground is its plot's dark, from its header down, so no
+    // lighter strip runs between them.
+    if (graphShown()) {
+        graphics.setColour(osci::Colours::veryDark());
+        graphics.fillRoundedRectangle(timelineBounds.withTrimmedTop(osci::PanelHeader::height).toFloat(), motion::style::radiusPanel);
     }
 }
 
