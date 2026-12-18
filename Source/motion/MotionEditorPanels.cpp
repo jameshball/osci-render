@@ -154,7 +154,7 @@ void MotionEditor::setUpScene() {
 }
 
 void MotionEditor::setUpScope() {
-    outputHeader.setName("Scope");
+    outputHeader.setName("Preview");
     using Control = VisualiserComponent::Control;
     scopeTools.textureOutput.onClick = [this] { visualiser.clickControl(Control::textureOutput, &scopeTools.textureOutput); };
     scopeTools.settings.onClick = [this] { visualiser.clickControl(Control::settings, &scopeTools.settings); };

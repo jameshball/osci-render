@@ -1692,11 +1692,11 @@ void MotionEditor::indexTools() {
             .state = [owner, tool] { return owner != nullptr && owner->timeline.currentTool() == tool ? State::chosen : State::other; },
             .run = acting([tool](MotionEditor& editor) { editor.timeline.setTool(tool); })});
     }
-    // The Scope's own controls.
-    entries.push_back({.id = "scope:" + scopeTools.textureOutput.getName(), .title = scopeTools.textureOutput.getName(), .kind = Kind::action, .path = "Scope",
+    // The Preview's own controls.
+    entries.push_back({.id = "scope:" + scopeTools.textureOutput.getName(), .title = scopeTools.textureOutput.getName(), .kind = Kind::action, .path = "Preview",
         .keywords = {"syphon", "spout", "stream", "obs", "send"}, .state = toggled(scopeTools.textureOutput), .run = click(scopeTools.textureOutput)});
     for (auto* tool : std::initializer_list<juce::Button*> {&scopeTools.popout, &scopeTools.fullScreen}) {
-        entries.push_back({.id = "scope:" + tool->getName(), .title = tool->getName(), .kind = Kind::action, .path = "Scope", .run = click(*tool)});
+        entries.push_back({.id = "scope:" + tool->getName(), .title = tool->getName(), .kind = Kind::action, .path = "Preview", .keywords = {"scope"}, .run = click(*tool)});
     }
 }
 

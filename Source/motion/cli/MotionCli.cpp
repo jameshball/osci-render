@@ -426,7 +426,7 @@ int main(int argc, char* argv[]) {
         "Makes a project from a recipe: objects from generators or files, their properties and keys, a camera.",
         "Every command takes a recipe wherever it takes a project. See Source/motion/cli/Recipe.h for the format.", make});
     app.addCommand({"render", "render <project> [--out=signal.wav] [--output=xy|xyz|xyz-inverted|xyrgb] [--previews=folder [--sheet] [--frames=N | --at=t1,t2] [--whole | --video=file.mp4] [--app=osci-motion.app]] [--rate=Hz]",
-        "Writes the beam's signal (XYRGB unless --output; beside the project unless --out), and pictures of frames as the Scope shows them.",
+        "Writes the beam's signal (XYRGB unless --output; beside the project unless --out), and pictures of frames as the Preview shows them.",
         "With --previews and no --out, writes only the pictures, rendered by the app: a short stretch up to each frame, in seconds,\n"
         "or with --whole a video of all of it, kept in that folder (--video takes them from one rendered before). --sheet puts them on one image.", render});
     app.addCommand({"video", "video <project> [--out=file.mp4|.mov, as its codec has it] [--app=osci-motion.app]",

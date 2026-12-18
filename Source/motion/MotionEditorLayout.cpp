@@ -185,12 +185,14 @@ void MotionEditor::resized() {
     auto viewControls = viewportHeader.getBounds().reduced(8, 3);
     compositionTitle.setVisible(viewControls.getWidth() >= 160);
     if (compositionTitle.isVisible()) { compositionTitle.setBounds(viewControls.removeFromLeft(100)); }
+    // The header runs on under the Scene, so its rounded foot doesn't show.
+    viewportHeader.setBounds(viewportHeader.getBounds().withHeight(30 + 8));
     // The tool strip floats at the Scene's top left.
     const auto room = editing.getHeight() - 20;
     sceneTools.setCompact(room < sceneTools.fullHeight());
     sceneTools.setVisible(room >= sceneTools.preferredHeight());
     sceneTools.place({editing.getX() + 8, editing.getY() + 9});
-    composition.setBounds(editing.withTrimmedTop(1));
+    composition.setBounds(editing);
     composition.setCoveredLeft(sceneTools.isVisible() ? sceneTools.restingRight() - composition.getX() : 0);
     sceneTools.toFront(false);
     // The ways of picking parts open beside the parts tool while it is on.

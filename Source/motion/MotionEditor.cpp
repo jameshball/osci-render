@@ -50,7 +50,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     addChildComponent(scopeBack);
     addChildComponent(scopeLabel);
     addChildComponent(scopeShared);
-    for (const auto& [label, text] : std::initializer_list<std::pair<juce::Label*, const char*>> {{&compositionTitle, "Scene"}, {&outputTitle, "Scope"}}) {
+    for (const auto& [label, text] : std::initializer_list<std::pair<juce::Label*, const char*>> {{&compositionTitle, "Scene"}, {&outputTitle, "Preview"}}) {
         addAndMakeVisible(label);
         label->setText(text, juce::dontSendNotification);
         label->setFont(motion::style::title());

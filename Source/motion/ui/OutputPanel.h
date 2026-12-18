@@ -214,9 +214,9 @@ public:
             };
             addAndMakeVisible(chip);
         };
-        wire(flipX, "Mirror the beam left to right, for a scope whose X input is wired the other way round. The Scope and exports stay as made.", &motion::BeamWiring::flipX);
-        wire(flipY, "Mirror the beam top to bottom, for a scope whose Y input is wired the other way round. The Scope and exports stay as made.", &motion::BeamWiring::flipY);
-        wire(swapXY, "Send the picture's X to the Y output and its Y to the X output, for a scope or laser turned on its side (with a flip, a quarter turn). The Scope and exports stay as made.", &motion::BeamWiring::swapXY);
+        wire(flipX, "Mirror the beam left to right, for a scope whose X input is wired the other way round. The Preview and exports stay as made.", &motion::BeamWiring::flipX);
+        wire(flipY, "Mirror the beam top to bottom, for a scope whose Y input is wired the other way round. The Preview and exports stay as made.", &motion::BeamWiring::flipY);
+        wire(swapXY, "Send the picture's X to the Y output and its Y to the X output, for a scope or laser turned on its side (with a flip, a quarter turn). The Preview and exports stay as made.", &motion::BeamWiring::swapXY);
         sound.onChange = [this] { chooseSound(); };
         form.onChange = [this] { chooseForm(); };
         place.onChange = [this] { choosePlace(); };
@@ -464,7 +464,7 @@ private:
         if (routing.beam == motion::OutputMode::xyz || routing.beam == motion::OutputMode::xyzInverted || routing.beam == motion::OutputMode::xyrgb) {
             return "Brightness needs a DC-coupled interface: through AC-coupled outputs the beam drifts and its light flickers.";
         }
-        if (routing.beamOn() && routing.wiring.any()) { return "The outputs are corrected for this scope's wiring; the Scope and exports show the picture as made."; }
+        if (routing.beamOn() && routing.wiring.any()) { return "The outputs are corrected for this scope's wiring; the Preview and exports show the picture as made."; }
         if (routing.beamOn()) { return "Connect X to the scope's horizontal input and Y to its vertical one, in XY mode."; }
         return {};
     }

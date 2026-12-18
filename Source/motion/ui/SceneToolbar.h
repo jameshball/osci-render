@@ -309,18 +309,18 @@ public:
     using Tool = motion::icons::Button;
 
     MotionScopeToolbar() {
-        setName("Scope tools");
-        textureOutput.setTooltip("Share the Scope's picture with other apps (Syphon on macOS, Spout on Windows)");
+        setName("Preview tools");
+        textureOutput.setTooltip("Share the Preview's picture with other apps (Syphon on macOS, Spout on Windows)");
         // On or off, as the visualiser has it, for screen readers too.
         textureOutput.setToggleable(true);
         settings.setTooltip("Scope settings: picture, display and jumps");
-        popout.setTooltip("Open the Scope in its own window");
+        popout.setTooltip("Open the Preview in its own window");
         fullScreen.setTooltip("Full screen");
         setGroups({{&textureOutput}, {&settings}, {&popout, &fullScreen}});
     }
     Tool textureOutput {"Share picture", motion::icons::Icon::cast};
     Tool settings {"Scope settings", motion::icons::Icon::settings};
-    Tool popout {"Pop out Scope", motion::icons::Icon::openInNew}, fullScreen {"Full screen Scope", motion::icons::Icon::fullscreen};
+    Tool popout {"Pop out Preview", motion::icons::Icon::openInNew}, fullScreen {"Full screen Preview", motion::icons::Icon::fullscreen};
     void setDocked(bool value) {
         if (docked == value) { return; }
         docked = value;

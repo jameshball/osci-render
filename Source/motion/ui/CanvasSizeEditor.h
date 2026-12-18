@@ -105,7 +105,7 @@ class MotionCanvasField final : public juce::ComboBox {
 public:
     MotionCanvasField() {
         setTitle("Canvas");
-        setTooltip("The picture's size: what the Scope frames and a video is exported at");
+        setTooltip("The picture's size: what the Preview frames and a video is exported at");
         for (std::size_t index = 0; index < presets.size(); ++index) {
             addItem(juce::String(presets[index].name) + motion::style::dot() + sizeText(presets[index].size), static_cast<int>(index) + 2);
         }
