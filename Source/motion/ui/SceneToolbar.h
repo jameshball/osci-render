@@ -33,6 +33,7 @@ public:
         }
         setGroups({{&move, &rotate, &scale, &anchor, &parts}, {&path, &faces, &fly, &frame}, {&lookThrough}});
         addMouseListener(this, true);
+        lens.onFrame = [this] { lensFrame(); };
     }
     Tool move {"Move tool", motion::icons::Icon::move}, rotate {"Rotate tool", motion::icons::Icon::rotate}, scale {"Scale tool", motion::icons::Icon::scale}, anchor {"Anchor tool", motion::icons::Icon::anchor}, parts {"Pick parts", motion::icons::Icon::parts};
     Tool lookThrough {"Look through camera", motion::icons::Icon::videocam};
@@ -86,11 +87,7 @@ public:
     }
     void paint(juce::Graphics& g) override {
         const auto bounds = panel().toFloat();
-        if (open > 0.0f) {
-            juce::Path shape;
-            shape.addRoundedRectangle(bounds, motion::style::radiusPanel);
-            juce::DropShadow(juce::Colours::black.withAlpha(.45f * open), 22, {0, 8}).drawForPath(g, shape);
-        }
+        if (open > 0.0f) { paintShadow(g); }
         motion::style::fillFloatingPanel(g, bounds, osci::Colours::veryDark());
         g.setColour(motion::style::hairline());
         for (const auto at : separators) { g.fillRect(bounds.getX() + inset + 4.0f, bounds.getY() + static_cast<float>(at), bounds.getWidth() - 2.0f * inset - 8.0f, 1.0f); }
@@ -100,7 +97,7 @@ public:
         const auto bounds = panel();
         g.reduceClipRegion(bounds.reduced(1));
         // Only its height glides: its width follows the strip's.
-        if (lens.alpha() > 0.0f) { motion::style::paintLens(g, juce::Rectangle<float>(bounds.getX() + inset + 1.0f, bounds.getY() + lens.bounds().getY() + 1.0f, bounds.getWidth() - 2.0f * inset - 2.0f, cell - 2.0f), lens.alpha()); }
+        if (lens.alpha() > 0.0f) { motion::style::paintLens(g, lensArea(), lens.alpha()); }
         if (open <= 0.0f) { return; }
         int row = 0;
         for (auto* tool : tools()) {
@@ -152,13 +149,50 @@ private:
         const auto beside = flyout();
         return beside.isEmpty() ? juce::Rectangle<int>() : beside.withLeft(panel().getRight()).withRight(beside.getX());
     }
+    // Measured once: the names never change, and measuring them every frame
+    // of the widening costs more than drawing them.
     int wideWidth() const {
-        float widest = 0.0f;
-        for (const auto& [tool, name] : names) {
-            const auto keys = juce::TextLayout::getStringWidth(motion::style::caption(), name.second);
-            widest = std::max(widest, juce::TextLayout::getStringWidth(motion::style::body(), name.first) + (keys > 0.0f ? keysGap + keys : 0.0f));
+        if (!wide.has_value()) {
+            float widest = 0.0f;
+            for (const auto& [tool, name] : names) {
+                const auto keys = juce::TextLayout::getStringWidth(motion::style::caption(), name.second);
+                widest = std::max(widest, juce::TextLayout::getStringWidth(motion::style::body(), name.first) + (keys > 0.0f ? keysGap + keys : 0.0f));
+            }
+            wide = 2 * inset + cell + nameGap + juce::roundToInt(std::ceil(widest)) + keysInset;
         }
-        return 2 * inset + cell + nameGap + juce::roundToInt(std::ceil(widest)) + keysInset;
+        return *wide;
+    }
+    // The shadow of the widened strip is blurred once and kept. At any width
+    // between, its two halves are drawn apart, so a frame only copies it.
+    void paintShadow(juce::Graphics& g) {
+        const auto full = juce::Rectangle<int>(shadowMargin, shadowMargin, wideWidth(), preferredHeight());
+        const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+        if (shadow.isNull() || shadowSize != full.getBottomRight() || !juce::approximatelyEqual(shadowScale, scale)) {
+            shadowSize = full.getBottomRight();
+            shadowScale = scale;
+            shadow = juce::Image(juce::Image::ARGB, juce::roundToInt((full.getRight() + shadowMargin) * scale), juce::roundToInt((full.getBottom() + shadowMargin) * scale), true);
+            juce::Graphics image(shadow);
+            image.addTransform(juce::AffineTransform::scale(scale));
+            juce::Path shape;
+            shape.addRoundedRectangle(full.toFloat(), motion::style::radiusPanel);
+            juce::DropShadow(juce::Colours::black.withAlpha(.45f), 22, {0, 8}).drawForPath(image, shape);
+        }
+        const auto offset = (origin - juce::Point<int>(shadowMargin, shadowMargin)).toFloat();
+        const auto height = static_cast<float>(shadow.getHeight()) / shadowScale;
+        // The left half up to the middle of the strip as it is now, then the
+        // right half from there.
+        const auto middle = static_cast<float>(shadowMargin) + static_cast<float>(panelWidth) / 2.0f;
+        const auto cut = static_cast<float>(shadowMargin) + static_cast<float>(full.getWidth()) - static_cast<float>(panelWidth) / 2.0f;
+        const auto right = static_cast<float>(shadow.getWidth()) / shadowScale - cut;
+        g.setOpacity(open);
+        const auto part = [&](float from, float width, float at) {
+            juce::Graphics::ScopedSaveState state(g);
+            g.reduceClipRegion(juce::Rectangle<float>(offset.x + at, offset.y, width, height).getSmallestIntegerContainer());
+            g.drawImageTransformed(shadow, juce::AffineTransform::scale(1.0f / shadowScale).translated(offset.x + at - from, offset.y));
+        };
+        part(0.0f, middle, 0.0f);
+        part(cut, right, middle);
+        g.setOpacity(1.0f);
     }
 
     void pointerAt(juce::Point<int> point) {
@@ -204,6 +238,17 @@ private:
         for (auto& label : labels) { label.from = label.alpha; }
         if (shouldOpen) { toFront(false); }
         animate();
+    }
+    juce::Rectangle<float> lensArea() const {
+        const auto bounds = panel().toFloat();
+        return {bounds.getX() + inset + 1.0f, bounds.getY() + lens.bounds().getY() + 1.0f, bounds.getWidth() - 2.0f * inset - 2.0f, cell - 2.0f};
+    }
+    // A frame of the ring repaints only the rows it leaves and enters, not
+    // the whole strip and the Scene under its shadow.
+    void lensFrame() {
+        const auto now = lensArea().getSmallestIntegerContainer().expanded(2);
+        repaint(lensPainted.isEmpty() ? now : now.getUnion(lensPainted));
+        lensPainted = now;
     }
     // Coming in, the ring appears where the pointer is; between tools it glides.
     void aimLens(Tool* tool) {
@@ -269,6 +314,11 @@ private:
     double phaseStart = 0.0;
     juce::Component::SafePointer<juce::Component> companion;
     std::optional<juce::VBlankAttachment> frames;
+    mutable std::optional<int> wide;
+    juce::Rectangle<int> lensPainted;
+    juce::Image shadow;
+    juce::Point<int> shadowSize;
+    float shadowScale = 0.0f;
 };
 
 // How parts are picked, beside the parts tool while it is on: a box, a
