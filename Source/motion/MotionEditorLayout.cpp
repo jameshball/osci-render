@@ -233,9 +233,9 @@ void MotionEditor::paintOverChildren(juce::Graphics& graphics) {
     }
     graphics.setColour(osci::Colours::veryDark());
     // What sits under a panel's header is rounded at its top as well as its
-    // foot: the Preview's picture, the libraries, Properties, the Timeline and the Graph.
+    // foot: the Preview's picture, the libraries and Properties.
     const auto underHeader = [](juce::Rectangle<int> panel) { return panel.withTrimmedTop(osci::PanelHeader::height); };
-    for (const auto& panel : {libraryBounds, viewportBounds, scope, visualiser.getBounds(), underHeader(libraryBounds), inspectorBounds, underHeader(inspectorBounds), timelineBounds, underHeader(timelineBounds)}) {
+    for (const auto& panel : {libraryBounds, viewportBounds, scope, visualiser.getBounds(), underHeader(libraryBounds), inspectorBounds, underHeader(inspectorBounds), timelineBounds}) {
         if (panel.isEmpty()) { continue; }
         juce::Path corners;
         corners.addRectangle(panel.toFloat());
@@ -243,10 +243,11 @@ void MotionEditor::paintOverChildren(juce::Graphics& graphics) {
         corners.setUsingNonZeroWinding(false);
         graphics.fillPath(corners);
     }
-    // On the Graph, its lists either side are rounded all round, on the
-    // plot's dark.
-    if (graphShown()) {
-        for (const auto& side : {curveList.getBounds(), graphSideViewport.getBounds()}) {
+    // Under the Timeline's tabs, on its dark ground, each part is rounded all
+    // round: the timeline, or the Graph's lists and its plot between them.
+    {
+        const auto parts = graphShown() ? std::vector<juce::Rectangle<int>> {curveList.getBounds(), curveEditor.getBounds(), graphSideViewport.getBounds()} : std::vector<juce::Rectangle<int>> {timeline.getBounds()};
+        for (const auto& side : parts) {
             juce::Path corners;
             corners.addRectangle(side.toFloat());
             corners.addRoundedRectangle(side.toFloat(), motion::style::radiusPanel);
@@ -282,12 +283,10 @@ void MotionEditor::paint(juce::Graphics& graphics) {
     for (const auto& panel : {libraryBounds, viewportBounds, inspectorBounds, timelineBounds}) {
         motion::style::fillPanel(graphics, panel);
     }
-    // The Graph's ground is its plot's dark, from its header down, so no
-    // lighter strip runs between them.
-    if (graphShown()) {
-        graphics.setColour(osci::Colours::veryDark());
-        graphics.fillRoundedRectangle(timelineBounds.withTrimmedTop(osci::PanelHeader::height).toFloat(), motion::style::radiusPanel);
-    }
+    // The Timeline's ground is dark from its tabs down, so no lighter strip
+    // runs between them and the timeline or the Graph.
+    graphics.setColour(osci::Colours::veryDark());
+    graphics.fillRect(timelineBounds.withTrimmedTop(osci::PanelHeader::height));
 }
 
 // The column fills the side, the selected key above Routing; it scrolls
