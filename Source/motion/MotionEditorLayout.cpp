@@ -185,8 +185,6 @@ void MotionEditor::resized() {
     auto viewControls = viewportHeader.getBounds().reduced(8, 3);
     compositionTitle.setVisible(viewControls.getWidth() >= 160);
     if (compositionTitle.isVisible()) { compositionTitle.setBounds(viewControls.removeFromLeft(100)); }
-    // The header runs on under the Scene, so its rounded foot doesn't show.
-    viewportHeader.setBounds(viewportHeader.getBounds().withHeight(30 + 8));
     // The tool strip floats at the Scene's top left.
     const auto room = editing.getHeight() - 20;
     sceneTools.setCompact(room < sceneTools.fullHeight());
@@ -227,10 +225,15 @@ void MotionEditor::paintOverChildren(juce::Graphics& graphics) {
     // Every panel has the same rounded corners, whatever its content paints.
     const auto scope = outputHeader.getBounds().getUnion(visualiser.getBounds());
     juce::Graphics::ScopedSaveState state(graphics);
-    // Dialogs sit above the panels, so the corners stay off them.
-    for (const auto& overlay : activeOverlays) { graphics.excludeClipRegion(overlay->getPanelBounds() + overlay->getPosition()); }
+    // Dialogs sit above the panels, so the corners stay off them; one over
+    // the window's blurred picture covers it all (the picture has them).
+    for (const auto& overlay : activeOverlays) {
+        const auto covered = !overlay->lightweight && !overlay->isDismissing() ? overlay->getBounds() : overlay->getPanelBounds() + overlay->getPosition();
+        graphics.excludeClipRegion(covered);
+    }
     graphics.setColour(osci::Colours::veryDark());
-    for (const auto& panel : {libraryBounds, viewportBounds, scope, inspectorBounds, timelineBounds}) {
+    // The Preview's picture is rounded at its top as well as its foot.
+    for (const auto& panel : {libraryBounds, viewportBounds, scope, visualiser.getBounds(), inspectorBounds, timelineBounds}) {
         if (panel.isEmpty()) { continue; }
         juce::Path corners;
         corners.addRectangle(panel.toFloat());

@@ -43,6 +43,8 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     // Children in paint order: each draws over those added before it.
     for (auto* header : { &viewportHeader, &outputHeader, &inspectorHeader, &timelineHeader }) {
         addAndMakeVisible(header);
+        // Each meets its panel's content, without rounded corners between.
+        header->setRoundedFoot(false);
     }
     for (auto* component : std::initializer_list<juce::Component*> { &timeline, &composition, &assetLibrary, &importButton, &playButton, &startButton, &endButton, &timeLabel, &propertyInspector, &curveEditor, &timelineTabs, &timelineDivider, &previewDivider, &statusBar }) {
         addAndMakeVisible(component);

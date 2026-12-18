@@ -18,6 +18,8 @@ void styleTabs(osci::TabBar& tabs) {
     tabs.setColour(osci::TabBar::textColourId, osci::Colours::textMuted());
     tabs.setColour(osci::TabBar::selectedTextColourId, osci::Colours::text());
     tabs.setColour(osci::TabBar::indicatorColourId, motion::style::accent());
+    // The bar meets its panel's content, without rounded corners between.
+    tabs.setRoundedFoot(false);
 }
 }
 
