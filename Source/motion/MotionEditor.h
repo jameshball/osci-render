@@ -293,6 +293,8 @@ private:
     // can take its picture without waiting for the next frame.
     juce::Image recentFrame;
     double recentFrameRequested = 0;
+    // Encodes the session's picture from recentFrame, one at a time.
+    juce::ThreadPool pictureEncoder {juce::ThreadPoolOptions {}.withThreadName("Project picture").withNumberOfThreads(1)};
     void showLuaEditor(SourceRequest request);
     // A new Lua source, written from a short working script.
     void newScript();

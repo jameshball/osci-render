@@ -617,7 +617,14 @@ void MotionEditor::timerCallback() {
         visualiser.captureFrame([owner](juce::Image frame) {
             if (owner == nullptr || !frame.isValid()) { return; }
             owner->recentFrame = frame;
-            owner->processor.picture = motion::ProjectSummary::encode(frame);
+            // Encoded off the message thread, so it never holds up a drag.
+            if (owner->pictureEncoder.getNumJobs() > 0) { return; }
+            owner->pictureEncoder.addJob([owner, frame] {
+                auto encoded = motion::ProjectSummary::encode(frame);
+                juce::MessageManager::callAsync([owner, encoded = std::move(encoded)] {
+                    if (owner != nullptr) { owner->processor.picture = encoded; }
+                });
+            });
         });
     }
     refreshUndo();
