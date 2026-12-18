@@ -393,7 +393,7 @@ juce::PopupMenu MotionEditor::addSourceMenu() {
     for (std::size_t kindIndex = 0; kindIndex < motion::ui::exampleKinds.size(); ++kindIndex) {
         const auto& exampleKind = motion::ui::exampleKinds[kindIndex];
         juce::PopupMenu kind;
-        for (const auto& resource : motion::ui::examples::resources(exampleKind.extension)) {
+        for (const auto& resource : motion::ui::examples::resources(exampleKind)) {
             juce::PopupMenu::Item entry(motion::ui::examples::displayName(resource));
             entry.itemID = exampleId++;
             const auto picture = examplePictures.picture(resource);
