@@ -149,12 +149,12 @@ juce::Path MotionCurveEditor::cachedPath(const std::string& name, double from, d
 }
 
 void MotionCurveEditor::paintGrid(juce::Graphics& g, double step, std::optional<double> minorStep) {
-    const auto area = plot();
+    const auto area = plot(), ground = field();
     const auto grid = processor.document.project().timeGrid();
     // Whole-pixel hairlines stay crisp; minor lines sit at half strength.
     const auto vertical = [&](double time, juce::Colour colour) {
         g.setColour(colour);
-        g.fillRect(std::round(timeX(time)), area.getY(), 1.0f, area.getHeight());
+        g.fillRect(std::round(timeX(time)), ground.getY(), 1.0f, ground.getHeight());
     };
     if (minorStep.has_value()) { grid.forEachTick(viewStart, viewEnd, *minorStep, [&](double time) { vertical(time, motion::style::gridMinor()); }); }
     grid.forEachTick(viewStart, viewEnd, step, [&](double time) { vertical(time, motion::style::gridMajor()); });
@@ -172,7 +172,7 @@ void MotionCurveEditor::paintGrid(juce::Graphics& g, double step, std::optional<
         const auto major = static_cast<long long>(first + index) % 2 == 0;
         const auto zero = std::abs(value) < valueTick * 1e-6;
         g.setColour(zero ? motion::style::gridZero() : major ? motion::style::gridMajor() : motion::style::gridMinor());
-        g.fillRect(area.getX(), y, area.getWidth(), 1.0f);
+        g.fillRect(ground.getX(), y, ground.getWidth(), 1.0f);
         if (!major || y < area.getY() - 1 || y > area.getBottom() + 1) { continue; }
         g.setColour(osci::Colours::text().withAlpha(zero ? .75f : .5f));
         const auto number = juce::String(zero ? 0.0 : value, decimals);
@@ -224,7 +224,8 @@ void MotionCurveEditor::paintReadout(juce::Graphics& g, juce::Point<float> ancho
 }
 
 void MotionCurveEditor::paint(juce::Graphics& g) {
-    g.fillAll(osci::Colours::veryDark());
+    // A panel like the lists either side.
+    g.fillAll(osci::Colours::surface());
     const auto clip = motion::findPropertyTarget(processor.document.project(), targetId);
     const auto* storedCurve = findCurve(clip, propertyName);
     if (storedCurve == nullptr) {
@@ -259,19 +260,20 @@ void MotionCurveEditor::paint(juce::Graphics& g) {
     const auto minorStep = grid.snapStep(area.getWidth() / (viewEnd - viewStart), step);
     // The clip's playing span is the stage, lit; time it never plays is shaded.
     const auto clipStart = clip->start, clipEnd = clip->end();
-    const auto stageLeft = std::clamp(timeX(clipStart), area.getX(), area.getRight());
-    const auto stageRight = std::clamp(timeX(clipEnd), area.getX(), area.getRight());
+    const auto ground = field();
+    const auto stageLeft = std::clamp(timeX(clipStart), ground.getX(), ground.getRight());
+    const auto stageRight = std::clamp(timeX(clipEnd), ground.getX(), ground.getRight());
     g.setColour(juce::Colours::white.withAlpha(.025f));
-    g.fillRect(area.withLeft(stageLeft).withRight(stageRight));
+    g.fillRect(ground.withLeft(stageLeft).withRight(stageRight));
     paintGrid(g, step, minorStep);
     {
         const auto left = stageLeft, right = stageRight;
         g.setColour(juce::Colours::black.withAlpha(.26f));
-        g.fillRect(area.withRight(left));
-        g.fillRect(area.withLeft(right));
+        g.fillRect(ground.withRight(left));
+        g.fillRect(ground.withLeft(right));
         g.setColour(juce::Colours::white.withAlpha(.1f));
         for (const auto edge : {timeX(clipStart), timeX(clipEnd)}) {
-            if (edge >= area.getX() && edge <= area.getRight()) { g.fillRect(std::round(edge), area.getY(), 1.0f, area.getHeight()); }
+            if (edge >= ground.getX() && edge <= ground.getRight()) { g.fillRect(std::round(edge), ground.getY(), 1.0f, ground.getHeight()); }
         }
     }
     paintRuler(g, step, minorStep);
@@ -412,7 +414,7 @@ void MotionCurveEditor::paint(juce::Graphics& g) {
     const auto x = playheadX(playheadStrip.time());
     if (x.has_value()) {
         g.setColour(motion::style::playhead());
-        g.fillRect(juce::Rectangle<float>(*x - .5f, 0.0f, 1.0f, static_cast<float>(area.getBottom())));
+        g.fillRect(juce::Rectangle<float>(*x - .5f, 0.0f, 1.0f, static_cast<float>(getHeight())));
         juce::Path head;
         head.addTriangle(*x - 5.0f, 0.0f, *x + 5.0f, 0.0f, *x, 8.0f);
         g.fillPath(head);

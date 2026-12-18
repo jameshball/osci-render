@@ -176,6 +176,11 @@ private:
     juce::Rectangle<float> plot() const {
         return { static_cast<float>(gutter), bandHeight + 6.0f, std::max(1.0f, getWidth() - gutter - 10.0f), std::max(1.0f, getHeight() - bandHeight - 14.0f) };
     }
+    // Where the plot is drawn: past the gutter, from the ruler to the edges.
+    // The values keep plot()'s margin, so a key at either end isn't cut.
+    juce::Rectangle<float> field() const {
+        return { static_cast<float>(gutter), static_cast<float>(bandHeight), std::max(1.0f, static_cast<float>(getWidth() - gutter)), std::max(1.0f, static_cast<float>(getHeight() - bandHeight)) };
+    }
     // `minorStep`: the snap grid, when it is drawn (see TimeGrid::snapStep).
     void paintRuler(juce::Graphics& g, double step, std::optional<double> minorStep);
     void paintGrid(juce::Graphics& g, double step, std::optional<double> minorStep);
