@@ -205,22 +205,21 @@ void VisualiserComponent::answerFrameCapture() {
     if (done == nullptr || texture.width <= 0 || texture.height <= 0) {
         return;
     }
-    auto pixels = std::make_shared<std::vector<std::uint8_t>>(static_cast<std::size_t>(texture.width) * static_cast<std::size_t>(texture.height) * 4);
-    getFrame(std::span<std::uint8_t>(*pixels));
-    juce::MessageManager::callAsync([pixels, width = texture.width, height = texture.height, done = std::move(done)] {
-        juce::Image image(juce::Image::RGB, width, height, false);
-        {
-            juce::Image::BitmapData bitmap(image, juce::Image::BitmapData::writeOnly);
-            // OpenGL's rows run from the bottom up.
-            for (int y = 0; y < height; ++y) {
-                const auto* row = pixels->data() + static_cast<std::size_t>(height - 1 - y) * static_cast<std::size_t>(width) * 4;
-                for (int x = 0; x < width; ++x) {
-                    bitmap.setPixelColour(x, y, juce::Colour(row[x * 4], row[x * 4 + 1], row[x * 4 + 2]));
-                }
-            }
+    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(texture.width) * static_cast<std::size_t>(texture.height) * 4);
+    getFrame(std::span<std::uint8_t>(pixels));
+    // Made here, row by row, so the message thread only hands it on: a
+    // software image, which any thread may read.
+    juce::Image image(juce::Image::RGB, texture.width, texture.height, false, juce::SoftwareImageType());
+    {
+        juce::Image::BitmapData bitmap(image, juce::Image::BitmapData::writeOnly);
+        // OpenGL's rows run from the bottom up.
+        for (int y = 0; y < texture.height; ++y) {
+            const auto* row = pixels.data() + static_cast<std::size_t>(texture.height - 1 - y) * static_cast<std::size_t>(texture.width) * 4;
+            auto* line = bitmap.getLinePointer(y);
+            for (int x = 0; x < texture.width; ++x) { reinterpret_cast<juce::PixelRGB*>(line + x * bitmap.pixelStride)->setARGB(255, row[x * 4], row[x * 4 + 1], row[x * 4 + 2]); }
         }
-        done(image);
-    });
+    }
+    juce::MessageManager::callAsync([image, done = std::move(done)] { done(image); });
 }
 
 VisualiserComponent::~VisualiserComponent() {
