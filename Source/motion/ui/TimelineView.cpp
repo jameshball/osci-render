@@ -532,9 +532,24 @@ void MotionTimelineView::paintOverChildren(juce::Graphics& g) {
         return path;
     };
     // A wide soft shadow and a tight one, so the block reads as lifted
-    // above and below even over the dark rows.
-    juce::DropShadow(juce::Colours::black.withAlpha(.9f), 22, {0, 3}).drawForPath(g, shape(0.0f));
-    juce::DropShadow(juce::Colours::black.withAlpha(.6f), 6, {0, 1}).drawForPath(g, shape(0.0f));
+    // above and below even over the dark rows: blurred once for the drag,
+    // then only moved with it.
+    {
+        constexpr int margin = 30;
+        const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+        if (liftShadow.isNull() || liftShadowSize != block.getBottomRight() - block.getTopLeft() || !juce::approximatelyEqual(liftShadowScale, scale)) {
+            liftShadowSize = block.getBottomRight() - block.getTopLeft();
+            liftShadowScale = scale;
+            liftShadow = juce::Image(juce::Image::ARGB, juce::roundToInt(static_cast<float>(block.getWidth() + 2 * margin) * scale), juce::roundToInt(static_cast<float>(block.getHeight() + 2 * margin) * scale), true);
+            juce::Graphics image(liftShadow);
+            image.addTransform(juce::AffineTransform::scale(scale));
+            juce::Path at;
+            at.addRoundedRectangle(block.withPosition(margin, margin).toFloat(), motion::style::radiusControl);
+            juce::DropShadow(juce::Colours::black.withAlpha(.9f), 22, {0, 3}).drawForPath(image, at);
+            juce::DropShadow(juce::Colours::black.withAlpha(.6f), 6, {0, 1}).drawForPath(image, at);
+        }
+        g.drawImageTransformed(liftShadow, juce::AffineTransform::scale(1.0f / scale).translated(static_cast<float>(block.getX() - margin), static_cast<float>(block.getY() - margin)));
+    }
     g.setColour(osci::Colours::veryDark());
     g.fillPath(shape(0.0f));
     {
@@ -1143,7 +1158,7 @@ void MotionTimelineView::mouseDrag(const juce::MouseEvent& event) {
             selectedKeys.clear();
             selectedClips = chosen;
             // The inspector keeps its clip while it stays in the box.
-            notifySelection(chosen.contains(selected) ? selected : first != 0 ? first : (chosen.empty() ? 0 : *chosen.begin()));
+            notifySelectionSoon(chosen.contains(selected) ? selected : first != 0 ? first : (chosen.empty() ? 0 : *chosen.begin()));
         }
         repaint();
         return;
@@ -1188,7 +1203,12 @@ void MotionTimelineView::mouseUp(const juce::MouseEvent&) {
         gesture = {};
         return;
     }
-    if (active<KeyMarquee>() != nullptr || active<ClipMarquee>() != nullptr) { gesture = {}; repaint(); return; }
+    if (active<KeyMarquee>() != nullptr || active<ClipMarquee>() != nullptr) {
+        flushSelection();
+        gesture = {};
+        repaint();
+        return;
+    }
     if (active<Scrub>() != nullptr) { gesture = {}; return; }
     endDocumentDrag(true);
 }
@@ -1269,6 +1289,8 @@ bool MotionTimelineView::keyPressed(const juce::KeyPress& key) {
     }
     auto* clipMarquee = active<ClipMarquee>();
     if (escape && clipMarquee != nullptr) {
+        pendingSelection.reset();
+        selectionFlush.stopTimer();
         selectedClips = std::move(clipMarquee->base);
         gesture = {};
         notifySelection(selectedClips.empty() ? 0 : *selectedClips.begin());
@@ -1404,6 +1426,27 @@ void MotionTimelineView::notifySelection(motion::Id id) {
     const juce::ScopedValueSetter<bool> notification(notifyingSelection, true);
     if (onSelection) { onSelection(id); }
     repaint();
+}
+
+void MotionTimelineView::notifySelectionSoon(motion::Id id) {
+    selected = id;
+    pendingSelection = id;
+    repaint();
+    const auto since = juce::Time::getMillisecondCounterHiRes() - lastSelectionNotice;
+    if (since >= selectionNoticeMilliseconds) {
+        flushSelection();
+    } else if (!selectionFlush.isTimerRunning()) {
+        selectionFlush.startTimer(static_cast<int>(selectionNoticeMilliseconds - since) + 1);
+    }
+}
+
+void MotionTimelineView::flushSelection() {
+    selectionFlush.stopTimer();
+    if (!pendingSelection.has_value()) { return; }
+    const auto id = *pendingSelection;
+    pendingSelection.reset();
+    lastSelectionNotice = juce::Time::getMillisecondCounterHiRes();
+    notifySelection(id);
 }
 
 void MotionTimelineView::selectClip(motion::Id id) {

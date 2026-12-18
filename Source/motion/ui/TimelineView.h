@@ -180,7 +180,9 @@ public:
     // The beam's time: every visual clip shows the share it gets as a fill
     // rising from its foot, and dragging that edge sets its Beam.
     std::function<const motion::PreparedComposition*()> beamComposition;
-    void beamChanged() { beamCache.reset(); repaint(); }
+    // A burst of new compositions (a drag) keeps the shares measured at its
+    // start until the edits pause, except while a share itself is dragged.
+    void beamChanged();
 
     void paint(juce::Graphics& g) override;
 
@@ -359,15 +361,32 @@ private:
         return ticks;
     }
     void paintClip(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int index, float opacity) const;
-    // The beam's shares across the visible time, one value per column.
+    // The beam's shares, sampled every few pixels on a grid fixed in time: a
+    // power of two seconds apart, so scrolling, and zooming within an octave,
+    // keep what was measured. A column is measured only once something reads it.
     static constexpr int beamStep = 4;
-    // A share between two sampled columns.
-    static float interpolatedShare(const std::vector<float>& values, float offset);
-    struct BeamCache { double start = 0, pixels = 0; int left = 0, width = 0; std::map<motion::Id, std::vector<float>> shares; };
+    struct BeamCache {
+        double step = 0;
+        std::unordered_map<std::int64_t, std::unordered_map<motion::Id, float>> columns;
+    };
     mutable std::optional<BeamCache> beamCache;
+    // A lifted track's shadow, blurred once for its size (see paintOverChildren).
+    juce::Image liftShadow;
+    juce::Point<int> liftShadowSize;
+    float liftShadowScale = 0.0f;
     mutable MotionBeamShares beamShares;
-    const BeamCache* ensureBeamShares() const;
+    // The composition to measure, with the cache on its grid for this zoom.
+    const motion::PreparedComposition* prepareBeamCache() const;
+    const std::unordered_map<motion::Id, float>& beamColumn(const motion::PreparedComposition& composition, std::int64_t index) const;
+    // Its share at `x`, or nothing while there is no composition to measure.
     std::optional<float> beamShareAt(motion::Id id, float x) const;
+    static constexpr double beamSettleMilliseconds = 300.0;
+    double lastBeamChange = 0.0;
+    juce::TimedCallback beamSettle {[this] {
+        beamSettle.stopTimer();
+        beamCache.reset();
+        repaint();
+    }};
     // Where a share is drawn: inside a clip's body, or along a group's row.
     juce::Rectangle<float> beamArea(const motion::Clip& clip, int row) const;
     std::optional<juce::Rectangle<float>> groupBeamArea(motion::Id group) const;
@@ -639,6 +658,15 @@ private:
 
     bool isClip(motion::Id id) const { return motion::findClip(processor.document.project(), id) != nullptr; }
     bool notifyingSelection = false;
+    // A marquee's changing choice: shown here at once, told to the rest of
+    // the editor (Properties, the Scene) at most every so often while it
+    // changes, and once more as the marquee ends.
+    void notifySelectionSoon(motion::Id id);
+    void flushSelection();
+    static constexpr double selectionNoticeMilliseconds = 150.0;
+    std::optional<motion::Id> pendingSelection;
+    double lastSelectionNotice = 0.0;
+    juce::TimedCallback selectionFlush {[this] { flushSelection(); }};
     void notifySelection(motion::Id id);
     void selectClip(motion::Id id);
 

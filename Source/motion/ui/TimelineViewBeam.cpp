@@ -3,64 +3,63 @@
 // The beam share each clip or group takes, as bars along its row: reading,
 // painting and dragging them.
 
-const MotionTimelineView::BeamCache* MotionTimelineView::ensureBeamShares() const {
+void MotionTimelineView::beamChanged() {
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    const auto burst = now - lastBeamChange < beamSettleMilliseconds;
+    lastBeamChange = now;
+    if (burst && active<BeamDrag>() == nullptr) {
+        beamSettle.startTimer(static_cast<int>(beamSettleMilliseconds));
+        return;
+    }
+    beamSettle.stopTimer();
+    beamCache.reset();
+    repaint();
+}
+
+const motion::PreparedComposition* MotionTimelineView::prepareBeamCache() const {
     const auto* composition = beamComposition ? beamComposition() : nullptr;
     if (composition == nullptr) { return nullptr; }
-    if (beamCache.has_value() && beamCache->start == scrollTime && beamCache->pixels == pixelsPerSecond && beamCache->left == namesWidth && beamCache->width == getWidth()) {
-        return &*beamCache;
-    }
+    const auto step = std::exp2(std::floor(std::log2(beamStep / pixelsPerSecond)));
+    // A long session's scrolling stays bounded.
+    if (!beamCache.has_value() || beamCache->step != step || beamCache->columns.size() > 20000) { beamCache = BeamCache {step, {}}; }
+    return composition;
+}
+
+const std::unordered_map<motion::Id, float>& MotionTimelineView::beamColumn(const motion::PreparedComposition& composition, std::int64_t index) const {
+    auto& columns = beamCache->columns;
+    const auto found = columns.find(index);
+    if (found != columns.end()) { return found->second; }
     const auto& project = processor.document.project();
-    BeamCache cache {scrollTime, pixelsPerSecond, namesWidth, getWidth(), {}};
-    const auto columns = std::max(0, (getWidth() - namesWidth) / beamStep + 1);
-    const auto live = processor.liveSourcePreview();
-    const auto add = [&](motion::Id id, int column, double fraction) {
-        auto& values = cache.shares[id];
-        if (values.empty()) { values.assign(static_cast<std::size_t>(columns), 0.0f); }
-        values[static_cast<std::size_t>(column)] += static_cast<float>(fraction);
-    };
-    // A group's share is everything it holds: each clip's groups, found once.
-    std::unordered_map<motion::Id, std::vector<motion::Id>> ancestors;
-    const auto groupsOf = [&](motion::Id clip) -> const std::vector<motion::Id>& {
-        auto found = ancestors.find(clip);
-        if (found != ancestors.end()) { return found->second; }
-        std::vector<motion::Id> chain;
-        const auto* track = motion::findClipTrack(project, clip);
+    std::unordered_map<motion::Id, float> column;
+    for (const auto& share : beamShares.at(composition, static_cast<double>(index) * beamCache->step, processor.liveSourcePreview().get())) {
+        column[share.clip] += static_cast<float>(share.fraction);
+        // A group's share is everything it holds.
+        const auto* track = motion::findClipTrack(project, share.clip);
         auto group = track != nullptr ? track->group : motion::Id(0);
         for (std::size_t depth = 0; group != 0 && depth < motion::maximumGroupDepth; ++depth) {
-            chain.push_back(group);
+            column[group] += static_cast<float>(share.fraction);
             const auto* parent = motion::findGroup(project, group);
             group = parent != nullptr ? parent->parent : 0;
         }
-        return ancestors.emplace(clip, std::move(chain)).first->second;
-    };
-    for (int column = 0; column < columns; ++column) {
-        const auto time = scrollTime + column * beamStep / pixelsPerSecond;
-        for (const auto& share : beamShares.at(*composition, time, live.get())) {
-            add(share.clip, column, share.fraction);
-            for (const auto group : groupsOf(share.clip)) { add(group, column, share.fraction); }
-        }
     }
-    beamCache = std::move(cache);
-    return &*beamCache;
+    return columns.emplace(index, std::move(column)).first->second;
 }
 
 std::optional<float> MotionTimelineView::beamShareAt(motion::Id id, float x) const {
-    const auto* cache = ensureBeamShares();
-    if (cache == nullptr) { return std::nullopt; }
-    const auto found = cache->shares.find(id);
-    if (found == cache->shares.end()) { return 0.0f; }
-    return interpolatedShare(found->second, x - static_cast<float>(cache->left));
-}
-
-float MotionTimelineView::interpolatedShare(const std::vector<float>& values, float offset) {
-    if (values.empty()) { return 0.0f; }
-    const auto position = std::clamp(offset / beamStep, 0.0f, static_cast<float>(values.size() - 1));
-    const auto index = static_cast<std::size_t>(position);
-    const auto next = std::min(index + 1, values.size() - 1);
-    const auto a = values[index], b = values[next];
+    const auto time = scrollTime + (x - static_cast<float>(namesWidth)) / pixelsPerSecond;
+    const auto* composition = prepareBeamCache();
+    if (composition == nullptr) { return std::nullopt; }
+    const auto position = std::max(0.0, time) / beamCache->step;
+    const auto index = static_cast<std::int64_t>(std::floor(position));
+    const auto of = [id](const std::unordered_map<motion::Id, float>& column) {
+        const auto found = column.find(id);
+        return found != column.end() ? found->second : 0.0f;
+    };
+    const auto a = of(beamColumn(*composition, index)), b = of(beamColumn(*composition, index + 1));
+    const auto along = static_cast<float>(position - static_cast<double>(index));
     // Across an object's start or end the share steps rather than ramps.
-    if ((a > 0) != (b > 0)) { return position - static_cast<float>(index) < .5f ? a : b; }
-    return a + (b - a) * (position - static_cast<float>(index));
+    if ((a > 0) != (b > 0)) { return along < .5f ? a : b; }
+    return a + (b - a) * along;
 }
 
 juce::Rectangle<float> MotionTimelineView::beamArea(const motion::Clip& clip, int row) const {
@@ -82,27 +81,29 @@ bool MotionTimelineView::paintBeamShare(juce::Graphics& g, motion::Id id, juce::
     // At rest a clip is a plain bar: its share shows under the pointer or on
     // the selection, and a badge by its name flags a Beam other than 1x.
     if (!lit && !chosen && hoveredClip != id) { return false; }
-    const auto* cache = ensureBeamShares();
-    if (cache == nullptr) { return false; }
     const auto left = std::max(area.getX(), static_cast<float>(namesWidth)), right = std::min(area.getRight(), static_cast<float>(getWidth()));
     if (right - left < 2 || area.getHeight() < 6) { return false; }
-    const auto found = cache->shares.find(id);
-    if (found == cache->shares.end()) { return false; }
-    const auto share = [&](float x) { return interpolatedShare(found->second, x - static_cast<float>(cache->left)); };
+    if (!beamShareAt(id, left).has_value()) { return false; }
+    const auto share = [&](float x) { return beamShareAt(id, x).value_or(0.0f); };
+    // Sampled every two pixels; nothing drawn where it never draws.
+    std::vector<std::pair<float, float>> samples;
+    for (auto x = left;; x += 2) {
+        const auto at = std::min(x, right);
+        samples.emplace_back(at, share(at));
+        if (at >= right) { break; }
+    }
+    if (std::none_of(samples.begin(), samples.end(), [](const auto& sample) { return sample.second > 0; })) { return false; }
     juce::Path fill, edge;
     fill.startNewSubPath(left, area.getBottom());
     // The edge runs only where it is drawing, so a gap reads as a gap.
     bool drawing = false;
-    for (auto x = left;; x += 2) {
-        const auto at = std::min(x, right);
-        const auto value = share(at);
+    for (const auto& [at, value] : samples) {
         const auto y = beamY(area, value);
         fill.lineTo(at, y);
         if (value > 0) {
             if (drawing) { edge.lineTo(at, y); } else { edge.startNewSubPath(at, y); }
         }
         drawing = value > 0;
-        if (at >= right) { break; }
     }
     fill.lineTo(right, area.getBottom());
     fill.closeSubPath();
