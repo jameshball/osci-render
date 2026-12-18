@@ -428,8 +428,11 @@ void MotionPropertyInspector::Content::paint(juce::Graphics& g) {
     for (const auto& section : sections) {
         // With the rows below it while a fold opens above.
         const auto y = section.y + unfold.offsetAt(section.y);
-        g.setColour(motion::style::hairline());
-        g.fillRect(0, y, getWidth(), 1);
+        // The first opens the page, under its rounded top: no rule there.
+        if (y > 0) {
+            g.setColour(motion::style::hairline());
+            g.fillRect(0, y, getWidth(), 1);
+        }
         auto line = juce::Rectangle<int>(motion::style::padding, y + sectionGap, getWidth() - motion::style::padding * 2, sectionHeading - sectionGap);
         g.setFont(motion::style::heading());
         g.setColour(osci::Colours::text());

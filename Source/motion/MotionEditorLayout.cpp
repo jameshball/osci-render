@@ -232,8 +232,10 @@ void MotionEditor::paintOverChildren(juce::Graphics& graphics) {
         graphics.excludeClipRegion(covered);
     }
     graphics.setColour(osci::Colours::veryDark());
-    // The Preview's picture is rounded at its top as well as its foot.
-    for (const auto& panel : {libraryBounds, viewportBounds, scope, visualiser.getBounds(), inspectorBounds, timelineBounds}) {
+    // What sits under a panel's header is rounded at its top as well as its
+    // foot: the Preview's picture, the libraries and Properties.
+    const auto underHeader = [](juce::Rectangle<int> panel) { return panel.withTrimmedTop(osci::PanelHeader::height); };
+    for (const auto& panel : {libraryBounds, viewportBounds, scope, visualiser.getBounds(), underHeader(libraryBounds), inspectorBounds, underHeader(inspectorBounds), timelineBounds}) {
         if (panel.isEmpty()) { continue; }
         juce::Path corners;
         corners.addRectangle(panel.toFloat());
