@@ -31,8 +31,8 @@ void MotionEditor::resized() {
     constexpr auto gutter = osci::PanelHeader::panelGap;
     auto area = getLocalBounds().reduced(3);
     auto top = area.removeFromTop(30);
-    // Menus keep their natural width; the transport follows them, past a
-    // rule, then search fills the rest of the row up to undo and redo.
+    // Menus keep their natural width; search sits in the middle of the row,
+    // clear of them and of Output, undo and redo at its end.
     int menuWidth = 0;
     const auto names = static_cast<juce::MenuBarModel&>(menus).getMenuBarNames();
     for (int index = 0; index < names.size(); ++index) { menuWidth += menuBar.getLookAndFeel().getMenuBarItemWidth(menuBar, index, names[index]); }
@@ -50,47 +50,26 @@ void MotionEditor::resized() {
         motion::style::tooltipWhenCut(undoDescription);
     }
     top.removeFromRight(12);
+    constexpr int searchGap = 24, widestSearch = 760, narrowestSearch = 480;
     // Where the project plays, by undo at the end of the bar: routing set
     // once, but never hidden.
     {
         // Its name goes before search would be too narrow to read.
-        constexpr int searchRoom = 24 + 378 + 24 + 280 + 12;
-        const auto labelled = top.getWidth() - menuWidth - searchRoom >= outputButton.idealWidth();
+        const auto labelled = top.getWidth() - menuWidth - searchGap - narrowestSearch - 12 >= outputButton.idealWidth();
         outputButton.setLabelled(labelled);
         const auto width = std::clamp(outputButton.idealWidth(labelled), 96, 280);
         outputButton.setBounds(top.removeFromRight(width).withSizeKeepingCentre(width, motion::style::controlHeight));
         top.removeFromRight(12);
     }
-    constexpr int transportGap = 24, searchGap = 24, widestSearch = 640, narrowestSearch = 280;
-    // The transport goes compact (a tighter readout) before search would be
-    // too narrow to say what it is for.
-    const auto fullTransport = top.getWidth() - menuWidth - transportGap - 424 - searchGap >= narrowestSearch;
-    auto transport = top.withTrimmedLeft(menuWidth + transportGap).withWidth(fullTransport ? 424 : 378);
-    menuRule = juce::Rectangle<int>(top.getX() + menuWidth + transportGap / 2, top.getCentreY() - 8, 1, 16);
-    // Search: its right edge by undo, as wide as there is room up to a
-    // readable width; a wider window leaves the room after the transport.
+    // Search: centred on the window, as wide as reads well, moved and
+    // narrowed only as far as the menus and Output need.
     {
-        auto room = top.withLeft(transport.getRight() + searchGap);
+        const auto room = top.withTrimmedLeft(menuWidth + searchGap);
         const auto width = std::min(room.getWidth(), widestSearch);
-        searchField.setBounds(room.removeFromRight(width).withSizeKeepingCentre(width, motion::style::controlHeight));
+        const auto x = std::clamp(getWidth() / 2 - width / 2, room.getX(), room.getRight() - width);
+        searchField.setBounds(juce::Rectangle<int>(x, room.getY(), width, room.getHeight()).withSizeKeepingCentre(width, motion::style::controlHeight));
     }
     menuBar.setBounds(top.withWidth(menuWidth));
-    startButton.setBounds(transport.removeFromLeft(28).reduced(1, 3));
-    playButton.setBounds(transport.removeFromLeft(32).reduced(1, 3));
-    endButton.setBounds(transport.removeFromLeft(28).reduced(1, 3));
-    speedButton.setBounds(transport.removeFromLeft(36).reduced(1, 4));
-    loopButton.setBounds(transport.removeFromLeft(28).reduced(1, 3));
-    // Auto-key is an editing mode, not playback: a gap sets it apart.
-    transport.removeFromLeft(8);
-    autoKeyButton.setBounds(transport.removeFromLeft(28).reduced(1, 3));
-    // Narrow windows tighten the readout so the tempo never collapses to
-    // nothing.
-    const auto compact = transport.getWidth() < 236;
-    transport.removeFromLeft(compact ? 4 : 8);
-    timeLabel.setBounds(transport.removeFromLeft(compact ? 80 : 118).reduced(0, 4));
-    transport.removeFromLeft(compact ? 4 : 8);
-    tempoValue.setBounds(transport.removeFromLeft(64).reduced(0, 4));
-    tapButton.setBounds(transport.removeFromLeft(38).reduced(1, 4));
     area.removeFromTop(gutter);
     auto statusArea = area.removeFromBottom(20);
     // Clear of the window's corner.
@@ -103,6 +82,24 @@ void MotionEditor::resized() {
     auto header = timeline.removeFromTop(30);
     timelineHeader.setBounds(header);
     timelineTabs.setBounds(header.removeFromLeft(timelineTabs.preferredWidth()));
+    // The transport follows the tabs, past a rule: it plays what the
+    // timeline and the graph show.
+    header.removeFromLeft(12);
+    transportRule = juce::Rectangle<int>(header.getX(), header.getCentreY() - 8, 1, 16);
+    header.removeFromLeft(12);
+    startButton.setBounds(header.removeFromLeft(28).reduced(1, 3));
+    playButton.setBounds(header.removeFromLeft(32).reduced(1, 3));
+    endButton.setBounds(header.removeFromLeft(28).reduced(1, 3));
+    speedButton.setBounds(header.removeFromLeft(36).reduced(1, 4));
+    loopButton.setBounds(header.removeFromLeft(28).reduced(1, 3));
+    // Auto-key is an editing mode, not playback: a gap sets it apart.
+    header.removeFromLeft(8);
+    autoKeyButton.setBounds(header.removeFromLeft(28).reduced(1, 3));
+    header.removeFromLeft(8);
+    timeLabel.setBounds(header.removeFromLeft(118).reduced(0, 4));
+    header.removeFromLeft(8);
+    tempoValue.setBounds(header.removeFromLeft(64).reduced(0, 4));
+    tapButton.setBounds(header.removeFromLeft(38).reduced(1, 4));
     const bool nested = processor.document.editingComposition() != 0;
     scopeBack.setVisible(nested);
     scopeLabel.setVisible(nested);
@@ -239,6 +236,9 @@ void MotionEditor::paintOverChildren(juce::Graphics& graphics) {
         corners.setUsingNonZeroWinding(false);
         graphics.fillPath(corners);
     }
+    // Over the timeline's header, which paints its own background.
+    graphics.setColour(motion::style::hairline());
+    graphics.fillRect(transportRule);
     if (findActiveOverlay<osci::OverlayComponent>() != nullptr) { return; }
     const auto panel = focusedPanel();
     if (!panel.isEmpty()) {
@@ -264,8 +264,6 @@ void MotionEditor::paint(juce::Graphics& graphics) {
     for (const auto& panel : {libraryBounds, viewportBounds, inspectorBounds, timelineBounds}) {
         motion::style::fillPanel(graphics, panel);
     }
-    graphics.setColour(motion::style::hairline());
-    graphics.fillRect(menuRule);
 }
 
 // The column fills the side, the selected key above Routing; it scrolls

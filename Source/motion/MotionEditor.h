@@ -752,8 +752,8 @@ private:
     osci::PanelHeader inspectorHeader;
     osci::PanelHeader timelineHeader { "Timeline" };
     juce::Rectangle<int> libraryBounds, viewportBounds, inspectorBounds, timelineBounds;
-    // Between the menus and the transport.
-    juce::Rectangle<int> menuRule;
+    // Between the timeline's tabs and the transport.
+    juce::Rectangle<int> transportRule;
     // Last, so it stops before anything it moves goes.
     juce::VBlankAttachment displaySync { this, [this] { displayFrame(); } };
 };
