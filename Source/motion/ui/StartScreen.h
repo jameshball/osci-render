@@ -46,7 +46,16 @@ public:
         rows.getLast()->onClick = [this] { finish(actions.openProject); };
         rows.add(new RailRow("Keyboard shortcuts", icons::Icon::keyboard, "Cmd+/"));
         rows.getLast()->onClick = [this] { finish(actions.showShortcuts); };
-        for (auto* row : rows) { addAndMakeVisible(row); }
+        for (auto* row : rows) {
+            addAndMakeVisible(row);
+            row->onPointer = [this, row](bool over) {
+                if (over) {
+                    railLens.aim(row->getBounds().toFloat());
+                } else {
+                    railLens.leave(railRows());
+                }
+            };
+        }
         startup.setToggleState(atStartup, juce::dontSendNotification);
         startup.onClick = [this] {
             if (actions.showAtStartup != nullptr) { actions.showAtStartup(startup.getToggleState()); }
@@ -137,8 +146,10 @@ public:
         g.fillRect(railWidth + railGap / 2, header.getBottom() + headerGap, 1, getHeight() - header.getBottom() - headerGap);
         g.fillRect(0, startup.getY() - 12, railWidth, 1);
     }
-    // The search field's glass, over its fill.
+    // The search field's glass, over its fill; the ring under the pointer
+    // over the ways to begin, as over the Scene's tools.
     void paintOverChildren(juce::Graphics& g) override {
+        if (railLens.alpha() > 0.0f) { style::paintLens(g, railLens.bounds(), railLens.alpha()); }
         icons::draw(g, icons::Icon::search, search.getBounds().toFloat().removeFromLeft(28).translated(2, 0), osci::Colours::textMuted().withAlpha(.8f), style::iconMedium);
     }
     void resized() override {
@@ -163,12 +174,18 @@ public:
             row->setBounds(rail.removeFromTop(row->detail.isNotEmpty() ? 46 : 36));
             rail.removeFromTop(2);
         }
-        viewport.setBounds(area);
-        grid.layOut(area.getWidth() - scrollGutter);
+        // The grid reaches into the gap by the rule, so a card's ring isn't cut.
+        viewport.setBounds(area.withTrimmedLeft(-Grid::ringPad));
+        grid.layOut(area.getWidth() - scrollGutter + Grid::ringPad);
     }
 
 private:
     static constexpr int headerHeight = 32, headerGap = 22, railWidth = 196, railGap = 25, scrollGutter = 10;
+    juce::Rectangle<int> railRows() const {
+        juce::Rectangle<int> all;
+        for (auto* row : rows) { all = all.isEmpty() ? row->getBounds() : all.getUnion(row->getBounds()); }
+        return all;
+    }
 
     // Runs `action` once the screen has gone: one closing animation, and
     // what comes next (a sheet asking to keep changes) not under it.
@@ -258,7 +275,16 @@ private:
             setMouseCursor(juce::MouseCursor::PointingHandCursor);
         }
         juce::String detail;
-        void buttonStateChanged() override { fade.follow(*this); }
+        // The pointer reached the row or left it: the screen's ring follows.
+        std::function<void(bool)> onPointer;
+        void buttonStateChanged() override {
+            fade.follow(*this);
+            const auto over = isOver();
+            if (over != pointerOver) {
+                pointerOver = over;
+                if (onPointer != nullptr) { onPointer(over); }
+            }
+        }
         void paintButton(juce::Graphics& g, bool, bool down) override {
             auto area = getLocalBounds().toFloat();
             const auto hover = fade.value();
@@ -266,8 +292,8 @@ private:
                 g.setColour(style::accentFill().withMultipliedAlpha(1.0f + hover));
                 g.fillRoundedRectangle(area, style::radiusControl);
             }
-            if (hover > 0 || down) {
-                g.setColour((down ? style::pressFill() : style::hoverFill()).withMultipliedAlpha(down ? 1.0f : hover));
+            if (down) {
+                g.setColour(style::pressFill());
                 g.fillRoundedRectangle(area, style::radiusControl);
             }
             auto content = area.reduced(12, 0);
@@ -293,7 +319,7 @@ private:
     private:
         icons::Icon icon;
         juce::String shortcut;
-        bool lead = false;
+        bool lead = false, pointerOver = false;
         style::Fade fade {*this};
     };
 
@@ -340,6 +366,8 @@ private:
     // with its name and a line about it.
     class Grid final : public juce::Component, private juce::Timer {
     public:
+        // How far a card's ring stands out from it, all round.
+        static constexpr int ringPad = 7;
         explicit Grid(StartScreen& screen) : owner(screen) {
             setWantsKeyboardFocus(true);
             setMouseClickGrabsKeyboardFocus(false);
@@ -351,6 +379,7 @@ private:
         void setFilter(const juce::String& text) {
             query = text.trim();
             selected = -1;
+            hovered = -1;
             layOut(getWidth());
             if (auto* viewport = findParentComponentOfClass<juce::Viewport>()) { viewport->setViewPosition(0, 0); }
         }
@@ -365,10 +394,12 @@ private:
                 });
             }
         }
-        void layOut(int width) {
+        void layOut(int fullWidth) {
             placed.clear();
             headings.clear();
             emptyRecents = {};
+            // Everything sits ringPad in from either side, the room a card's ring takes.
+            const auto width = fullWidth - 2 * ringPad;
             const auto cardWidth = (width - gutter * (columns - 1)) / columns;
             const auto pictureHeight = cardWidth * 3 / 4;
             const auto cardHeight = pictureHeight + textHeight;
@@ -384,24 +415,25 @@ private:
                 if (shown.empty() && (query.isNotEmpty() || &cards != &recents)) {
                     return;
                 }
-                headings.push_back({title, juce::Rectangle<int>(0, y, width, headingHeight)});
+                headings.push_back({title, juce::Rectangle<int>(ringPad, y, width, headingHeight)});
                 y += headingHeight;
                 if (shown.empty()) {
-                    emptyRecents = juce::Rectangle<int>(0, y, width, 84);
+                    emptyRecents = juce::Rectangle<int>(ringPad, y, width, 84);
                     y += 84 + sectionGap;
                     return;
                 }
                 for (std::size_t index = 0; index < shown.size(); ++index) {
                     const auto column = static_cast<int>(index) % columns, row = static_cast<int>(index) / columns;
-                    placed.push_back({shown[index], juce::Rectangle<int>(column * (cardWidth + gutter), y + row * (cardHeight + rowGap), cardWidth, cardHeight), pictureHeight});
+                    placed.push_back({shown[index], juce::Rectangle<int>(ringPad + column * (cardWidth + gutter), y + row * (cardHeight + rowGap), cardWidth, cardHeight), pictureHeight});
                 }
                 const auto rowCount = (static_cast<int>(shown.size()) + columns - 1) / columns;
                 y += rowCount * cardHeight + (rowCount - 1) * rowGap + sectionGap;
             };
             section("Recent", recents);
             section("Examples", examples);
-            hover.assign(placed.size(), 0.0f);
-            setSize(width, std::max(y, 120));
+            pointerRing.snap(hovered >= 0 && hovered < static_cast<int>(placed.size()) ? std::optional(ringOf(hovered)) : std::nullopt);
+            chosenRing.snap(selected >= 0 && selected < static_cast<int>(placed.size()) ? std::optional(ringOf(selected)) : std::nullopt);
+            setSize(fullWidth, std::max(y, 120));
             repaint();
         }
         void moveSelection(int across, int down) {
@@ -433,6 +465,8 @@ private:
                 }
                 if (best >= 0) { selected = best; }
             }
+            // A key moves the choice at once; only the pointer's ring glides.
+            chosenRing.snap(ringOf(selected));
             const auto bounds = placed[static_cast<std::size_t>(selected)].bounds;
             if (auto* viewport = findParentComponentOfClass<juce::Viewport>()) {
                 const auto view = viewport->getViewArea();
@@ -452,7 +486,10 @@ private:
         }
 
         void mouseMove(const juce::MouseEvent& event) override { setHovered(cardAt(event.getPosition())); }
-        void mouseExit(const juce::MouseEvent&) override { setHovered(-1); }
+        void mouseExit(const juce::MouseEvent&) override {
+            hovered = -1;
+            pointerRing.aim(std::nullopt);
+        }
         void mouseDown(const juce::MouseEvent& event) override {
             const auto index = cardAt(event.getPosition());
             pressed = index;
@@ -523,6 +560,15 @@ private:
                 g.setColour(osci::Colours::textMuted());
                 g.drawText("No project matches \"" + query + "\".", getLocalBounds().removeFromTop(80), juce::Justification::centred, true);
             }
+            // The pointer's ring, then the chosen card's: each one thing that
+            // glides from card to card, behind the cards.
+            if (pointerRing.alpha() > 0.0f) { style::paintLens(g, pointerRing.bounds(), pointerRing.alpha(), ringRadius); }
+            if (chosenRing.alpha() > 0.0f) {
+                g.setColour(style::accentFill().withMultipliedAlpha(chosenRing.alpha()));
+                g.fillRoundedRectangle(chosenRing.bounds(), ringRadius);
+                g.setColour(style::accent().withMultipliedAlpha(.8f * chosenRing.alpha()));
+                g.drawRoundedRectangle(chosenRing.bounds().reduced(.5f), ringRadius, 1.0f);
+            }
             for (std::size_t index = 0; index < placed.size(); ++index) {
                 // Cards rise into place one after another as the screen opens.
                 const auto delay = static_cast<double>(std::min<std::size_t>(index, 9)) * 32.0;
@@ -531,13 +577,14 @@ private:
                 if (appear <= 0) {
                     continue;
                 }
-                paintCard(g, placed[index], hover[index], static_cast<int>(index) == selected, appear);
+                paintCard(g, placed[index], coverage(static_cast<int>(index)), appear);
             }
         }
 
     private:
         static constexpr std::size_t maxRecents = 6;
         static constexpr int columns = 3, gutter = 18, rowGap = 18, textHeight = 58, headingHeight = 30, sectionGap = 18;
+        static constexpr float ringRadius = style::radiusPanel + 3.0f;
         struct Placed {
             const StartCard* card;
             juce::Rectangle<int> bounds;
@@ -550,12 +597,30 @@ private:
             }
             return -1;
         }
+        // A card and the margin its ring takes; its text ends at its foot.
+        juce::Rectangle<float> ringOf(int index) const {
+            return placed[static_cast<std::size_t>(index)].bounds.toFloat().expanded(static_cast<float>(ringPad)).withTrimmedBottom(2.0f);
+        }
+        // How much of a card the pointer's ring covers now, 0 to 1, so the
+        // card brightens with the ring rather than with the pointer.
+        float coverage(int index) const {
+            if (pointerRing.alpha() <= 0.0f) { return 0.0f; }
+            const auto ring = ringOf(index);
+            const auto overlap = ring.getIntersection(pointerRing.bounds());
+            return pointerRing.alpha() * (overlap.getWidth() * overlap.getHeight()) / (ring.getWidth() * ring.getHeight());
+        }
+        // Between cards the ring waits over the gap, and glides on to the
+        // next one; leaving the grid, it fades where it is.
         void setHovered(int index) {
             if (index == hovered) {
                 return;
             }
             hovered = index;
-            startTimerHz(60);
+            if (index >= 0) {
+                pointerRing.aim(ringOf(index));
+            } else {
+                pointerRing.leave(getLocalBounds());
+            }
             setMouseCursor(index >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         }
         void forget(const juce::File& file) {
@@ -595,20 +660,12 @@ private:
             g.setColour(style::key().withAlpha(.2f));
             g.strokePath(trace, juce::PathStrokeType(1.1f));
         }
-        void paintCard(juce::Graphics& g, const Placed& place, float lit, bool chosen, float appear) {
+        void paintCard(juce::Graphics& g, const Placed& place, float lit, float appear) {
             const auto& card = *place.card;
             constexpr float corner = style::radiusPanel;
-            auto area = place.bounds.toFloat().translated(0, (1.0f - appear) * 12.0f - 2.0f * lit);
+            auto area = place.bounds.toFloat().translated(0, (1.0f - appear) * 12.0f);
             const auto picture = area.removeFromTop(static_cast<float>(place.pictureHeight));
             if (appear < 1.0f) { g.beginTransparencyLayer(appear); }
-            // A soft shadow under a lifted card.
-            if (lit > 0) {
-                for (int layer = 0; layer < 4; ++layer) {
-                    const auto spread = 2.0f + 3.0f * static_cast<float>(layer);
-                    g.setColour(juce::Colours::black.withAlpha(.10f * lit));
-                    g.fillRoundedRectangle(picture.translated(0, 4.0f + static_cast<float>(layer) * 2.0f).expanded(spread * .5f), corner + spread * .5f);
-                }
-            }
             {
                 juce::Graphics::ScopedSaveState saved(g);
                 juce::Path clip;
@@ -617,11 +674,10 @@ private:
                 g.setColour(juce::Colour(0xff030504));
                 g.fillRect(picture);
                 if (card.picture.isValid()) {
-                    // Drawn a little larger as the pointer reaches it.
-                    const auto grown = picture.withSizeKeepingCentre(picture.getWidth() * (1.0f + .035f * lit), picture.getHeight() * (1.0f + .035f * lit));
+                    // Brighter as the ring reaches it.
                     g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
                     g.setOpacity(.84f + .16f * lit);
-                    g.drawImage(card.picture, grown, juce::RectanglePlacement::fillDestination);
+                    g.drawImage(card.picture, picture, juce::RectanglePlacement::fillDestination);
                     g.setOpacity(1.0f);
                 } else {
                     paintPlaceholder(g, picture, card.name);
@@ -640,13 +696,8 @@ private:
                     g.drawText("Open now", badge.withTrimmedLeft(16), juce::Justification::centredLeft, false);
                 }
             }
-            if (chosen) {
-                g.setColour(style::accent());
-                g.drawRoundedRectangle(picture.expanded(3.0f), corner + 3.0f, 2.0f);
-            } else {
-                g.setColour(juce::Colours::white.withAlpha(.09f + .16f * lit));
-                g.drawRoundedRectangle(picture.reduced(.5f), corner, 1.0f);
-            }
+            g.setColour(juce::Colours::white.withAlpha(.09f + .1f * lit));
+            g.drawRoundedRectangle(picture.reduced(.5f), corner, 1.0f);
             auto text = area.withTrimmedTop(10).withTrimmedLeft(2);
             auto nameLine = text.removeFromTop(17);
             if (card.when.isNotEmpty()) {
@@ -670,36 +721,20 @@ private:
         std::vector<Placed> placed;
         std::vector<std::pair<juce::String, juce::Rectangle<int>>> headings;
         juce::Rectangle<int> emptyRecents;
-        std::vector<float> hover;
         int hovered = -1, pressed = -1, selected = -1;
-        double appearedAt = 0, lastFrame = 0;
-        // Hover eases in and out; the cards rise in once. Runs only while
-        // something moves.
+        double appearedAt = 0;
+        osci::Glide pointerRing {*this}, chosenRing {*this};
+        // The cards rise in once; runs only while they do.
         void timerCallback() override {
-            const auto now = juce::Time::getMillisecondCounterHiRes();
-            const auto step = lastFrame == 0 ? 16.0 : std::min(100.0, now - lastFrame);
-            lastFrame = now;
-            auto moving = appearedAt != 0 && now < appearedAt + 300.0 + 9 * 32.0 + 50.0;
-            const auto ease = static_cast<float>(1.0 - std::exp(-step / 55.0));
-            for (std::size_t index = 0; index < hover.size(); ++index) {
-                const auto target = static_cast<int>(index) == hovered ? 1.0f : 0.0f;
-                if (std::abs(hover[index] - target) < .002f) {
-                    hover[index] = target;
-                    continue;
-                }
-                hover[index] += (target - hover[index]) * ease;
-                moving = true;
-            }
             repaint();
-            if (!moving) {
-                stopTimer();
-                lastFrame = 0;
-            }
+            if (juce::Time::getMillisecondCounterHiRes() > appearedAt + 300.0 + 9 * 32.0 + 50.0) { stopTimer(); }
         }
     };
 
     Actions actions;
     juce::String versionText;
+    // Before the rows, which tell it where the pointer is until they go.
+    osci::Glide railLens {*this};
     juce::OwnedArray<RailRow> rows;
     Switch startup {"Show at startup"};
     juce::Label startupLabel;
