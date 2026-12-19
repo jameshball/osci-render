@@ -945,9 +945,10 @@ void MotionEditor::select(motion::Id id) {
     timeline.setSelection(id);
     timeline.revealSelection();
     composition.setSelection(id);
-    // A clip's source is picked in Sources too, scrolled to when out of view.
+    // A clip's source is picked in Sources too, scrolled to when out of view;
+    // anything else picks none there.
     const auto* clip = motion::findClip(processor.document.project(), id);
-    if (clip != nullptr) { assetLibrary.selectAsset(clip->asset != 0 ? clip->asset : clip->composition); }
+    assetLibrary.selectAsset(clip == nullptr ? 0 : clip->asset != 0 ? clip->asset : clip->composition);
     // Looking through, choosing another camera looks through that one.
     if (camera && composition.drivenCamera() != 0 && composition.drivenCamera() != id) {
         composition.setDrivenCamera(id);

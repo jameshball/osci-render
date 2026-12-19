@@ -106,6 +106,8 @@ void MotionAssetLibrary::selectAsset(motion::Id id) {
             return;
         }
     }
+    // Not listed (or nothing): no row stays lit as though it were.
+    list.deselectAllRows();
 }
 
 void MotionAssetLibrary::revealAsset(motion::Id id) {

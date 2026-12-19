@@ -42,6 +42,7 @@ public:
         if (builtFrom != shownInputs()) { refresh(); }
     }
 
+    // Selects its row; none when it isn't listed (0: none).
     void selectAsset(motion::Id id);
     // Selected, scrolled to and marked: "Show in Sources".
     void revealAsset(motion::Id id);
