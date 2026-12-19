@@ -221,6 +221,33 @@ public:
             expect(fillFrame->drawing(1) == nullptr, "the square's own outline is untouched");
         }
 
+        beginTest("A fill gives each hole to the outline it is cut in, islands in holes and their own holes included");
+        {
+            const auto fillArea = [this](const juce::String& path) {
+                motion::Asset asset;
+                asset.name = "Fill.svg";
+                asset.extension = ".svg";
+                const auto svg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="white" d=")" + path + R"("/></svg>)";
+                asset.data.append(svg.toRawUTF8(), svg.getNumBytesAsUTF8());
+                expect(motion::decodeAsset(asset).wasOk());
+                const auto& mesh = asset.source->drawingAt(0)->faces();
+                double area = 0.0;
+                for (const auto& triangle : mesh.triangles) {
+                    const auto& a = mesh.vertices[triangle[0]];
+                    const auto& b = mesh.vertices[triangle[1]];
+                    const auto& c = mesh.vertices[triangle[2]];
+                    area += std::abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) * 0.5;
+                }
+                return area;
+            };
+            const auto whole = fillArea("M0 0 H100 V100 H0 Z");
+            // A square with a hole, an island in the hole with a hole of its own,
+            // and a small island beside that one with a hole too.
+            const auto nested = fillArea("M0 0 H100 V100 H0 Z M10 10 V90 H90 V10 Z M20 20 H80 V80 H20 Z M30 30 V70 H70 V30 Z "
+                                         "M12 12 H18 V18 H12 Z M14 14 V16 H16 V14 Z");
+            expectWithinAbsoluteError(nested / whole, (10000.0 - 6400.0 + 3600.0 - 1600.0 + 36.0 - 4.0) / 10000.0, 1.0e-4);
+        }
+
         beginTest("Where one mesh is sunk into another, the line they cross along is drawn");
         {
             // A small cube pushed partway into the big one: where it comes out
