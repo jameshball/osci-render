@@ -91,6 +91,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     undoDescription.setColour(juce::Label::textColourId, osci::Colours::textMuted());
     undoDescription.setJustificationType(juce::Justification::centredRight);
     undoDescription.setMinimumHorizontalScale(1.0f);
+    undoDescription.onClick = [this] { osci::showUndoHistory(processor.getUndoManager(), false, undoDescription, [this] { refreshUndo(); }); };
     undoButton.onClick = [this] { undoRedoControls.undo(); refreshUndo(); };
     redoButton.onClick = [this] { undoRedoControls.redo(); refreshUndo(); };
     undoButton.onPopupMenu = [this] { osci::showUndoHistory(processor.getUndoManager(), false, undoButton, [this] { refreshUndo(); }); };
@@ -559,6 +560,7 @@ void MotionEditor::refreshUndo() {
     redoButton.setTooltip((redo.isNotEmpty() ? "Redo " + redo : juce::String("Redo")) + redoKeys + (undoManager.canRedo() ? history : juce::String()));
     // The slot always says something, so the bar's right end stays put.
     undoDescription.setText(undo.isNotEmpty() ? "Undo " + undo : juce::String("Nothing to undo"), juce::dontSendNotification);
+    undoDescription.setMouseCursor(undo.isNotEmpty() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
     undoDescription.setColour(juce::Label::textColourId, undo.isNotEmpty() ? osci::Colours::textMuted() : osci::Colours::textSubtle());
     motion::style::tooltipWhenCut(undoDescription);
 }
@@ -943,6 +945,9 @@ void MotionEditor::select(motion::Id id) {
     timeline.setSelection(id);
     timeline.revealSelection();
     composition.setSelection(id);
+    // A clip's source is picked in Sources too, scrolled to when out of view.
+    const auto* clip = motion::findClip(processor.document.project(), id);
+    if (clip != nullptr) { assetLibrary.selectAsset(clip->asset != 0 ? clip->asset : clip->composition); }
     // Looking through, choosing another camera looks through that one.
     if (camera && composition.drivenCamera() != 0 && composition.drivenCamera() != id) {
         composition.setDrivenCamera(id);

@@ -52,7 +52,8 @@ void MotionEditor::exported(const juce::File& file) {
 #else
     const juce::String reveal = "Show in folder";
 #endif
-    statusBar.show("Exported " + file.getFileName(), MotionStatusBar::Kind::notice, reveal, [file] { file.revealToUser(); });
+    // It stays: a long export may finish with no one watching.
+    statusBar.show("Exported " + file.getFileName(), MotionStatusBar::Kind::notice, reveal, [file] { file.revealToUser(); }, true);
 }
 
 // The range an export can cover: the main composition, and its loop if set.

@@ -651,7 +651,15 @@ private:
     // Undo and redo in the transport's style; the shared control stays out.
     // Right-clicked, each lists its steps, to go back (or on) several at once.
     osci::WithPopupMenu<motion::icons::Button> undoButton { "Undo", motion::icons::Icon::undo }, redoButton { "Redo", motion::icons::Icon::redo };
-    juce::Label undoDescription;
+    // The last step's words beside Undo; a click on them, either button,
+    // lists the steps as right-clicking Undo does.
+    struct HistoryLabel final : juce::Label {
+        std::function<void()> onClick;
+        void mouseUp(const juce::MouseEvent& event) override {
+            if (event.mouseWasClicked() && onClick) { onClick(); }
+        }
+    };
+    HistoryLabel undoDescription;
     void refreshUndo();
     // The menu bar's menus, in order, and ids clear of the menu model's own
     // (1-based per item) for the items added to them here.

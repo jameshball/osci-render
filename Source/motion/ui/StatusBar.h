@@ -69,13 +69,14 @@ public:
     std::function<void(juce::Component&)> onOverload;
 
     // `actionLabel` and `act`, when given: a button after the message that
-    // does what it suggests, and clears it.
-    void show(const juce::String& text, Kind kind = Kind::error, const juce::String& actionLabel = {}, std::function<void()> act = {}) {
+    // does what it suggests, and clears it. `stays`: a notice that waits to
+    // be dismissed or replaced, for news that may arrive unwatched.
+    void show(const juce::String& text, Kind kind = Kind::error, const juce::String& actionLabel = {}, std::function<void()> act = {}, bool stays = false) {
         const auto problem = kind != Kind::notice && text.isNotEmpty();
         // A notice waits behind a task; a problem shows at once, and the
         // task's line comes back when it goes.
         if (task && !problem) {
-            held = {text, kind, actionLabel, std::move(act), false};
+            held = {text, kind, actionLabel, std::move(act), false, stays};
             return;
         }
         if (task && !interrupted) {
@@ -100,7 +101,7 @@ public:
         message.setColour(juce::Label::textColourId, kind == Kind::notice ? osci::Colours::textMuted() : osci::Colours::text().withAlpha(.9f));
         dismiss.setVisible(true);
         // A notice with something to do waits longer for it.
-        if (kind == Kind::notice) { startTimer(action.isVisible() ? 15000 : 6000); } else { stopTimer(); }
+        if (kind == Kind::notice && !stays) { startTimer(action.isVisible() ? 15000 : 6000); } else { stopTimer(); }
         // Bright as it arrives, again for a repeat, then its resting tint:
         // what catches the eye from the corner.
         if (problem) {
@@ -168,7 +169,7 @@ public:
         if (next.working) {
             showWorking(next.text);
         } else {
-            show(next.text, next.kind, next.actionLabel, std::move(next.act));
+            show(next.text, next.kind, next.actionLabel, std::move(next.act), next.stays);
         }
     }
     // A notice goes; a problem stays until dismissed.
@@ -364,6 +365,7 @@ private:
         juce::String actionLabel;
         std::function<void()> act;
         bool working = false;
+        bool stays = false;
     };
     bool task = false;
     Held held;

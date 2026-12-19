@@ -140,10 +140,11 @@ void MotionAssetLibrary::handleAsyncUpdate() {
 
 juce::String MotionAssetLibrary::getTooltipForRow(int row) {
     if (definitionRow(row) && !document.canReferenceComposition(assetId(row))) { return "Open it to edit it; it can't go inside the composition you're editing"; }
+    const auto position = list.getRowPosition(row, true);
+    const auto at = list.getMouseXYRelative() - position.getPosition();
+    if (addable(row) && addArea(position.getWidth(), position.getHeight()).contains(at)) { return "Add to the timeline at the playhead"; }
     // Over a linked source's badge: where its file is.
     if (validAssetRow(row) && assets[static_cast<std::size_t>(row)]->isLinked()) {
-        const auto position = list.getRowPosition(row, true);
-        const auto at = list.getMouseXYRelative() - position.getPosition();
         if (linkBadge(position.getWidth(), position.getHeight()).expanded(2).contains(at.toFloat())) {
             return "Linked from disk, not kept in the project: " + assets[static_cast<std::size_t>(row)]->linked.getFullPathName();
         }
