@@ -82,7 +82,7 @@ try:
     step("add second", "click", "--class", "MotionTimelineView", "--position", f"{x_of(2)},{rows[1]}", "--modifiers", "shift")
     end = x_of(8) - 3
     step("trim both", "drag-xy", timeline["x"] + end, timeline["y"] + rows[0], timeline["x"] + end - round(pps), timeline["y"] + rows[0], "--steps", 12)
-    session.wait_for_undo("Trim clips")
+    session.wait_for_undo("Trim 2 clips")
     after = durations()
     if after != [7.0, 7.0]:
         raise RuntimeError("Both selected clips should end a second earlier: " + str(after))

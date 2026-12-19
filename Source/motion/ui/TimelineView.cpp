@@ -1377,9 +1377,10 @@ juce::String MotionTimelineView::dragLabel() const {
         using Drag = std::decay_t<decltype(drag)>;
         if constexpr (std::is_same_v<Drag, ClipDrag>) {
             const auto ripple = drag.mode == Mode::rippleLeft || drag.mode == Mode::rippleRight;
-            const juce::String action = drag.mode == Mode::move ? "Move clip" : drag.mode == Mode::slip ? "Slip clip" : drag.mode == Mode::stretch ? "Stretch clip" : ripple ? "Ripple trim clip" : "Trim clip";
+            const juce::String action = drag.mode == Mode::move ? "Move" : drag.mode == Mode::slip ? "Slip" : drag.mode == Mode::stretch ? "Stretch" : ripple ? "Ripple trim" : "Trim";
             // A ripple trim takes one clip; the others take every selected clip.
-            return action + (selectedClips.size() > 1 && !ripple ? "s" : "");
+            if (ripple || selectedClips.size() <= 1) { return motion::clipStep(action, {drag.original.name}); }
+            return motion::clipStep(action, processor.document.project(), std::vector<motion::Id>(selectedClips.begin(), selectedClips.end()));
         } else if constexpr (std::is_same_v<Drag, MarkerDrag>) {
             return "Move marker";
         } else if constexpr (std::is_same_v<Drag, KeyDrag>) {

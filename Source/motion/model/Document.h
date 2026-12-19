@@ -153,6 +153,21 @@ inline const Clip* findClip(const Composition& composition, Id id) {
     if (track == nullptr) { return nullptr; }
     return &*std::find_if(track->clips.begin(), track->clips.end(), [id](const auto& clip) { return clip.id == id; });
 }
+// An undo step's words for clips: the verb and the one clip's name ("Paste
+// Pillar 1"), or how many ("Paste 3 clips"), so the history says what each
+// step was done to.
+inline juce::String clipStep(const juce::String& verb, const std::vector<std::string>& names) {
+    if (names.size() == 1) { return verb + " " + (names.front().empty() ? juce::String("clip") : juce::String(names.front())); }
+    return verb + " " + juce::String(static_cast<int>(names.size())) + " clips";
+}
+inline juce::String clipStep(const juce::String& verb, const Composition& composition, const std::vector<Id>& clips) {
+    std::vector<std::string> names;
+    for (const auto id : clips) {
+        const auto* clip = findClip(composition, id);
+        names.push_back(clip != nullptr ? clip->name : std::string());
+    }
+    return clipStep(verb, names);
+}
 // The same lookups, ready to write: the track is copied first if shared.
 inline Track* changeClipTrack(Composition& composition, Id clip) {
     const auto found = std::find_if(composition.tracks.begin(), composition.tracks.end(), [clip](const auto& track) { return holdsClip(track, clip); });

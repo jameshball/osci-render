@@ -122,7 +122,9 @@ juce::Result Document::pasteClips(const std::vector<CopiedClip>& clips, double t
         return juce::Result::fail(graph.error);
     }
     lastId = highest;
-    edit(clips.size() > 1 ? "Paste clips" : "Paste clip", [&candidate](Project& project) { project = candidate; });
+    std::vector<std::string> names;
+    for (const auto& copied : clips) { names.push_back(copied.clip.name); }
+    edit(clipStep("Paste", names), [&candidate](Project& project) { project = candidate; });
     return juce::Result::ok();
 }
 
@@ -201,7 +203,9 @@ juce::Result Document::duplicateClips(const std::vector<Id>& sourceIds, std::vec
     const auto graph = validateCompositionGraph(mergeScope(candidate));
     if (!graph) { return juce::Result::fail(graph.error); }
     lastId = highest;
-    edit(copies.size() == 1 ? "Duplicate clip" : "Duplicate clips", [candidate = std::move(candidate)](Project& project) { project = candidate; });
+    std::vector<std::string> names;
+    for (const auto& copy : copies) { names.push_back(copy.second.name); }
+    edit(clipStep("Duplicate", names), [candidate = std::move(candidate)](Project& project) { project = candidate; });
     duplicateIds = std::move(ids);
     return juce::Result::ok();
 }
@@ -340,7 +344,7 @@ juce::Result Document::removeClips(const std::vector<Id>& clipIds, bool ripple) 
         }
     }
     if (found != requested.size()) { return juce::Result::fail("A selected clip no longer exists."); }
-    edit(ripple ? (found == 1 ? "Ripple delete clip" : "Ripple delete clips") : (found == 1 ? "Delete clip" : "Delete clips"),
+    edit(clipStep(ripple ? "Ripple delete" : "Delete", project(), clipIds),
         [candidate = std::move(candidate)](Project& value) { value = candidate; });
     return juce::Result::ok();
 }
@@ -844,7 +848,9 @@ juce::Result Document::nudgeClips(const std::vector<Id>& clips, double seconds) 
         }
     }
     if (timings.empty()) { return juce::Result::ok(); }
-    return applyClipTimings(timings, timings.size() > 1 ? "Nudge clips" : "Nudge clip", "timeline.nudge.clips");
+    std::vector<Id> moved;
+    for (const auto& timing : timings) { moved.push_back(timing.first); }
+    return applyClipTimings(timings, clipStep("Nudge", state, moved), "timeline.nudge.clips");
 }
 
 juce::Result Document::applyClipTimings(const std::vector<std::pair<Id, ClipTiming>>& timings, const juce::String& label, const juce::String& control) {

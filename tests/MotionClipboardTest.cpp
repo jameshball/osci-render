@@ -59,7 +59,7 @@ public:
             expect(copy != nullptr && copy->start == 7 && copy->id != f.first);
             expectEquals(static_cast<int>(f.document.project().tracks.size()), 1);
             if (copy != nullptr) { expectEquals(copy->properties.at("position.x").evaluate(.5), f.clip(f.first)->properties.at("position.x").evaluate(.5)); }
-            expect(f.undo.getUndoDescription() == "Paste clip");
+            expect(f.undo.getUndoDescription() == "Paste triangle.obj");
             expect(f.undo.undo());
             expectEquals(static_cast<int>(f.document.project().tracks[0].clips.size()), 2);
         }
@@ -115,7 +115,7 @@ public:
             expect(f.document.nudgeClips({f.first, f.second}, .5).wasOk());
             expectEquals(f.clip(f.first)->start, 1.0);
             expectEquals(f.clip(f.second)->start, 5.0);
-            expect(f.undo.getUndoDescription() == "Nudge clips");
+            expect(f.undo.getUndoDescription() == "Nudge 2 clips");
             expect(f.document.nudgeClips({f.first}, 2.5).failed(), "A clip can't land on another");
             expectEquals(f.clip(f.first)->start, 1.0);
             expect(f.undo.undo());

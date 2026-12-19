@@ -80,7 +80,7 @@ try:
     step("reject audio onto visual lane", "drag", "--class", "MotionTimelineView", "--position", "264,108", "--dx", 0, "--dy", -40)
     wait_undo("Import audio")
     step("move soundtrack", "drag", "--class", "MotionTimelineView", "--position", "264,108", "--dx", 70, "--dy", 0)
-    wait_undo("Move clip")
+    wait_undo("Move soundtrack.wav")
     step("undo soundtrack move", "click", "--name", "Undo", "--exact")
     step("waveform workspace screenshot", "screenshot", "--file", session.artifact_dir / "soundtrack-workspace.png")
     step("seek into soundtrack", "click", "--class", "MotionTimelineView", "--position", "289,12")
