@@ -345,6 +345,18 @@ public:
             expect(f.undo.undo());
             expect(f.document.project().assets[0] == original);
         }
+        beginTest("Clip steps name the clip they were done to, or how many");
+        {
+            Fixture f; f.initialise();
+            motion::Id copy = 0;
+            expect(f.document.duplicateClip(f.second, copy).wasOk());
+            expect(f.undo.getUndoDescription() == "Duplicate triangle.obj");
+            expect(f.document.removeClips({f.first}).wasOk());
+            expect(f.undo.getUndoDescription() == "Delete triangle.obj", "named from before the clip went");
+            expect(f.document.removeClips({f.second, copy}, true).wasOk());
+            expect(f.undo.getUndoDescription() == "Ripple delete 2 clips");
+            expect(motion::clipStep("Move", {std::string()}) == "Move clip", "an unnamed clip is a clip");
+        }
     }
 };
 static MotionClipboardTest motionClipboardTest;
