@@ -246,6 +246,10 @@ public:
             const auto nested = fillArea("M0 0 H100 V100 H0 Z M10 10 V90 H90 V10 Z M20 20 H80 V80 H20 Z M30 30 V70 H70 V30 Z "
                                          "M12 12 H18 V18 H12 Z M14 14 V16 H16 V14 Z");
             expectWithinAbsoluteError(nested / whole, (10000.0 - 6400.0 + 3600.0 - 1600.0 + 36.0 - 4.0) / 10000.0, 1.0e-4);
+            // An island in the hole whose own hole, a triangle, touches it at
+            // every corner: no corner says which outline the triangle is in.
+            const auto touching = fillArea("M0 0 H100 V100 H0 Z M10 10 V90 H90 V10 Z M20 20 H80 V80 H20 Z M20 50 L80 50 L50 20 Z");
+            expectWithinAbsoluteError(touching / whole, (10000.0 - 6400.0 + 3600.0 - 900.0) / 10000.0, 1.0e-4);
         }
 
         beginTest("Where one mesh is sunk into another, the line they cross along is drawn");

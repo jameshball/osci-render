@@ -99,13 +99,25 @@ inline void slabs(const std::vector<const Clipper2Lib::PathD*>& rings, PreparedD
 }
 
 // Whether a hole lies inside an outline. They never cross, so one of the
-// hole's points answers, unless it sits on the outline; then the next does.
+// hole's points answers, unless it sits on the outline; then the next does,
+// and with every corner on it (a hole touching its outline at each corner)
+// the middle of an edge.
 inline bool encloses(const Clipper2Lib::PathD& outline, const Clipper2Lib::PathD& hole) {
+    const auto answer = [&outline](const Clipper2Lib::PointD& point) {
+        return Clipper2Lib::PointInPolygon(point, outline);
+    };
     for (const auto& point : hole) {
-        const auto where = Clipper2Lib::PointInPolygon(point, outline);
+        const auto where = answer(point);
         if (where != Clipper2Lib::PointInPolygonResult::IsOn) { return where == Clipper2Lib::PointInPolygonResult::IsInside; }
     }
-    return false;
+    for (std::size_t index = 0; index < hole.size(); ++index) {
+        const auto& a = hole[index];
+        const auto& b = hole[(index + 1) % hole.size()];
+        const auto where = answer(Clipper2Lib::PointD((a.x + b.x) * 0.5, (a.y + b.y) * 0.5));
+        if (where != Clipper2Lib::PointInPolygonResult::IsOn) { return where == Clipper2Lib::PointInPolygonResult::IsInside; }
+    }
+    // Wholly on it: the outline it was cut from.
+    return true;
 }
 
 // The union's outlines, each with the holes directly inside it, filled one
