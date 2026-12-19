@@ -70,13 +70,17 @@ private:
 
 // How the composition is encoded: its canvas (the project's, which a size
 // picked here becomes on Export), the range and its length, then codec,
-// quality and whether the soundtrack goes with it.
+// quality and what sound goes with it: none, the project's sound, or the
+// beam as XY. Only XY: players and video sites mix extra channels into left
+// and right, which would scramble the picture on a scope.
 class MotionVideoExportSettings final : public motion::ui::Sheet {
 public:
-    MotionVideoExportSettings(VideoEncodingConfiguration initial, const juce::String& composition, const MotionExportRange::Options& range)
+    using Mode = motion::OutputMode;
+    // `initialAudio`: nothing for a silent video.
+    MotionVideoExportSettings(VideoEncodingConfiguration initial, std::optional<Mode> initialAudio, bool hasSound, const juce::String& composition, const MotionExportRange::Options& range)
         : Sheet("Export video", composition, "Export..."), config(std::move(initial)), span(range, true) {
         nameAction("Choose file and export...");
-        for (auto* component : std::initializer_list<juce::Component*> { &canvasLabel, &canvas, &codecLabel, &qualityLabel, &soundtrackLabel, &codec, &quality, &soundtrack, &note }) {
+        for (auto* component : std::initializer_list<juce::Component*> { &canvasLabel, &canvas, &codecLabel, &qualityLabel, &audioLabel, &codec, &quality, &audio, &note }) {
             addAndMakeVisible(component);
         }
         span.addTo(*this);
@@ -96,24 +100,31 @@ public:
         quality.setSpec(qualitySpec);
         quality.setValue(std::clamp(100.0 - (config.crf - 1) * 2.0, 1.0, 100.0));
         quality.setFill(fieldFill());
-        soundtrack.setToggleState(config.includeAudio, juce::dontSendNotification);
-        for (auto* label : { &canvasLabel, &codecLabel, &qualityLabel, &soundtrackLabel, &note }) { styleCaption(*label); }
+        audio.setName("Video audio");
+        audio.setTitle("Video audio");
+        audio.addItem("None", noAudio);
+        // Sound greyed says why, as Export audio does.
+        audio.addItem(motion::ui::output::exportName(Mode::soundtrack) + (hasSound ? juce::String() : juce::String("  (no audio yet)")), idOf(Mode::soundtrack));
+        audio.setItemEnabled(idOf(Mode::soundtrack), hasSound);
+        audio.addItem(motion::ui::output::exportName(Mode::xy), idOf(Mode::xy));
+        const auto shown = initialAudio == Mode::soundtrack && !hasSound ? std::nullopt : initialAudio;
+        audio.setSelectedId(shown.has_value() ? idOf(*shown) : noAudio, juce::dontSendNotification);
+        for (auto* label : { &canvasLabel, &codecLabel, &qualityLabel, &audioLabel, &note }) { styleCaption(*label); }
         note.setText(config.preserveAlpha ? "Transparent background: ProRes 4444 with alpha." : juce::String(), juce::dontSendNotification);
         primary.onClick = [this] {
             config.codec = static_cast<VideoCodec>(codec.getSelectedId() - 1);
             config.crf = juce::roundToInt(51.0 - quality.getValue() * 0.5);
             const auto& info = VideoEncodingConstants::getVideoCodecInfo(config.codec);
             config.fileExtension = config.preserveAlpha ? "mov" : info.defaultFileExtension;
-            config.audioCodecArgs = info.proRes ? juce::StringArray { "-c:a", "pcm_s16le" }
-                                               : juce::StringArray { "-c:a", "aac", "-b:a", "384k" };
-            config.includeAudio = soundtrack.getToggleState();
-            if (onExport) { onExport(config, span.chosen()); }
+            const auto chosenAudio = audio.getSelectedId() == noAudio ? std::nullopt : std::optional<Mode>(static_cast<Mode>(audio.getSelectedId() - 1));
+            config.includeAudio = chosenAudio.has_value();
+            if (onExport) { onExport(config, chosenAudio, span.chosen()); }
         };
         updateQuality();
         const auto rows = 4 + span.rows();
         setSize(widthFor(), heightFor(rows, config.preserveAlpha ? 28 : 0));
     }
-    std::function<void(VideoEncodingConfiguration, MotionExportRange::Span)> onExport;
+    std::function<void(VideoEncodingConfiguration, std::optional<Mode>, MotionExportRange::Span)> onExport;
     // Custom... opens the canvas popover from the field, at the size shown.
     std::function<void(juce::Component& anchor, VisualiserRenderSize shown)> onCustomCanvas;
     // The size to export at.
@@ -128,15 +139,14 @@ protected:
         span.layout(area);
         formRow(area, codecLabel, codec);
         formRow(area, qualityLabel, quality, number);
-        auto line = area.removeFromTop(row);
-        soundtrackLabel.setBounds(line.removeFromLeft(caption));
-        soundtrack.setBounds(line.removeFromLeft(motion::ui::Switch::width + 4));
-        area.removeFromTop(rowGap);
+        formRow(area, audioLabel, audio);
         note.setBounds(area);
     }
 
 private:
     static constexpr motion::PropertySpec qualitySpec {"quality", "Quality", "", "", 1, 100, 80, 1, 0, "%"};
+    static constexpr int noAudio = 100;
+    static int idOf(Mode mode) { return static_cast<int>(mode) + 1; }
     void updateQuality() {
         const auto chosen = static_cast<VideoCodec>(codec.getSelectedId() - 1);
         quality.setEnabled(!VideoEncodingConstants::getVideoCodecInfo(chosen).proRes);
@@ -145,10 +155,9 @@ private:
     MotionExportRange span;
     MotionCanvasField canvas;
     juce::Label note;
-    juce::Label canvasLabel { "Export canvas caption", "Canvas" }, codecLabel { "Video codec caption", "Codec" }, qualityLabel { "Video quality caption", "Quality" }, soundtrackLabel { "Audio caption", "Audio" };
-    juce::ComboBox codec;
+    juce::Label canvasLabel { "Export canvas caption", "Canvas" }, codecLabel { "Video codec caption", "Codec" }, qualityLabel { "Video quality caption", "Quality" }, audioLabel { "Audio caption", "Audio" };
+    juce::ComboBox codec, audio;
     motion::ui::ScrubField quality;
-    motion::ui::Switch soundtrack { "Include audio" };
 };
 
 // What an audio export carries: the sound, or the beam in one of the forms

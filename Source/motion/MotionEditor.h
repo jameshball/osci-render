@@ -314,6 +314,10 @@ private:
     void exportAudio();
     // What it last exported, to start from next time.
     std::optional<MotionProcessor::OutputMode> lastAudioExport;
+    // The project (its generation) whose last video carried the beam: its
+    // next one offers the beam again. Sound or none is the project's own
+    // choice, in its export settings.
+    std::optional<std::uint64_t> videoBeamGeneration;
     // `stretches`: only those (the loop range), else the whole composition.
     void exportSignal(MotionProcessor::OutputMode mode, bool leaveOutLive = false, std::optional<motion::Stretches> stretches = std::nullopt);
     void exportVideo(bool leaveOutLive = false);
@@ -741,6 +745,8 @@ private:
         std::atomic<double> progress { 0.0 };
         std::atomic<double> soundtrackProgress { 0.0 };
         bool videoWithAudio = false;
+        // A video's audio is the beam's XY rather than the sound.
+        bool videoBeam = false;
         double sampleRate = 48000;
         // Only these are rendered: the loop range, or for stills the
         // stretches up to them.

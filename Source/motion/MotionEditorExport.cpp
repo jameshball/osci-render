@@ -70,6 +70,15 @@ static std::optional<motion::Stretches> stretchesOf(MotionExportRange::Span span
     return motion::Stretches {{{span.start, span.end}}};
 }
 
+// How a video's audio is encoded. The beam's XY is the first two channels of
+// the signal the picture is drawn from (XYRGB), taken from it as they are.
+static juce::StringArray videoAudioArgs(bool pcm, bool beam) {
+    juce::StringArray args;
+    if (beam) { args.addArray({"-af", "pan=stereo|c0=c0|c1=c1"}); }
+    args.addArray(pcm ? juce::StringArray {"-c:a", "pcm_s16le"} : juce::StringArray {"-c:a", "aac", "-b:a", "384k"});
+    return args;
+}
+
 bool MotionEditor::waitsForCapture(bool video, std::function<void()> exportWithout) {
     const auto live = processor.document.liveSourcesInUse();
     if (live.empty()) { return false; }
@@ -105,7 +114,6 @@ VideoEncodingConfiguration MotionEditor::exportConfiguration(const motion::Proje
     config.frameRate = project.frameRate;
     const auto& info = VideoEncodingConstants::getVideoCodecInfo(config.codec);
     config.fileExtension = config.preserveAlpha ? "mov" : info.defaultFileExtension;
-    config.audioCodecArgs = info.proRes ? juce::StringArray {"-c:a", "pcm_s16le"} : juce::StringArray {"-c:a", "aac", "-b:a", "384k"};
     return config;
 }
 
@@ -166,7 +174,13 @@ void MotionEditor::exportVideo(bool leaveOutLive) {
     state->sampleRate = processor.exportSampleRate();
     exportState = state;
     const juce::Component::SafePointer<MotionEditor> owner(this);
-    auto settings = std::make_unique<MotionVideoExportSettings>(config, exportName(), exportRangeOf(project, processor.document.editingComposition() != 0));
+    // The beam if this project's last video carried it, else its sound if it
+    // has any: a project without sound exports silent unless the beam is chosen.
+    const auto hasSound = soundtrackClip() != 0;
+    const auto beamLastTime = videoBeamGeneration == processor.document.generation();
+    const auto initialAudio = beamLastTime ? std::optional<MotionProcessor::OutputMode>(MotionProcessor::OutputMode::xy)
+        : config.includeAudio && hasSound ? std::optional<MotionProcessor::OutputMode>(MotionProcessor::OutputMode::soundtrack) : std::nullopt;
+    auto settings = std::make_unique<MotionVideoExportSettings>(config, initialAudio, hasSound, exportName(), exportRangeOf(project, processor.document.editingComposition() != 0));
     auto* settingsPointer = settings.get();
     settingsPointer->onCustomCanvas = [owner, settingsPointer](juce::Component& anchor, VisualiserRenderSize shown) {
         if (owner == nullptr) { return; }
@@ -176,10 +190,12 @@ void MotionEditor::exportVideo(bool leaveOutLive) {
     const juce::Component::SafePointer<osci::ComponentOverlay> settingsOverlay(motion::ui::Sheet::show(*this, std::move(settings), [owner, state, accepted] {
         if (!*accepted && owner != nullptr && owner->exportState == state) { owner->exportState.reset(); }
     }));
-    settingsPointer->onExport = [owner, state, project, beamSnapshot, renderMode, settingsOverlay, accepted](VideoEncodingConfiguration config, MotionExportRange::Span span) {
+    settingsPointer->onExport = [owner, state, project, beamSnapshot, renderMode, settingsOverlay, accepted](VideoEncodingConfiguration config, std::optional<MotionProcessor::OutputMode> audio, MotionExportRange::Span span) {
         if (owner == nullptr || *accepted) { return; }
         *accepted = true;
         state->stretches = stretchesOf(span, project.duration);
+        state->videoBeam = audio == MotionProcessor::OutputMode::xy;
+        owner->videoBeamGeneration = state->videoBeam ? std::optional<std::uint64_t>(owner->processor.document.generation()) : std::nullopt;
         juce::MessageManager::callAsync([owner, state, project, beamSnapshot, renderMode, config, settingsOverlay] {
             // Dismiss only after the settings button callback has returned: the
             // overlay owns that callback and its captured project snapshot.
@@ -192,7 +208,8 @@ void MotionEditor::exportVideo(bool leaveOutLive) {
                 chosen.height = config.renderSize.height;
                 if (!config.preserveAlpha) { chosen.codec = static_cast<int>(config.codec); }
                 chosen.crf = config.crf;
-                chosen.soundtrack = config.includeAudio;
+                // The beam is this session's choice: Sound or none stays the project's.
+                if (!state->videoBeam) { chosen.soundtrack = config.includeAudio; }
                 if (!(chosen == owner->processor.document.mainProject().exportSettings)) {
                     owner->processor.document.edit("Change export settings", [chosen](motion::Project& updated) { updated.exportSettings = chosen; });
                 }
@@ -234,13 +251,15 @@ void MotionEditor::startVideoExport(std::shared_ptr<ExportState> state, motion::
     recording.qualityParameter.setUnnormalisedValueNotifyingHost(RecordingParameters::qualityForCRF(config.crf));
     recording.losslessVideo.setBoolValue(config.crf == 0);
     recording.recordAudio.setBoolValue(config.includeAudio);
+    config.audioCodecArgs = videoAudioArgs(VideoEncodingConstants::getVideoCodecInfo(config.codec).proRes || config.preserveAlpha, state->videoBeam);
     recording.videoCodec = config.codec;
     recording.compressionPreset = config.compressionPreset;
     const juce::Component::SafePointer<MotionEditor> owner(this);
     juce::MessageManager::callAsync([owner, state, project, beamSnapshot, renderMode, config, destination, finished] {
         if (owner == nullptr) { return; }
-        state->videoWithAudio = config.includeAudio;
-        auto content = std::make_unique<motion::ui::ProgressSheet>("Exporting video", destination.getFileName(), config.includeAudio ? "Preparing the beam signal and audio..." : "Preparing the beam signal...", [state] {
+        // The beam's audio comes from the signal already prepared.
+        state->videoWithAudio = config.includeAudio && !state->videoBeam;
+        auto content = std::make_unique<motion::ui::ProgressSheet>("Exporting video", destination.getFileName(), state->videoWithAudio ? "Preparing the beam signal and audio..." : "Preparing the beam signal...", [state] {
             return state->videoWithAudio ? (state->progress.load() + state->soundtrackProgress.load()) * 0.5 : state->progress.load();
         }, [state] { state->cancelled.store(true); }, "Cancel video preparation");
         const juce::Component::SafePointer<osci::ComponentOverlay> preparationOverlay(motion::ui::Sheet::show(*owner.getComponent(), std::move(content)));
@@ -259,7 +278,7 @@ void MotionEditor::startVideoExport(std::shared_ptr<ExportState> state, motion::
                     const motion::PreparedComposition prepared(project, rate, &state->cancelled, motion::CompositionPurpose::signal, motion::scopeReach(config.renderSize.width, config.renderSize.height));
                     picture = std::make_shared<const motion::PreparedBeam>(prepared.beam);
                     result = motion::SignalExporter::write(prepared, temporary->signal(), rate, state->cancelled, &state->progress, baked.get(), state->stretches.has_value() ? &*state->stretches : nullptr);
-                    if (result.wasOk() && config.includeAudio) {
+                    if (result.wasOk() && state->videoWithAudio) {
                         result = motion::SoundtrackExporter::write(prepared, temporary->soundtrack(), rate, state->cancelled, &state->soundtrackProgress, state->stretches.has_value() ? &*state->stretches : nullptr);
                     }
                 }
@@ -294,7 +313,8 @@ void MotionEditor::startVideoExport(std::shared_ptr<ExportState> state, motion::
                         };
                     }
                     // A render that never starts still runs this completion (unsuccessful).
-                    owner->startOfflineVideoRender(temporary->signal(), config.includeAudio ? temporary->soundtrack() : juce::File(),
+                    const auto audio = !config.includeAudio ? juce::File() : state->videoBeam ? temporary->signal() : temporary->soundtrack();
+                    owner->startOfflineVideoRender(temporary->signal(), audio,
                         destination, config, renderMode, [owner, state, temporary, destination, finished](bool succeeded) {
                             // Completion can run from base-editor destruction;
                             // touch derived UI only in a later safe callback.
