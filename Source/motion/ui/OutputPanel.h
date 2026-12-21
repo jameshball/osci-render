@@ -409,6 +409,15 @@ private:
     static constexpr motion::PropertySpec delaySpec {"brightnessDelay", "Brightness delay", "", "", -motion::OutputRouting::longestDelay, motion::OutputRouting::longestDelay, 0, 1, 0, ""};
 
     int outputs() const { return device.outputs.size(); }
+    // By number, then what the interface calls it; "Output 5" for one it
+    // only numbers ("5", "channel 5", "Output Channel 5").
+    juce::String outputName(int output) const {
+        const auto number = juce::String(output + 1);
+        const auto name = device.outputs[output].trim();
+        const auto rest = name.endsWith(number) ? name.dropLastCharacters(number.length()).trim() : name;
+        const auto plain = juce::StringArray {"", "output", "channel", "output channel"}.contains(rest, true);
+        return plain ? "Output " + number : number + "  " + name;
+    }
     static juce::String micro() { return juce::String::fromUTF8(" \xc2\xb5s"); }
     static juce::String delayText(int value) { return juce::String(std::abs(value)) + micro() + (value == 0 ? "" : value < 0 ? " earlier" : " later"); }
     // "40", "-40", "40 earlier".
@@ -495,7 +504,7 @@ private:
             signalRow.output.clear(juce::dontSendNotification);
             for (int output = 0; output < outputs(); ++output) {
                 const auto aside = output == routing.outputOf(signal) ? juce::String() : effectOnOthers(motion::withOutput(routing, signal, output, outputs()), signal).aside;
-                signalRow.output.addItem(juce::String(output + 1) + "  " + device.outputs[output] + inBrackets(aside), output + 1);
+                signalRow.output.addItem(outputName(output) + inBrackets(aside), output + 1);
             }
             signalRow.output.setSelectedId(routing.outputOf(signal) + 1, juce::dontSendNotification);
         }
