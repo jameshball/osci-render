@@ -1,5 +1,10 @@
 #include "JuceHeader.h"
 
+#if JUCE_LINUX
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 namespace
 {
     juce::String toBase64Url (const juce::MemoryBlock& bytes)
@@ -139,6 +144,74 @@ namespace
         output.flush();
         return archive;
     }
+
+    // A local HTTP server that misbehaves in one chosen way, for the transfer tests.
+    class MisbehavingServer : private juce::Thread
+    {
+    public:
+        enum class Mode { Respond, NeverRespond, Stall, Drop };
+
+        explicit MisbehavingServer (Mode modeToUse) : juce::Thread ("MisbehavingServer"), mode (modeToUse) {
+            listener.createListener (0, "127.0.0.1");
+            startThread();
+        }
+
+        ~MisbehavingServer() override {
+            signalThreadShouldExit();
+            listener.close();
+            stopThread (5000);
+        }
+
+        juce::String url() const { return "http://127.0.0.1:" + juce::String (listener.getBoundPort()) + "/file.bin?token=secret"; }
+
+    private:
+        Mode mode;
+        juce::StreamingSocket listener;
+
+        void run() override {
+            std::unique_ptr<juce::StreamingSocket> client (listener.waitForNextConnection());
+            if (client == nullptr) {
+                return;
+            }
+
+            char request[4096] {};
+            client->waitUntilReady (true, 2000);
+            client->read (request, sizeof (request) - 1, false);
+
+            if (mode == Mode::NeverRespond) {
+                waitWhileRunning (10000);
+                return;
+            }
+
+            const juce::String body = juce::String::repeatedString ("x", 1000);
+            const auto length = mode == Mode::Respond ? body.length() : 100000;
+            const auto headers = "HTTP/1.1 200 OK\r\nContent-Length: " + juce::String (length)
+                               + "\r\nX-Request-Id: req-123\r\nConnection: close\r\n\r\n";
+            client->write (headers.toRawUTF8(), headers.getNumBytesAsUTF8());
+            client->write (body.toRawUTF8(), body.getNumBytesAsUTF8());
+
+            if (mode == Mode::Stall) {
+                waitWhileRunning (10000);
+            }
+            client->close();
+        }
+
+        void waitWhileRunning (int milliseconds) {
+            const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) milliseconds;
+            while (!threadShouldExit() && juce::Time::getMillisecondCounter() < end) {
+                juce::Thread::sleep (20);
+            }
+        }
+    };
+
+    osci::HttpTransfer fetch (const juce::String& url, juce::MemoryOutputStream& sink, int timeoutMs = 1500) {
+        osci::HttpRequest request;
+        request.url = juce::URL (url);
+        request.connectTimeoutMs = timeoutMs;
+        request.responseTimeoutMs = timeoutMs;
+        request.stallTimeoutMs = timeoutMs;
+        return osci::performHttpTransfer (request, sink);
+    }
 }
 
 class LicensingModuleTest : public juce::UnitTest
@@ -150,6 +223,75 @@ public:
     {
         juce::MessageManager::getInstance();
         installTestVerifier();
+
+        beginTest("An installed update says how to start using it");
+        {
+            expectEquals(osci::UpdateRestart::installedDetail("osci-motion", "0.1.3.0", true, false), juce::String("Version 0.1.3.0 is installed. Restart to use it."));
+            expectEquals(osci::UpdateRestart::installedDetail("osci-motion", "0.1.3.0", false, false), juce::String("Version 0.1.3.0 is installed. Restart osci-motion to use it."));
+            expectEquals(osci::UpdateRestart::installedDetail("osci-render", "2.9.9.12", false, true), juce::String("Version 2.9.9.12 is installed. Restart your plugin host to use it."));
+            // The tests build no plugins, as osci-motion doesn't.
+            expect(!osci::UpdateRestart::productHasPlugins());
+            // Only the app on Linux restarts itself, and only into a file that's there.
+            expect(!osci::UpdateRestart::available(juce::File()));
+#if !JUCE_LINUX
+            expect(!osci::UpdateRestart::launchAfterExit(juce::File::getSpecialLocation(juce::File::currentExecutableFile), 1));
+#endif
+        }
+
+#if JUCE_LINUX
+        beginTest("Restarting into an update starts it only once the old process has gone");
+        {
+            const auto directory = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("osci-restart-test", {}, false);
+            expect(directory.createDirectory().wasOk());
+            const auto started = directory.getChildFile("started");
+            const auto app = directory.getChildFile("app.sh");
+            expect(app.replaceWithText("#!/bin/sh\ntouch '" + started.getFullPathName() + "'\n", false, false, "\n"));
+            expect(app.setExecutePermission(true));
+            // The old app: here a child that quits after a second, left
+            // unreaped, as a parent that never waits leaves it.
+            const auto old = fork();
+            if (old == 0) {
+                usleep(1000000);
+                _exit(0);
+            }
+            expect(old > 0);
+            expect(osci::UpdateRestart::launchAfterExit(app, static_cast<int>(old), 10));
+            juce::Thread::sleep(400);
+            expect(!started.exists(), "not while the old one runs");
+            for (int wait = 0; wait < 50 && !started.exists(); ++wait) {
+                juce::Thread::sleep(100);
+            }
+            expect(started.existsAsFile(), "once it has quit, even before it's reaped");
+            int status = 0;
+            waitpid(old, &status, 0);
+            expect(!osci::UpdateRestart::launchAfterExit(directory.getChildFile("missing"), static_cast<int>(old)));
+            expect(directory.deleteRecursively());
+        }
+#endif
+
+        beginTest("Download cleanup preserves recent, pending and unrelated files");
+        {
+            const auto directory = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getNonexistentChildFile("osci-download-cleanup-test", {}, false);
+            expect(directory.createDirectory().wasOk());
+            const auto old = directory.getChildFile("osci-render-old.pkg");
+            const auto recent = directory.getChildFile("sosci-recent.pkg");
+            const auto pending = directory.getChildFile("sosci-pending.pkg");
+            const auto unrelated = directory.getChildFile("notes.txt");
+            const auto nested = directory.getChildFile("osci-render-folder").getChildFile("osci-render-old.pkg");
+            expect(nested.getParentDirectory().createDirectory().wasOk());
+            for (const auto& file : { old, recent, pending, unrelated, nested }) {
+                expect(file.replaceWithText("test"));
+                expect(file.setLastModificationTime(juce::Time::getCurrentTime() - juce::RelativeTime::days(8)));
+            }
+            expect(recent.setLastModificationTime(juce::Time::getCurrentTime()));
+            osci::Downloader::deleteOldDownloads(directory, { pending });
+            expect(!old.exists());
+            for (const auto& file : { recent, pending, unrelated, nested }) {
+                expect(file.existsAsFile());
+            }
+            expect(directory.deleteRecursively());
+        }
 
         beginTest("Legal documents share acknowledgement without enabling identification");
         {
@@ -774,7 +916,89 @@ public:
         expectEquals (osci::HardwareInfo::getDefaultStorageDirectory ("osci-render").getFileName(),
                       juce::String ("osci-render"));
 
+        runTransferTests();
+
         resetTestVerifier();
+    }
+
+    void runTransferTests() {
+        using Failure = osci::HttpTransfer::Failure;
+
+        beginTest ("HTTP transfer reads a response and its request id");
+        {
+            MisbehavingServer server (MisbehavingServer::Mode::Respond);
+            juce::MemoryOutputStream sink;
+            const auto transfer = fetch (server.url(), sink);
+            expect (transfer.succeeded(), transfer.summary());
+            expectEquals (transfer.statusCode, 200);
+            expectEquals ((int) sink.getDataSize(), 1000);
+            expectEquals (transfer.requestId, juce::String ("req-123"));
+            expect (!transfer.summary().contains ("secret"), "the summary must not include the query string");
+        }
+
+        beginTest ("HTTP transfer names a server that never responds");
+        {
+            MisbehavingServer server (MisbehavingServer::Mode::NeverRespond);
+            juce::MemoryOutputStream sink;
+            const auto transfer = fetch (server.url(), sink);
+            expect (transfer.failure == Failure::NoResponse, transfer.summary());
+            expectEquals (transfer.reached, juce::String ("connected"));
+            expect (transfer.isTransient());
+            expect (transfer.explanation ("the download server").contains ("didn't start sending"));
+        }
+
+        beginTest ("HTTP transfer names a download that stalls");
+        {
+            MisbehavingServer server (MisbehavingServer::Mode::Stall);
+            juce::MemoryOutputStream sink;
+            const auto transfer = fetch (server.url(), sink);
+            expect (transfer.failure == Failure::Stalled, transfer.summary());
+            expectEquals (transfer.bytesReceived, (juce::int64) 1000);
+        }
+
+        beginTest ("HTTP transfer names a connection that drops");
+        {
+            MisbehavingServer server (MisbehavingServer::Mode::Drop);
+            juce::MemoryOutputStream sink;
+            const auto transfer = fetch (server.url(), sink);
+            expect (transfer.failure == Failure::Interrupted, transfer.summary());
+            expect (transfer.isTransient());
+        }
+
+        beginTest ("HTTP transfer names a refused connection");
+        {
+            juce::StreamingSocket probe;
+            probe.createListener (0, "127.0.0.1");
+            const auto port = probe.getBoundPort();
+            probe.close();
+            juce::MemoryOutputStream sink;
+            const auto transfer = fetch ("http://127.0.0.1:" + juce::String (port) + "/", sink);
+            expect (transfer.failure == Failure::Connect, transfer.summary());
+            expect (transfer.systemCode.isNotEmpty(), transfer.summary());
+        }
+
+        beginTest ("HTTP transfer names a host that doesn't exist");
+        {
+            juce::MemoryOutputStream sink;
+            const auto transfer = fetch ("https://osci-transfer-test.invalid/", sink, 5000);
+            expect (transfer.failure == Failure::NameLookup || transfer.failure == Failure::Offline, transfer.summary());
+        }
+
+        beginTest ("Support log keeps recent redacted lines");
+        {
+            osci::SupportLog::clear();
+            osci::SupportLog::add ("one");
+            osci::SupportLog::add ("two");
+            const auto details = osci::SupportLog::details ("Something failed");
+            expect (details.contains ("Error: Something failed"));
+            expect (details.contains ("two"));
+            for (int i = 0; i < 100; ++i) {
+                osci::SupportLog::add ("line " + juce::String (i));
+            }
+            expectEquals (osci::SupportLog::recent().size(), 60);
+            expect (osci::SupportLog::recent()[59].endsWith ("line 99"));
+            osci::SupportLog::clear();
+        }
     }
 };
 

@@ -1,0 +1,122 @@
+{
+  "name": "Text animations",
+  "description": "Each word arrives the way it says, one after another on one track. Select a word and change its Animation in Properties, or double-click it to write your own.",
+  "picture": 7.0,
+  "duration": 10,
+  "fps": 60,
+  "export": {
+    "width": 1920,
+    "height": 1080
+  },
+  "beam": {
+    "intensity": 10,
+    "persistence": 0.1,
+    "glow": 0.25
+  },
+  "objects": [
+    {
+      "name": "typewriter",
+      "text": "typewriter",
+      "track": "Words",
+      "start": 0.0,
+      "duration": 2.0,
+      "typography": {
+        "bold": true,
+        "align": "centre",
+        "tracking": 0.04,
+        "animation": "typewriter",
+        "characterDelay": 0.07,
+        "hold": 30
+      },
+      "properties": {
+        "scale.x": 1.1,
+        "scale.y": 1.1,
+        "position.y": -0.05
+      }
+    },
+    {
+      "name": "rise",
+      "text": "rise",
+      "track": "Words",
+      "start": 2.0,
+      "duration": 2.0,
+      "typography": {
+        "bold": true,
+        "align": "centre",
+        "tracking": 0.04,
+        "animation": "rise",
+        "characterDelay": 0.06,
+        "characterDuration": 0.4,
+        "hold": 30
+      },
+      "properties": {
+        "scale.x": 1.1,
+        "scale.y": 1.1,
+        "position.y": -0.05
+      }
+    },
+    {
+      "name": "pop",
+      "text": "pop",
+      "track": "Words",
+      "start": 4.0,
+      "duration": 2.0,
+      "typography": {
+        "bold": true,
+        "align": "centre",
+        "tracking": 0.04,
+        "animation": "pop",
+        "characterDelay": 0.06,
+        "characterDuration": 0.4,
+        "hold": 30
+      },
+      "properties": {
+        "scale.x": 1.1,
+        "scale.y": 1.1,
+        "position.y": -0.05
+      }
+    },
+    {
+      "name": "wave",
+      "text": "wave",
+      "track": "Words",
+      "start": 6.0,
+      "duration": 2.0,
+      "typography": {
+        "bold": true,
+        "align": "centre",
+        "tracking": 0.04,
+        "animation": "wave",
+        "characterDelay": 0.06,
+        "characterDuration": 1.0,
+        "hold": 30
+      },
+      "properties": {
+        "scale.x": 1.1,
+        "scale.y": 1.1,
+        "position.y": -0.05
+      }
+    },
+    {
+      "name": "scatter",
+      "text": "scatter",
+      "track": "Words",
+      "start": 8.0,
+      "duration": 2.0,
+      "typography": {
+        "bold": true,
+        "align": "centre",
+        "tracking": 0.04,
+        "animation": "scatter",
+        "characterDelay": 0.04,
+        "characterDuration": 0.6,
+        "hold": 30
+      },
+      "properties": {
+        "scale.x": 1.1,
+        "scale.y": 1.1,
+        "position.y": -0.05
+      }
+    }
+  ]
+}

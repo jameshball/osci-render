@@ -4,7 +4,7 @@
 #include <osci_gui/osci_gui.h>
 #include "../ModulationState.h"
 
-#ifndef SOSCI
+#if OSCI_RENDER_MODULATION_UI
 class OscirenderAudioProcessor;
 #endif
 
@@ -74,7 +74,7 @@ public:
 
     void mouseDown(const juce::MouseEvent& event) override;
 
-#ifndef SOSCI
+#if OSCI_RENDER_MODULATION_UI
     // Wire standard modulation callbacks (LFO + envelope drop, query) to the processor.
     // Call this after construction to enable modulation for this slider.
     void wireModulation(OscirenderAudioProcessor& processor);
@@ -119,13 +119,8 @@ private:
 
     std::unique_ptr<osci::SvgButton> sidechainButton;
 
-    osci::SvgButton linkButton = osci::SvgButton(effect.parameters[index]->name + " Link",
-        BinaryData::link_svg,
-        juce::Colours::white,
-        juce::Colours::red,
-        nullptr,
-        BinaryData::link_svg
-    );
+    // A broken chain while off, a chain while linked (osci::icons).
+    osci::SvgButton linkButton = osci::SvgButton(effect.parameters[index]->name + " Link", osci::icons::svgOf(osci::icons::linkOffPath), juce::Colours::white, juce::Colours::red, nullptr, osci::icons::svgOf(osci::icons::linkPath));
 
     osci::ContextMenuLabel label;
 

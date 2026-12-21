@@ -718,7 +718,7 @@ void OscirenderAudioProcessor::processBlockInternal(juce::AudioBuffer<float>& bu
             numSamples,
             kDefaultEnvelopeAttack, kDefaultEnvelopeRelease,
             (float)sampleRate,
-            kIdentityCurve);
+            kDefaultVolumeCurve);
     }
 
     // Pre-animate all effects for this block BEFORE rendering

@@ -13,6 +13,7 @@ struct VideoBackendState {
     std::atomic<bool> blockWrites { false };
     bool failWrites = false;
     bool failFinish = false;
+    std::atomic<bool> blockFinish { false };
     bool running = false;
 };
 
@@ -37,9 +38,13 @@ public:
         return !state->failWrites;
     }
 
-    bool finish() override {
+    bool finish(const std::function<bool()>& shouldAbort) override {
+        while (state->blockFinish.load() && !(shouldAbort != nullptr && shouldAbort())) {
+            juce::Thread::sleep(1);
+        }
+        const bool aborted = state->blockFinish.load();
         state->running = false;
-        return !state->failFinish;
+        return !state->failFinish && !aborted;
     }
 
 private:
@@ -223,6 +228,33 @@ public:
         expect(failingSession.hasFailed());
         expect(failingSession.getFailureMessage().contains("finish"));
         videoState->failFinish = false;
+
+        beginTest("Stopping capture is immediate while the encoder finishes in the background");
+        expect(static_cast<bool>(failingSession.start(configuration)));
+        auto lastFrame = failingSession.acquireVideoFrame();
+        expect(lastFrame.isValid());
+        lastFrame.submit();
+        failingSession.stopCapture();
+        expect(!failingSession.isRecording());
+        expect(!failingSession.acquireVideoFrame().isValid());
+        videoState->blockFinish = true;
+        std::atomic<bool> slowFinishReturned { false };
+        std::thread slowFinishThread([&] {
+            failingSession.finish();
+            slowFinishReturned.store(true);
+        });
+        juce::Thread::sleep(50);
+        expect(!slowFinishReturned.load());
+        videoState->blockFinish = false;
+        slowFinishThread.join();
+        expect(!failingSession.hasFailed());
+
+        beginTest("An encoder stopped before it finishes reports a failure");
+        expect(static_cast<bool>(failingSession.start(configuration)));
+        videoState->blockFinish = true;
+        failingSession.finish([] { return true; });
+        videoState->blockFinish = false;
+        expect(failingSession.hasFailed());
 
         beginTest("Invalid configurations fail without starting a backend");
         LiveRecordingSession invalidSession(std::make_unique<FakeVideoRecordingBackend>(std::make_shared<VideoBackendState>()),
