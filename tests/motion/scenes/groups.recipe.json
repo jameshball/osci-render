@@ -1,0 +1,20 @@
+{
+  "name": "Groups",
+  "description": "A cart whose arm turns within it, seen by a camera that rides on it and by one that looks at it.",
+  "duration": 2, "fps": 60,
+  "groups": [
+    {"name": "Cart", "keys": {"position.x": [[0, -0.6, "linear"], [2, 0.6, "linear"]]}},
+    {"name": "Arm", "parent": "Cart", "properties": {"position.y": 0.3, "scale.x": 0.5, "scale.y": 0.5, "scale.z": 0.5, "colour.brightness": 60}}
+  ],
+  "objects": [
+    {"name": "Base", "generator": "box", "group": "Cart", "properties": {"generator.width": 0.6, "generator.height": 0.2, "generator.depth": 0.4}},
+    {"name": "Hand", "generator": "box", "group": "Arm", "properties": {"position.x": 0.5, "generator.width": 0.4, "generator.height": 0.2, "generator.depth": 0.2}},
+    {"name": "Post", "generator": "box", "properties": {"position.z": -0.8, "generator.width": 0.2, "generator.height": 0.8, "generator.depth": 0.2}}
+  ],
+  "cameras": [
+    {"name": "Riding", "group": "Cart", "properties": {"position.z": 3, "position.y": 0.4}},
+    {"name": "Watching", "lookAt": "Cart", "properties": {"position.x": 1.5, "position.y": 1, "position.z": 2.5}}
+  ],
+  "cuts": [{"camera": "Riding", "start": 0, "duration": 1}, {"camera": "Watching", "start": 1, "duration": 1}],
+  "modulators": [{"name": "Turn", "waveform": "saw", "rate": 0.5, "routes": [{"to": "Arm", "property": "rotation.y", "amount": 180}]}]
+}

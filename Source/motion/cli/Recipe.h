@@ -75,6 +75,13 @@ inline juce::File appFFmpeg() {
 // between in time (each cut {"camera", "start", "duration"}):
 //   "cameras": [{"name": "Wide", ...as "camera"...}, {"name": "Close", ...}],
 //   "cuts": [{"camera": "Wide", "start": 0, "duration": 2}, {"camera": "Close", "start": 2, "duration": 2}]
+// Groups move what is in them together, as the app's do: each has its own
+// properties, keys and effects (keyed in the project's time), sits in an
+// earlier group if it names a "parent", and an object or a camera joins one
+// by naming it. Modulators drive a group, and cameras look at one, by name:
+//   "groups": [{"name": "Car", "properties": {"position.y": -0.3}, "keys": {"rotation.z": [[0, 0], [2, 3]]}},
+//              {"name": "Body", "parent": "Car"}],
+//   "objects": [{"name": "Shell", "file": "car.obj", "group": "Body"}, ...]
 // Files are found beside the recipe.
 class Recipe {
 public:
@@ -144,6 +151,13 @@ private:
         if (beamSettings != nullptr) {
             for (const auto& [name, value] : beamSettings->getProperties()) { project.beam.properties[name.toString().toStdString()] = Curve(static_cast<double>(value)); }
         }
+        const auto* groups = recipe["groups"].getArray();
+        if (groups != nullptr) {
+            for (const auto& group : *groups) {
+                const auto added = addGroup(group);
+                if (added.failed()) { return juce::Result::fail(group["name"].toString() + ": " + added.getErrorMessage()); }
+            }
+        }
         const auto* objects = recipe["objects"].getArray();
         if (objects == nullptr || objects->isEmpty()) { return juce::Result::fail("A recipe needs \"objects\" to draw."); }
         for (const auto& object : *objects) {
@@ -209,6 +223,41 @@ private:
 
     static double number(const juce::var& object, const char* name, double otherwise) {
         return object.hasProperty(name) ? static_cast<double>(object[name]) : otherwise;
+    }
+
+    juce::Result addGroup(const juce::var& settings) {
+        Group group;
+        group.id = next++;
+        const auto name = settings["name"].toString();
+        if (name.isEmpty()) { return juce::Result::fail("A group needs a \"name\"."); }
+        if (named.contains(name)) { return juce::Result::fail("Something else is already called \"" + name + "\"."); }
+        group.name = name.toStdString();
+        if (settings.hasProperty("parent")) {
+            const auto parent = groupNamed(settings["parent"].toString());
+            if (parent == 0) { return juce::Result::fail("A group's parent is a group named before it, not \"" + settings["parent"].toString() + "\"."); }
+            group.parent = parent;
+        }
+        const auto set = setProperties(group.properties, settings, project.duration);
+        if (set.failed()) { return set; }
+        if (settings.hasProperty("effects")) {
+            const auto added = addEffects(group.effects, settings["effects"], project.duration);
+            if (added.failed()) { return juce::Result::fail("effects: " + added.getErrorMessage()); }
+        }
+        project.groups.push_back(group);
+        named[name] = group.id;
+        return juce::Result::ok();
+    }
+    // The group of a name (0 if no group has it).
+    Id groupNamed(const juce::String& name) const {
+        const auto found = named.find(name);
+        return found != named.end() && findGroup(project, found->second) != nullptr ? found->second : 0;
+    }
+    // The group an object or a camera names to join (0 for none).
+    juce::Result joinedGroup(const juce::var& settings, Id& group) const {
+        group = 0;
+        if (!settings.hasProperty("group")) { return juce::Result::ok(); }
+        group = groupNamed(settings["group"].toString());
+        return group != 0 ? juce::Result::ok() : juce::Result::fail("There is no group \"" + settings["group"].toString() + "\".");
     }
 
     juce::Result addObject(const juce::var& object) {
@@ -292,6 +341,9 @@ private:
             const auto added = addEffects(clip.effects, object["effects"], clip.duration);
             if (added.failed()) { return juce::Result::fail("effects: " + added.getErrorMessage()); }
         }
+        Id group = 0;
+        const auto joined = joinedGroup(object, group);
+        if (joined.failed()) { return joined; }
         project.assets.push_back(asset);
         named[name] = clip.id;
         // Objects naming the same "track" share it, one after another.
@@ -300,11 +352,13 @@ private:
         if (shared != project.tracks.end()) {
             auto& track = itemAt(project.tracks, static_cast<std::size_t>(std::distance(project.tracks.begin(), shared)));
             if (track.kind != (asset->audio != nullptr ? TrackKind::audio : TrackKind::visual) || !track.insert(clip, project.tempo())) { return juce::Result::fail("It doesn't fit on the track \"" + trackName + "\" (another clip is there, or it's another kind)."); }
+            if (object.hasProperty("group") && track.group != group) { return juce::Result::fail("Clips on the track \"" + trackName + "\" are in one group."); }
         } else {
             Track track;
             track.id = next++;
             track.name = trackName.isNotEmpty() ? trackName.toStdString() : clip.name;
             track.kind = asset->audio != nullptr ? TrackKind::audio : TrackKind::visual;
+            track.group = group;
             track.insert(clip, project.tempo());
             project.tracks.push_back(track);
         }
@@ -330,6 +384,8 @@ private:
         }
         const auto set = setProperties(camera.properties, settings, project.duration);
         if (set.failed()) { return set; }
+        const auto joined = joinedGroup(settings, camera.parent);
+        if (joined.failed()) { return joined; }
         if (settings.hasProperty("path")) {
             const auto followed = cameraPath(camera, settings["path"]);
             if (followed.failed()) { return juce::Result::fail("path: " + followed.getErrorMessage()); }
