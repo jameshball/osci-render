@@ -441,6 +441,7 @@ private:
     juce::HyperlinkButton needLicenseLink;
     juce::TextButton premiumInstallButton;
     double progressValue = 0.0;
+    int downloadStageSerial = 0;
     InstallerProgressBar progressBar;
     std::unique_ptr<osci::LicenseHelpOverlay> supportOverlay;
 
@@ -1035,20 +1036,25 @@ private:
             config.downloadDirectory = osci::HardwareInfo::getDefaultStorageDirectory ("osci-installer")
                 .getChildFile ("downloads");
             osci::Downloader downloader (std::move (config));
-            result = downloader.downloadAndVerify (*version, token, [safeThis] (double fraction, juce::int64 downloadedBytes) {
+            const auto onProgress = [safeThis] (double fraction, juce::int64 downloadedBytes) {
                 juce::MessageManager::callAsync ([safeThis, fraction, downloadedBytes] {
                     if (safeThis == nullptr) {
                         return;
                     }
 
                     safeThis->progressValue = fraction >= 0.0 ? fraction * 0.7 : -1.0;
-                    const auto status = fraction >= 1.0
-                        ? juce::String ("Verifying package...")
-                        : "Downloading " + juce::File::descriptionOfSizeInBytes (downloadedBytes);
-                    safeThis->statusLabel.setText (status, juce::dontSendNotification);
+                    safeThis->statusLabel.setText ("Downloading " + juce::File::descriptionOfSizeInBytes (downloadedBytes), juce::dontSendNotification);
                     safeThis->refreshUi();
                 });
-            });
+            };
+            const auto onStage = [safeThis] (osci::Downloader::Stage stage) {
+                juce::MessageManager::callAsync ([safeThis, stage] {
+                    if (safeThis != nullptr) {
+                        safeThis->showDownloadStage (stage);
+                    }
+                });
+            };
+            result = downloader.downloadAndVerify (*version, token, onProgress, onStage);
 
             if (result.wasOk()) {
                 installerFile = downloader.getDownloadedFile();
@@ -1114,6 +1120,42 @@ private:
             juce::Thread::sleep (120);
         };
 
+        if (juce::String (requestedResult) == "download-timeout") {
+            // A download that never starts: the stages, the long-wait hint and
+            // the error a user would see, with no network involved.
+            const auto postStage = [safeThis] (osci::Downloader::Stage stage, int holdMs) {
+                juce::MessageManager::callAsync ([safeThis, stage] {
+                    if (safeThis != nullptr) {
+                        safeThis->showDownloadStage (stage);
+                    }
+                });
+                juce::Thread::sleep (holdMs);
+            };
+            postStage (osci::Downloader::Stage::RequestingLink, 400);
+            postStage (osci::Downloader::Stage::Connecting, 12000);
+            postStage (osci::Downloader::Stage::Retrying, 1500);
+            postStage (osci::Downloader::Stage::Connecting, 1500);
+
+            osci::HttpTransfer transfer;
+            transfer.host = "example-storage.r2.cloudflarestorage.com";
+            transfer.failure = osci::HttpTransfer::Failure::NoResponse;
+            transfer.reached = "secured";
+            transfer.secondsTotal = osci::Downloader::responseTimeoutMs / 1000.0;
+            transfer.addressFamily = "IPv4";
+            transfer.proxy = "none";
+            transfer.systemCode = "timeout";
+            transfer.systemMessage = "no response for 150 s";
+            osci::SupportLog::add ("GET " + transfer.host + "/osci-releases/test.pkg: " + transfer.summary().fromFirstOccurrenceOf (" -> ", false, false));
+            const auto result = failWithContext ("Could not download " + request.productName + " " + request.variant + " 9.9.9.9",
+                                                 juce::Result::fail (transfer.explanation ("the download server")));
+            juce::MessageManager::callAsync ([safeThis, request = std::move (request), result] {
+                if (safeThis != nullptr) {
+                    safeThis->handleInstallResult (request, result, std::nullopt, {}, {});
+                }
+            });
+            return;
+        }
+
         postProgress (0.2, "Downloading verified test package...");
         postProgress (0.55, "Validating test package...");
         postProgress (0.85, "Installing application and plugins...");
@@ -1144,6 +1186,38 @@ private:
         });
     }
 #endif
+
+    void showDownloadStage (osci::Downloader::Stage stage) {
+        using Stage = osci::Downloader::Stage;
+        const auto serial = ++downloadStageSerial;
+        juce::String text;
+        switch (stage) {
+            case Stage::RequestingLink: text = "Preparing download..."; break;
+            case Stage::Connecting: text = "Connecting to the download server..."; break;
+            case Stage::Retrying: text = "The download didn't start. Trying again..."; break;
+            case Stage::Verifying: text = "Verifying package..."; break;
+            case Stage::Downloading: return;
+        }
+
+        if (stage != Stage::Verifying) {
+            progressValue = -1.0;
+        }
+        statusLabel.setText (text, juce::dontSendNotification);
+        refreshUi();
+
+        // Security software can hold a download while it checks it, which
+        // looks like nothing happening, so say so if the wait gets long.
+        if (stage == Stage::Connecting) {
+            const juce::Component::SafePointer<InstallerComponent> safeThis (this);
+            juce::Timer::callAfterDelay (10000, [safeThis, serial] {
+                if (safeThis != nullptr && safeThis->downloadStageSerial == serial) {
+                    safeThis->statusLabel.setText ("Still waiting for the download to start. Security software or a VPN may be checking it first.",
+                                                   juce::dontSendNotification);
+                    safeThis->refreshUi();
+                }
+            });
+        }
+    }
 
     static juce::Result preparePremiumToken (osci::LicenseManager& licenseManager,
                                              const juce::String& licenseKey,
@@ -1178,6 +1252,7 @@ private:
                               const std::optional<osci::VersionInfo>& version,
                               const juce::File& installerFile,
                               const osci::LinuxInstaller::Report& installReport) {
+        ++downloadStageSerial;
 #if JUCE_LINUX
         if (installThread != nullptr) {
             installThread->stopThread (-1);

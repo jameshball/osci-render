@@ -144,6 +144,74 @@ namespace
         output.flush();
         return archive;
     }
+
+    // A local HTTP server that misbehaves in one chosen way, for the transfer tests.
+    class MisbehavingServer : private juce::Thread
+    {
+    public:
+        enum class Mode { Respond, NeverRespond, Stall, Drop };
+
+        explicit MisbehavingServer (Mode modeToUse) : juce::Thread ("MisbehavingServer"), mode (modeToUse) {
+            listener.createListener (0, "127.0.0.1");
+            startThread();
+        }
+
+        ~MisbehavingServer() override {
+            signalThreadShouldExit();
+            listener.close();
+            stopThread (5000);
+        }
+
+        juce::String url() const { return "http://127.0.0.1:" + juce::String (listener.getBoundPort()) + "/file.bin?token=secret"; }
+
+    private:
+        Mode mode;
+        juce::StreamingSocket listener;
+
+        void run() override {
+            std::unique_ptr<juce::StreamingSocket> client (listener.waitForNextConnection());
+            if (client == nullptr) {
+                return;
+            }
+
+            char request[4096] {};
+            client->waitUntilReady (true, 2000);
+            client->read (request, sizeof (request) - 1, false);
+
+            if (mode == Mode::NeverRespond) {
+                waitWhileRunning (10000);
+                return;
+            }
+
+            const juce::String body = juce::String::repeatedString ("x", 1000);
+            const auto length = mode == Mode::Respond ? body.length() : 100000;
+            const auto headers = "HTTP/1.1 200 OK\r\nContent-Length: " + juce::String (length)
+                               + "\r\nX-Request-Id: req-123\r\nConnection: close\r\n\r\n";
+            client->write (headers.toRawUTF8(), headers.getNumBytesAsUTF8());
+            client->write (body.toRawUTF8(), body.getNumBytesAsUTF8());
+
+            if (mode == Mode::Stall) {
+                waitWhileRunning (10000);
+            }
+            client->close();
+        }
+
+        void waitWhileRunning (int milliseconds) {
+            const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) milliseconds;
+            while (!threadShouldExit() && juce::Time::getMillisecondCounter() < end) {
+                juce::Thread::sleep (20);
+            }
+        }
+    };
+
+    osci::HttpTransfer fetch (const juce::String& url, juce::MemoryOutputStream& sink, int timeoutMs = 1500) {
+        osci::HttpRequest request;
+        request.url = juce::URL (url);
+        request.connectTimeoutMs = timeoutMs;
+        request.responseTimeoutMs = timeoutMs;
+        request.stallTimeoutMs = timeoutMs;
+        return osci::performHttpTransfer (request, sink);
+    }
 }
 
 class LicensingModuleTest : public juce::UnitTest
@@ -848,7 +916,89 @@ public:
         expectEquals (osci::HardwareInfo::getDefaultStorageDirectory ("osci-render").getFileName(),
                       juce::String ("osci-render"));
 
+        runTransferTests();
+
         resetTestVerifier();
+    }
+
+    void runTransferTests() {
+        using Failure = osci::HttpTransfer::Failure;
+
+        beginTest ("HTTP transfer reads a response and its request id");
+        {
+            MisbehavingServer server (MisbehavingServer::Mode::Respond);
+            juce::MemoryOutputStream sink;
+            const auto transfer = fetch (server.url(), sink);
+            expect (transfer.succeeded(), transfer.summary());
+            expectEquals (transfer.statusCode, 200);
+            expectEquals ((int) sink.getDataSize(), 1000);
+            expectEquals (transfer.requestId, juce::String ("req-123"));
+            expect (!transfer.summary().contains ("secret"), "the summary must not include the query string");
+        }
+
+        beginTest ("HTTP transfer names a server that never responds");
+        {
+            MisbehavingServer server (MisbehavingServer::Mode::NeverRespond);
+            juce::MemoryOutputStream sink;
+            const auto transfer = fetch (server.url(), sink);
+            expect (transfer.failure == Failure::NoResponse, transfer.summary());
+            expectEquals (transfer.reached, juce::String ("connected"));
+            expect (transfer.isTransient());
+            expect (transfer.explanation ("the download server").contains ("didn't start sending"));
+        }
+
+        beginTest ("HTTP transfer names a download that stalls");
+        {
+            MisbehavingServer server (MisbehavingServer::Mode::Stall);
+            juce::MemoryOutputStream sink;
+            const auto transfer = fetch (server.url(), sink);
+            expect (transfer.failure == Failure::Stalled, transfer.summary());
+            expectEquals (transfer.bytesReceived, (juce::int64) 1000);
+        }
+
+        beginTest ("HTTP transfer names a connection that drops");
+        {
+            MisbehavingServer server (MisbehavingServer::Mode::Drop);
+            juce::MemoryOutputStream sink;
+            const auto transfer = fetch (server.url(), sink);
+            expect (transfer.failure == Failure::Interrupted, transfer.summary());
+            expect (transfer.isTransient());
+        }
+
+        beginTest ("HTTP transfer names a refused connection");
+        {
+            juce::StreamingSocket probe;
+            probe.createListener (0, "127.0.0.1");
+            const auto port = probe.getBoundPort();
+            probe.close();
+            juce::MemoryOutputStream sink;
+            const auto transfer = fetch ("http://127.0.0.1:" + juce::String (port) + "/", sink);
+            expect (transfer.failure == Failure::Connect, transfer.summary());
+            expect (transfer.systemCode.isNotEmpty(), transfer.summary());
+        }
+
+        beginTest ("HTTP transfer names a host that doesn't exist");
+        {
+            juce::MemoryOutputStream sink;
+            const auto transfer = fetch ("https://osci-transfer-test.invalid/", sink, 5000);
+            expect (transfer.failure == Failure::NameLookup || transfer.failure == Failure::Offline, transfer.summary());
+        }
+
+        beginTest ("Support log keeps recent redacted lines");
+        {
+            osci::SupportLog::clear();
+            osci::SupportLog::add ("one");
+            osci::SupportLog::add ("two");
+            const auto details = osci::SupportLog::details ("Something failed");
+            expect (details.contains ("Error: Something failed"));
+            expect (details.contains ("two"));
+            for (int i = 0; i < 100; ++i) {
+                osci::SupportLog::add ("line " + juce::String (i));
+            }
+            expectEquals (osci::SupportLog::recent().size(), 60);
+            expect (osci::SupportLog::recent()[59].endsWith ("line 99"));
+            osci::SupportLog::clear();
+        }
     }
 };
 
