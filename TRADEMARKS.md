@@ -38,6 +38,21 @@ by the project authors, unless you have permission.
 Nominative use (e.g. "based on osci-render") is generally fine; using the name/logo
 as the primary branding of your fork or in a way that implies endorsement is not.
 
+## Distributing your own builds
+
+If you distribute your own builds (binaries, installers or release archives), you must:
+
+- give the apps, plugins and installers a different name, not "osci-render", "sosci" or
+  "osci-motion" (product names in the `.jucer` files and `packaging/`);
+- replace every logo, icon and wordmark listed in the branding notices, including app and
+  plugin icons, installer artwork and the logos shown inside the apps;
+- change the company, publisher and manufacturer details (`companyName`,
+  `pluginManufacturer`, `pluginManufacturerCode`, bundle identifiers, `companyWebsite`,
+  `companyEmail`, and the installer publisher and URL) so the build isn't attributed to
+  the project's author;
+- remove links that send users to the official website, store or support address for
+  help with your build.
+
 ## Permission
 
 If you would like permission to use the osci-render/sosci/osci-motion branding (e.g. for
