@@ -931,11 +931,19 @@ private:
             const auto version = latestInstallable(request.productSlug, request.variant, result);
             juce::MessageManager::callAsync([owner, path, result, version] {
                 if (owner == nullptr) { return; }
-                owner->setBusy(false, {});
-                if (result.failed() || !version.has_value()) {
-                    owner->statusLabel.setText("Could not check installation details. Please try again.", juce::dontSendNotification);
+                if (result.failed()) {
+                    const auto message = errorWithContext("Could not check installation details", result.getErrorMessage());
+                    owner->endAttempt(message);
+                    osci::InstallPrompt::showError(owner.getComponent(), "Install failed", message);
                     return;
                 }
+                if (!version.has_value()) {
+                    const auto message = juce::String("No release is available to install right now. Please try again later.");
+                    owner->endAttempt(message);
+                    osci::InstallPrompt::showError(owner.getComponent(), "Install failed", message);
+                    return;
+                }
+                owner->setBusy(false, {});
                 const auto documents = version->legal;
                 if (!osci::LegalState::valid(documents)) {
                     owner->statusLabel.setText("The release documents could not be verified.", juce::dontSendNotification);
@@ -972,6 +980,15 @@ private:
             runInstallRequest (safeThis, request);
         });
 #endif
+    }
+
+    // Ends a failed or cancelled attempt. The free install has no button of its own, so it
+    // goes back to the free/premium choice to be tried again.
+    void endAttempt(const juce::String& message) {
+        if (currentPath == InstallPath::OsciRenderFree) {
+            currentPath = InstallPath::None;
+        }
+        setBusy(false, message);
     }
 
     void setBusy (bool shouldBeBusy, const juce::String& message) {
@@ -1225,7 +1242,7 @@ private:
 #endif
         if (result.failed()) {
             progressValue = 0.0;
-            setBusy (false, result.getErrorMessage());
+            endAttempt(result.getErrorMessage());
             osci::InstallPrompt::showError (this, "Install failed", result.getErrorMessage());
             return;
         }
@@ -1233,7 +1250,7 @@ private:
         if (!version.has_value() || !installerFile.existsAsFile()) {
             progressValue = 0.0;
             const auto message = "The installer downloaded, but the installer file was not found on disk.";
-            setBusy (false, message);
+            endAttempt(message);
             osci::InstallPrompt::showError (this, "Install failed", message);
             return;
         }
@@ -1273,7 +1290,7 @@ private:
                 if (launchResult.failed()) {
                     if (safeThis != nullptr) {
                         safeThis->progressValue = 0.0;
-                        safeThis->setBusy (false, launchResult.getErrorMessage());
+                        safeThis->endAttempt(launchResult.getErrorMessage());
                         osci::InstallPrompt::showError (safeThis.getComponent(), "Install failed",
                                                        launchResult.getErrorMessage());
                     }
@@ -1286,7 +1303,8 @@ private:
             },
             [safeThis] {
                 if (safeThis != nullptr) {
-                    safeThis->setBusy (false, "Install cancelled.");
+                    safeThis->progressValue = 0.0;
+                    safeThis->endAttempt("Install cancelled.");
                 }
             }
         });
