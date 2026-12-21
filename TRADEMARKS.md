@@ -1,7 +1,7 @@
 # Trademarks and branding
 
-"osci-render" and "sosci" are project names used to identify this software.
-The osci-render and sosci names, logos, and other branding assets are protected by
+"osci-render", "sosci" and "osci-motion" are project names used to identify this software.
+The osci-render, sosci and osci-motion names, logos, and other branding assets are protected by
 trademark/passing-off law and by copyright.
 
 ## License scope clarification
@@ -31,7 +31,7 @@ See the per-directory notices in those folders for which files are considered br
 
 You may copy, modify, and redistribute the GPLv3-licensed code.
 
-If you distribute a modified build or fork, do not use the osci-render/sosci names
+If you distribute a modified build or fork, do not use the osci-render/sosci/osci-motion names
 or logos in a way that suggests your build is the official project or is endorsed
 by the project authors, unless you have permission.
 
@@ -40,5 +40,5 @@ as the primary branding of your fork or in a way that implies endorsement is not
 
 ## Permission
 
-If you would like permission to use the osci-render/sosci branding (e.g. for
+If you would like permission to use the osci-render/sosci/osci-motion branding (e.g. for
 packaging, marketing, or redistribution), please contact the project maintainer.
