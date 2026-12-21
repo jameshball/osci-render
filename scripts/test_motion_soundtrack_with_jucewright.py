@@ -95,20 +95,20 @@ try:
         raise RuntimeError("Audio gain undo failed")
     step("show gain graph", "click", "--name", "Graph", "--class", "osci::TabBar::Tab", "--exact")
     step("gain graph screenshot", "screenshot", "--file", session.artifact_dir / "soundtrack-gain.png")
-    # Output in the top bar opens a panel: the sound's outputs, the beam's
-    # form and where it plays. On a device with two outputs the beam takes
-    # them from the sound.
+    # Output in the top bar opens a panel: the audio tracks' outputs, the
+    # scope signal's form and where each part of it plays. On a device with two
+    # outputs the scope takes them from the audio.
     step("widen workspace", "resize-window", "--w", 1440, "--h", 800)
     step("open output", "click", "--class", "MotionOutputButton", "--exact")
-    step("select XY output", "select-option", "--name", "Beam form", "--exact", "--text", "XY")
-    for variable, form, needs in (("MOTION_TEST_XYRGB", "XYRGB", "five"), ("MOTION_TEST_XYZ", "XYZ", "three")):
+    step("select XY output", "select-option", "--name", "Scope signal form", "--exact", "--text", "XY")
+    for variable, form, needs in (("MOTION_TEST_XYRGB", "XYRGB with colour", "five"), ("MOTION_TEST_XYZ", "XYZ with brightness", "three")):
         if os.environ.get(variable) != "1":
             continue
-        step("enable " + needs + " channel output", "select-option", "--name", "Beam form", "--exact", "--text", form)
-        output = find(snapshot(), lambda node: node.get("componentName") == "Beam form")
+        step("enable " + needs + " channel output", "select-option", "--name", "Scope signal form", "--exact", "--text", form)
+        output = find(snapshot(), lambda node: node.get("componentName") == "Scope signal form")
         if output is None or str(output.get("value", "")) != form:
             raise RuntimeError(needs.capitalize() + "-channel device configuration failed")
-        step(needs + " channel output screenshot", "screenshot", "--source", "native", "--file", session.artifact_dir / (form.lower() + "-output.png"))
+        step(needs + " channel output screenshot", "screenshot", "--source", "native", "--file", session.artifact_dir / (form.split()[0].lower() + "-output.png"))
     step("output panel screenshot", "screenshot", "--source", "native", "--file", session.artifact_dir / "output-panel.png")
     step("close output", "click", "--name", "Close output", "--exact")
     # Every Output choice exports, whatever the device has room for; the
@@ -118,13 +118,13 @@ try:
     form = find(snapshot(), lambda node: node.get("componentName") == "Audio export form")
     if form is None:
         raise RuntimeError("Export audio has no format choice")
-    for choice in ("Sound", "Beam XY", "Beam XYZ", "Beam XYZ, inverted Z", "Beam XYRGB"):
+    for choice in ("Audio tracks", "Scope XY", "Scope XYZ", "Scope XYZ, inverted Z", "Scope XYRGB"):
         step("choose " + choice, "select-option", "--name", "Audio export form", "--exact", "--text", choice)
     step("export audio sheet screenshot", "screenshot", "--file", session.artifact_dir / "export-audio-sheet.png")
     step("close export audio", "click", "--name", "Cancel", "--exact")
     step("open output again", "click", "--class", "MotionOutputButton", "--exact")
-    step("turn the beam off", "select-option", "--name", "Beam form", "--exact", "--text", "Off")
-    step("restore the sound", "select-option", "--name", "Sound outputs", "--exact", "--text", "Outputs 1\u20132")
+    step("turn the scope signal off", "select-option", "--name", "Scope signal form", "--exact", "--text", "Off")
+    step("restore the audio tracks", "select-option", "--name", "Audio tracks outputs", "--exact", "--text", "Outputs 1\u20132")
     step("close output again", "click", "--name", "Close output", "--exact")
     step("return to timeline", "click", "--name", "Timeline", "--class", "osci::TabBar::Tab", "--exact")
     step("split soundtrack", "press", "command + k", "--class", "MotionTimelineView")

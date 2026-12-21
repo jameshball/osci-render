@@ -365,8 +365,8 @@ private:
     double snapDivision(int index) const;
     void refreshTiming();
     void refreshOutputChoices();
-    // A device chosen since that has too few channels for the beam's
-    // brightness plays it on X and Y, and says so.
+    // A device chosen since that has too few outputs for the routing plays
+    // what of it fits, and says so.
     void keepOutputPlayable();
     // Keyboard shortcuts are data: each command appears in a menu with its
     // shortcut and is dispatched from keyPressed when no focused view used it.
@@ -705,12 +705,15 @@ private:
     juce::Component::SafePointer<MotionOutputPanel> outputPanel;
     // The device the routing is for.
     juce::String routingDevice;
-    // Where the sound and the beam play: the Output panel, and applying a
-    // routing (the device opened with outputs enough for it).
-    // `guide`: what to do first, said in the panel until the beam is on.
+    // As many outputs as it last refused to turn on.
+    int outputsRefused = 0;
+    // Where the audio tracks and the scope signal play: the Output panel, and
+    // applying a routing (the device opened with outputs enough for it).
+    // `guide`: what to do first, said in the panel until the scope signal is on.
     void showOutputPanel(const juce::String& guide = {});
     juce::Result applyRouting(motion::OutputRouting routing);
-    bool restoreRouting();
+    juce::Result openOutputs(const motion::OutputRouting& routing);
+    std::optional<motion::OutputRouting> savedRouting();
     MotionOutputPanel::Device outputDevice() const;
     MotionPropertyInspector propertyInspector;
     MotionStatusBar statusBar;

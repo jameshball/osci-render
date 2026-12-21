@@ -311,7 +311,7 @@ void MotionEditor::setUpCompositionNavigation() {
 void MotionEditor::setUpTransport() {
     // In the status bar, as wide as its routing says.
     outputButton.onWidthChanged = [this] { resized(); };
-    outputButton.setRouting(processor.getRouting(), outputDevice().outputs > 0);
+    refreshOutputChoices();
     outputButton.onClick = [this] { showOutputPanel(); };
     playButton.setTooltip("Play / pause (Space)");
     startButton.setTooltip("Go to start (Home)");
@@ -1334,38 +1334,68 @@ void MotionEditor::keepOutputPlayable() {
     auto* holder = juce::StandalonePluginHolder::getInstance();
     auto* device = holder != nullptr ? holder->deviceManager.getCurrentAudioDevice() : nullptr;
     if (device == nullptr) { return; }
-    // Another device starts from the sound alone, or from what was chosen
-    // for it last.
+    // Another device starts from the audio tracks alone, or from what was
+    // chosen for it last.
     if (device->getName() != routingDevice) {
         routingDevice = device->getName();
+        outputsRefused = 0;
         const auto previous = processor.getRouting();
-        if (!restoreRouting()) {
-            // The scope's wiring stays: it is the scope's, whatever the interface.
-            const motion::OutputRouting plain {device->getOutputChannelNames().size() >= 2 ? 0 : motion::OutputRouting::off, motion::OutputMode::soundtrack, 0, previous.wiring};
-            processor.setRouting(plain);
-            outputButton.setRouting(plain);
+        const auto saved = savedRouting();
+        if (saved.has_value()) {
+            processor.setRouting(*saved);
+        } else {
+            // What the scope itself needs stays, whatever the interface.
+            motion::OutputRouting plain;
+            plain.flipped = previous.flipped;
+            plain.brightnessDelay = previous.brightnessDelay;
+            plain.silentWhenPaused = previous.silentWhenPaused;
+            processor.setRouting(plain.onActive(device->getActiveOutputChannels()));
         }
         const auto now = processor.getRouting();
         if (now != previous) { statusBar.show("Output on " + routingDevice + ": " + motion::ui::output::summary(now) + ".", MotionStatusBar::Kind::notice); }
     }
     const auto routing = processor.getRouting();
-    const auto active = device->getActiveOutputChannels().countNumberOfSetBits();
-    const auto playable = motion::fitRouting(routing, active);
-    if (playable == routing) { return; }
-    processor.setRouting(playable);
-    outputButton.setRouting(playable);
-    statusBar.show(device->getName() + " plays " + juce::String(active) + " outputs, too few for " + motion::ui::output::summary(routing) + ": now " + motion::ui::output::summary(playable) + ".", MotionStatusBar::Kind::warning);
+    const auto play = [&](int outputs) {
+        const auto playable = motion::fitRouting(routing, outputs);
+        if (playable == processor.getRouting()) { return; }
+        processor.setRouting(playable);
+        statusBar.show(device->getName() + " plays " + juce::String(outputs) + " outputs, too few for " + motion::ui::output::summary(routing) + ": now " + motion::ui::output::summary(playable) + ".", MotionStatusBar::Kind::warning);
+    };
+    play(outputDevice().outputs.size());
+    // Asked once for as many outputs: a device that refuses them says it
+    // changed each time, which would ask again.
+    const auto needed = processor.getRouting().channels();
+    if (needed != outputsRefused && openOutputs(processor.getRouting()).failed()) {
+        outputsRefused = needed;
+        device = holder->deviceManager.getCurrentAudioDevice();
+        if (device != nullptr) { play(device->getActiveOutputChannels().findNextClearBit(0)); }
+    }
+    refreshOutputChoices();
+}
+
+// Turns on the interface's outputs up to the last the routing uses, unless
+// they already are; at least a pair.
+juce::Result MotionEditor::openOutputs(const motion::OutputRouting& routing) {
+    auto* holder = juce::StandalonePluginHolder::getInstance();
+    auto* device = holder != nullptr ? holder->deviceManager.getCurrentAudioDevice() : nullptr;
+    if (device == nullptr) { return routing.channels() > 2 ? juce::Result::fail("More than two outputs need the standalone app's audio device.") : juce::Result::ok(); }
+    const auto needed = std::max(routing.channels(), std::min(2, device->getOutputChannelNames().size()));
+    if (device->getActiveOutputChannels().findNextClearBit(0) >= needed) { return juce::Result::ok(); }
+    return motion::configureOutputOnlyChannels(*holder, needed);
 }
 
 void MotionEditor::refreshOutputChoices() {
-    outputButton.setRouting(processor.getRouting(), outputDevice().outputs > 0);
+    outputButton.setRouting(processor.getRouting(), !outputDevice().outputs.isEmpty(), soundtrackClip() != 0);
 }
 
 MotionOutputPanel::Device MotionEditor::outputDevice() const {
     auto* holder = juce::StandalonePluginHolder::getInstance();
     auto* device = holder != nullptr ? holder->deviceManager.getCurrentAudioDevice() : nullptr;
+    if (device == nullptr) { return {}; }
     // Only the outputs it can play on are offered.
-    return device != nullptr ? MotionOutputPanel::Device {device->getName(), std::min(device->getOutputChannelNames().size(), MotionProcessor::mostOutputs)} : MotionOutputPanel::Device {};
+    auto names = device->getOutputChannelNames();
+    names.removeRange(MotionProcessor::mostOutputs, names.size());
+    return {device->getName(), names, device->getCurrentSampleRate()};
 }
 
 void MotionEditor::showOutputPanel(const juce::String& guide) {
@@ -1374,6 +1404,7 @@ void MotionEditor::showOutputPanel(const juce::String& guide) {
     if (guide.isNotEmpty()) { raw->setGuide(guide); }
     outputPanel = raw;
     raw->onChange = [this](motion::OutputRouting routing) { return applyRouting(routing); };
+    raw->onPreview = [this](motion::OutputRouting routing) { processor.setRouting(routing); };
     raw->onDone = [raw] { dismissPopover(raw); };
     raw->onAudioSettings = [this, raw] {
         dismissPopover(raw);
@@ -1385,36 +1416,34 @@ void MotionEditor::showOutputPanel(const juce::String& guide) {
 }
 
 // The routing chosen last, when the same device is open: another (the
-// speakers while the interface is unplugged) plays the sound as usual, and
-// the choice waits for its device.
-bool MotionEditor::restoreRouting() {
-    const auto saved = static_cast<std::uint32_t>(processor.globalSettings.getInt("outputRouting", 0));
-    const auto device = outputDevice();
-    if (saved == 0 || device.outputs <= 0 || device.name != processor.globalSettings.getString("outputRoutingDevice")) { return false; }
-    auto routing = motion::OutputRouting::unpack(saved);
-    if (static_cast<int>(routing.beam) > static_cast<int>(motion::OutputMode::xyzInverted)) { routing.beam = motion::OutputMode::soundtrack; }
-    routing = motion::fitRouting(routing, device.outputs);
+// speakers while the interface is unplugged) plays the audio tracks as usual,
+// and the choice waits for its device.
+std::optional<motion::OutputRouting> MotionEditor::savedRouting() {
     auto* holder = juce::StandalonePluginHolder::getInstance();
-    if (routing.channels() > 2) {
-        const auto opened = holder != nullptr ? motion::configureOutputOnlyChannels(*holder, routing.channels()) : juce::Result::fail({});
-        if (opened.failed()) { routing = motion::fitRouting(routing, 2); }
-    }
-    processor.setRouting(routing);
-    outputButton.setRouting(routing);
-    return true;
+    auto* device = holder != nullptr ? holder->deviceManager.getCurrentAudioDevice() : nullptr;
+    auto& settings = processor.globalSettings;
+    if (device == nullptr || device->getName() != settings.getString("outputRoutingDevice")) { return std::nullopt; }
+    const auto saved = settings.getString("outputSignals");
+    if (saved.isNotEmpty()) { return motion::OutputRouting::unpack(static_cast<std::uint64_t>(saved.getLargeIntValue())); }
+    // Chosen before signals had outputs of their own, counting only the
+    // outputs ticked in Audio Settings.
+    const auto old = motion::OutputRouting::fromOldWord(static_cast<std::uint32_t>(settings.getInt("outputRouting", 0)));
+    if (!old.has_value()) { return std::nullopt; }
+    const auto converted = old->onActive(device->getActiveOutputChannels());
+    settings.set("outputSignals", juce::String(static_cast<juce::int64>(converted.pack())));
+    settings.remove("outputRouting");
+    settings.save();
+    return converted;
 }
 
 juce::Result MotionEditor::applyRouting(motion::OutputRouting routing) {
     const auto previous = processor.getRouting();
-    // More than a pair opens the outputs it needs; a pair is always open.
-    if (routing.channels() > 2) {
-        auto* holder = juce::StandalonePluginHolder::getInstance();
-        const auto opened = holder != nullptr ? motion::configureOutputOnlyChannels(*holder, routing.channels()) : juce::Result::fail("The beam on more than two outputs needs the standalone app's audio device.");
-        if (opened.failed()) { return opened; }
-    }
+    const auto opened = openOutputs(routing);
+    if (opened.failed()) { return opened; }
     processor.setRouting(routing);
-    outputButton.setRouting(routing);
-    processor.globalSettings.set("outputRouting", static_cast<int>(routing.pack()));
+    refreshOutputChoices();
+    processor.globalSettings.set("outputSignals", juce::String(static_cast<juce::int64>(routing.pack())));
+    processor.globalSettings.remove("outputRouting");
     processor.globalSettings.set("outputRoutingDevice", outputDevice().name);
     processor.globalSettings.save();
     // A scope driven by X and Y alone can't show brightness: offer to draw for

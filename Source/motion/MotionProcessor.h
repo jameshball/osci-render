@@ -30,7 +30,7 @@ public:
     bool isUndoExcluded(const juce::String& paramID) const override {
         return CommonAudioProcessor::isUndoExcluded(paramID) || paramID == "visualiserPaused" || paramID == "textureOutputEnabled";
     }
-    // Where the sound and the beam play on the audio interface.
+    // Where the audio tracks and the scope signal play on the audio interface.
     motion::OutputRouting getRouting() const { return motion::OutputRouting::unpack(routing.load()); }
     void setRouting(const motion::OutputRouting& value) { routing.store(value.pack()); }
     // The live rate: exports use it so the file matches what the scope showed.
@@ -62,7 +62,7 @@ public:
     static constexpr std::array<double, 5> playbackSpeeds { 0.25, 0.5, 1.0, 2.0, 4.0 };
     // The most outputs it plays on: JUCE's audio player allocates on every
     // callback for 32 channels or more.
-    static constexpr int mostOutputs = 31;
+    static constexpr int mostOutputs = motion::OutputRouting::mostOutputs;
     std::atomic<double> playbackSpeed { 1.0 };
     void seek(double seconds) {
         seekSerial.fetch_add(1);
@@ -142,7 +142,8 @@ private:
     std::array<std::atomic<float>, motion::beamPropertySpecs.size()> scopeBeam;
     std::unique_ptr<motion::ScopeBeamSlots> scopeBeamSlots;
     juce::int64 oscillatorSample = 0;
-    std::atomic<std::uint32_t> routing { motion::OutputRouting {}.pack() };
+    std::atomic<std::uint64_t> routing { motion::OutputRouting {}.pack() };
+    motion::BeamDelay beamDelay;
     motion::PreparedState<motion::PreparedComposition> composition;
     motion::LiveSourceExchange liveSources;
     std::unique_ptr<motion::LiveBlenderController> blender;

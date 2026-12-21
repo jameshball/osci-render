@@ -57,7 +57,7 @@ void MotionEditor::resized() {
         // Its name goes before search would be too narrow to read.
         const auto labelled = top.getWidth() - menuWidth - searchGap - narrowestSearch - 12 >= outputButton.idealWidth();
         outputButton.setLabelled(labelled);
-        const auto width = std::clamp(outputButton.idealWidth(labelled), 96, 280);
+        const auto width = std::clamp(outputButton.idealWidth(labelled), 96, 380);
         outputButton.setBounds(top.removeFromRight(width).withSizeKeepingCentre(width, motion::style::controlHeight));
         top.removeFromRight(12);
     }

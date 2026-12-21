@@ -90,7 +90,7 @@ public:
                 });
                 lowest = std::min(lowest, block.findMinMax(2, 0, 512).getStart());
                 highest = std::max(highest, block.findMinMax(2, 0, 512).getEnd());
-                motion::clampBrightness(motion::OutputMode::xyrgb, block, 512);
+                motion::clampBrightness(motion::OutputRouting::inOrder(motion::OutputRouting::off, motion::OutputMode::xyrgb, 0), block, 512);
                 for (int channel = 2; channel < 5; ++channel) {
                     clampedLowest = std::min(clampedLowest, block.findMinMax(channel, 0, 512).getStart());
                     clampedHighest = std::max(clampedHighest, block.findMinMax(channel, 0, 512).getEnd());

@@ -162,6 +162,7 @@ bool MotionProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
 
 void MotionProcessor::prepareToPlayInternal(double sampleRate, int samplesPerBlock) {
     signal.setSize(6, samplesPerBlock);
+    beamDelay.prepare(sampleRate);
     audioSample = motion::sampleIndex(audioTime, sampleRate).value_or(0);
     oscillatorSample = audioSample;
     requestedSampleRate.store(sampleRate);
@@ -302,18 +303,18 @@ void MotionProcessor::processChunk(juce::AudioBuffer<float>& buffer) {
 void MotionProcessor::routeSignalOutput(juce::AudioBuffer<float>& buffer) {
     const auto route = getRouting();
     if (!route.beamOn()) { return; }
-    const auto audible = !muteParameter->getBoolValue();
     const auto count = buffer.getNumSamples();
-    if (!audible) {
-        motion::blankBeam(route.beam, buffer, count, route.beamFirst);
-    } else if (motion::routeBeam(route.beam, signal, buffer, count, route.beamFirst, route.wiring)) {
-        applyVolumeAndThreshold(buffer.getArrayOfWritePointers() + route.beamFirst, count);
+    if (!route.beamHeard(muteParameter->getBoolValue(), playing.load())) {
+        motion::blankBeam(route, buffer, count);
+        beamDelay.clear();
+    } else if (motion::routeBeam(route, signal, buffer, count, &beamDelay)) {
+        float* const position[] = {buffer.getWritePointer(route.outputOf(motion::BeamSignal::x)), buffer.getWritePointer(route.outputOf(motion::BeamSignal::y))};
+        applyVolumeAndThreshold(position, count);
     }
 }
 
 void MotionProcessor::afterDeviceRate(juce::AudioBuffer<float>& buffer) {
-    const auto route = getRouting();
-    if (route.beamOn()) { motion::clampBrightness(route.beam, buffer, buffer.getNumSamples(), route.beamFirst); }
+    motion::clampBrightness(getRouting(), buffer, buffer.getNumSamples());
 }
 
 juce::AudioProcessorEditor* MotionProcessor::createEditor() {
@@ -394,5 +395,7 @@ void MotionProcessor::applyPreparedProject(motion::Project prepared, juce::XmlEl
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
+    // Audio Settings says where its outputs are chosen.
+    juce::CustomAudioDeviceSelectorComponent::outputChannelsElsewhere = "Choose outputs from 'Output' in the top bar";
     return new MotionProcessor();
 }

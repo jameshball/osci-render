@@ -83,7 +83,7 @@ try:
     if audio.get("value") != "None":
         raise RuntimeError(f"A project without sound should export no audio by default, not {audio.get('value')!r}")
     step("export video sheet screenshot", "screenshot", "--file", session.artifact_dir / "export-video-sheet.png")
-    step("choose beam xy", "select-option", "--name", "Video audio", "--exact", "--text", "Beam XY")
+    step("choose beam xy", "select-option", "--name", "Video audio", "--exact", "--text", "Scope XY")
     step("export video", "click", "--name", "Choose file and export...", "--exact")
     for _ in range(600):
         if destination.exists() and destination.stat().st_size > 0:

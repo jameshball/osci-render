@@ -104,7 +104,7 @@ public:
         audio.setTitle("Video audio");
         audio.addItem("None", noAudio);
         // Sound greyed says why, as Export audio does.
-        audio.addItem(motion::ui::output::exportName(Mode::soundtrack) + (hasSound ? juce::String() : juce::String("  (no audio yet)")), idOf(Mode::soundtrack));
+        audio.addItem(motion::ui::output::exportName(Mode::soundtrack) + (hasSound ? juce::String() : juce::String("  (none yet)")), idOf(Mode::soundtrack));
         audio.setItemEnabled(idOf(Mode::soundtrack), hasSound);
         audio.addItem(motion::ui::output::exportName(Mode::xy), idOf(Mode::xy));
         const auto shown = initialAudio == Mode::soundtrack && !hasSound ? std::nullopt : initialAudio;
@@ -181,7 +181,7 @@ public:
         signal.setName("Audio export form");
         signal.setTitle("Audio export form");
         // Sound greyed says why, as the Output panel does.
-        signal.addItem(motion::ui::output::exportName(Mode::soundtrack) + (hasSound ? juce::String() : juce::String("  (no audio yet)")), idOf(Mode::soundtrack));
+        signal.addItem(motion::ui::output::exportName(Mode::soundtrack) + (hasSound ? juce::String() : juce::String("  (none yet)")), idOf(Mode::soundtrack));
         signal.setItemEnabled(idOf(Mode::soundtrack), hasSound);
         signal.addSeparator();
         for (const auto mode : { Mode::xy, Mode::xyz, Mode::xyzInverted, Mode::xyrgb }) {

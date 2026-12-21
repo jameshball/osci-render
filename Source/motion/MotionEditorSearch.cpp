@@ -1427,9 +1427,9 @@ void MotionEditor::indexSettings() {
         .run = acting([reveal = revealIn(propertyInspector, "Project description", false)](MotionEditor& editor) { editor.goToForSearch(0, "the composition", reveal); })});
     entries.push_back({.id = "place:composition", .title = "Composition settings", .kind = Kind::place, .path = "Composition", .keywords = {"project settings", "format", "timing"},
         .run = acting([](MotionEditor& editor) { editor.goToForSearch(0, "the composition", {}); })});
-    entries.push_back({.id = "setting:output", .title = "Output", .kind = Kind::setting, .path = "Status bar",
-        .keywords = {"routing", "channels", "device", "sound outputs", "beam outputs", "beam form", "xy mode", "xyz", "xyrgb", "z input", "laser", "speakers", "stereo",
-                      "flip x", "flip y", "invert", "invert x", "invert y", "swap x and y", "swap channels", "polarity", "upside down", "mirrored", "wiring"},
+    entries.push_back({.id = "setting:output", .title = "Output", .kind = Kind::setting, .path = "Top bar",
+        .keywords = {"routing", "channels", "device", "sound outputs", "beam outputs", "beam form", "audio tracks", "scope signal", "output channels", "channel mapping", "xy mode", "xyz", "xyrgb", "z input", "laser", "speakers", "stereo",
+                      "flip x", "flip y", "invert", "invert x", "invert y", "swap x and y", "swap channels", "polarity", "upside down", "mirrored", "wiring", "invert z", "z delay", "rgb delay", "brightness delay", "silent when paused", "stop when paused", "buzz", "no sound"},
         .run = acting([](MotionEditor& editor) { editor.showOutputPanel(); })});
     {
         Entry tempo {.id = "setting:tempo", .title = "Tempo", .kind = Kind::setting, .path = "Transport", .keywords = {"bpm", "beats per minute"},
@@ -2092,6 +2092,6 @@ void MotionEditor::indexGoals() {
     goal("oscilloscope", "Set up my oscilloscope", "Scope", {"connect scope", "oscilloscope", "hardware", "real scope", "xy mode", "wiring", "audio interface"},
         acting([](MotionEditor& editor) {
             // Said in the panel, where it is done, rather than over it.
-            editor.showOutputPanel("Set Beam to XY, then connect X to your scope's horizontal input and Y to its vertical one, in XY mode.");
+            editor.showOutputPanel("Set Scope signal to XY, then connect X to your scope's horizontal input and Y to its vertical one, in XY mode.");
         }));
 }

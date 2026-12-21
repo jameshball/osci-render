@@ -34,13 +34,10 @@ juce::Result configureOutputOnlyChannels(juce::StandalonePluginHolder& holder, i
     }
     auto setup = previousSetup;
     setup.useDefaultOutputChannels = false;
-    // Preserve the user's physical channel mapping when it already fits.
-    setup.outputChannels = device->getActiveOutputChannels();
-    if (setup.outputChannels.countNumberOfSetBits() != requestedChannels) {
-        setup.outputChannels.clear();
-        setup.outputChannels.setRange(0, requestedChannels, true);
-    }
-    if (previousLayout == layout && previousOutputs.countNumberOfSetBits() == requestedChannels) {
+    // From the first on, so the outputs count as the interface numbers them.
+    setup.outputChannels.clear();
+    setup.outputChannels.setRange(0, requestedChannels, true);
+    if (previousLayout == layout && previousOutputs == setup.outputChannels) {
         return juce::Result::ok();
     }
     holder.stopPlaying();
