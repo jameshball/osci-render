@@ -367,8 +367,8 @@ public:
             expect(motion::routeBeam(rgb, beam, colour, 1));
             expectWithinAbsoluteError(colour.getSample(2, 0), .8f, 1.0e-6f);
             expectEquals(colour.getSample(3, 0), .6f);
-            juce::AudioBuffer<float> small(3, 1);
-            expect(!motion::routeBeam(routing, beam, small, 1), "no room past the last output");
+            juce::AudioBuffer<float> tooFew(3, 1);
+            expect(!motion::routeBeam(routing, beam, tooFew, 1), "no room past the last output");
         }
 
         beginTest("Brightness plays later or earlier than X and Y, finer than a sample and across blocks");
