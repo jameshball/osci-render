@@ -1,0 +1,57 @@
+{
+  "duration": 2,
+  "fps": 60,
+  "sampleRate": 48000,
+  "beam": {
+    "intensity": 20
+  },
+  "cameras": [
+    {
+      "name": "Left",
+      "lookAt": "Box",
+      "properties": {
+        "position.x": -4,
+        "position.z": 1
+      }
+    },
+    {
+      "name": "Right",
+      "lookAt": "Box",
+      "properties": {
+        "position.x": 4,
+        "position.z": 1,
+        "position.y": 2
+      }
+    }
+  ],
+  "cuts": [
+    {
+      "camera": "Left",
+      "start": 0.1,
+      "duration": 0.2
+    },
+    {
+      "camera": "Right",
+      "start": 0.3,
+      "duration": 1.7
+    }
+  ],
+  "objects": [
+    {
+      "name": "Box",
+      "generator": "box",
+      "properties": {
+        "solid": 0
+      }
+    },
+    {
+      "name": "Ball",
+      "generator": "sphere",
+      "properties": {
+        "generator.radius": 0.4,
+        "position.x": 1.2,
+        "solid": 0
+      }
+    }
+  ]
+}

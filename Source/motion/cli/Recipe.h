@@ -176,6 +176,22 @@ private:
                 if (!(cut.duration > 0) || cut.start < 0) { return juce::Result::fail("A cut starts at 0 or later and lasts a while."); }
                 project.cameraCuts.push_back(cut);
             }
+            // Cuts that meet are written as a start and a duration, which can
+            // end a rounding error after the next cut starts. The app's cuts
+            // meet exactly, and a project whose cuts overlap loses one when
+            // it's read, so a cut that runs that little over is trimmed to
+            // meet the next; one that overlaps it more is a mistake.
+            constexpr double roundingError = 1.0e-6;
+            std::sort(project.cameraCuts.begin(), project.cameraCuts.end(), [](const auto& left, const auto& right) { return left.start < right.start; });
+            for (std::size_t index = 1; index < project.cameraCuts.size(); ++index) {
+                auto& previous = project.cameraCuts[index - 1];
+                const auto start = project.cameraCuts[index].start;
+                if (previous.end() <= start) { continue; }
+                if (previous.end() - start > roundingError || start <= previous.start) {
+                    return juce::Result::fail("Cuts can't overlap: the cut at " + juce::String(start) + " s starts before the one at " + juce::String(previous.start) + " s ends.");
+                }
+                previous.duration = spanUntil(previous.start, start);
+            }
         }
         if (recipe.hasProperty("effects")) {
             const auto added = addEffects(project.effects, recipe["effects"], project.duration);
