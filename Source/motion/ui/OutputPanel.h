@@ -159,6 +159,34 @@ public:
         setNormalisableRange(steps);
         setDoubleClickReturnValue(true, 0);
         setScrollWheelEnabled(false);
+        // A slider refuses the keyboard otherwise, and a click on it would
+        // hand the arrow keys to the panel's first list.
+        setWantsKeyboardFocus(true);
+    }
+    // The arrow keys let go of: what they reached is to be kept.
+    std::function<void()> onKeysEnd;
+    // The arrow keys move it a microsecond, ten with Shift.
+    bool keyPressed(const juce::KeyPress& key) override {
+        const auto code = key.getKeyCode();
+        const auto up = code == juce::KeyPress::rightKey || code == juce::KeyPress::upKey, down = code == juce::KeyPress::leftKey || code == juce::KeyPress::downKey;
+        const auto modifiers = key.getModifiers();
+        if ((!up && !down) || modifiers.isCommandDown() || modifiers.isCtrlDown() || modifiers.isAltDown()) { return false; }
+        byKeyboard = moving = true;
+        setValue(getValue() + (up ? 1 : -1) * (modifiers.isShiftDown() ? 10 : 1), juce::sendNotificationSync);
+        repaint();
+        return true;
+    }
+    bool keyStateChanged(bool isKeyDown) override {
+        if (!isKeyDown) { finishKeys(); }
+        return false;
+    }
+    void focusGained(FocusChangeType cause) override {
+        byKeyboard = cause == focusChangedByTabKey;
+        repaint();
+    }
+    void focusLost(FocusChangeType) override {
+        finishKeys();
+        repaint();
     }
     // Settles on none, and on round values further out.
     double snapValue(double value, DragMode mode) override {
@@ -179,11 +207,19 @@ public:
         bar(juce::Range<float>::between(none, at), motion::style::accent());
         g.setColour(juce::Colour(0xfff2f2ee));
         g.fillEllipse(juce::Rectangle<float>(12, 12).withCentre({at, middle}));
-        if (hasKeyboardFocus(false)) {
+        // Only when the keyboard is in use: a click needs no ring.
+        if (hasKeyboardFocus(false) && byKeyboard) {
             g.setColour(motion::style::accent().withAlpha(.8f));
             g.drawEllipse(juce::Rectangle<float>(15, 15).withCentre({at, middle}), 1.0f);
         }
     }
+
+private:
+    void finishKeys() {
+        if (!std::exchange(moving, false)) { return; }
+        if (onKeysEnd) { onKeysEnd(); }
+    }
+    bool byKeyboard = false, moving = false;
 };
 }
 
@@ -204,6 +240,9 @@ public:
 
     MotionOutputPanel(motion::OutputRouting current, Device interfaceUsed, bool projectHasAudio) : Popover("Output", "Done", "Close output"), routing(current), device(std::move(interfaceUsed)), hasAudio(projectHasAudio) {
         primary.onClick = [this] { if (onDone) { onDone(); } };
+        // A click beside its controls would otherwise focus the first list,
+        // and the next arrow key would move the audio.
+        setMouseClickGrabsKeyboardFocus(false);
         for (auto* label : {&soundCaption, &beamCaption, &delayCaption, &pausedCaption}) {
             label->setFont(motion::style::body());
             label->setColour(juce::Label::textColourId, osci::Colours::textMuted());
@@ -256,6 +295,7 @@ public:
         delay.setTooltip("Lines brightness up with X and Y, for a scope that shows bright tails or misses the ends of lines");
         delay.onValueChange = [this] { previewDelay(delay.getValue()); };
         delay.onDragEnd = [this] { apply(routing); };
+        delay.onKeysEnd = [this] { apply(routing); };
         delayField.setName("Brightness delay value");
         delayField.setTitle("Brightness delay value");
         delayField.setSpec(delaySpec);
