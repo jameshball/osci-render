@@ -74,8 +74,8 @@ void simplify(Poses& poses, double error, std::size_t mostTriangles) {
     if (poses.empty()) { return; }
     auto& first = poses.front();
     // Small meshes have nothing worth saving.
-    constexpr std::size_t small = 600;
-    if (first.triangles.size() > small && error > 0) {
+    constexpr std::size_t few = 600;
+    if (first.triangles.size() > few && error > 0) {
         // A surface that moves is simplified where it is flat in every pose:
         // its places in a few of them, spread over the animation, count as
         // much as its place in the first.

@@ -161,8 +161,8 @@ inline SharpEdges sharpEdges(const Mesh& mesh, double degrees, double shortest) 
         return edge;
     };
     const auto leaving = [&](std::uint32_t place, std::uint32_t edge) {
-        const auto far = edges[edge][0] == place ? edges[edge][1] : edges[edge][0];
-        return (at(mesh.points[far]) - at(mesh.points[place])).normalized(1.0e-300).value_or(Vec3 {});
+        const auto other = edges[edge][0] == place ? edges[edge][1] : edges[edge][0];
+        return (at(mesh.points[other]) - at(mesh.points[place])).normalized(1.0e-300).value_or(Vec3 {});
     };
     for (std::size_t start = 0; start < ends.size();) {
         auto end = start + 1;

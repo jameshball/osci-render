@@ -696,9 +696,9 @@ private:
                     // Of a dense model's thousands, what is drawn about it
                     // settles most: all of it well in front, or none of it.
                     if (quick) {
-                        const auto near = depth.around(seen.x, seen.y);
-                        if (near.has_value() && near->least > seen.w * 1.004) { return 0.0; }
-                        if (near.has_value() && near->most < seen.w * 1.002) { return 1.0; }
+                        const auto drawnAbout = depth.around(seen.x, seen.y);
+                        if (drawnAbout.has_value() && drawnAbout->least > seen.w * 1.004) { return 0.0; }
+                        if (drawnAbout.has_value() && drawnAbout->most < seen.w * 1.002) { return 1.0; }
                     }
                     const auto at = place(item, shape->nextVector(static_cast<float>(t)));
                     return at.has_value() && !workspace.rays.blocked(*at, *eyeAt, 1.0e-6, 0, SceneRays::none, grazed) ? 1.0 : 1 - item.solid;
@@ -856,8 +856,8 @@ private:
         const auto x = (start.x + end.x) * .5, y = (start.y + end.y) * .5;
         const auto acrossX = -(end.y - start.y) * aside, acrossY = (end.x - start.x) * aside;
         const auto one = depth.nearest(x + acrossX, y + acrossY), other = depth.nearest(x - acrossX, y - acrossY);
-        const auto near = std::max(one, other), far = std::min(one, other);
-        return near > 0 ? std::min(1.0, (near - far) / near * 12) : 0.0;
+        const auto front = std::max(one, other), behind = std::min(one, other);
+        return front > 0 ? std::min(1.0, (front - behind) / front * 12) : 0.0;
     }
     // How much of a cycle strokes' ends and corners may take, so the rest of
     // it goes on their length.

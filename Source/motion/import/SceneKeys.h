@@ -72,7 +72,7 @@ inline std::optional<Pose> poseOf(const Place& place) {
 inline Vec3 eulerOf(const Quaternion& q, Vec3 before = {}) {
     const auto x = q.rotate(1, 0, 0), y = q.rotate(0, 1, 0), z = q.rotate(0, 0, 1);
     constexpr auto degrees = 180 / std::numbers::pi;
-    const auto near = [](double angle, double last) { return angle + 360 * std::round((last - angle) / 360); };
+    const auto beside = [](double angle, double last) { return angle + 360 * std::round((last - angle) / 360); };
     const auto flat = std::hypot(x.x, x.y);
     Vec3 one;
     if (flat > 1.0e-6) {
@@ -83,7 +83,7 @@ inline Vec3 eulerOf(const Quaternion& q, Vec3 before = {}) {
     }
     // The same turn said the other way about.
     const Vec3 other {one.x + 180, 180 - one.y, one.z + 180};
-    const Vec3 a {near(one.x, before.x), near(one.y, before.y), near(one.z, before.z)}, b {near(other.x, before.x), near(other.y, before.y), near(other.z, before.z)};
+    const Vec3 a {beside(one.x, before.x), beside(one.y, before.y), beside(one.z, before.z)}, b {beside(other.x, before.x), beside(other.y, before.y), beside(other.z, before.z)};
     const auto away = [&](Vec3 angles) { return std::abs(angles.x - before.x) + std::abs(angles.y - before.y) + std::abs(angles.z - before.z); };
     return away(a) <= away(b) + 1.0e-9 ? a : b;
 }

@@ -388,8 +388,8 @@ private:
         auto rough = false;
         {
             Mesh middle;
-            const auto result = read(wanted.size() / 2, middle);
-            if (result.failed()) { return result; }
+            const auto had = read(wanted.size() / 2, middle);
+            if (had.failed()) { return had; }
             rough = meshanimation::isRough(middle);
         }
         meshanimation::Animation animation;

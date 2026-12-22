@@ -288,17 +288,17 @@ inline std::vector<Stroke> join(std::span<const Piece> pieces, const Limits& lim
         double length = 0;
         for (auto end = from; end != none && walked[end / 2] == 0;) {
             walked[end / 2] = 1;
-            const auto far = end ^ 1;
+            const auto across = end ^ 1;
             if (path.empty() || detail::distance(path.back(), screenAt(end)) > 1.0e-9) {
                 if (!path.empty()) { along.push_back(end); }
                 path.push_back(screenAt(end));
                 points.push_back(pointAt(end));
             }
-            length += detail::distance(screenAt(end), screenAt(far));
+            length += detail::distance(screenAt(end), screenAt(across));
             along.push_back(end);
-            path.push_back(screenAt(far));
-            points.push_back(pointAt(far));
-            end = mate[far];
+            path.push_back(screenAt(across));
+            points.push_back(pointAt(across));
+            end = mate[across];
         }
         if (path.size() < 2 || length < limits.shortest * .5) { return; }
         kept.assign(path.size(), 0);

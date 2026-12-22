@@ -80,11 +80,11 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
     task->name = file.getFileNameWithoutExtension();
     task->scene = true;
     task->generation = processor.document.generation();
-    const auto composition = processor.document.editingComposition();
+    const auto within = processor.document.editingComposition();
     pendingImports.push_back(task);
     showSceneProgress();
     const juce::Component::SafePointer<MotionEditor> owner(this);
-    imports.addJob([owner, file, time, group, program, frame, task, composition] {
+    imports.addJob([owner, file, time, group, program, frame, task, within] {
         auto built = std::make_shared<motion::scene3d::BuiltScene>();
         auto result = juce::Result::fail("Import cancelled.");
         const auto modified = file.getLastModificationTime();
@@ -108,7 +108,7 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
         }
         built->file = file.getFullPathName();
         built->modified = modified.toMilliseconds();
-        juce::MessageManager::callAsync([owner, file, time, group, task, built, result, composition] {
+        juce::MessageManager::callAsync([owner, file, time, group, task, built, result, within] {
             if (owner == nullptr) { return; }
             owner->importEnded(task);
             owner->showSceneProgress();
@@ -119,7 +119,7 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
                 return;
             }
             // It goes where it was dropped, not wherever is being worked on now.
-            if (document.editingComposition() != composition) {
+            if (document.editingComposition() != within) {
                 owner->statusBar.show("Another composition was opened while " + file.getFileName() + " was being read, so it wasn't added. Add it again where you want it.", MotionStatusBar::Kind::warning);
                 return;
             }
@@ -143,9 +143,9 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
                         for (const auto& clip : track.clips) { elsewhere.insert(clip.asset); }
                     }
                 };
-                if (composition != 0) { uses(document.mainProject()); }
+                if (within != 0) { uses(document.mainProject()); }
                 for (const auto& definition : document.mainProject().definitions) {
-                    if (definition->id != composition) { uses(*definition); }
+                    if (definition->id != within) { uses(*definition); }
                 }
                 motion::scene3d::Updated changes;
                 document.edit("Update 3D scene", [&](motion::Project& project) { changes = motion::scene3d::update(project, group, *built, newId, elsewhere); });
