@@ -57,9 +57,10 @@ inline juce::File appFFmpeg() {
 // A camera can follow a path, looking at a point, both expressions of t:
 //   "camera": {"path": {"position": ["4 * cos(turn)", "2", "4 * sin(turn)"], "look": ["0", "0", "0"], "every": 0.05}}
 // Steady motion is better a modulator than keys: an LFO (sine, triangle,
-// saw, square, smooth noise or held noise) at a rate in Hz, starting
-// `phase` of a cycle in, routed to properties of objects or the camera,
-// each by its own amount (added, or multiplied with "mode": "multiply"):
+// saw, square, smooth noise or held noise) at a rate in Hz, or a cycle every
+// so many "beats" of the recipe's tempo, starting `phase` of a cycle in,
+// routed to properties of objects or the camera, each by its own amount
+// (added, or multiplied with "mode": "multiply"):
 //   "modulators": [{"name": "Spin", "waveform": "saw", "rate": 0.125, "phase": 0.5,
 //                   "routes": [{"to": "Box", "property": "rotation.y", "amount": 180}]}]
 // A modulator with "waveform": "soundtrack" follows the soundtrack's loudness
@@ -502,6 +503,10 @@ private:
         if (found == waveforms.end()) { return juce::Result::fail("A waveform is sine, triangle, saw, square, smooth noise, held noise or soundtrack, not \"" + waveform + "\"."); }
         modulator.shape.waveform = found->second;
         modulator.shape.rateHz = number(settings, "rate", 1);
+        if (settings.hasProperty("beats")) {
+            modulator.shape.tempoSync = true;
+            modulator.shape.beatsPerCycle = number(settings, "beats", 1);
+        }
         modulator.shape.phase = number(settings, "phase", 0);
         const auto band = settings["band"].toString();
         if (band.isNotEmpty()) {
@@ -509,7 +514,7 @@ private:
             if (named == modulationBandNames.end()) { return juce::Result::fail("A band is all, bass, mids or highs, not \"" + band + "\"."); }
             modulator.shape.band = static_cast<ModulationBand>(named - modulationBandNames.begin());
         }
-        if (!modulator.shape.valid()) { return juce::Result::fail("Its rate is 0.001-1000 Hz and its phase 0-1 of a cycle."); }
+        if (!modulator.shape.valid()) { return juce::Result::fail("Its rate is 0.001-1000 Hz, or a cycle every 0.0625-64 \"beats\", and its phase 0-1 of a cycle."); }
         const auto* routes = settings["routes"].getArray();
         if (routes == nullptr || routes->isEmpty()) { return juce::Result::fail("A modulator needs \"routes\" to drive."); }
         for (const auto& item : *routes) {
