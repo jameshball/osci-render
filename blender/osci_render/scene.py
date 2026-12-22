@@ -313,6 +313,9 @@ def load(path):
         bpy.ops.wm.stl_import(filepath=path)
     else:
         raise ValueError("Blender can't open " + extension + " files here.")
+    # Some importers say nothing of a file they can't make sense of.
+    if not bpy.context.scene.objects:
+        raise ValueError("There's nothing in it, or it is damaged.")
     # Importers leave the scene's range as it was: play what moves.
     if extension in {".fbx", ".glb", ".gltf", ".dae"}:
         ranges = [action.frame_range for action in bpy.data.actions]
@@ -323,6 +326,20 @@ def load(path):
             scene.frame_start = scene.frame_end = 1
     elif extension in {".ply", ".stl"}:
         bpy.context.scene.frame_start = bpy.context.scene.frame_end = 1
+
+
+# What went wrong in a line, as someone who knows which file it was would
+# say it: Blender names its whole path, and says "Error:" first.
+def explained(error, source):
+    said = " ".join(str(error).split())
+    for path in (source, os.path.realpath(source)):
+        for named in (' in file "' + path + '"', " file '" + path + "'"):
+            said = said.replace(named, "")
+        said = said.replace('"' + path + '"', "it").replace(path, "it")
+    said = said.removeprefix("Error: ").replace(" Error: ", ". ").strip()
+    if not said:
+        return type(error).__name__
+    return said if said[-1] in ".!?" else said + "."
 
 
 def main():
@@ -336,7 +353,7 @@ def main():
         written = write(out, packed=False, progress=said)
         print("OSCI DONE", json.dumps(written), flush=True)
     except Exception as error:
-        print("OSCI FAILED", " ".join(str(error).split()) or type(error).__name__, flush=True)
+        print("OSCI FAILED", explained(error, source), flush=True)
         sys.exit(1)
 
 

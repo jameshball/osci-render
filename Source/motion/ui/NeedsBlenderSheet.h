@@ -38,7 +38,7 @@ protected:
     void layoutBody(juce::Rectangle<int> area) override { text.setBounds(area); }
 
 private:
-    static constexpr int bodyHeightOf = 5 * lineHeight;
+    static constexpr int bodyHeightOf = 4 * lineHeight;
     juce::Label text;
     juce::TextButton look;
 };

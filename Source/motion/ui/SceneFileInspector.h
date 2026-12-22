@@ -4,7 +4,7 @@
 #include "MotionStyle.h"
 #include <functional>
 
-// A 3D scene's file, one row at the top of its group's Properties: its name,
+// A 3D scene's file, one row under Surface in its group's Properties: its name,
 // and Update, which reads it again. Update is green once the file has
 // changed since it was read.
 class MotionSceneFileInspector final : public juce::Component {

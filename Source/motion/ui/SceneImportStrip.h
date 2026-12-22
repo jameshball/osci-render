@@ -13,6 +13,8 @@ public:
         setName("3D scene import");
         cancel.setButtonText("Cancel");
         cancel.setName("Cancel 3D scene import");
+        // Buttons are as light as the strip is: a shade lighter, to show on it.
+        cancel.setColour(juce::TextButton::buttonColourId, osci::Colours::surfaceRaised().interpolatedWith(juce::Colours::white, .08f));
         cancel.onClick = [this] { if (onCancel) { onCancel(); } };
         addAndMakeVisible(cancel);
         setInterceptsMouseClicks(false, true);
