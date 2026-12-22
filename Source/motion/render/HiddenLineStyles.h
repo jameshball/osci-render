@@ -60,23 +60,28 @@ public:
     void nextFrame() { ++frame; }
 
     // Its surface, laid once and kept while it is used (holding its source,
-    // so the drawing is not freed and its address reused). Past `kept`, the
-    // longest unused go first; none used this frame do, so references
-    // handed out within a frame stay good.
+    // so the drawing is not freed and its address reused). Past `kept` of
+    // them, or of their faces, the longest unused go first, and of those one
+    // of a mesh that changes; none used this frame do, so references handed
+    // out within a frame stay good.
     Surface& of(const PreparedDrawing& drawing, const std::shared_ptr<const PreparedSource>& source) {
         auto found = laid.find(&drawing);
         if (found != laid.end()) {
             found->second.used = frame;
             return found->second.surface;
         }
-        while (laid.size() >= kept) {
+        const auto wanted = drawing.faces().triangles.size();
+        while (laid.size() >= kept || (!laid.empty() && faces + wanted > keptFaces)) {
             auto oldest = laid.end();
+            const auto age = [](const Entry& entry) { return std::pair(entry.used, entry.surface.source == nullptr || entry.surface.source->frameCount() < 2); };
             for (auto entry = laid.begin(); entry != laid.end(); ++entry) {
-                if (entry->second.used != frame && (oldest == laid.end() || entry->second.used < oldest->second.used)) { oldest = entry; }
+                if (entry->second.used != frame && (oldest == laid.end() || age(entry->second) < age(oldest->second))) { oldest = entry; }
             }
             if (oldest == laid.end()) { break; }
+            faces -= oldest->second.surface.faces.size();
             laid.erase(oldest);
         }
+        faces += wanted;
         {
             Surface made;
             made.source = source;
@@ -98,7 +103,9 @@ private:
         Surface surface;
         std::uint64_t used = 0;
     };
-    static constexpr std::size_t kept = 64;
+    // Every worker keeps its own, at about 400 bytes a face.
+    static constexpr std::size_t kept = 64, keptFaces = 100000;
+    std::size_t faces = 0;
     std::map<const PreparedDrawing*, Entry> laid;
     std::uint64_t frame = 0;
 };

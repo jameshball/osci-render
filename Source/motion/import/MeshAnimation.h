@@ -383,7 +383,13 @@ inline juce::Result read(const juce::MemoryBlock& data, Animation& animation) {
 // Something grown or simulated (smoke, rock, cloth) rather than made: it
 // turns sharply all over, and hardly any of those turns run on into an edge.
 // Of what is made, nearly all do.
-inline bool isRough(const Mesh& mesh) { return !mesh.triangles.empty() && sharpEdges(mesh, 50, shortestEdge).kept < .5; }
+inline constexpr double roughAngle = 50;
+inline bool isRough(const Mesh& mesh) { return !mesh.triangles.empty() && sharpEdges(mesh, roughAngle, shortestEdge).kept < .5; }
+// The edges there are to draw of a mesh: of a rough one, its few long ridges
+// rather than the thousands of turns it is all made of.
+inline std::vector<std::array<std::uint32_t, 2>> edgesOf(const Mesh& mesh) {
+    return isRough(mesh) ? sharpEdges(mesh, roughAngle, shortestEdge * 3).edges : sharpEdges(mesh, sharpAngle, shortestEdge).edges;
+}
 
 inline osci::Point pointOf(const std::array<float, 3>& at) { return {at[0], at[1], at[2]}; }
 
@@ -392,7 +398,7 @@ inline osci::Point pointOf(const std::array<float, 3>& at) { return {at[0], at[1
 inline std::shared_ptr<const PreparedDrawing> drawingOf(const Mesh& mesh) {
     std::vector<std::unique_ptr<osci::Shape>> shapes;
     const auto add = [&](const std::array<std::uint32_t, 2>& line) { shapes.push_back(std::make_unique<osci::Line>(pointOf(mesh.points[line[0]]), pointOf(mesh.points[line[1]]))); };
-    for (const auto& edge : sharpEdges(mesh, sharpAngle, shortestEdge).edges) { add(edge); }
+    for (const auto& edge : edgesOf(mesh)) { add(edge); }
     for (const auto& line : mesh.lines) { add(line); }
     auto drawing = std::make_shared<PreparedDrawing>(std::move(shapes));
     if (!mesh.triangles.empty()) {
