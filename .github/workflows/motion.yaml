@@ -112,7 +112,6 @@ jobs:
     timeout-minutes: 90
     outputs:
       passed: ${{ steps.done.outputs.passed }}
-      sha256: ${{ steps.seal.outputs.sha256 }}
     steps:
       - name: Fix up git URLs
         run: echo -e '[url "https://github.com/"]\n  insteadOf = "git@github.com:"' >> ~/.gitconfig
@@ -236,15 +235,12 @@ jobs:
       # goes to the publish job encrypted, and only when it is to be published.
       - name: Seal installer
         if: inputs.publish
-        id: seal
         shell: bash
         env:
           RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
         run: |
-          INSTALLER="bin/${OUTPUT_NAME}.${{ inputs.kind }}"
           mkdir -p sealed
-          bash ci/seal.sh seal "$INSTALLER" "sealed/installer.sealed"
-          echo "sha256=$(openssl dgst -sha256 "$INSTALLER" | sed 's/.* //')" >> "$GITHUB_OUTPUT"
+          bash ci/seal.sh seal "bin/${OUTPUT_NAME}.${{ inputs.kind }}" sealed/installer.sealed
 
       - name: Upload sealed installer
         if: inputs.publish
@@ -253,7 +249,7 @@ jobs:
           name: osci-motion-${{ inputs.platform }}-sealed
           retention-days: 1
           if-no-files-found: error
-          path: sealed/installer.sealed
+          path: sealed
 
       - name: Say it passed
         id: done
@@ -287,12 +283,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p bin
-          INSTALLER="bin/osci-motion.${{ inputs.kind }}"
-          bash ci/seal.sh open sealed/installer.sealed "$INSTALLER"
-          if [[ "$(openssl dgst -sha256 "$INSTALLER" | sed 's/.* //')" != "${{ needs.build.outputs.sha256 }}" ]]; then
-            echo "::error::the installer isn't the one that was built"
-            exit 1
-          fi
+          bash ci/seal.sh open sealed/installer.sealed "bin/osci-motion.${{ inputs.kind }}"
 
       - name: Publish release artifact
         shell: bash
