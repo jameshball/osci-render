@@ -1116,7 +1116,7 @@ inline std::vector<Piece> outline(const std::vector<Vec3>& corners, const std::v
         bool drawn = sharing.size() == 1;
         if (sharing.size() == 2) {
             const auto other = sharing[1].first;
-            drawn = toward(index) != toward(other) && (byFaces || normals[index].dot(normals[other]) < cosCrease);
+            drawn = toward(index) != toward(other) && normals[index].dot(normals[other]) < (byFaces ? .9994 : cosCrease);
         }
         if (!drawn) { continue; }
         Weights from {}, to {};

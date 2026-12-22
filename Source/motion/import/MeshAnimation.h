@@ -400,7 +400,6 @@ inline std::shared_ptr<const PreparedDrawing> drawingOf(const Mesh& mesh) {
         faces.vertices.reserve(mesh.points.size());
         for (const auto& point : mesh.points) { faces.vertices.push_back(pointOf(point)); }
         faces.triangles = mesh.triangles;
-        faces.rough = isRough(mesh);
         drawing->setFaces(std::move(faces));
     }
     return drawing;

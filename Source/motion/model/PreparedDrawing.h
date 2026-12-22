@@ -22,9 +22,6 @@ public:
         std::vector<std::array<std::uint32_t, 3>> triangles;
         // A flat drawing's fill: it hides what is behind it, never its own lines.
         bool planar = false;
-        // Turning sharply all over, as smoke or rock does, with no edges to
-        // speak of: its outline is where its faces turn from the eye.
-        bool rough = false;
         bool empty() const { return triangles.empty(); }
     };
 

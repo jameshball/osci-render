@@ -40,6 +40,10 @@ struct Stroke {
     std::vector<Stretch> stretches;
     Screen start, end;
     double length = 0;
+    // Mostly along edges of something made: drawn before the outlines of what
+    // is all outline (smoke), which there is never an end of.
+    bool edge = true;
+    double worth() const { return edge ? length * 2 : length; }
     // The samples a beam needs to draw it at all: its ends lit and dark, and
     // its corners.
     double samples() const { return 4 + .6 * static_cast<double>(stretches.size() - 1); }
@@ -325,7 +329,8 @@ inline std::vector<Stroke> join(std::span<const Piece> pieces, const Limits& lim
             eased.push_back(line.back());
             std::swap(line, eased);
         }
-        Stroke stroke {{}, line.front().at, line.back().at, length};
+        Stroke stroke {{}, line.front().at, line.back().at, length, true};
+        stroke.edge = std::count_if(line.begin(), line.end(), [&](const Drawn& point) { return pieces[point.piece / 2].curves; }) * 2 <= static_cast<std::ptrdiff_t>(line.size());
         for (std::size_t index = 0; index + 1 < line.size(); ++index) {
             const auto first = line[index].piece, last = index + 2 < line.size() ? line[index + 1].piece : along.back();
             stroke.stretches.push_back({line[index].point, line[index + 1].point, first / 2, last / 2, (first & 1) != 0, (last & 1) != 0, stroke.stretches.empty()});
@@ -342,22 +347,24 @@ inline std::vector<Stroke> join(std::span<const Piece> pieces, const Limits& lim
     return found;
 }
 
-// How short a stroke may be, given that no more than `samples` go on them
-// all: the longest say most, so they are what is kept.
-inline double shortestThatFits(std::vector<std::pair<double, double>> lengthsAndSamples, double samples) {
-    std::sort(lengthsAndSamples.begin(), lengthsAndSamples.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    for (const auto& [length, needed] : lengthsAndSamples) {
+// How little a stroke may be worth, given that no more than `samples` go on
+// them all.
+inline double leastThatFits(std::vector<std::pair<double, double>> worthAndSamples, double samples) {
+    std::sort(worthAndSamples.begin(), worthAndSamples.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& [worth, needed] : worthAndSamples) {
         samples -= needed;
-        if (samples < 0) { return length * 2; }
+        if (samples < 0) { return worth * 2; }
     }
     return 0;
 }
 
-// What is drawn of the strokes: those too short left out, those nearly so
-// dimmer, in an order that keeps the jumps between them short.
-inline std::vector<Stretch> drawn(std::vector<Stroke> found, double shortest) {
+// What is drawn of the strokes: those shorter than `shortest`, or worth less
+// than `least` (see Stroke::worth), left out, and those nearly so dimmer, in
+// an order that keeps the jumps between them short.
+inline std::vector<Stretch> drawn(std::vector<Stroke> found, double shortest, double least) {
     std::erase_if(found, [&](Stroke& stroke) {
-        const auto share = shortest > 0 ? std::clamp(stroke.length / (shortest * .5) - 1, 0.0, 1.0) : 1.0;
+        const auto shown = [](double value, double full) { return full > 0 ? std::clamp(value / (full * .5) - 1, 0.0, 1.0) : 1.0; };
+        const auto share = std::min(shown(stroke.length, shortest), shown(stroke.worth(), least));
         const auto brightness = share * share * (3 - 2 * share);
         for (auto& stretch : stroke.stretches) { stretch.brightness = brightness; }
         return !(brightness > 1.0 / 32);

@@ -802,15 +802,15 @@ private:
             }
             strokes::dropDoubled(pieces, found.from);
             found.strokes = strokes::join(pieces, limits);
-            for (const auto& stroke : found.strokes) { needed.emplace_back(stroke.length, stroke.samples()); }
+            for (const auto& stroke : found.strokes) { needed.emplace_back(stroke.worth(), stroke.samples()); }
             simplified.push_back(std::move(found));
         }
-        const auto fits = strokes::shortestThatFits(std::move(needed), std::max(0.0, samples));
+        const auto fits = strokes::leastThatFits(std::move(needed), std::max(0.0, samples));
         for (auto& found : simplified) {
             const auto& item = items[found.surface];
             auto& kept = keptBy[found.surface];
             std::vector<Kept> made;
-            for (const auto& stretch : strokes::drawn(std::move(found.strokes), std::max(found.shortest, fits))) {
+            for (const auto& stretch : strokes::drawn(std::move(found.strokes), found.shortest, fits)) {
                 const auto& first = kept[found.from[stretch.first]];
                 const auto& last = kept[found.from[stretch.last]];
                 // Lit as the pieces at its ends are.
