@@ -237,6 +237,14 @@ public:
             expectWithinAbsoluteError(project.duration, 2.0, 1.0e-9);
             for (std::size_t cut = 1; cut < project.cameraCuts.size(); ++cut) { expect(project.cameraCuts[cut].start >= project.cameraCuts[cut - 1].end(), "cuts never overlap"); }
             for (const auto& camera : project.cameras) { expect(camera.valid()); }
+            // Again from just before the last cut ends: as much of its first
+            // as is free.
+            const auto end = project.cameraCuts.back().end();
+            motion::scene3d::addTo(project, built, end - .1, [&next] { return next++; });
+            expectEquals(static_cast<int>(project.cameraCuts.size()), 6);
+            expectWithinAbsoluteError(project.cameraCuts[3].start, end, 1.0e-9);
+            expectWithinAbsoluteError(project.cameraCuts[3].end(), end - .1 + built.cuts[0].duration, 1.0e-9);
+            for (std::size_t cut = 1; cut < project.cameraCuts.size(); ++cut) { expect(project.cameraCuts[cut].start >= project.cameraCuts[cut - 1].end(), "nor when some of one is taken"); }
         }
 
         beginTest("A scene brought in is saved and opened with all it had, and updates in place");

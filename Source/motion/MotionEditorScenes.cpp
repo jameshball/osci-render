@@ -168,20 +168,30 @@ void MotionEditor::askForBlender(const juce::File& file, double time, motion::Id
     const juce::Component::SafePointer<MotionEditor> owner(this);
     sheet->onFind = [owner, file, time, group, sheet = juce::Component::SafePointer<MotionNeedsBlenderSheet>(sheet.get())] {
         if (owner == nullptr) { return; }
+        // The system's own dialog, which on Windows takes files or folders,
+        // not either.
 #if JUCE_MAC
         const auto start = juce::File("/Applications");
-#else
+        const juce::String program;
+        const auto folders = juce::FileBrowserComponent::canSelectDirectories;
+#elif JUCE_WINDOWS
         const auto start = juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory);
+        const juce::String program("blender.exe");
+        const auto folders = 0;
+#else
+        const auto start = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+        const juce::String program("blender");
+        const auto folders = 0;
 #endif
-        owner->chooser = std::make_unique<juce::FileChooser>("Find Blender", start, juce::String());
-        owner->chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectDirectories, [owner, file, time, group, sheet](const juce::FileChooser& chosen) {
+        owner->chooser = std::make_unique<juce::FileChooser>("Find Blender", start, program);
+        owner->chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | folders, [owner, file, time, group, sheet](const juce::FileChooser& chosen) {
             if (owner == nullptr || chosen.getResult() == juce::File()) { return; }
-            const auto program = motion::blender::programIn(chosen.getResult());
-            if (!program.has_value()) {
-                owner->statusBar.show("That isn't Blender. Choose the Blender app, or the folder it is in.");
+            const auto found = motion::blender::programIn(chosen.getResult());
+            if (!found.has_value()) {
+                if (sheet != nullptr) { sheet->notBlender(chosen.getResult()); }
                 return;
             }
-            owner->processor.globalSettings.set(blenderSetting, program->getFullPathName());
+            owner->processor.globalSettings.set(blenderSetting, found->getFullPathName());
             owner->processor.globalSettings.save();
             if (sheet != nullptr) { sheet->close(); }
             owner->importScene(file, time, group);

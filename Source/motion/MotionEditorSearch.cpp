@@ -723,6 +723,20 @@ void MotionEditor::globalFocusChanged(juce::Component* focused) {
     if (focused != nullptr && isParentOf(focused) && focused != &searchField && !searchField.isParentOf(focused)) {
         lastWorkFocus = focused;
     }
+    // The window gets the keys itself when what had them went while another
+    // window was in front (a sheet that closes once a file is chosen), and
+    // knows none of the editor's: they go to what is open here.
+    if (focused != nullptr && focused->isParentOf(this)) {
+        juce::MessageManager::callAsync([owner = juce::Component::SafePointer<MotionEditor>(this)] {
+            const auto* now = juce::Component::getCurrentlyFocusedComponent();
+            if (owner == nullptr || now == nullptr || !now->isParentOf(owner)) { return; }
+            if (auto* overlay = owner->findActiveOverlay<osci::OverlayComponent>()) {
+                overlay->grabKeyboardFocus();
+            } else {
+                owner->grabKeyboardFocus();
+            }
+        });
+    }
 }
 
 void MotionEditor::restoreFocusAfterSearch() {

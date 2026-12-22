@@ -25,6 +25,10 @@ public:
         setSize(420, headerHeight + headerGap + bodyHeightOf + footerGap + footerHeight);
     }
     std::function<void()> onFind;
+    // What was chosen isn't it: said here, over which nothing else shows.
+    void notBlender(const juce::File& chosen) {
+        text.setText(chosen.getFileName() + " isn't Blender.\n\nChoose the Blender app itself, or install it (it's free) and add the file again.", juce::dontSendNotification);
+    }
 
     void resized() override {
         Sheet::resized();

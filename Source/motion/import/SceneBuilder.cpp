@@ -716,7 +716,7 @@ juce::String cutsOf(const Project& project, Id group, double time) {
     return hash.text();
 }
 
-// Its cuts, from `time`, where no other is.
+// Its cuts, from `time`, as much of each as no other is over.
 void addCuts(Project& project, const BuiltScene& built, Id group, double time, const std::function<Id()>& newId) {
     for (const auto& cut : built.cuts) {
         const auto& name = built.cameras[cut.camera].link.name;
@@ -727,8 +727,13 @@ void addCuts(Project& project, const BuiltScene& built, Id group, double time, c
         made.camera = camera->id;
         made.start = time + cut.start;
         made.duration = cut.duration;
-        const auto taken = std::any_of(project.cameraCuts.begin(), project.cameraCuts.end(), [&](const CameraCut& other) { return other.start < made.end() - 1.0e-9 && other.end() > made.start + 1.0e-9; });
-        if (!taken) { project.cameraCuts.push_back(made); }
+        for (const auto& other : project.cameraCuts) {
+            if (!(other.start < made.end() - 1.0e-9 && other.end() > made.start + 1.0e-9)) { continue; }
+            const auto end = other.start > made.start ? other.start : made.end();
+            if (other.start <= made.start) { made.start = std::min(other.end(), end); }
+            made.duration = spanUntil(made.start, end);
+        }
+        if (made.duration > 1.0e-3) { project.cameraCuts.push_back(made); }
     }
     std::sort(project.cameraCuts.begin(), project.cameraCuts.end(), [](const CameraCut& a, const CameraCut& b) { return a.start < b.start; });
     // Cuts that meet do so exactly: rounding never leaves one over the next.
