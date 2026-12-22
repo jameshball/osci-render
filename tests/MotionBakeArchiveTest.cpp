@@ -20,6 +20,21 @@ public:
         if (decoded) {
             expect(PointFrameCache::encode(*decoded.source).bytes == PointFrameCache::encode(*source.source).bytes);
         }
+        beginTest("Compressing says how far it is, comes out the same, and stops when told to");
+        {
+            std::vector<PointSample> many(64 * 4096);
+            juce::Random random(1);
+            for (auto& point : many) { point = { random.nextFloat(), random.nextFloat(), 0, -1, -1, -1 }; }
+            const auto large = PreparedPointFrames::create(24, 64, 4096, std::move(many));
+            std::vector<double> told;
+            const auto whole = BakedSourceArchive::encode(*large.source, [&](double share) { told.push_back(share); return true; });
+            expect(static_cast<bool>(whole) && told.size() >= 6 && told.front() == 0 && told.back() < 1 && std::is_sorted(told.begin(), told.end()));
+            const auto back = BakedSourceArchive::decode(whole.data);
+            expect(back && PointFrameCache::encode(*back.source).bytes == PointFrameCache::encode(*large.source).bytes);
+            auto asked = 0;
+            expect(!BakedSourceArchive::encode(*large.source, [&](double) { return ++asked < 3; }));
+            expectEquals(asked, 3, "nothing more once stopped");
+        }
         beginTest("Every gzip truncation and malformed stream is rejected");
         for (std::size_t size = 0; size < encoded.data.getSize(); ++size) {
             expect(!BakedSourceArchive::decode(juce::MemoryBlock(encoded.data.getData(), size)), "Accepted truncated stream at " + juce::String(static_cast<int>(size)));

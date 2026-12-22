@@ -2,6 +2,7 @@
 
 #include "../model/PointFrameCache.h"
 #include <JuceHeader.h>
+#include <functional>
 #include <juce_core/zip/juce_zlib.h>
 
 namespace motion {
@@ -16,14 +17,20 @@ public:
         juce::String error;
         explicit operator bool() const { return data.getSize() != 0 && error.isEmpty(); }
     };
-    static EncodeResult encode(const PreparedPointFrames& source) {
+    // `said` is told how much of it is compressed, 0 to 1, and stops it by
+    // returning false.
+    static EncodeResult encode(const PreparedPointFrames& source, const std::function<bool(double)>& said = {}) {
         try {
             const auto raw = PointFrameCache::encode(source);
             if (!raw) { return { {}, juce::String(raw.error) }; }
             BoundedOutput output;
             {
                 juce::GZIPCompressorOutputStream compressor(output, 6, 31);
-                if (!compressor.write(raw.bytes.data(), raw.bytes.size())) { return { {}, "Couldn't compress the baked source." }; }
+                constexpr std::size_t atOnce = 1024 * 1024;
+                for (std::size_t from = 0; from < raw.bytes.size(); from += atOnce) {
+                    if (said && !said(static_cast<double>(from) / static_cast<double>(raw.bytes.size()))) { return { {}, "Source preparation cancelled." }; }
+                    if (!compressor.write(raw.bytes.data() + from, std::min(atOnce, raw.bytes.size() - from))) { return { {}, "Couldn't compress the baked source." }; }
+                }
                 compressor.flush();
             }
             if (output.failed || output.data.getSize() == 0) { return { {}, "Compressed baked source exceeds 64 MiB or couldn't be written." }; }

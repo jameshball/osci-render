@@ -48,7 +48,7 @@ public:
             for (std::size_t index = 0; index < total; ++index) {
                 if ((index & 255) == 0) {
                     if (cancelled(cancel)) { return {nullptr, "Bake cancelled."}; }
-                    if (progress != nullptr) { progress->store(static_cast<double>(index) / static_cast<double>(total)); }
+                    if (progress != nullptr) { progress->store(PreparedPointFrames::madeShare * static_cast<double>(index) / static_cast<double>(total)); }
                 }
                 vars.step = static_cast<double>(index) + 1;
                 vars.phase = 2 * std::numbers::pi * static_cast<double>(index % settings.pointsPerFrame) / static_cast<double>(settings.pointsPerFrame);
@@ -70,7 +70,7 @@ public:
             }
             if (cancelled(cancel)) { return {nullptr, "Bake cancelled."}; }
             auto result = PreparedPointFrames::create(settings.frameRate, frames, settings.pointsPerFrame, std::move(samples));
-            if (result && progress != nullptr) { progress->store(1); }
+            if (result && progress != nullptr) { progress->store(PreparedPointFrames::madeShare); }
             return result;
         } catch (const std::bad_alloc&) {
             return {nullptr, "Not enough memory to bake this source."};

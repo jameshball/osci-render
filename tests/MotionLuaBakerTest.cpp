@@ -46,7 +46,7 @@ public:
         const auto a = motion::LuaBaker::bake("random.lua", "return {math.random(),math.random()}", settings, nullptr, &progress);
         const auto b = motion::LuaBaker::bake("random.lua", "return {math.random(),math.random()}", settings);
         expect(static_cast<bool>(a) && static_cast<bool>(b));
-        expectEquals(progress.load(), 1.0);
+        expectEquals(progress.load(), motion::PreparedPointFrames::madeShare, "the rest is for compressing it");
         if (a && b) {
             for (std::size_t i = 0; i < a.source->data().size(); ++i) {
                 expectEquals(a.source->data()[i].x, b.source->data()[i].x);

@@ -84,7 +84,11 @@ juce::Result prepareBaked(Asset& asset, const juce::String& key, const std::func
     } else {
         prepared = bake();
         if (prepared) {
-            auto encoded = BakedSourceArchive::encode(*prepared.source);
+            // Making the frames took the first half of the way (see madeShare).
+            auto encoded = BakedSourceArchive::encode(*prepared.source, [&](double share) {
+                if (progress != nullptr) { progress->store(PreparedPointFrames::madeShare + (1 - PreparedPointFrames::madeShare) * share); }
+                return !cancelled(cancel);
+            });
             if (!encoded) { return juce::Result::fail(encoded.error); }
             archive = std::move(encoded.data);
         }
