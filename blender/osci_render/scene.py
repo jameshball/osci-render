@@ -1,0 +1,347 @@
+# Writes an animated Blender scene for osci-motion: each object's meshes and
+# where it is on every frame, and the cameras. Used by the extension's export,
+# and run by osci-motion itself in the Blender on this computer to open any
+# file Blender can:
+#   blender -b --factory-startup --disable-autoexec -P scene.py -- FILE OUT.osciscene
+#
+# The file is "OSCISCN1", a uint64 offset to its JSON header (which is last),
+# and blocks of numbers the header points into as [offset, bytes, count]:
+# little-endian, zlib-compressed when the header says "packed". Places are
+# float64 3x4 matrices, row by row, y up; points float32 x, y, z; triangles
+# and lines uint32 corners; shown int32, which mesh each frame shows (-1 none).
+import json
+import math
+import os
+import struct
+import sys
+import zlib
+
+import bpy
+import numpy as np
+
+SIGNATURE = b"OSCISCN1"
+UP = np.array(((1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1)), np.float64)
+SHAPES = {"MESH", "CURVE", "CURVES", "SURFACE", "META", "FONT", "POINTCLOUD"}
+
+
+class Writer:
+    def __init__(self, path, packed):
+        self.file, self.packed = open(path, "wb"), packed
+        self.file.write(SIGNATURE + struct.pack("<Q", 0))
+
+    def block(self, array, kind, width):
+        data = np.ascontiguousarray(array, dtype=kind).tobytes()
+        stored = zlib.compress(data, 6) if self.packed else data
+        at = self.file.tell()
+        self.file.write(stored)
+        return [at, len(stored), len(data) // (np.dtype(kind).itemsize * width)]
+
+    def finish(self, header):
+        at = self.file.tell()
+        self.file.write(json.dumps({**header, "packed": self.packed}).encode())
+        self.file.seek(len(SIGNATURE))
+        self.file.write(struct.pack("<Q", at))
+        self.file.close()
+
+
+def mesh_arrays(shape, matrix=None):
+    """An evaluated object's points, triangles, and edges no face has."""
+    try:
+        mesh = shape.to_mesh()
+    except RuntimeError:
+        mesh = None
+    if mesh is None or len(mesh.vertices) == 0:
+        return None
+    mesh.calc_loop_triangles()
+    points = np.empty(len(mesh.vertices) * 3, np.float32)
+    mesh.vertices.foreach_get("co", points)
+    points = points.reshape(-1, 3)
+    triangles = np.empty(len(mesh.loop_triangles) * 3, np.int32)
+    mesh.loop_triangles.foreach_get("vertices", triangles)
+    lines = np.empty(0, np.int32)
+    if len(mesh.edges):
+        loose = np.empty(len(mesh.edges), bool)
+        mesh.edges.foreach_get("is_loose", loose)
+        if loose.any():
+            edges = np.empty(len(mesh.edges) * 2, np.int32)
+            mesh.edges.foreach_get("vertices", edges)
+            lines = edges.reshape(-1, 2)[loose].ravel()
+    shape.to_mesh_clear()
+    if not len(triangles) and not len(lines):
+        return None
+    if matrix is not None:
+        points = (points @ matrix[:3, :3].T + matrix[:3, 3]).astype(np.float32)
+    return points, triangles.astype(np.uint32), lines.astype(np.uint32)
+
+
+def joined(parts):
+    points, triangles, lines, base = [], [], [], 0
+    for p, t, l in parts:
+        points.append(p)
+        triangles.append(t + base)
+        lines.append(l + base)
+        base += len(p)
+    return np.concatenate(points), np.concatenate(triangles).astype(np.uint32), np.concatenate(lines).astype(np.uint32)
+
+
+def cutters():
+    """Objects only there to cut others: not part of the picture themselves."""
+    found = set()
+    for shape in bpy.data.objects:
+        for modifier in shape.modifiers:
+            if modifier.type == "BOOLEAN":
+                if modifier.operand_type == "OBJECT" and modifier.object:
+                    found.add(modifier.object.name)
+                elif modifier.operand_type == "COLLECTION" and modifier.collection:
+                    found.update(o.name for o in modifier.collection.all_objects)
+    return found
+
+
+def follows_camera(shape):
+    seen = set()
+    while shape is not None and shape.name not in seen:
+        seen.add(shape.name)
+        if shape.type == "CAMERA":
+            return True
+        target = next((c.target for c in shape.constraints if c.type in {"CHILD_OF", "COPY_TRANSFORMS"} and c.target), None)
+        shape = target or shape.parent
+    return False
+
+
+def stop_cutting_to_view():
+    """Some scenes cut everything to what the camera sees, each frame, for
+    programs that can't: osci-motion does that itself, and better."""
+    changed = []
+    for shape in bpy.data.objects:
+        for modifier in shape.modifiers:
+            if modifier.type == "BOOLEAN" and modifier.operation == "INTERSECT" and modifier.operand_type == "OBJECT" and modifier.object and follows_camera(modifier.object):
+                # Without its cutter too, or Blender works the whole shape out
+                # again each time the cutter moves.
+                changed.append((modifier, modifier.show_viewport, modifier.object))
+                modifier.show_viewport = False
+                modifier.object = None
+    return changed
+
+
+def base_colour(shape):
+    """Its first material's colour, linear, or white."""
+    for slot in getattr(shape, "material_slots", ()):
+        material = slot.material
+        if material is None:
+            continue
+        if material.node_tree:
+            for node in material.node_tree.nodes:
+                if node.type == "BSDF_PRINCIPLED":
+                    socket = node.inputs["Base Color"]
+                    return None if socket.is_linked else list(socket.default_value)[:3]
+        return list(material.diffuse_color)[:3]
+    return None
+
+
+def field_of_view(camera, scene):
+    """Degrees across the longer side of the picture, and how much further
+    back a camera without perspective stands to look all but the same."""
+    data = camera.data
+    if data.type == "ORTHO":
+        narrow = math.radians(4)
+        return math.degrees(narrow), data.ortho_scale / 2 / math.tan(narrow / 2)
+    width, height = scene.render.resolution_x * scene.render.pixel_aspect_x, scene.render.resolution_y * scene.render.pixel_aspect_y
+    if data.sensor_fit == "VERTICAL" and width > height:
+        return math.degrees(2 * math.atan(math.tan(data.angle / 2) * width / height)), 0
+    if data.sensor_fit == "HORIZONTAL" and height > width:
+        return math.degrees(2 * math.atan(math.tan(data.angle / 2) * height / width)), 0
+    return math.degrees(data.angle), 0
+
+
+def write(path, scene=None, packed=True, progress=None, frames=None):
+    """Writes the scene to `path`. `progress(done, total)` is told of each
+    frame, and stops the export by returning False. Returns what was written."""
+    scene = scene or bpy.context.scene
+    layer = bpy.context.view_layer
+    first, last = frames or (scene.frame_start, scene.frame_end)
+    total = last - first + 1
+    cutting = cutters()
+    changed = stop_cutting_to_view()
+    was = scene.frame_current
+    objects, cameras, order = {}, {}, []
+    writer = Writer(path, packed)
+    moved = set()
+
+    def updated(_, depsgraph=None):
+        depsgraph = depsgraph or bpy.context.evaluated_depsgraph_get()
+        for update in depsgraph.updates:
+            if update.is_updated_geometry:
+                moved.add(update.id.name)
+
+    def drawn(shape):
+        return shape.type in SHAPES and not shape.hide_render and shape.display_type not in {"BOUNDS", "WIRE"} and shape.name not in cutting and shape.visible_get(view_layer=layer)
+
+    def entry(name, shape):
+        if name not in objects:
+            objects[name] = {"colour": base_colour(shape), "places": [], "shown": [], "meshes": [], "known": {}, "last": None}
+            order.append(name)
+        return objects[name]
+
+    def add(record, arrays, index):
+        while len(record["shown"]) < index:
+            record["shown"].append(-1)
+            record["places"].append(record["places"][-1] if record["places"] else None)
+        if arrays is None:
+            record["shown"].append(-1)
+            return
+        points, triangles, lines = arrays
+        faces = (zlib.crc32(triangles.tobytes()), zlib.crc32(lines.tobytes()), len(triangles), len(lines))
+        key = (zlib.crc32(points.tobytes()), len(points)) + faces
+        if key not in record["known"]:
+            record["known"][key] = len(record["meshes"])
+            previous = record["meshes"][-1] if record["meshes"] else None
+            same = previous is not None and previous["faces"] == faces
+            record["meshes"].append({
+                "faces": faces,
+                "points": writer.block(points, "<f4", 3),
+                "triangles": previous["triangles"] if same else writer.block(triangles, "<u4", 3),
+                "lines": previous["lines"] if same else writer.block(lines, "<u4", 2),
+            })
+        record["last"] = record["known"][key]
+        record["shown"].append(record["last"])
+
+    bpy.app.handlers.frame_change_post.append(updated)
+    stopped = False
+    try:
+        for index in range(total):
+            moved.clear()
+            scene.frame_set(first + index)
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+            instances = {}
+            for instance in depsgraph.object_instances:
+                if instance.is_instance and instance.parent and instance.object.type in SHAPES:
+                    instances.setdefault(instance.parent.original.name, []).append((instance.object.original, np.array(instance.matrix_world, np.float64)))
+            for shape in scene.objects:
+                evaluated = shape.evaluated_get(depsgraph)
+                place = UP @ np.array(evaluated.matrix_world, np.float64)
+                if shape.type == "CAMERA":
+                    fov, back = field_of_view(evaluated, scene)
+                    if back:
+                        place = place.copy()
+                        place[:3, 3] += place[:3, 2] / max(np.linalg.norm(place[:3, 2]), 1e-12) * back
+                    record = cameras.setdefault(shape.name, {"places": [], "fov": []})
+                    record["places"].append(place[:3])
+                    record["fov"].append(fov)
+                    continue
+                if drawn(shape) and not (shape.is_instancer and shape.instance_type in {"VERTS", "FACES"} and not shape.show_instancer_for_render):
+                    record = entry(shape.name, shape)
+                    if index and record["last"] is not None and shape.name not in moved and (shape.data is None or shape.data.name not in moved) and len(record["shown"]) == index and record["shown"][-1] >= 0:
+                        record["shown"].append(record["last"])
+                    else:
+                        add(record, mesh_arrays(evaluated), index)
+                    record["places"].append(place[:3])
+            # What an object scatters (instances, particles, geometry nodes),
+            # as one object of its own, where they are in the scene.
+            for owner, shown in instances.items():
+                parent = bpy.data.objects.get(owner)
+                if parent is None or parent.hide_render or not parent.visible_get(view_layer=layer):
+                    continue
+                made, parts = {}, []
+                for source, matrix in shown[:20000]:
+                    if source.name not in made:
+                        made[source.name] = mesh_arrays(source.evaluated_get(depsgraph))
+                    if made[source.name] is not None:
+                        points, triangles, lines = made[source.name]
+                        parts.append(((points @ matrix[:3, :3].T + matrix[:3, 3]).astype(np.float32), triangles, lines))
+                record = entry(owner + " instances", shown[0][0])
+                add(record, joined(parts) if parts else None, index)
+                record["places"].append(UP[:3])
+            if progress is not None and progress(index + 1, total) is False:
+                stopped = True
+                break
+    finally:
+        bpy.app.handlers.frame_change_post.remove(updated)
+        for modifier, shown, cutter in changed:
+            modifier.object = cutter
+            modifier.show_viewport = shown
+        scene.frame_set(was)
+
+    count = index + 1
+    described = []
+    for name in order:
+        record = objects[name]
+        if not record["meshes"]:
+            continue
+        while len(record["shown"]) < count:
+            record["shown"].append(-1)
+        while len(record["places"]) < count:
+            record["places"].append(record["places"][-1])
+        places = [p if p is not None else next(q for q in record["places"] if q is not None) for p in record["places"]]
+        if all(np.array_equal(p, places[0]) for p in places):
+            places = places[:1]
+        described.append({
+            "name": name, "colour": record["colour"],
+            "places": writer.block(np.array(places), "<f8", 12), "shown": writer.block(np.array(record["shown"]), "<i4", 1),
+            "meshes": [{key: mesh[key] for key in ("points", "triangles", "lines")} for mesh in record["meshes"]],
+        })
+    names = list(cameras)
+    cuts = sorted((max(marker.frame, first) - first, names.index(marker.camera.name)) for marker in scene.timeline_markers if marker.camera and marker.camera.name in names and marker.frame <= last)
+    # The last marker before the start is the one in force there.
+    starting = [cut for cut in cuts if cut[0] == 0]
+    cuts = starting[-1:] + [cut for cut in cuts if cut[0] > 0]
+    active = scene.camera.name if scene.camera and scene.camera.name in names else (names[0] if names else None)
+    writer.finish({
+        "version": 1, "fps": scene.render.fps / scene.render.fps_base, "frames": count, "objects": described,
+        "cameras": [{"name": name, "places": writer.block(np.array(record["places"]), "<f8", 12), "fov": writer.block(np.array(record["fov"]), "<f8", 1)} for name, record in cameras.items()],
+        "camera": names.index(active) if active else -1, "cuts": cuts, "stopped": stopped,
+    })
+    return {"objects": len(described), "cameras": len(cameras), "frames": count, "stopped": stopped}
+
+
+def load(path):
+    """Opens any scene Blender can, whatever format it is in."""
+    extension = os.path.splitext(path)[1].lower()
+    if extension == ".blend":
+        bpy.ops.wm.open_mainfile(filepath=path, use_scripts=False)
+        return
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    if extension == ".abc":
+        bpy.ops.wm.alembic_import(filepath=path, as_background_job=False)
+    elif extension == ".fbx":
+        bpy.ops.import_scene.fbx(filepath=path)
+    elif extension in {".glb", ".gltf"}:
+        bpy.ops.import_scene.gltf(filepath=path)
+    elif extension in {".usd", ".usda", ".usdc", ".usdz"}:
+        bpy.ops.wm.usd_import(filepath=path)
+    elif extension == ".dae" and hasattr(bpy.ops.wm, "collada_import"):
+        bpy.ops.wm.collada_import(filepath=path)
+    elif extension == ".ply":
+        bpy.ops.wm.ply_import(filepath=path)
+    elif extension == ".stl":
+        bpy.ops.wm.stl_import(filepath=path)
+    else:
+        raise ValueError("Blender can't open " + extension + " files here.")
+    # Importers leave the scene's range as it was: play what moves.
+    if extension in {".fbx", ".glb", ".gltf", ".dae"}:
+        ranges = [action.frame_range for action in bpy.data.actions]
+        scene = bpy.context.scene
+        if ranges:
+            scene.frame_start, scene.frame_end = int(math.floor(min(r[0] for r in ranges))), int(math.ceil(max(r[1] for r in ranges)))
+        else:
+            scene.frame_start = scene.frame_end = 1
+    elif extension in {".ply", ".stl"}:
+        bpy.context.scene.frame_start = bpy.context.scene.frame_end = 1
+
+
+def main():
+    source, out = sys.argv[sys.argv.index("--") + 1:][:2]
+    try:
+        load(source)
+
+        def said(done, total):
+            print("OSCI PROGRESS", done, total, flush=True)
+
+        written = write(out, packed=False, progress=said)
+        print("OSCI DONE", json.dumps(written), flush=True)
+    except Exception as error:
+        print("OSCI FAILED", " ".join(str(error).split()) or type(error).__name__, flush=True)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

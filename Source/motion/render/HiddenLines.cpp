@@ -55,6 +55,8 @@ private:
         bool cut;
         LineNormals normals;
         double brightness = 1;
+        // Part of its surface's outline.
+        bool outline = false;
     };
 
     bool cancelled() const { return cancel != nullptr && cancel->load(std::memory_order_relaxed); }
@@ -669,8 +671,9 @@ private:
         for (std::size_t index = 0; index < item.drawing->shapeCount(); ++index) {
             auto* shape = item.drawing->shape(index);
             if (shape == nullptr || !(shape->length() > 0)) { continue; }
+            const auto outline = item.styled != nullptr && index >= item.styled->eyeOnlyFrom;
             if (!hiding) {
-                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape)});
+                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape), outline});
                 continue;
             }
             const auto line = dynamic_cast<osci::Line*>(shape) != nullptr;
@@ -680,7 +683,7 @@ private:
             const auto to = eye(*item.clip, end);
             lastEnd = end;
             lastEye = to;
-            if (item.styled != nullptr && index >= item.styled->eyeOnlyFrom && rayed && eyeAt.has_value() && item.solid > 0) {
+            if (outline && rayed && eyeAt.has_value() && item.solid > 0) {
                 // A solid surface's outline: hidden by what the line to the eye
                 // meets, drawn as bright as its own faces let show.
                 const GrazedSurface grazed {surface, item.styled->grazing(static_cast<std::uint32_t>(item.drawing->shapeFaces()[index][0]))};
@@ -702,15 +705,15 @@ private:
                 visibleRuns([&](double t) { return screen(eye(*item.clip, shape->nextVector(static_cast<float>(t)))); }, length);
             }
             if (runs.size() == 1 && runs.front().first <= 0 && runs.front().second >= 1) {
-                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape)});
+                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape), outline});
                 continue;
             }
             lost = true;
             const auto keep = [&](double a, double b, double brightness) {
                 if (line) {
-                    kept.push_back({std::make_unique<osci::Line>(shape->nextVector(static_cast<float>(a)), shape->nextVector(static_cast<float>(b))), true, normalsOf(surface, index).part(a, b), brightness});
+                    kept.push_back({std::make_unique<osci::Line>(shape->nextVector(static_cast<float>(a)), shape->nextVector(static_cast<float>(b))), true, normalsOf(surface, index).part(a, b), brightness, outline});
                 } else {
-                    kept.push_back({std::make_unique<ShapePart>(*shape, item.styled != nullptr ? std::shared_ptr<const void>(item.styled->drawing) : std::shared_ptr<const void>(item.source), static_cast<float>(a), static_cast<float>(b)), true, normalsOf(surface, index).part(a, b), brightness});
+                    kept.push_back({std::make_unique<ShapePart>(*shape, item.styled != nullptr ? std::shared_ptr<const void>(item.styled->drawing) : std::shared_ptr<const void>(item.source), static_cast<float>(a), static_cast<float>(b)), true, normalsOf(surface, index).part(a, b), brightness, outline});
                 }
             };
             eachRun([&](double a, double b, double brightness) { keep(a, b, brightnessOf(shape) * brightness); });
@@ -762,30 +765,54 @@ private:
         return true;
     }
 
-    // A surface that is simplified: the pieces of it that show as strokes, the
-    // short ones left out. Before they are lit, so light falls along whole
-    // strokes. False when cancelled.
+    // Surfaces that are simplified: the pieces of them that show as strokes,
+    // the short ones left out, and more of them where there are more than the
+    // beam can draw. Before they are lit, so light falls along whole strokes.
+    // False when cancelled.
     bool simplifyKept() {
+        struct Simplified {
+            std::uint32_t surface;
+            double shortest;
+            std::vector<std::size_t> from;
+            std::vector<strokes::Stroke> strokes;
+        };
+        std::vector<Simplified> simplified;
+        std::vector<std::pair<double, double>> needed;
+        // What else is drawn has its samples first.
+        auto samples = composition.sampleRate / std::max(1.0, composition.beamRate) * beamShare;
         for (std::uint32_t surface = 0; surface < items.size(); ++surface) {
             const auto& item = items[surface];
-            const auto amount = item.styled != nullptr ? item.clip->lines(time).simplify : 0.0;
-            if (!(amount > 0) || item.bent) { continue; }
+            const auto amount = item.styled != nullptr && !item.bent ? item.clip->lines(time).simplify : 0.0;
+            if (!(amount > 0)) {
+                samples -= static_cast<double>(lostBy[surface] == 0 && item.drawing != nullptr ? item.drawing->minimumTraversalSamples() : static_cast<std::int64_t>(keptBy[surface].size()) * 2);
+                continue;
+            }
             if (cancelled()) { return false; }
-            auto& kept = keptBy[surface];
+            const auto& kept = keptBy[surface];
+            const auto limits = strokes::Limits::of(amount);
+            Simplified found {surface, limits.shortest, {}, {}};
             std::vector<strokes::Piece> pieces;
-            std::vector<std::size_t> from;
-            std::vector<Kept> made;
             for (std::size_t index = 0; index < kept.size(); ++index) {
                 auto& shape = *kept[index].shape;
                 const auto a = shape.nextVector(0), b = shape.nextVector(1);
                 const auto start = onFrame(*item.clip, a), end = onFrame(*item.clip, b);
                 if (!start.has_value() || !end.has_value()) { continue; }
-                pieces.push_back({a, b, *start, *end});
-                from.push_back(index);
+                pieces.push_back({a, b, *start, *end, kept[index].outline});
+                found.from.push_back(index);
             }
-            for (const auto& stretch : strokes::simplify(pieces, strokes::Limits::of(amount))) {
-                const auto& first = kept[from[stretch.first]];
-                const auto& last = kept[from[stretch.last]];
+            strokes::dropDoubled(pieces, found.from);
+            found.strokes = strokes::join(pieces, limits);
+            for (const auto& stroke : found.strokes) { needed.emplace_back(stroke.length, stroke.samples()); }
+            simplified.push_back(std::move(found));
+        }
+        const auto fits = strokes::shortestThatFits(std::move(needed), std::max(0.0, samples));
+        for (auto& found : simplified) {
+            const auto& item = items[found.surface];
+            auto& kept = keptBy[found.surface];
+            std::vector<Kept> made;
+            for (const auto& stretch : strokes::drawn(std::move(found.strokes), std::max(found.shortest, fits))) {
+                const auto& first = kept[found.from[stretch.first]];
+                const auto& last = kept[found.from[stretch.last]];
                 // Lit as the pieces at its ends are.
                 auto normals = first.normals;
                 if (first.normals.turns && last.normals.turns) {
@@ -801,10 +828,13 @@ private:
                 made.push_back({std::move(line), true, normals, brightness});
             }
             kept = std::move(made);
-            lostBy[surface] = 1;
+            lostBy[found.surface] = 1;
         }
         return true;
     }
+    // How much of a cycle strokes' ends and corners may take, so the rest of
+    // it goes on their length.
+    static constexpr double beamShare = .8;
 
     // Lit: each piece kept, a couple of pixels at a time, the light reaching
     // it found; pieces of it no light reaches dropped, and each run of the

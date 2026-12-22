@@ -22,6 +22,9 @@ namespace motion::hidden::strokes {
 struct Piece {
     osci::Point from, to;
     Screen start, end;
+    // On a surface's outline, which curves as the surface does however
+    // coarsely it is made, rather than along an edge.
+    bool curves = false;
 };
 // A straight stretch of a stroke, over the pieces from `first` to `last` (as
 // they come along it, either way round), how bright it is drawn, and whether
@@ -31,6 +34,15 @@ struct Stretch {
     std::size_t first = 0, last = 0;
     bool firstReversed = false, lastReversed = false, starts = false;
     double brightness = 1;
+};
+// A line as it is drawn, and how long it is on screen.
+struct Stroke {
+    std::vector<Stretch> stretches;
+    Screen start, end;
+    double length = 0;
+    // The samples a beam needs to draw it at all: its ends lit and dark, and
+    // its corners.
+    double samples() const { return 4 + .6 * static_cast<double>(stretches.size() - 1); }
 };
 struct Limits {
     // Strokes shorter than half of this are left out, and ones as long are
@@ -80,8 +92,60 @@ inline void keepCorners(const std::vector<Screen>& path, std::size_t first, std:
 }
 }
 
-// The pieces as strokes, in an order that keeps the jumps between them short.
-inline std::vector<Stretch> simplify(std::span<const Piece> pieces, const Limits& limits) {
+// The pieces of outlines that run along an edge drawn anyway, left out: the
+// two would be one thick line, or a pair of lines where the surface has one
+// edge.
+inline void dropDoubled(std::vector<Piece>& pieces, std::vector<std::size_t>& from) {
+    constexpr double cell = 3 * DepthBuffer::pixel;
+    std::unordered_map<std::int64_t, std::vector<detail::Direction>> edges;
+    const auto cellOf = [](double value) { return static_cast<std::int64_t>(std::floor(value / cell)); };
+    const auto key = [](std::int64_t x, std::int64_t y) { return x * 1000003 + y; };
+    const auto along = [&](const Piece& piece, auto&& visit) {
+        const auto length = detail::distance(piece.start, piece.end);
+        const auto steps = static_cast<int>(std::clamp(std::ceil(length / cell), 1.0, 1000.0));
+        for (int step = 0; step <= steps; ++step) {
+            const auto share = static_cast<double>(step) / steps;
+            visit(piece.start.x + (piece.end.x - piece.start.x) * share, piece.start.y + (piece.end.y - piece.start.y) * share);
+        }
+        return steps + 1;
+    };
+    const auto onScreen = [](const Piece& piece) { return std::max({std::abs(piece.start.x), std::abs(piece.start.y), std::abs(piece.end.x), std::abs(piece.end.y)}) < 4; };
+    for (const auto& piece : pieces) {
+        if (piece.curves || !onScreen(piece)) { continue; }
+        const auto heading = detail::heading(piece.start, piece.end);
+        along(piece, [&](double x, double y) { edges[key(cellOf(x), cellOf(y))].push_back(heading); });
+    }
+    if (edges.empty()) { return; }
+    std::size_t kept = 0;
+    for (std::size_t index = 0; index < pieces.size(); ++index) {
+        const auto& piece = pieces[index];
+        if (piece.curves && onScreen(piece)) {
+            const auto heading = detail::heading(piece.start, piece.end);
+            int covered = 0;
+            const auto steps = along(piece, [&](double x, double y) {
+                for (std::int64_t across = -1; across <= 1; ++across) {
+                    for (std::int64_t up = -1; up <= 1; ++up) {
+                        const auto found = edges.find(key(cellOf(x) + across, cellOf(y) + up));
+                        if (found == edges.end()) { continue; }
+                        if (std::any_of(found->second.begin(), found->second.end(), [&](const auto& edge) { return std::abs(edge.x * heading.x + edge.y * heading.y) > .9; })) {
+                            ++covered;
+                            return;
+                        }
+                    }
+                }
+            });
+            if (covered * 2 > steps) { continue; }
+        }
+        pieces[kept] = pieces[index];
+        from[kept] = from[index];
+        ++kept;
+    }
+    pieces.resize(kept);
+    from.resize(kept);
+}
+
+// The pieces joined end to end, as far as they go on from one another.
+inline std::vector<Stroke> join(std::span<const Piece> pieces, const Limits& limits) {
     constexpr auto none = std::numeric_limits<std::uint32_t>::max();
     // Ends are numbered two to a piece: where it starts, then where it ends.
     const auto ends = static_cast<std::uint32_t>(pieces.size() * 2);
@@ -176,11 +240,15 @@ inline std::vector<Stretch> simplify(std::span<const Piece> pieces, const Limits
     }
 
     // Along each stroke, from a loose end if it has one.
-    struct Stroke {
-        std::vector<Stretch> stretches;
-        Screen start, end;
-    };
     std::vector<Stroke> found;
+    // A point of a stroke as it is drawn, and the piece it is on.
+    struct Drawn {
+        Screen at;
+        osci::Point point;
+        std::uint32_t piece;
+        bool corner;
+    };
+    std::vector<Drawn> line, eased;
     std::vector<char> walked(pieces.size(), 0), kept;
     std::vector<Screen> path;
     std::vector<osci::Point> points;
@@ -205,9 +273,7 @@ inline std::vector<Stretch> simplify(std::span<const Piece> pieces, const Limits
             points.push_back(pointAt(far));
             end = mate[far];
         }
-        const auto share = limits.shortest > 0 ? std::clamp(length / (limits.shortest * .5) - 1, 0.0, 1.0) : 1.0;
-        const auto brightness = share * share * (3 - 2 * share);
-        if (path.size() < 2 || !(brightness > 1.0 / 32)) { return; }
+        if (path.size() < 2 || length < limits.shortest * .5) { return; }
         kept.assign(path.size(), 0);
         kept.front() = kept.back() = 1;
         // A closed stroke is drawn from its first point to the one furthest
@@ -228,13 +294,41 @@ inline std::vector<Stretch> simplify(std::span<const Piece> pieces, const Limits
         } else {
             detail::keepCorners(path, 0, path.size() - 1, limits.tolerance, kept);
         }
-        Stroke stroke {{}, path.front(), path.back()};
-        std::size_t previous = 0;
-        for (std::size_t index = 1; index < path.size(); ++index) {
+        // `along` has the piece leaving each point but the last.
+        line.clear();
+        for (std::size_t index = 0; index < path.size(); ++index) {
             if (kept[index] == 0) { continue; }
-            const auto first = along[previous], last = along[index - 1];
-            stroke.stretches.push_back({points[previous], points[index], first / 2, last / 2, (first & 1) != 0, (last & 1) != 0, stroke.stretches.empty(), brightness});
-            previous = index;
+            const auto after = along[std::min(index, along.size() - 1)], before = along[index > 0 ? index - 1 : 0];
+            line.push_back({path[index], points[index], after, !pieces[after / 2].curves || !pieces[before / 2].curves});
+        }
+        // An outline's corners are cut, twice over (Chaikin 1974), so it curves
+        // as the surface it goes round does.
+        for (int pass = 0; pass < 2 && line.size() > 2; ++pass) {
+            const auto between = [](const Drawn& a, const Drawn& b, double share) {
+                const auto part = static_cast<float>(share);
+                Drawn drawn = share < .5 ? a : b;
+                drawn.at = {a.at.x + (b.at.x - a.at.x) * share, a.at.y + (b.at.y - a.at.y) * share, a.at.w + (b.at.w - a.at.w) * share};
+                drawn.point = osci::Point(a.point.x + (b.point.x - a.point.x) * part, a.point.y + (b.point.y - a.point.y) * part, a.point.z + (b.point.z - a.point.z) * part);
+                drawn.piece = a.piece;
+                drawn.corner = false;
+                return drawn;
+            };
+            eased.assign(1, line.front());
+            for (std::size_t index = 1; index + 1 < line.size(); ++index) {
+                if (line[index].corner) {
+                    eased.push_back(line[index]);
+                    continue;
+                }
+                eased.push_back(between(line[index - 1], line[index], .75));
+                eased.push_back(between(line[index], line[index + 1], .25));
+            }
+            eased.push_back(line.back());
+            std::swap(line, eased);
+        }
+        Stroke stroke {{}, line.front().at, line.back().at, length};
+        for (std::size_t index = 0; index + 1 < line.size(); ++index) {
+            const auto first = line[index].piece, last = index + 2 < line.size() ? line[index + 1].piece : along.back();
+            stroke.stretches.push_back({line[index].point, line[index + 1].point, first / 2, last / 2, (first & 1) != 0, (last & 1) != 0, stroke.stretches.empty()});
         }
         found.push_back(std::move(stroke));
     };
@@ -245,16 +339,39 @@ inline std::vector<Stretch> simplify(std::span<const Piece> pieces, const Limits
         if (walked[end / 2] == 0) { walk(end); }
     }
 
+    return found;
+}
+
+// How short a stroke may be, given that no more than `samples` go on them
+// all: the longest say most, so they are what is kept.
+inline double shortestThatFits(std::vector<std::pair<double, double>> lengthsAndSamples, double samples) {
+    std::sort(lengthsAndSamples.begin(), lengthsAndSamples.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& [length, needed] : lengthsAndSamples) {
+        samples -= needed;
+        if (samples < 0) { return length * 2; }
+    }
+    return 0;
+}
+
+// What is drawn of the strokes: those too short left out, those nearly so
+// dimmer, in an order that keeps the jumps between them short.
+inline std::vector<Stretch> drawn(std::vector<Stroke> found, double shortest) {
+    std::erase_if(found, [&](Stroke& stroke) {
+        const auto share = shortest > 0 ? std::clamp(stroke.length / (shortest * .5) - 1, 0.0, 1.0) : 1.0;
+        const auto brightness = share * share * (3 - 2 * share);
+        for (auto& stretch : stroke.stretches) { stretch.brightness = brightness; }
+        return !(brightness > 1.0 / 32);
+    });
     // Each next the one starting or ending nearest where the last ended.
     std::vector<Stretch> result;
-    std::vector<char> drawn(found.size(), 0);
+    std::vector<char> done(found.size(), 0);
     Screen at = found.empty() ? Screen {} : found.front().start;
     for (std::size_t count = 0; count < found.size(); ++count) {
         std::size_t next = 0;
         auto nearest = std::numeric_limits<double>::infinity();
         bool backwards = false;
         for (std::size_t index = 0; index < found.size(); ++index) {
-            if (drawn[index] != 0) { continue; }
+            if (done[index] != 0) { continue; }
             const auto toStart = detail::distance(at, found[index].start), toEnd = detail::distance(at, found[index].end);
             if (std::min(toStart, toEnd) < nearest) {
                 nearest = std::min(toStart, toEnd);
@@ -262,7 +379,7 @@ inline std::vector<Stretch> simplify(std::span<const Piece> pieces, const Limits
                 backwards = toEnd < toStart;
             }
         }
-        drawn[next] = 1;
+        done[next] = 1;
         auto& stroke = found[next];
         if (backwards) {
             std::reverse(stroke.stretches.begin(), stroke.stretches.end());

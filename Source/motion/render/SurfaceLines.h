@@ -1055,8 +1055,11 @@ struct Topology {
 // the corners' normals (see Normals) turn edge on to it, so a curved
 // surface's outline is smooth; at a sharper edge between a face toward the
 // eye and one away, along that edge; and along every edge of the surface
-// only one face has (a flat drawing's outline).
-inline std::vector<Piece> outline(const std::vector<Vec3>& corners, const std::vector<Face>& faces, const Normals& smooth, const Topology& topology, Vec3 eye, double crease = .7) {
+// only one face has (a flat drawing's outline). `byFaces`: along the edges
+// between faces toward the eye and away alone, which is where a coarsely
+// made surface ends: unbroken, where the smooth surface's outline runs a
+// little inside it and is hidden by its own bumps.
+inline std::vector<Piece> outline(const std::vector<Vec3>& corners, const std::vector<Face>& faces, const Normals& smooth, const Topology& topology, Vec3 eye, double crease = .7, bool byFaces = false) {
     const auto& normals = smooth.faces;
     const auto cosCrease = std::cos(crease);
     std::vector<std::array<double, 3>> facing(faces.size());
@@ -1082,7 +1085,7 @@ inline std::vector<Piece> outline(const std::vector<Vec3>& corners, const std::v
     };
     const auto& placed = topology.placed;
     std::vector<detail::Found> found;
-    for (std::uint32_t index = 0; index < faces.size(); ++index) {
+    for (std::uint32_t index = 0; index < faces.size() && !byFaces; ++index) {
         // A face with no area (two corners at one place) has no outline.
         const auto& p = placed[index];
         if (p[0] == p[1] || p[1] == p[2] || p[2] == p[0]) { continue; }
@@ -1113,7 +1116,7 @@ inline std::vector<Piece> outline(const std::vector<Vec3>& corners, const std::v
         bool drawn = sharing.size() == 1;
         if (sharing.size() == 2) {
             const auto other = sharing[1].first;
-            drawn = toward(index) != toward(other) && normals[index].dot(normals[other]) < cosCrease;
+            drawn = toward(index) != toward(other) && (byFaces || normals[index].dot(normals[other]) < cosCrease);
         }
         if (!drawn) { continue; }
         Weights from {}, to {};

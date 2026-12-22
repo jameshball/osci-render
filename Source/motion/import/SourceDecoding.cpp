@@ -224,7 +224,7 @@ juce::Result prepareMeshAnimation(Asset& asset, const std::atomic<bool>* cancel,
     ParallelWork work(std::min(8, juce::SystemStats::getNumPhysicalCpus()));
     work.forEach(drawings.size(), [&](std::size_t index) {
         if (cancelled(cancel)) { return; }
-        drawings[index] = meshanimation::drawingOf(animation.meshes[index], meshanimation::sharpAngle);
+        drawings[index] = meshanimation::drawingOf(animation.meshes[index]);
         animation.meshes[index] = {};
         if (progress != nullptr) { progress->store(static_cast<double>(++made) / static_cast<double>(drawings.size() + 1), std::memory_order_relaxed); }
     }, drawings.size() > 1);
