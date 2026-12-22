@@ -11,7 +11,9 @@
 #include <map>
 #include <unordered_map>
 #include <numbers>
+#include <numeric>
 #include <optional>
+#include <span>
 #include <tuple>
 #include <vector>
 
@@ -95,6 +97,63 @@ struct TripleHash {
     }
 };
 
+// Values by a key each may share with others, in the keys' order and each
+// key's in the order given, as a map of lists is: in a few arrays, as a
+// dense mesh has a great many keys, of a few values each.
+template <typename Key, typename Value>
+class Grouped {
+public:
+    struct Group {
+        const Key& first;
+        std::span<const Value> second;
+    };
+    class Iterator {
+    public:
+        Iterator(const Grouped& of, std::size_t at) : of(&of), at(at) {}
+        Group operator*() const { return of->group(at); }
+        Iterator& operator++() { ++at; return *this; }
+        bool operator==(const Iterator& other) const { return at == other.at; }
+    private:
+        const Grouped* of;
+        std::size_t at;
+    };
+    static Grouped of(const std::vector<std::pair<Key, Value>>& items) {
+        std::vector<std::uint32_t> order(items.size());
+        std::iota(order.begin(), order.end(), 0u);
+        std::sort(order.begin(), order.end(), [&items](std::uint32_t a, std::uint32_t b) {
+            const auto &one = items[a].first, &other = items[b].first;
+            return one < other || (!(other < one) && a < b);
+        });
+        Grouped made;
+        made.values.reserve(items.size());
+        for (const auto index : order) {
+            if (made.keys.empty() || made.keys.back() != items[index].first) {
+                made.keys.push_back(items[index].first);
+                made.starts.push_back(static_cast<std::uint32_t>(made.values.size()));
+            }
+            made.values.push_back(items[index].second);
+        }
+        return made;
+    }
+    Iterator begin() const { return {*this, 0}; }
+    Iterator end() const { return {*this, keys.size()}; }
+    bool empty() const { return keys.empty(); }
+    // A key's values; none when nothing has it.
+    std::span<const Value> at(const Key& key) const {
+        const auto found = std::lower_bound(keys.begin(), keys.end(), key);
+        return found != keys.end() && *found == key ? group(static_cast<std::size_t>(found - keys.begin())).second : std::span<const Value> {};
+    }
+
+private:
+    Group group(std::size_t index) const {
+        const auto from = starts[index], to = index + 1 < starts.size() ? starts[index + 1] : static_cast<std::uint32_t>(values.size());
+        return {keys[index], std::span<const Value>(values).subspan(from, to - from)};
+    }
+    std::vector<Key> keys;
+    std::vector<std::uint32_t> starts;
+    std::vector<Value> values;
+};
+
 // The faces with each corner as the first corner at its place: a mesh may
 // repeat a place (a ball's poles, a seam), and lines meet there all the same.
 inline std::vector<Face> byPlace(const std::vector<Vec3>& corners, const std::vector<Face>& faces) {
@@ -111,8 +170,10 @@ inline std::vector<Face> byPlace(const std::vector<Vec3>& corners, const std::ve
 
 // Each side of the faces with area, by its ends' places (the lower first),
 // with the faces it is a side of and which side of each it is.
-inline std::map<std::pair<Place, Place>, std::vector<std::pair<std::uint32_t, std::size_t>>> sidesOf(const std::vector<Vec3>& corners, const std::vector<Face>& faces) {
-    std::map<std::pair<Place, Place>, std::vector<std::pair<std::uint32_t, std::size_t>>> sides;
+using Sides = Grouped<std::pair<Place, Place>, std::pair<std::uint32_t, std::size_t>>;
+inline Sides sidesOf(const std::vector<Vec3>& corners, const std::vector<Face>& faces) {
+    std::vector<std::pair<std::pair<Place, Place>, std::pair<std::uint32_t, std::size_t>>> sides;
+    sides.reserve(faces.size() * 3);
     for (std::uint32_t index = 0; index < faces.size(); ++index) {
         // A face with no area (two corners at one place) has no sides.
         const std::array places {placeOf(corners[faces[index][0]]), placeOf(corners[faces[index][1]]), placeOf(corners[faces[index][2]])};
@@ -120,10 +181,10 @@ inline std::map<std::pair<Place, Place>, std::vector<std::pair<std::uint32_t, st
         for (std::size_t side = 0; side < 3; ++side) {
             auto a = places[side], b = places[(side + 1) % 3];
             if (b < a) { std::swap(a, b); }
-            sides[{a, b}].push_back({index, side});
+            sides.push_back({{a, b}, {index, side}});
         }
     }
-    return sides;
+    return Sides::of(sides);
 }
 
 // Pieces put in order along their lines: each one's neighbour is the one
@@ -858,7 +919,8 @@ struct Smoothing {
     static Smoothing of(const std::vector<Vec3>& corners, const std::vector<Face>& faces, double crease = .7) {
         using Corner = std::pair<std::uint32_t, std::uint8_t>;
         const auto own = faceNormals(corners, faces);
-        std::map<detail::Place, std::vector<Corner>> around;
+        std::vector<std::pair<detail::Place, Corner>> placed;
+        placed.reserve(faces.size() * 3);
         // Corners of faces with no area: not neighbours, but they have some.
         std::vector<Corner> flat;
         for (std::uint32_t index = 0; index < faces.size(); ++index) {
@@ -867,8 +929,9 @@ struct Smoothing {
                 for (std::uint8_t corner = 0; corner < 3; ++corner) { flat.emplace_back(index, corner); }
                 continue;
             }
-            for (std::uint8_t corner = 0; corner < 3; ++corner) { around[detail::placeOf(corners[faces[index][corner]])].emplace_back(index, corner); }
+            for (std::uint8_t corner = 0; corner < 3; ++corner) { placed.push_back({corner == 0 ? a : corner == 1 ? b : c, {index, corner}}); }
         }
+        const auto around = detail::Grouped<detail::Place, Corner>::of(placed);
         const auto cosCrease = std::cos(crease);
         // Faces within `closeAngle` (radians) of a way's first face face that way.
         // Two ways' faces are then all smooth, or all not, unless the ways
@@ -883,7 +946,7 @@ struct Smoothing {
         const auto next = [&smoothing]() { return static_cast<std::uint32_t>(smoothing.start.size() - 1); };
         const auto close = [&smoothing]() { smoothing.start.push_back(smoothing.neighbours.size()); };
         // A group of the faces at a place smooth with a face facing `normal`.
-        const auto compared = [&](const std::vector<Corner>& here, Vec3 normal) -> std::uint32_t {
+        const auto compared = [&](std::span<const Corner> here, Vec3 normal) -> std::uint32_t {
             if (here.size() > mostCompared) { return 0; }
             const auto group = next();
             for (const auto& neighbour : here) {
@@ -954,8 +1017,8 @@ struct Smoothing {
         for (const auto& [face, corner] : flat) {
             const auto place = detail::placeOf(corners[faces[face][corner]]);
             const auto at = static_cast<std::size_t>(face) * 3 + corner;
-            const auto found = around.find(place);
-            if (found == around.end()) {
+            const auto found = around.at(place);
+            if (found.empty()) {
                 smoothing.groupOf[at] = next();
                 smoothing.neighbours.emplace_back(face, corner);
                 close();
@@ -970,7 +1033,7 @@ struct Smoothing {
                     continue;
                 }
             }
-            smoothing.groupOf[at] = compared(found->second, own[face]);
+            smoothing.groupOf[at] = compared(found, own[face]);
         }
         return smoothing;
     }
@@ -1047,7 +1110,7 @@ inline int stretchesOf(const Normals& normals, const Piece& piece, double turn =
 // frame.
 struct Topology {
     std::vector<Face> placed;
-    std::map<std::pair<detail::Place, detail::Place>, std::vector<std::pair<std::uint32_t, std::size_t>>> sides;
+    detail::Sides sides;
     static Topology of(const std::vector<Vec3>& corners, const std::vector<Face>& faces) { return {detail::byPlace(corners, faces), detail::sidesOf(corners, faces)}; }
 };
 

@@ -66,7 +66,25 @@ public:
     // Every frame, on this thread and helpers, before an export renders.
     static void bakeAll(Bake& bake, double sampleRate, const std::atomic<bool>& cancel) {
         bake.focusOn(0);
-        onThreads(std::thread::hardware_concurrency(), [&] { run(bake, sampleRate, [&bake] { return bake.claim(); }, cancel); });
+        // A few in a row to each worker: what one frame needed worked out (a
+        // mesh that lasts for several of them), and often its lines, the next
+        // needs too.
+        constexpr std::size_t inARow = 5;
+        std::atomic<std::size_t> rows {0};
+        onThreads(std::thread::hardware_concurrency(), [&] {
+            std::size_t frame = 0, end = 0;
+            run(bake, sampleRate, [&]() -> std::optional<std::size_t> {
+                for (;;) {
+                    if (frame == end) {
+                        frame = rows.fetch_add(1, std::memory_order_relaxed) * inARow;
+                        end = frame + inARow;
+                    }
+                    // Any a stopped worker gave back, once all have been round.
+                    if (frame >= bake.frameCount()) { return bake.claim(); }
+                    if (bake.claim(frame++)) { return frame - 1; }
+                }
+            }, cancel);
+        });
     }
     // Only the frames `times` fall in, likewise: what a look at a few frames
     // needs. For a bake nothing else is baking.

@@ -665,6 +665,8 @@ private:
         // Edges, Outline or pattern), and as little as its surface mirrors.
         const auto itself = 1 - item.mirrors;
         const auto brightnessOf = [&](osci::Shape* shape) { return static_cast<double>(gainOf(*shape)) * itself; };
+        const auto quick = item.styled != nullptr && item.solid == 1 && item.clip->lines(time).simplify > 0
+            && std::all_of(items.begin(), items.end(), [](const SceneItem& other) { return other.solid == 1 || other.solid == 0; });
         // A line usually starts where the last ended: its end is reused.
         osci::Point lastEnd;
         std::optional<Vec3> lastEye;
@@ -689,7 +691,14 @@ private:
                 const GrazedSurface grazed {surface, item.styled->grazing(static_cast<std::uint32_t>(item.drawing->shapeFaces()[index][0]))};
                 const auto sa = screen(from), sb = screen(to);
                 const auto length = sa.has_value() && sb.has_value() ? std::hypot(sb->x - sa->x, sb->y - sa->y) : 2 * (reach.x + reach.y);
-                runsSeen([&](double t) { return from.has_value() && to.has_value() ? screen(*from + (*to - *from) * t) : std::optional<Screen>(); }, length, [&](double t, const Screen&) {
+                runsSeen([&](double t) { return from.has_value() && to.has_value() ? screen(*from + (*to - *from) * t) : std::optional<Screen>(); }, length, [&](double t, const Screen& seen) {
+                    // Of a dense model's thousands, what is drawn about it
+                    // settles most: all of it well in front, or none of it.
+                    if (quick) {
+                        const auto near = depth.around(seen.x, seen.y);
+                        if (near.has_value() && near->least > seen.w * 1.004) { return 0.0; }
+                        if (near.has_value() && near->most < seen.w * 1.002) { return 1.0; }
+                    }
                     const auto at = place(item, shape->nextVector(static_cast<float>(t)));
                     return at.has_value() && !workspace.rays.blocked(*at, *eyeAt, 1.0e-6, 0, SceneRays::none, grazed) ? 1.0 : 1 - item.solid;
                 });
