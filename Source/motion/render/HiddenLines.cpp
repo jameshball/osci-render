@@ -34,7 +34,7 @@ public:
         hiding = hides && !depth.isEmpty();
         if (!hiding && !lit && !reflecting && !restyling) { return frame; }
         findFaceNormals();
-        if (!keepOwnLines() || !keepCrossings() || !lightKept()) { return nullptr; }
+        if (!keepOwnLines() || !keepCrossings() || !simplifyKept() || !lightKept()) { return nullptr; }
         frame->drawings = assemble();
         if (reflecting && viewpoint.has_value()) {
             auto shown = reflections();
@@ -758,6 +758,50 @@ private:
                     kept.push_back({std::make_unique<osci::Line>(mixed(from, to, a), mixed(from, to, b)), true, normals, 1 - items[surface].mirrors});
                 }
             }
+        }
+        return true;
+    }
+
+    // A surface that is simplified: the pieces of it that show as strokes, the
+    // short ones left out. Before they are lit, so light falls along whole
+    // strokes. False when cancelled.
+    bool simplifyKept() {
+        for (std::uint32_t surface = 0; surface < items.size(); ++surface) {
+            const auto& item = items[surface];
+            const auto amount = item.styled != nullptr ? item.clip->lines(time).simplify : 0.0;
+            if (!(amount > 0) || item.bent) { continue; }
+            if (cancelled()) { return false; }
+            auto& kept = keptBy[surface];
+            std::vector<strokes::Piece> pieces;
+            std::vector<std::size_t> from;
+            std::vector<Kept> made;
+            for (std::size_t index = 0; index < kept.size(); ++index) {
+                auto& shape = *kept[index].shape;
+                const auto a = shape.nextVector(0), b = shape.nextVector(1);
+                const auto start = onFrame(*item.clip, a), end = onFrame(*item.clip, b);
+                if (!start.has_value() || !end.has_value()) { continue; }
+                pieces.push_back({a, b, *start, *end});
+                from.push_back(index);
+            }
+            for (const auto& stretch : strokes::simplify(pieces, strokes::Limits::of(amount))) {
+                const auto& first = kept[from[stretch.first]];
+                const auto& last = kept[from[stretch.last]];
+                // Lit as the pieces at its ends are.
+                auto normals = first.normals;
+                if (first.normals.turns && last.normals.turns) {
+                    normals = LineNormals::turning(first.normals.values[stretch.firstReversed ? 1 : 0], last.normals.values[stretch.lastReversed ? 0 : 1]);
+                }
+                const auto brightness = std::min(first.brightness, last.brightness) * stretch.brightness;
+                osci::Point a = stretch.from, b = stretch.to;
+                a.r = a.g = a.b = b.r = b.g = b.b = -1;
+                std::unique_ptr<osci::Shape> line = std::make_unique<osci::Line>(a, b);
+                // What it mirrors dims it once more when it is assembled.
+                const auto gain = brightness / std::max(1 - item.mirrors, 1.0e-6);
+                if (gain < 1) { line = std::make_unique<DimmedShape>(std::move(line), static_cast<float>(gain)); }
+                made.push_back({std::move(line), true, normals, brightness});
+            }
+            kept = std::move(made);
+            lostBy[surface] = 1;
         }
         return true;
     }

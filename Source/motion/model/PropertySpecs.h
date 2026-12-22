@@ -77,6 +77,9 @@ inline constexpr auto objectPropertySpecs = std::to_array<PropertySpec>({
     {"fillDetail", "Fill detail", "Fill detail", "", 2, 64, 8, 1, 0, ""},
     {"noisePhase", "Noise phase", "Noise phase", "", -unbounded, unbounded, 0, 1, 0, "°"},
     {"noiseFlow", "Noise flow", "Noise flow", "", -10, 10, 0, .01, 2, "/s"},
+    // How far its lines are joined up and its short ones left out, for the
+    // beam to draw the rest brighter.
+    {"simplify", "Simplify", "Simplify", "", 0, 100, 0, 1, 0, "%"},
 });
 // Where a property is in a list of them, found at compile time: a property
 // renamed or gone fails the build rather than reading another.
@@ -93,10 +96,10 @@ inline constexpr auto colourIndex = specIndex(objectPropertySpecs, "colour.hue")
 // spiral, noise, slices, rings), the fill's detail, and how
 // the noise morphs: where it is in its loop, and how fast it goes round.
 inline constexpr auto edgesIndex = specIndex(objectPropertySpecs, "edges"), outlineIndex = specIndex(objectPropertySpecs, "outline"), patternsIndex = specIndex(objectPropertySpecs, "spiral"),
-                      fillDetailIndex = specIndex(objectPropertySpecs, "fillDetail"), noisePhaseIndex = specIndex(objectPropertySpecs, "noisePhase"), noiseFlowIndex = specIndex(objectPropertySpecs, "noiseFlow");
+                      fillDetailIndex = specIndex(objectPropertySpecs, "fillDetail"), noisePhaseIndex = specIndex(objectPropertySpecs, "noisePhase"), noiseFlowIndex = specIndex(objectPropertySpecs, "noiseFlow"), simplifyIndex = specIndex(objectPropertySpecs, "simplify");
 inline constexpr std::size_t patternCount = fillDetailIndex - patternsIndex;
 inline bool isLinesProperty(std::string_view id) {
-    for (auto index = edgesIndex; index <= noiseFlowIndex; ++index) {
+    for (auto index = edgesIndex; index <= simplifyIndex; ++index) {
         if (objectPropertySpecs[index].id == id) { return true; }
     }
     return false;
@@ -108,7 +111,7 @@ inline bool isLinesProperty(std::string_view id) {
 inline constexpr auto objectInspectorSpecs = [] {
     constexpr std::array<std::string_view, objectPropertySpecs.size()> order {"position.x", "position.y", "position.z", "rotation.x", "rotation.y", "rotation.z",
         "scale.x", "scale.y", "scale.z", "anchor.x", "anchor.y", "anchor.z", "colour.hue", "colour.saturation", "colour.brightness", "opacity", "lit", "beam",
-        "solid", "edges", "outline", "spiral", "noise", "slices", "rings", "fillDetail", "noisePhase", "noiseFlow", "reflects"};
+        "solid", "edges", "outline", "spiral", "noise", "slices", "rings", "fillDetail", "noisePhase", "noiseFlow", "simplify", "reflects"};
     std::array<PropertySpec, order.size()> result {};
     for (std::size_t index = 0; index < order.size(); ++index) {
         for (const auto& spec : objectPropertySpecs) {
@@ -207,7 +210,7 @@ inline constexpr auto propertySections = std::to_array<std::pair<std::string_vie
     {"Position", "Transform"}, {"Rotation", "Transform"}, {"Scale", "Transform"}, {"Anchor", "Transform"}, {"Orbit", "Transform"}, {"Field of view", "Lens"},
     {"Colour", "Appearance"}, {"Opacity", "Appearance"}, {"Lit by lights", "Appearance"}, {"Beam share", "Appearance"},
     {"Solid", "Surface"}, {"Edges", "Surface"}, {"Outline", "Surface"}, {"Spiral", "Surface"}, {"Noise", "Surface"}, {"Slices", "Surface"}, {"Rings", "Surface"},
-    {"Fill detail", "Surface"}, {"Noise phase", "Surface"}, {"Noise flow", "Surface"}, {"Mirror", "Surface"},
+    {"Fill detail", "Surface"}, {"Noise phase", "Surface"}, {"Noise flow", "Surface"}, {"Simplify", "Surface"}, {"Mirror", "Surface"},
     {"Hatching", "Shading"}, {"Hatch detail", "Shading"},
     {"Gain", "Audio"}, {"Pan", "Audio"},
 });

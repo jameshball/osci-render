@@ -10,8 +10,10 @@
 #include "../model/Drawing.h"
 #include "../model/SourceParts.h"
 #include "../model/MeshFaces.h"
+#include "MeshAnimation.h"
 #include "../model/DrawingFill.h"
 #include "FractalPreparation.h"
+#include "../../../modules/osci_file_import/third_party/chinese_postman/ParallelWork.h"
 #include "../../../modules/osci_file_import/third_party/tinyobjloader/tiny_obj_loader.h"
 #include <cstring>
 #include <new>
@@ -207,6 +209,32 @@ juce::Result prepareSourceFrames(Asset& asset, int frameCount, double frameRate,
     if (progress != nullptr) {
         progress->store(1.0, std::memory_order_relaxed);
     }
+    return juce::Result::ok();
+}
+
+// An animated 3D object: each of its meshes made a drawing once, shared by
+// every frame that shows it.
+juce::Result prepareMeshAnimation(Asset& asset, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
+    meshanimation::Animation animation;
+    const auto read = meshanimation::read(asset.data, animation);
+    if (read.failed()) { return read; }
+    if (animation.frames.size() > maximumSourceFrames) { return juce::Result::fail("An animated model can have up to 3600 frames. Shorten it or export fewer frames a second."); }
+    std::vector<std::shared_ptr<const PreparedDrawing>> drawings(animation.meshes.size());
+    std::atomic<std::size_t> made {0};
+    ParallelWork work(std::min(8, juce::SystemStats::getNumPhysicalCpus()));
+    work.forEach(drawings.size(), [&](std::size_t index) {
+        if (cancelled(cancel)) { return; }
+        drawings[index] = meshanimation::drawingOf(animation.meshes[index], meshanimation::sharpAngle);
+        animation.meshes[index] = {};
+        if (progress != nullptr) { progress->store(static_cast<double>(++made) / static_cast<double>(drawings.size() + 1), std::memory_order_relaxed); }
+    }, drawings.size() > 1);
+    if (cancelled(cancel)) { return juce::Result::fail("Source import cancelled."); }
+    const auto nothing = std::make_shared<const PreparedDrawing>(std::vector<std::unique_ptr<osci::Shape>> {});
+    std::vector<std::shared_ptr<const PreparedDrawing>> frames;
+    for (const auto mesh : animation.frames) { frames.push_back(mesh < 0 ? nothing : drawings[static_cast<std::size_t>(mesh)]); }
+    asset.source = std::make_shared<PreparedSource>(std::move(frames), animation.frameRate);
+    asset.audio.reset();
+    if (progress != nullptr) { progress->store(1.0, std::memory_order_relaxed); }
     return juce::Result::ok();
 }
 
@@ -621,6 +649,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         }
         return juce::Result::ok();
     }
+    if (extension == meshanimation::extension) { return prepareMeshAnimation(asset, cancel, progress); }
     if (extension == ".gpla") {
         return decodeGpla(asset, cancel, progress);
     }

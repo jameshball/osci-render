@@ -9,6 +9,7 @@
 #include "HiddenLineReflections.h"
 #include "HiddenLineScene.h"
 #include "HiddenLineShapes.h"
+#include "HiddenLineStrokes.h"
 #include "HiddenLineStyles.h"
 #include "HiddenLineDicing.h"
 #include "HiddenLineTour.h"
