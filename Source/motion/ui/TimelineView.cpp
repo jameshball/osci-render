@@ -772,7 +772,7 @@ void MotionTimelineView::paint(juce::Graphics& g) {
     }
     paintPlayhead(g);
     // An empty timeline says where sources go.
-    if (tracks.empty()) {
+    if (tracks.empty() && !expecting) {
         g.setColour(osci::Colours::textMuted());
         g.setFont(motion::style::caption());
         g.drawText("Drop sources here", getLocalBounds().withTrimmedTop(rulerHeight), juce::Justification::centred);

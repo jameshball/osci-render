@@ -31,6 +31,8 @@
 #include "ui/SourceSettingsPanel.h"
 #include "ui/LiveSourcePanel.h"
 #include "ui/ModelSizeInspector.h"
+#include "ui/SceneFileInspector.h"
+#include "ui/SceneImportStrip.h"
 #include "ui/OutputPanel.h"
 #include "ui/CompositionPanel.h"
 #include "ui/ScopeTransport.h"
@@ -585,6 +587,8 @@ private:
     MotionSourceSettingsPanel sourceSettings { processor };
     MotionTextAnimationPanel textAnimation { processor };
     MotionModelSizeInspector modelSize { processor };
+    MotionSceneFileInspector sceneFile { processor };
+    MotionSceneImportStrip sceneImport;
     // A 3D object's size, from Properties: fitted or its file's own.
     void setModelOriginalSize(motion::Id asset, bool original);
     MotionCompositionPanel compositionSettings { processor };
@@ -735,11 +739,25 @@ private:
         juce::String name;
         std::uint64_t generation = 0;
         motion::Id settingsOf = 0; // the source whose settings this applies
+        // A 3D scene: the frame it is on of how many, then its lines made.
+        bool scene = false;
+        std::atomic<int> frame {0}, frames {0};
+        std::atomic<bool> building {false};
     };
     std::vector<std::shared_ptr<ImportState>> pendingImports;
     // An import ended, however it ended: a text animation change waiting for
     // it goes ahead.
     void importEnded(const std::shared_ptr<ImportState>& task);
+    void importScene(const juce::File& file, double time, motion::Id group = 0);
+    void askForBlender(const juce::File& file, double time, motion::Id group);
+    void updateScene(motion::Id group);
+    void replaceSceneFile(motion::Id group);
+    bool sceneFileChanged(motion::Id group) const;
+    void watchSceneFiles();
+    void showSceneProgress();
+    // When each scene's file was last seen saved, by its group.
+    std::map<motion::Id, juce::int64> sceneFilesSeen;
+    juce::uint32 sceneFilesLookedAt = 0;
     // Every import stops, and so does a text animation change waiting for one.
     void cancelImports();
     // The live source settings open, if any, and whose.

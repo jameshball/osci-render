@@ -722,7 +722,9 @@ void MotionEditor::timerCallback() {
             statusBar.clear();
         }
     }
-    if (pendingImports.empty()) {
+    showSceneProgress();
+    watchSceneFiles();
+    if (pendingImports.empty() || pendingImports.front()->scene) {
         assetLibrary.setImportStatus({});
     } else {
         const auto& task = pendingImports.front();
@@ -940,6 +942,7 @@ void MotionEditor::select(motion::Id id) {
     sourceSettings.setSelection(id);
     textAnimation.setSelection(id);
     modelSize.setSelection(id);
+    sceneFile.setSelection(id);
     // Cameras have no effects, so selecting one shows its Properties.
     const auto camera = selectionIsCamera();
     timeline.setSelection(id);
@@ -1087,6 +1090,7 @@ void MotionEditor::refreshInspector() {
     sourceSettings.refresh();
     textAnimation.refresh();
     modelSize.refresh();
+    sceneFile.refresh();
     compositionSettings.setShown(selection == 0);
     compositionSettings.refresh();
     inspectorLead.resized();

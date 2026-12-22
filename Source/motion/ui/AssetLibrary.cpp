@@ -232,7 +232,7 @@ void MotionAssetLibrary::placeEdit() {
 // An empty list says where sources come from (the search field hides
 // then); a search that finds nothing says so.
 void MotionAssetLibrary::paint(juce::Graphics& graphics) {
-    if (!assets.empty() || !definitions.empty()) { return; }
+    if (!assets.empty() || !definitions.empty() || expecting) { return; }
     const auto filter = search.getText().trim();
     if (filter.isEmpty()) {
         graphics.setColour(osci::Colours::textMuted());
@@ -363,7 +363,18 @@ juce::Path MotionAssetLibrary::traceThumbnail(const motion::Asset& asset) {
     if (const auto* generator = motion::generatorOf(asset)) { return motion::ui::generatorPicture(*generator, 1, 0); }
     // Enough samples for text's many small outlines; traced once per source.
     if (asset.source == nullptr || asset.source->frameCount() == 0) { return {}; }
-    return motion::ui::traceSource(*asset.source, asset.source->frameCount() / 2, 2000);
+    // Partway through, or the frame nearest that with something to show.
+    const auto count = asset.source->frameCount();
+    auto frame = count / 2;
+    for (std::size_t away = 0; away <= count / 2; ++away) {
+        const auto shows = [&](std::size_t at) {
+            const auto* drawing = at < count ? asset.source->drawingAt(at) : nullptr;
+            return drawing != nullptr && !drawing->empty();
+        };
+        if (shows(count / 2 + away)) { frame = count / 2 + away; break; }
+        if (shows(count / 2 - away)) { frame = count / 2 - away; break; }
+    }
+    return motion::ui::traceSource(*asset.source, frame, 2000);
 }
 
 void MotionAssetLibrary::paintThumbnail(juce::Graphics& graphics, int row, juce::Rectangle<float> well) const {

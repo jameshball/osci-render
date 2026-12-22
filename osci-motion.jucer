@@ -24,6 +24,8 @@
       <GROUP id="{6B1D2C3E-4F50-4A61-8B72-9C83D4E5F603}" name="licenses">
         <FILE id="bcc00d" name="third-party-chinese-postman.txt" compile="0"
               resource="1" file="Resources/licenses/third-party-chinese-postman.txt"/>
+        <FILE id="MotSceneExportPy" name="scene.py" compile="0" resource="1"
+              file="blender/osci_render/scene.py"/>
         <FILE id="432a1f" name="third-party-chowdsp-utils.txt" compile="0"
               resource="1" file="Resources/licenses/third-party-chowdsp-utils.txt"/>
         <FILE id="0c8a63" name="third-party-chromium-cubic-bezier.txt" compile="0"
@@ -521,6 +523,8 @@
             resource="0" file="Source/motion/MotionEditorPanels.cpp"/>
       <FILE id="MotMotionEditorSourcescpp" name="MotionEditorSources.cpp"
             compile="1" resource="0" file="Source/motion/MotionEditorSources.cpp"/>
+      <FILE id="MotMotionEditorScenesCpp" name="MotionEditorScenes.cpp" compile="1"
+            resource="0" file="Source/motion/MotionEditorScenes.cpp"/>
       <FILE id="MotOutputChannelscpp" name="OutputChannels.cpp" compile="1"
             resource="0" file="Source/motion/OutputChannels.cpp"/>
       <FILE id="MotOutputChannelsh" name="OutputChannels.h" compile="0" resource="0"
@@ -566,6 +570,8 @@
               file="Source/motion/import/FbxReader.cpp"/>
         <FILE id="MotimportMeshSimplifierCpp" name="MeshSimplifier.cpp" compile="1"
               resource="0" file="Source/motion/import/MeshSimplifier.cpp"/>
+        <FILE id="MotimportBlenderProgramCpp" name="BlenderProgram.cpp" compile="1"
+              resource="0" file="Source/motion/import/BlenderProgram.cpp"/>
         <FILE id="MotimportSceneBuilderCpp" name="SceneBuilder.cpp" compile="1"
               resource="0" file="Source/motion/import/SceneBuilder.cpp"/>
         <FILE id="MotimportRasterDecoderh" name="RasterDecoder.h" compile="0"

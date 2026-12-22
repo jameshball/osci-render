@@ -153,6 +153,11 @@ void pruneReferences(CompositionType& composition, Dropped&& dropped = {}) {
         if (curve != nullptr) { curve->link.reset(); }
     }
     for (auto& camera : composition.cameras) {
+        // Of a scene whose group has gone, it is a camera like any other.
+        if (camera.scene != 0 && findGroup(composition, camera.scene) == nullptr) {
+            camera.scene = 0;
+            camera.sceneObject = {};
+        }
         if (camera.parent != 0 && findGroup(composition, camera.parent) == nullptr) {
             dropped("Camera carried by a group that's missing", camera.name);
             camera.parent = 0;

@@ -154,7 +154,8 @@ private:
     motion::style::Disclosure advanced {"Advanced settings", "Advanced", "Advanced"};
     bool advancedAvailable = false;
     // A row of those numbers (Mirror is no style, and always shows).
-    static bool isAdvanced(const Row& row);
+    bool isAdvanced(const Row& row) const;
+    bool holdsModels() const;
     // Puts the tiles in step with the target at `time`, and shows the
     // Surface rows that are on; true when which show changed.
     bool refreshTiles(const motion::PropertyTarget& found, double time);

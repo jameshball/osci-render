@@ -229,6 +229,16 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
         item->setAttribute("solo", group.solo);
         if (group.spatialPath) { item->setAttribute("spatialPath", true); }
         if (group.quaternionRotation) { item->setAttribute("quaternionRotation", true); }
+        if (group.scene) {
+            auto* scene = item->createNewChildElement("scene");
+            scene->setAttribute("file", group.scene.file);
+            scene->setAttribute("start", exactNumber(group.scene.start));
+            scene->setAttribute("modified", juce::String(group.scene.modified));
+            scene->setAttribute("x", exactNumber(group.scene.frame.x));
+            scene->setAttribute("y", exactNumber(group.scene.frame.y));
+            scene->setAttribute("z", exactNumber(group.scene.frame.z));
+            scene->setAttribute("unit", exactNumber(group.scene.frame.unit));
+        }
         saveEffects(*item, group.effects);
         saveProperties(*item, group.properties);
     }
@@ -276,6 +286,11 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
         item->setAttribute("name", juce::String(camera.name));
         if (camera.target != 0) { item->setAttribute("target", juce::String(camera.target)); }
         if (camera.parent != 0) { item->setAttribute("parent", juce::String(camera.parent)); }
+        if (camera.scene != 0) {
+            item->setAttribute("scene", juce::String(camera.scene));
+            item->setAttribute("sceneObject", camera.sceneObject.name);
+            item->setAttribute("sceneMotion", camera.sceneObject.motion);
+        }
         saveProperties(*item, camera.properties);
     }
     for (const auto& marker : state.markers) {
@@ -416,6 +431,10 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         group.height = Track::rowHeight(item->getIntAttribute("height", 0));
         group.spatialPath = item->getBoolAttribute("spatialPath", false);
         group.quaternionRotation = item->getBoolAttribute("quaternionRotation", false);
+        if (const auto* scene = item->getChildByName("scene")) {
+            SceneLink link {scene->getStringAttribute("file"), {scene->getDoubleAttribute("x"), scene->getDoubleAttribute("y"), scene->getDoubleAttribute("z"), scene->getDoubleAttribute("unit")}, scene->getDoubleAttribute("start"), scene->getStringAttribute("modified").getLargeIntValue()};
+            if (link.frame.valid() && std::isfinite(link.start) && link.start >= 0) { group.scene = link; }
+        }
         loadEffects(*item, group.effects, identities, notes);
         loadKnownProperties(*item, group.properties, "Group", notes);
         if (group.parent == group.id) { group.parent = 0; }
@@ -570,6 +589,8 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         camera.id = *identity;
         camera.target = readId(*item, "target").value_or(0);
         camera.parent = readId(*item, "parent").value_or(0);
+        camera.scene = readId(*item, "scene").value_or(0);
+        if (camera.scene != 0) { camera.sceneObject = {item->getStringAttribute("sceneObject"), item->getStringAttribute("sceneMotion")}; }
         loadKnownProperties(*item, camera.properties, "Camera", notes);
         if (!camera.valid()) {
             notes.note("Camera transform or field of view that isn't valid, reset", juce::String(camera.name));
@@ -705,6 +726,10 @@ juce::XmlElement Document::save(const Project& project) {
         }
         if (asset->extension.equalsIgnoreCase(".lsystem")) { item->setAttribute("fractalDepth", asset->fractalDepth); }
         if (asset->originalSize) { item->setAttribute("originalSize", true); }
+        if (asset->sceneObject.name.isNotEmpty()) {
+            item->setAttribute("sceneObject", asset->sceneObject.name);
+            item->setAttribute("sceneMotion", asset->sceneObject.motion);
+        }
         if (asset->extension.equalsIgnoreCase(".lua")) {
             item->createNewChildElement("source")->addTextElement(asset->data.toBase64Encoding());
             auto* bake = item->createNewChildElement("bake");
@@ -866,6 +891,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
         if (asset->name.isEmpty()) { asset->name = "Untitled" + asset->extension; }
         if (asset->extension.equalsIgnoreCase(".lsystem")) { asset->fractalDepth = item->getIntAttribute("fractalDepth", -1); }
         asset->originalSize = asset->extension.equalsIgnoreCase(".obj") && item->getBoolAttribute("originalSize", false);
+        asset->sceneObject = {item->getStringAttribute("sceneObject"), item->getStringAttribute("sceneMotion")};
         if (asset->extension.equalsIgnoreCase(".txt")) {
             const auto* text = item->getChildByName("typography");
             if (text != nullptr) {

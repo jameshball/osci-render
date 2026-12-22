@@ -45,6 +45,8 @@ struct Asset {
     // the screen; and how much fitting scaled it (found when decoded).
     bool originalSize = false;
     double fittedScale = 1;
+    // What it is in the 3D scene it came from.
+    SceneObjectLink sceneObject;
     juce::MemoryBlock bakedData;
     juce::String bakeKey;
     std::shared_ptr<const PreparedSource> source;
