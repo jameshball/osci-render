@@ -6,8 +6,10 @@
 #include "../import/SceneFile.h"
 #include "../model/ProjectFile.h"
 #include "../model/LightPresets.h"
+#include "../model/PropertySchema.h"
 #include "../model/Vec3.h"
 #include <map>
+#include <set>
 
 namespace motion::cli {
 // FFmpeg as the app downloads it, which reads a video source as the app does.
@@ -90,6 +92,9 @@ inline juce::File appFFmpeg() {
 // name ("*" is all of them), and its duration is the recipe's if none is given:
 //   "scene": {"file": "launch.osciscene", "skip": ["Cube"], "looks": {"*": {"simplify": 50}, "Smoke": {"edges": 0}}}
 // Files are found beside the recipe.
+// A property its target hasn't got, a value outside the property's range, or
+// a name two things share where one is meant, is a mistake that would draw
+// something else without saying so: it fails, naming every one it finds.
 class Recipe {
 public:
     // Recipes are named <scene>.recipe.json.
@@ -190,13 +195,14 @@ private:
         const auto* cuts = recipe["cuts"].getArray();
         if (cuts != nullptr) {
             for (const auto& item : *cuts) {
-                const auto camera = named.find(item["camera"].toString());
-                if (camera == named.end() || std::none_of(project.cameras.begin(), project.cameras.end(), [&](const Camera& candidate) { return candidate.id == camera->second; })) {
-                    return juce::Result::fail("A cut is to a camera by its name, not \"" + item["camera"].toString() + "\".");
-                }
+                const auto missing = "A cut is to a camera by its name, not \"" + item["camera"].toString() + "\".";
+                Id camera = 0;
+                const auto found = meant(item["camera"].toString(), missing, camera);
+                if (found.failed()) { return found; }
+                if (std::none_of(project.cameras.begin(), project.cameras.end(), [&](const Camera& candidate) { return candidate.id == camera; })) { return juce::Result::fail(missing); }
                 CameraCut cut;
                 cut.id = next++;
-                cut.camera = camera->second;
+                cut.camera = camera;
                 cut.start = number(item, "start", 0);
                 cut.duration = number(item, "duration", 1);
                 if (!(cut.duration > 0) || cut.start < 0) { return juce::Result::fail("A cut starts at 0 or later and lasts a while."); }
@@ -230,6 +236,49 @@ private:
                 if (added.failed()) { return juce::Result::fail(modulator["name"].toString() + ": " + added.getErrorMessage()); }
             }
         }
+        return checkProperties();
+    }
+
+    // Every property set, keyed or driven is one its target has, and every
+    // value is in its range (the app would hold it to the nearest end).
+    juce::Result checkProperties() const {
+        juce::StringArray problems;
+        const auto check = [&](Id id, const juce::String& name, const PropertyMap& properties) {
+            for (const auto& [property, curve] : properties) {
+                const auto spec = specFor(project, id, property);
+                if (!spec.has_value()) { problems.addIfNotAlreadyThere(name + " has no \"" + juce::String(property) + "\""); continue; }
+                const auto outside = [&](double value) { return !spec->contains(value); };
+                const auto& keys = curve.keyframes();
+                const auto key = std::find_if(keys.begin(), keys.end(), [&](const auto& candidate) { return outside(candidate.value); });
+                const auto wrong = key != keys.end() ? std::optional(key->value) : keys.empty() && outside(curve.evaluateBase(0)) ? std::optional(curve.evaluateBase(0)) : std::nullopt;
+                if (wrong.has_value()) { problems.add(name + "'s " + juce::String(property) + " is " + juce::String(spec->minimum) + " to " + juce::String(spec->maximum) + ", not " + juce::String(*wrong)); }
+            }
+        };
+        const auto checkEffects = [&](const juce::String& owner, const std::vector<EffectInstance>& effects) {
+            for (const auto& effect : effects) { check(effect.id, (owner.isEmpty() ? juce::String() : owner + ": ") + juce::String(effect.name), effect.properties); }
+        };
+        check(beamIdentity, "The beam", project.beam.properties);
+        checkEffects({}, project.effects);
+        for (const auto& group : project.groups) { check(group.id, group.name, group.properties); checkEffects(group.name, group.effects); }
+        for (const auto& track : project.tracks) {
+            for (const auto& clip : track.clips) { check(clip.id, clip.name, clip.properties); checkEffects(clip.name, clip.effects); }
+        }
+        for (const auto& camera : project.cameras) { check(camera.id, camera.name, camera.properties); }
+        for (const auto& route : project.routes) {
+            if (!specFor(project, route.target, route.property).has_value()) { problems.addIfNotAlreadyThere("A modulator drives \"" + juce::String(route.property) + "\", which its target hasn't got"); }
+        }
+        return problems.isEmpty() ? juce::Result::ok() : juce::Result::fail(problems.joinIntoString("; ") + ".");
+    }
+
+    // What a name is given to: only one thing, if anything is to be meant by it.
+    void call(const juce::String& name, Id id) {
+        if (name.isNotEmpty() && !named.try_emplace(name, id).second) { repeated.insert(name); }
+    }
+    juce::Result meant(const juce::String& name, const juce::String& missing, Id& id) const {
+        if (repeated.contains(name)) { return juce::Result::fail("More than one thing is called \"" + name + "\"."); }
+        const auto found = named.find(name);
+        if (found == named.end()) { return juce::Result::fail(missing); }
+        id = found->second;
         return juce::Result::ok();
     }
 
@@ -389,7 +438,7 @@ private:
         const auto joined = joinedGroup(object, group);
         if (joined.failed()) { return joined; }
         project.assets.push_back(asset);
-        named[name] = clip.id;
+        call(name, clip.id);
         // Objects naming the same "track" share it, one after another.
         const auto trackName = object["track"].toString();
         const auto shared = trackName.isEmpty() ? project.tracks.end() : std::find_if(project.tracks.begin(), project.tracks.end(), [&](const Track& candidate) { return candidate.name == trackName.toStdString(); });
@@ -422,9 +471,8 @@ private:
         camera.id = next++;
         const auto target = settings["lookAt"].toString();
         if (target.isNotEmpty()) {
-            const auto found = named.find(target);
-            if (found == named.end()) { return juce::Result::fail("There is no object \"" + target + "\" to look at."); }
-            camera.target = found->second;
+            const auto found = meant(target, "There is no object \"" + target + "\" to look at.", camera.target);
+            if (found.failed()) { return found; }
         }
         const auto set = setProperties(camera.properties, settings, project.duration);
         if (set.failed()) { return set; }
@@ -437,7 +485,7 @@ private:
         const auto name = settings["name"].toString();
         if (name.isNotEmpty()) { camera.name = name.toStdString(); }
         project.cameras.push_back(camera);
-        named[name.isNotEmpty() ? name : juce::String("camera")] = camera.id;
+        call(name.isNotEmpty() ? name : juce::String("camera"), camera.id);
         return juce::Result::ok();
     }
 
@@ -466,12 +514,11 @@ private:
         if (routes == nullptr || routes->isEmpty()) { return juce::Result::fail("A modulator needs \"routes\" to drive."); }
         for (const auto& item : *routes) {
             const auto to = item["to"].toString();
-            const auto target = named.find(to);
-            if (target == named.end()) { return juce::Result::fail("There is no object \"" + to + "\" to drive (or a camera, or \"scope\")."); }
             ModulationRoute route;
+            const auto target = meant(to, "There is no object \"" + to + "\" to drive (or a camera, or \"scope\").", route.target);
+            if (target.failed()) { return target; }
             route.id = next++;
             route.modulator = modulator.id;
-            route.target = target->second;
             route.property = item["property"].toString().toStdString();
             route.amount = number(item, "amount", 1);
             route.mode = item["mode"].toString().equalsIgnoreCase("multiply") ? ModulationMode::multiply : ModulationMode::add;
@@ -687,6 +734,7 @@ private:
     // Objects and cameras by name, for cameras to look at, cuts to show and
     // modulators to drive; "scope" is the Scope's beam.
     std::map<juce::String, Id> named {{"scope", beamIdentity}};
+    std::set<juce::String> repeated;     // the names more than one thing has
     std::map<juce::String, juce::Expression> definitions;
 };
 }
