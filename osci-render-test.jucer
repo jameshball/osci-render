@@ -116,6 +116,8 @@
             file="Source/motion/import/SourceDecoding.cpp"/>
       <FILE id="MotionRasterDecoderCpp" name="RasterDecoder.cpp" compile="1" resource="0"
             file="Source/motion/import/RasterDecoder.cpp"/>
+      <FILE id="MotionFbxReaderCpp" name="FbxReader.cpp" compile="1" resource="0"
+            file="Source/motion/import/FbxReader.cpp"/>
       <FILE id="MotionMeshSimplifierCpp" name="MeshSimplifier.cpp" compile="1" resource="0"
             file="Source/motion/import/MeshSimplifier.cpp"/>
       <FILE id="MotionSceneBuilderCpp" name="SceneBuilder.cpp" compile="1" resource="0"

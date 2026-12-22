@@ -1,0 +1,203 @@
+#include "FbxReader.h"
+
+#include "../model/AssetKinds.h"
+#include "third_party/ufbx/ufbx.h"
+#include <cmath>
+#include <optional>
+
+namespace motion::scene3d {
+namespace {
+struct Free {
+    void operator()(ufbx_scene* scene) const { ufbx_free_scene(scene); }
+};
+using Loaded = std::unique_ptr<ufbx_scene, Free>;
+
+juce::String textOf(const ufbx_string& text) { return juce::String::fromUTF8(text.data, static_cast<int>(text.length)); }
+
+Place placeOf(const ufbx_matrix& matrix) {
+    Place place;
+    for (std::size_t column = 0; column < 4; ++column) {
+        const auto& along = matrix.cols[column];
+        place.m[column] = along.x;
+        place.m[column + 4] = along.y;
+        place.m[column + 8] = along.z;
+    }
+    return place;
+}
+bool finite(const Place& place) { return std::all_of(place.m.begin(), place.m.end(), [](double value) { return std::isfinite(value); }); }
+
+// The file, and the animation of it that plays.
+struct Source {
+    Loaded scene;
+    const ufbx_anim* animation = nullptr;
+    double begin = 0, frameRate = 24;
+    double timeAt(int frame) const { return begin + frame / frameRate; }
+    // Everything as it is on a frame.
+    Loaded at(int frame, bool shapes) const {
+        ufbx_evaluate_opts options {};
+        options.evaluate_skinning = shapes;
+        options.evaluate_caches = shapes;
+        return Loaded(ufbx_evaluate_scene(scene.get(), animation, timeAt(frame), &options, nullptr));
+    }
+};
+
+// Its faces as triangles, by the corners of its own points.
+std::vector<std::array<std::uint32_t, 3>> trianglesOf(const ufbx_mesh& mesh) {
+    std::vector<std::array<std::uint32_t, 3>> triangles;
+    triangles.reserve(mesh.num_triangles);
+    std::vector<std::uint32_t> corners(mesh.max_face_triangles * 3);
+    for (const auto& face : mesh.faces) {
+        const auto count = ufbx_triangulate_face(corners.data(), corners.size(), &mesh, face);
+        for (std::uint32_t triangle = 0; triangle < count; ++triangle) {
+            triangles.push_back({mesh.vertex_indices[corners[triangle * 3]], mesh.vertex_indices[corners[triangle * 3 + 1]], mesh.vertex_indices[corners[triangle * 3 + 2]]});
+        }
+    }
+    return triangles;
+}
+std::vector<std::array<std::uint32_t, 2>> linesOf(const ufbx_mesh& mesh) {
+    std::vector<std::array<std::uint32_t, 2>> lines;
+    for (const auto& face : mesh.faces) {
+        if (face.num_indices == 2) { lines.push_back({mesh.vertex_indices[face.index_begin], mesh.vertex_indices[face.index_begin + 1]}); }
+    }
+    return lines;
+}
+
+std::array<float, 3> colourOf(const ufbx_node& node) {
+    for (const auto* material : node.materials) {
+        if (material == nullptr) { continue; }
+        const auto& map = material->pbr.base_color.has_value ? material->pbr.base_color : material->fbx.diffuse_color;
+        if (map.has_value && !map.texture_enabled) { return {static_cast<float>(map.value_vec3.x), static_cast<float>(map.value_vec3.y), static_cast<float>(map.value_vec3.z)}; }
+        break;
+    }
+    return {1, 1, 1};
+}
+
+// Degrees across the longer side of a camera's picture.
+double viewOf(const ufbx_camera& camera) { return std::max(camera.field_of_view_deg.x, camera.field_of_view_deg.y); }
+}
+
+juce::Result readFbx(const juce::File& file, Scene& scene) {
+    ufbx_load_opts options {};
+    options.target_axes = ufbx_axes_right_handed_y_up;
+    options.target_camera_axes = ufbx_axes_right_handed_y_up;
+    options.target_unit_meters = 1;
+    options.temp_allocator.memory_limit = std::size_t {4} << 30;
+    options.result_allocator.memory_limit = std::size_t {4} << 30;
+    // Nothing a file names is opened: only the file itself is.
+    options.load_external_files = false;
+    options.ignore_missing_external_files = true;
+    ufbx_error error {};
+    auto source = std::make_shared<Source>();
+    source->scene.reset(ufbx_load_file(file.getFullPathName().toRawUTF8(), &options, &error));
+    if (source->scene == nullptr) {
+        return juce::Result::fail(error.type == UFBX_ERROR_UNSUPPORTED_VERSION || error.type == UFBX_ERROR_UNRECOGNIZED_FILE_FORMAT ? "This isn't an FBX file osci-motion can read. Export it as FBX 2011 or later."
+            : "This FBX file is damaged or incomplete (" + textOf(error.description) + ").");
+    }
+    const auto& loaded = *source->scene;
+    source->frameRate = loaded.settings.frames_per_second;
+    if (!std::isfinite(source->frameRate) || source->frameRate < 1 || source->frameRate > 1000) { source->frameRate = 24; }
+    // The longest of its animations: the others are often a still pose.
+    source->animation = loaded.anim;
+    double end = 0;
+    for (const auto* stack : loaded.anim_stacks) {
+        if (stack->time_end - stack->time_begin <= end - source->begin) { continue; }
+        source->animation = stack->anim;
+        source->begin = stack->time_begin;
+        end = stack->time_end;
+    }
+    const auto frames = std::llround((end - source->begin) * source->frameRate) + 1;
+    if (!(frames >= 1)) { return juce::Result::fail("This FBX file's animation is damaged."); }
+    if (static_cast<std::uint64_t>(frames) > maximumSourceFrames) { return juce::Result::fail("A 3D scene can have up to 3600 frames; this has " + juce::String(static_cast<juce::int64>(frames)) + ". Export a shorter range."); }
+    scene.frameRate = source->frameRate;
+    scene.frames = static_cast<int>(frames);
+
+    // Each node that draws something, and each that is a camera.
+    struct Kept {
+        std::uint32_t node;
+        bool bends;
+        std::vector<Place> places;
+        std::vector<int> shown;
+    };
+    std::vector<Kept> drawn, seeing;
+    std::vector<Camera> cameras;
+    for (const auto* node : loaded.nodes) {
+        if (node->mesh != nullptr && node->mesh->num_faces > 0) { drawn.push_back({node->typed_id, node->mesh->all_deformers.count > 0, {}, {}}); }
+        if (node->camera != nullptr) {
+            seeing.push_back({node->typed_id, false, {}, {}});
+            cameras.push_back({textOf(node->name), {}, {}, {}});
+        }
+    }
+    for (int frame = 0; frame < scene.frames; ++frame) {
+        const auto now = source->at(frame, false);
+        if (now == nullptr) { return juce::Result::fail("This FBX file's animation is damaged."); }
+        for (auto& kept : drawn) {
+            const auto& node = *now->nodes[kept.node];
+            // A skinned mesh comes placed in the scene.
+            const auto placed = placeOf(node.geometry_to_world);
+            if (!finite(placed)) { return juce::Result::fail("This FBX file's animation is damaged."); }
+            kept.places.push_back(placed);
+            auto visible = node.visible;
+            for (const auto* parent = node.parent; parent != nullptr && visible; parent = parent->parent) { visible = parent->visible; }
+            kept.shown.push_back(!visible ? -1 : kept.bends ? frame : 0);
+        }
+        for (std::size_t index = 0; index < seeing.size(); ++index) {
+            const auto& node = *now->nodes[seeing[index].node];
+            const auto& camera = *node.camera;
+            const auto flat = camera.projection_mode == UFBX_PROJECTION_MODE_ORTHOGRAPHIC;
+            cameras[index].places.push_back(placeOf(node.node_to_world));
+            cameras[index].fieldOfView.push_back(flat ? 0 : viewOf(camera));
+            cameras[index].width.push_back(flat ? std::max(camera.orthographic_size.x, camera.orthographic_size.y) : 0);
+            if (!finite(cameras[index].places.back()) || !std::isfinite(cameras[index].fieldOfView.back()) || !std::isfinite(cameras[index].width.back())) { return juce::Result::fail("This FBX file's cameras are damaged."); }
+        }
+    }
+    scene.cameras = std::move(cameras);
+    scene.camera = scene.cameras.empty() ? -1 : 0;
+
+    for (auto& kept : drawn) {
+        const auto& node = *loaded.nodes[kept.node];
+        Object object;
+        object.name = textOf(node.name);
+        object.colour = colourOf(node);
+        const auto still = std::all_of(kept.places.begin(), kept.places.end(), [&](const Place& place) { return place == kept.places.front(); });
+        if (still) { kept.places.resize(1); }
+        auto triangles = std::make_shared<const std::vector<std::array<std::uint32_t, 3>>>(trianglesOf(*node.mesh));
+        auto lines = std::make_shared<const std::vector<std::array<std::uint32_t, 2>>>(linesOf(*node.mesh));
+        if (triangles->empty() && lines->empty()) { continue; }
+        object.meshCount = kept.bends ? static_cast<std::size_t>(scene.frames) : 1;
+        // A mesh that bends is read where it is in the scene, so it stays put.
+        object.places = kept.bends ? std::vector<Place> {Place {}} : std::move(kept.places);
+        object.shown = std::move(kept.shown);
+        object.mesh = [source, id = kept.node, bends = kept.bends, triangles, lines](std::size_t index, Mesh& mesh) {
+            const auto now = bends ? source->at(static_cast<int>(index), true) : nullptr;
+            const auto& from = bends && now != nullptr ? *now->nodes[id] : *source->scene->nodes[id];
+            if ((bends && now == nullptr) || from.mesh == nullptr) { return juce::Result::fail("This FBX file's animation is damaged."); }
+            const auto& positions = bends ? from.mesh->skinned_position.values : from.mesh->vertices;
+            mesh.points.clear();
+            mesh.points.reserve(positions.count);
+            for (const auto& position : positions) {
+                const auto at = bends && from.mesh->skinned_is_local ? ufbx_transform_position(&from.geometry_to_world, position) : position;
+                mesh.points.push_back({static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)});
+            }
+            mesh.triangles = *triangles;
+            mesh.lines = *lines;
+            return juce::Result::ok();
+        };
+        scene.objects.push_back(std::move(object));
+    }
+    if (scene.objects.empty()) { return juce::Result::fail("There are no meshes in this FBX file."); }
+    return juce::Result::ok();
+}
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Weverything"
+#elif defined(_MSC_VER)
+#pragma warning(push, 0)
+#endif
+#include "third_party/ufbx/ufbx.c"
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
+#endif

@@ -38,6 +38,8 @@
             file="Source/motion/import/SourceDecoding.cpp"/>
       <FILE id="MoCliRasterDecoder" name="RasterDecoder.cpp" compile="1"
             resource="0" file="Source/motion/import/RasterDecoder.cpp"/>
+      <FILE id="MoCliFbxReaderCpp" name="FbxReader.cpp" compile="1" resource="0"
+            file="Source/motion/import/FbxReader.cpp"/>
       <FILE id="MoCliMeshSimplifierCpp" name="MeshSimplifier.cpp" compile="1"
             resource="0" file="Source/motion/import/MeshSimplifier.cpp"/>
       <FILE id="MoCliSceneBuilderCpp" name="SceneBuilder.cpp" compile="1"

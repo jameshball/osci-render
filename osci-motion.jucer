@@ -562,6 +562,8 @@
               resource="0" file="Source/motion/import/RasterBeamBuilder.h"/>
         <FILE id="MotimportRasterDecodercpp" name="RasterDecoder.cpp" compile="1"
               resource="0" file="Source/motion/import/RasterDecoder.cpp"/>
+        <FILE id="MotimportFbxReaderCpp" name="FbxReader.cpp" compile="1" resource="0"
+              file="Source/motion/import/FbxReader.cpp"/>
         <FILE id="MotimportMeshSimplifierCpp" name="MeshSimplifier.cpp" compile="1"
               resource="0" file="Source/motion/import/MeshSimplifier.cpp"/>
         <FILE id="MotimportSceneBuilderCpp" name="SceneBuilder.cpp" compile="1"
