@@ -25,20 +25,29 @@ juce::String listed(juce::StringArray names) {
     return names.joinIntoString(", ") + " and " + last;
 }
 
+// What of a scene was too much to bring.
+juce::String shortOf(const motion::scene3d::BuiltScene& built) {
+    juce::String said;
+    if (!built.tooLarge.isEmpty()) { said << " Left out " << listed(built.tooLarge) << ": too detailed to keep in a project."; }
+    if (!built.limited.isEmpty()) { said << " " << listed(built.limited) << (built.limited.size() == 1 ? " scatters" : " scatter") << " too many copies to bring them all."; }
+    return said;
+}
+
 juce::String imported(const motion::scene3d::BuiltScene& built) {
     auto said = "Imported " + counted(built.objects.size(), "object", "objects");
     if (!built.cameras.empty()) { said << " and " << (built.cameras.size() == 1 ? juce::String("a camera") : juce::String(static_cast<int>(built.cameras.size())) + " cameras"); }
     said << ".";
     if (!built.leftOut.isEmpty()) { said << " Left out " << listed(built.leftOut) << ", which only cut them to the camera's view."; }
-    return said;
+    return said + shortOf(built);
 }
 
-juce::String updated(const juce::File& file, const motion::scene3d::Updated& result) {
+juce::String updated(const juce::File& file, const motion::scene3d::BuiltScene& built, const motion::scene3d::Updated& result) {
     auto said = "Updated from " + file.getFileName() + ".";
     if (!result.added.isEmpty()) { said << " New: " << listed(result.added) << "."; }
     if (!result.kept.isEmpty()) { said << " " << listed(result.kept) << (result.kept.size() == 1 ? " keeps" : " keep") << " the motion you gave " << (result.kept.size() == 1 ? "it." : "them."); }
     if (!result.missing.isEmpty()) { said << " No longer in the file: " << listed(result.missing) << "."; }
-    return said;
+    if (result.keptCuts) { said << " The camera cuts you changed stay as they are."; }
+    return said + shortOf(built);
 }
 }
 
@@ -69,10 +78,11 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
     task->name = file.getFileNameWithoutExtension();
     task->scene = true;
     task->generation = processor.document.generation();
+    const auto composition = processor.document.editingComposition();
     pendingImports.push_back(task);
     showSceneProgress();
     const juce::Component::SafePointer<MotionEditor> owner(this);
-    imports.addJob([owner, file, time, group, program, frame, task] {
+    imports.addJob([owner, file, time, group, program, frame, task, composition] {
         auto built = std::make_shared<motion::scene3d::BuiltScene>();
         auto result = juce::Result::fail("Import cancelled.");
         const auto modified = file.getLastModificationTime();
@@ -96,7 +106,7 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
         }
         built->file = file.getFullPathName();
         built->modified = modified.toMilliseconds();
-        juce::MessageManager::callAsync([owner, file, time, group, task, built, result] {
+        juce::MessageManager::callAsync([owner, file, time, group, task, built, result, composition] {
             if (owner == nullptr) { return; }
             owner->importEnded(task);
             owner->showSceneProgress();
@@ -106,6 +116,11 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
                 owner->statusBar.show(result.getErrorMessage());
                 return;
             }
+            // It goes where it was dropped, not wherever is being worked on now.
+            if (document.editingComposition() != composition) {
+                owner->statusBar.show("Another composition was opened while " + file.getFileName() + " was being read, so it wasn't added. Add it again where you want it.", MotionStatusBar::Kind::warning);
+                return;
+            }
             const auto newId = [&document] { return document.newId(); };
             if (group != 0) {
                 if (motion::findGroup(document.project(), group) == nullptr) {
@@ -113,10 +128,10 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
                     return;
                 }
                 motion::scene3d::Updated changes;
-                document.editProject("Update 3D scene", [&](motion::Project& project) { changes = motion::scene3d::update(project, group, *built, newId); });
+                document.edit("Update 3D scene", [&](motion::Project& project) { changes = motion::scene3d::update(project, group, *built, newId); });
                 owner->assetLibrary.refresh();
                 owner->select(group);
-                owner->statusBar.show(updated(file, changes), MotionStatusBar::Kind::notice);
+                owner->statusBar.show(updated(file, *built, changes), MotionStatusBar::Kind::notice);
                 return;
             }
             motion::Id made = 0;

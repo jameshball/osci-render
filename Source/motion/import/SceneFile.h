@@ -1,5 +1,6 @@
 #pragma once
 
+#include "JsonDepth.h"
 #include "Scene3D.h"
 #include "../model/AssetKinds.h"
 #include <cmath>
@@ -68,6 +69,7 @@ private:
         std::memcpy(&at, static_cast<const char*>(mapped.getData()) + 8, 8);
         if (at < start || at >= mapped.getSize() || mapped.getSize() - at > 256 * 1024 * 1024) { return damaged(); }
         juce::var header;
+        if (nestedTooDeep({static_cast<const char*>(mapped.getData()) + at, mapped.getSize() - static_cast<std::size_t>(at)})) { return damaged(); }
         if (juce::JSON::parse(juce::String::fromUTF8(static_cast<const char*>(mapped.getData()) + at, static_cast<int>(mapped.getSize() - at)), header).failed()) { return damaged(); }
         if (static_cast<int>(header["version"]) != 1) { return juce::Result::fail("This 3D scene was made for a newer osci-motion."); }
         packed = static_cast<bool>(header["packed"]);
@@ -115,6 +117,9 @@ private:
             const auto usable = [](double value) { return std::isfinite(value) && value >= 0; };
             if (!std::all_of(camera.fieldOfView.begin(), camera.fieldOfView.end(), usable) || !std::all_of(camera.width.begin(), camera.width.end(), usable)) { return damaged(); }
             scene.cameras.push_back(std::move(camera));
+        }
+        if (const auto* limited = header["limited"].getArray()) {
+            for (const auto& name : *limited) { scene.limited.add(name.toString()); }
         }
         scene.camera = static_cast<int>(header["camera"]);
         const auto validCamera = [&](int camera) { return camera >= 0 && camera < static_cast<int>(scene.cameras.size()); };

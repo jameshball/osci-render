@@ -33,6 +33,7 @@ public:
         leaveOutCutters();
         std::vector<std::optional<BuiltObject>> made(scene.objects.size());
         std::vector<juce::Result> results(scene.objects.size(), juce::Result::ok());
+        tooLarge.assign(scene.objects.size(), 0);
         std::atomic<std::size_t> done {0};
         work.forEach(scene.objects.size(), [&](std::size_t index) {
             if (samples[index].out || cancelled()) { return; }
@@ -43,15 +44,39 @@ public:
         for (const auto& result : results) {
             if (result.failed()) { return result; }
         }
-        for (auto& object : made) {
-            if (object.has_value()) { built.objects.push_back(std::move(*object)); }
+        std::size_t total = 0;
+        for (std::size_t index = 0; index < made.size(); ++index) {
+            if (tooLarge[index] != 0) { built.tooLarge.add(scene.objects[index].name); }
+            if (!made[index].has_value()) { continue; }
+            total += made[index]->asset->data.getSize();
+            built.objects.push_back(std::move(*made[index]));
         }
+        // A project much larger couldn't be opened again.
+        constexpr std::size_t mostInAll = std::size_t {1} << 30;
+        if (total > mostInAll) { return juce::Result::fail("This 3D scene is too detailed to keep in a project, over 1 GB. Simplify its meshes or export fewer frames."); }
+        nameApart(built.objects, [](BuiltObject& object) -> SceneObjectLink& { return object.asset->sceneObject; });
+        built.limited = scene.limited;
+        if (built.objects.empty() && !built.tooLarge.isEmpty()) { return juce::Result::fail("\"" + built.tooLarge[0] + "\" is too detailed to keep in a project. Simplify it or export fewer frames."); }
         if (built.objects.empty()) { return juce::Result::fail("There is nothing to draw in this 3D scene: no meshes or curves that show."); }
         buildCameras();
+        nameApart(built.cameras, [](BuiltCamera& camera) -> SceneObjectLink& { return camera.link; });
         return juce::Result::ok();
     }
 
 private:
+    // Each given a name of its own to be known by when the file is read again:
+    // a file may use one for several, which are told apart by their order.
+    template <typename Item, typename LinkOf>
+    static void nameApart(std::vector<Item>& items, LinkOf&& linkOf) {
+        std::set<juce::String> all, used;
+        for (auto& item : items) { all.insert(linkOf(item).name); }
+        for (auto& item : items) {
+            auto& link = linkOf(item);
+            if (used.insert(link.name).second) { continue; }
+            const auto name = link.name;
+            for (int number = 2; !used.insert(link.name = name + " " + juce::String(number)).second || all.contains(link.name); ++number) {}
+        }
+    }
     // Whether every place is one that can be worked with: a damaged file may
     // have numbers that are too much for the sums done with them.
     bool sound() const {
@@ -288,11 +313,23 @@ private:
         // skewed: then its meshes are placed in the scene themselves.
         const auto still = object.places.size() == 1;
         std::vector<Pose> poses;
+        // Shrunk to nothing it has no turn: that of when it last was, or will
+        // next be, something. One that never is draws nothing.
+        std::size_t there = 0;
+        const auto gone = [](const Place& place) { return std::max({column(place, 0).length(), column(place, 1).length(), column(place, 2).length()}) * 1.0e9 < 1; };
+        while (there < object.places.size() && gone(object.places[there])) { ++there; }
+        if (there == object.places.size()) { return juce::Result::ok(); }
         for (int frame = 0; frame < (still ? 1 : scene.frames); ++frame) {
-            const auto pose = poseOf(atFrame(object.places, frame));
+            const auto& place = atFrame(object.places, frame);
+            const auto nothing = gone(place);
+            auto pose = nothing && !poses.empty() ? std::optional(poses.back()) : poseOf(nothing ? object.places[there] : place);
             if (!pose.has_value()) {
                 poses.clear();
                 break;
+            }
+            if (nothing) {
+                pose->position = column(place, 3);
+                pose->scale = {};
             }
             poses.push_back(*pose);
         }
@@ -320,7 +357,7 @@ private:
         // As it is when it first shows is as it was made: turned 0 and scaled
         // 1, whichever way up and in whatever units its file has it. Unless it
         // stretches as it goes, which only its own axes say.
-        const auto rest = skewed ? Pose {} : poses[still ? 0 : static_cast<std::size_t>(first)];
+        const auto rest = skewed ? Pose {} : poses[still ? 0 : std::max(static_cast<std::size_t>(first), there)];
         const auto stretches = std::any_of(poses.begin(), poses.end(), [&](const Pose& pose) {
             const Vec3 by {pose.scale.x / rest.scale.x, pose.scale.y / rest.scale.y, pose.scale.z / rest.scale.z};
             return std::abs(by.x - by.y) > 1.0e-4 * std::abs(by.x) || std::abs(by.y - by.z) > 1.0e-4 * std::abs(by.y);
@@ -328,56 +365,68 @@ private:
         const auto upright = stretches ? Quaternion {} : rest.rotation;
         const Vec3 size = rest.scale * unit;
         const auto mirrored = !skewed && size.x * size.y * size.z < 0;
-        std::vector<Mesh> meshes(wanted.size());
-        std::vector<juce::Result> results(wanted.size(), juce::Result::ok());
-        work.forEach(wanted.size(), [&](std::size_t mesh) {
-            if (cancelled()) { return; }
-            results[mesh] = object.mesh(static_cast<std::size_t>(wanted[mesh].first), meshes[mesh]);
-            if (results[mesh].failed()) { return; }
-            const auto& place = atFrame(object.places, wanted[mesh].second);
-            for (auto& point : meshes[mesh].points) {
+        const auto read = [&](std::size_t index, Mesh& mesh) {
+            const auto result = object.mesh(static_cast<std::size_t>(wanted[index].first), mesh);
+            if (result.failed()) { return result; }
+            const auto inside = [&](const auto& corners) { return std::all_of(corners.begin(), corners.end(), [&](std::uint32_t corner) { return corner < mesh.points.size(); }); };
+            if (!std::all_of(mesh.points.begin(), mesh.points.end(), [](const auto& point) { return meshanimation::at(point).finite(); })
+                || !std::all_of(mesh.triangles.begin(), mesh.triangles.end(), inside) || !std::all_of(mesh.lines.begin(), mesh.lines.end(), inside)) {
+                return juce::Result::fail("The object \"" + object.name + "\" in this 3D scene is damaged. Export it again.");
+            }
+            const auto& place = atFrame(object.places, wanted[index].second);
+            for (auto& point : mesh.points) {
                 const auto local = meshanimation::at(point);
                 const auto at = skewed ? placed(moved(place, local)) : upright.rotate(local.x * size.x, local.y * size.y, local.z * size.z);
                 point = {static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)};
             }
             // A mirrored surface keeps its outside out.
             if (mirrored) {
-                for (auto& triangle : meshes[mesh].triangles) { std::swap(triangle[1], triangle[2]); }
+                for (auto& triangle : mesh.triangles) { std::swap(triangle[1], triangle[2]); }
             }
-        }, wanted.size() > 1);
-        for (const auto& read : results) {
-            if (read.failed()) { return read; }
+            return result;
+        };
+        auto rough = false;
+        {
+            Mesh middle;
+            const auto result = read(wanted.size() / 2, middle);
+            if (result.failed()) { return result; }
+            rough = meshanimation::isRough(middle);
         }
-        if (cancelled()) { return juce::Result::fail("Import cancelled."); }
-        for (const auto& mesh : meshes) {
-            const auto inside = [&](const auto& corners) { return std::all_of(corners.begin(), corners.end(), [&](std::uint32_t corner) { return corner < mesh.points.size(); }); };
-            if (!std::all_of(mesh.points.begin(), mesh.points.end(), [](const auto& point) { return meshanimation::at(point).finite(); })
-                || !std::all_of(mesh.triangles.begin(), mesh.triangles.end(), inside) || !std::all_of(mesh.lines.begin(), mesh.lines.end(), inside)) {
-                return juce::Result::fail("The object \"" + object.name + "\" in this 3D scene is damaged. Export it again.");
-            }
+        meshanimation::Animation animation;
+        animation.frameRate = scene.frameRate;
+        const auto gathered = gather(animation, wanted.size(), read, samples[index].closest, rough);
+        if (gathered.failed()) { return gathered; }
+        // A mesh nothing is left of (all at one point) shows nothing.
+        std::vector<int> kept(animation.meshes.size(), -1);
+        std::size_t count = 0;
+        for (std::size_t mesh = 0; mesh < animation.meshes.size(); ++mesh) {
+            if (animation.meshes[mesh].empty()) { continue; }
+            const auto follows = animation.same[mesh] && mesh > 0 && kept[mesh - 1] >= 0;
+            kept[mesh] = static_cast<int>(count);
+            if (count != mesh) { animation.meshes[count] = std::move(animation.meshes[mesh]); }
+            animation.same[count++] = follows;
         }
+        animation.meshes.resize(count);
+        animation.same.resize(count);
+        for (auto& mesh : shown) { mesh = mesh < 0 ? -1 : kept[static_cast<std::size_t>(mesh)]; }
+        while (first <= last && shown[static_cast<std::size_t>(first)] < 0) { ++first; }
+        while (last >= first && shown[static_cast<std::size_t>(last)] < 0) { --last; }
+        if (first > last) { return juce::Result::ok(); }
 
         // What never moves turns about its own middle, wherever the file has
         // its origin: often the middle of the scene, a poor thing to turn it by.
         Vec3 pivot;
         if (still) {
             Vec3 least {1.0e300, 1.0e300, 1.0e300}, most {-1.0e300, -1.0e300, -1.0e300};
-            for (const auto& point : meshes[static_cast<std::size_t>(shown[static_cast<std::size_t>(first)])].points) {
+            for (const auto& point : animation.meshes[static_cast<std::size_t>(shown[static_cast<std::size_t>(first)])].points) {
                 least = {std::min<double>(least.x, point[0]), std::min<double>(least.y, point[1]), std::min<double>(least.z, point[2])};
                 most = {std::max<double>(most.x, point[0]), std::max<double>(most.y, point[1]), std::max<double>(most.z, point[2])};
             }
             if (least.x <= most.x) { pivot = (least + most) * .5; }
-            for (auto& mesh : meshes) {
+            for (auto& mesh : animation.meshes) {
                 for (auto& point : mesh.points) { point = {static_cast<float>(point[0] - pivot.x), static_cast<float>(point[1] - pivot.y), static_cast<float>(point[2] - pivot.z)}; }
             }
         }
-
-        meshanimation::Animation animation;
-        animation.frameRate = scene.frameRate;
-        animation.meshes = std::move(meshes);
-        const auto rough = meshanimation::isRough(animation.meshes[animation.meshes.size() / 2]);
-        reduce(animation, samples[index].closest, rough);
-        if (cancelled()) { return juce::Result::fail("Import cancelled."); }
         const auto changes = animation.meshes.size() > 1 || std::any_of(shown.begin() + first, shown.begin() + last + 1, [](int mesh) { return mesh < 0; });
         animation.frames = changes ? shown : std::vector<int> {0};
 
@@ -398,42 +447,77 @@ private:
 
         auto asset = std::make_shared<Asset>();
         asset->name = object.name.isNotEmpty() ? object.name : "Object";
-        asset->sceneObject = {asset->name, motionOf(made.properties, objectMotion)};
+        asset->sceneObject = {asset->name, motionOf(made.properties, objectMotion), made.start, made.duration};
         asset->extension = meshanimation::extension;
         asset->data = meshanimation::write(animation);
         animation = {};
-        if (asset->data.getSize() > maximumSourceBytes) { return juce::Result::fail("\"" + object.name + "\" is too detailed to keep in a project, over " + juce::String(static_cast<int>(maximumSourceBytes >> 20)) + " MB. Simplify it or export fewer frames."); }
-        const auto decoded = decodeAsset(*asset, cancel);
-        if (decoded.failed()) { return decoded; }
+        const auto decoded = asset->data.getSize() > maximumSourceBytes ? juce::Result::fail("Too large.") : decodeAsset(*asset, cancel);
+        if (cancelled()) { return juce::Result::fail("Import cancelled."); }
+        // It was just made, so it is only ever too large to be.
+        if (decoded.failed()) {
+            tooLarge[index] = 1;
+            return juce::Result::ok();
+        }
         made.asset = std::move(asset);
         result = std::move(made);
         return juce::Result::ok();
     }
 
-    // Its meshes welded and made as simple as they can be without it showing,
-    // a surface that only moves kept one surface.
-    void reduce(meshanimation::Animation& animation, double closest, bool rough) {
-        auto& meshes = animation.meshes;
-        std::vector<std::size_t> starts;
-        for (std::size_t mesh = 0; mesh < meshes.size(); ++mesh) {
-            const auto same = mesh > 0 && meshes[mesh].points.size() == meshes[mesh - 1].points.size() && meshes[mesh].triangles == meshes[mesh - 1].triangles && meshes[mesh].lines == meshes[mesh - 1].lines;
-            animation.same.push_back(same);
-            if (!same) { starts.push_back(mesh); }
-        }
-        work.forEach(starts.size(), [&](std::size_t run) {
-            if (cancelled()) { return; }
-            const auto from = starts[run], to = run + 1 < starts.size() ? starts[run + 1] : meshes.size();
-            Poses poses(std::make_move_iterator(meshes.begin() + static_cast<std::ptrdiff_t>(from)), std::make_move_iterator(meshes.begin() + static_cast<std::ptrdiff_t>(to)));
-            weld(poses);
-            if (rough) {
-                for (auto& pose : poses) {
-                    if (&pose != &poses.front()) { pose.triangles = poses.front().triangles; }
-                    smooth(pose, 2);
+    // An object's meshes, welded and made as simple as they can be without it
+    // showing, a surface that only moves kept one surface. Read a few at a
+    // time, and each surface made simple once it is whole: as they come, a
+    // long simulation would not fit in memory.
+    template <typename Read>
+    juce::Result gather(meshanimation::Animation& animation, std::size_t count, Read&& read, double closest, bool rough) {
+        // Its surfaces: a mesh, and those after it that are the same moved,
+        // which keep only their points.
+        std::vector<Poses> surfaces;
+        const auto finish = [&](std::size_t whole) {
+            work.forEach(whole, [&](std::size_t index) {
+                if (cancelled()) { return; }
+                auto& poses = surfaces[index];
+                weld(poses);
+                if (rough) {
+                    for (auto& pose : poses) {
+                        if (&pose != &poses.front()) { pose.triangles = poses.front().triangles; }
+                        smooth(pose, 2);
+                    }
+                }
+                simplify(poses, closest * pixel * .75, mostTriangles);
+            }, whole > 1);
+            for (std::size_t index = 0; index < whole; ++index) {
+                for (auto& pose : surfaces[index]) {
+                    animation.same.push_back(&pose != &surfaces[index].front());
+                    animation.meshes.push_back(std::move(pose));
                 }
             }
-            simplify(poses, closest * pixel * .75, mostTriangles);
-            std::move(poses.begin(), poses.end(), meshes.begin() + static_cast<std::ptrdiff_t>(from));
-        }, starts.size() > 1);
+            surfaces.erase(surfaces.begin(), surfaces.begin() + static_cast<std::ptrdiff_t>(whole));
+        };
+        constexpr std::size_t atOnce = 16;
+        for (std::size_t from = 0; from < count; from += atOnce) {
+            std::vector<Mesh> meshes(std::min(atOnce, count - from));
+            std::vector<juce::Result> results(meshes.size(), juce::Result::ok());
+            work.forEach(meshes.size(), [&](std::size_t mesh) {
+                if (!cancelled()) { results[mesh] = read(from + mesh, meshes[mesh]); }
+            }, meshes.size() > 1);
+            for (const auto& result : results) {
+                if (result.failed()) { return result; }
+            }
+            for (auto& mesh : meshes) {
+                const auto* surface = surfaces.empty() ? nullptr : &surfaces.back().front();
+                if (surface != nullptr && surface->points.size() == mesh.points.size() && surface->triangles == mesh.triangles && surface->lines == mesh.lines) {
+                    mesh.triangles = {};
+                    mesh.lines = {};
+                    surfaces.back().push_back(std::move(mesh));
+                } else {
+                    surfaces.emplace_back().push_back(std::move(mesh));
+                }
+            }
+            if (surfaces.size() > 1) { finish(surfaces.size() - 1); }
+            if (cancelled()) { return juce::Result::fail("Import cancelled."); }
+        }
+        finish(surfaces.size());
+        return cancelled() ? juce::Result::fail("Import cancelled.") : juce::Result::ok();
     }
 
     // How it is drawn to start with: clean lines, in its material's colour.
@@ -550,6 +634,8 @@ private:
     ParallelWork work;
     std::vector<int> frames;
     std::vector<Sampled> samples;
+    // Objects over what a project keeps of one, by object.
+    std::vector<char> tooLarge;
     // The scene's cameras, each with perspective.
     std::vector<Camera> cameras;
     // The view each camera whose scene was cut to it keeps to, by camera.
@@ -613,13 +699,53 @@ Id addCamera(Project& project, const BuiltCamera& camera, double time, Id group,
     project.cameras.push_back(std::move(made));
     return id;
 }
+
+void addCut(ShortHash& hash, const juce::String& camera, double start, double duration) {
+    hash.add(std::string_view(camera.toStdString()));
+    for (const auto value : {start, duration}) { hash.add(std::round(value * 1.0e5)); }
+}
+// A scene's cuts as they are in a project, from its start, to tell whether
+// they have been changed.
+juce::String cutsOf(const Project& project, Id group, double time) {
+    ShortHash hash;
+    for (const auto& cut : project.cameraCuts) {
+        const auto camera = std::find_if(project.cameras.begin(), project.cameras.end(), [&](const motion::Camera& item) { return item.id == cut.camera && item.scene == group; });
+        if (camera == project.cameras.end()) { continue; }
+        addCut(hash, camera->sceneObject.name, cut.start - time, cut.duration);
+    }
+    return hash.text();
+}
+
+// Its cuts, from `time`, where no other is.
+void addCuts(Project& project, const BuiltScene& built, Id group, double time, const std::function<Id()>& newId) {
+    for (const auto& cut : built.cuts) {
+        const auto& name = built.cameras[cut.camera].link.name;
+        const auto camera = std::find_if(project.cameras.begin(), project.cameras.end(), [&](const motion::Camera& item) { return item.scene == group && item.sceneObject.name == name; });
+        if (camera == project.cameras.end()) { continue; }
+        CameraCut made;
+        made.id = newId();
+        made.camera = camera->id;
+        made.start = time + cut.start;
+        made.duration = cut.duration;
+        const auto taken = std::any_of(project.cameraCuts.begin(), project.cameraCuts.end(), [&](const CameraCut& other) { return other.start < made.end() - 1.0e-9 && other.end() > made.start + 1.0e-9; });
+        if (!taken) { project.cameraCuts.push_back(made); }
+    }
+    std::sort(project.cameraCuts.begin(), project.cameraCuts.end(), [](const CameraCut& a, const CameraCut& b) { return a.start < b.start; });
+    // Cuts that meet do so exactly: rounding never leaves one over the next.
+    for (std::size_t index = 1; index < project.cameraCuts.size(); ++index) {
+        auto& previous = project.cameraCuts[index - 1];
+        if (previous.end() > project.cameraCuts[index].start) { previous.duration = spanUntil(previous.start, project.cameraCuts[index].start); }
+    }
+}
 }
 
 Id addTo(Project& project, const BuiltScene& built, double time, const std::function<Id()>& newId) {
     Group group;
     group.id = newId();
     group.name = built.name.isNotEmpty() ? built.name.toStdString() : "3D scene";
-    group.scene = {built.file, built.frame.value_or(SceneFrame {}), time, built.modified};
+    group.scene = {built.file, built.frame.value_or(SceneFrame {}), time, built.modified, {}, {}};
+    for (const auto& object : built.objects) { group.scene.brought.add(object.asset->sceneObject.name); }
+    for (const auto& camera : built.cameras) { group.scene.brought.add(camera.link.name); }
     // An empty project is as long as its first scene.
     const auto empty = std::all_of(project.tracks.begin(), project.tracks.end(), [](const Track& track) { return track.clips.empty(); });
     project.duration = empty ? time + built.duration : std::max(project.duration, time + built.duration);
@@ -633,8 +759,7 @@ Id addTo(Project& project, const BuiltScene& built, double time, const std::func
     }
     project.groups.push_back(group);
     for (const auto& object : built.objects) { addObject(project, object, time, group.id, newId); }
-    std::vector<Id> cameras;
-    for (const auto& camera : built.cameras) { cameras.push_back(addCamera(project, camera, time, group.id, newId)); }
+    for (const auto& camera : built.cameras) { addCamera(project, camera, time, group.id, newId); }
     // The scene is seen through its own cameras, in place of any here that
     // nobody has set up; ones that have been keep their cuts.
     const auto untouched = [&](Id camera) {
@@ -672,21 +797,8 @@ Id addTo(Project& project, const BuiltScene& built, double time, const std::func
             return replaced.contains(camera.id) && std::none_of(project.cameraCuts.begin(), project.cameraCuts.end(), [&](const CameraCut& cut) { return cut.camera == camera.id; });
         });
     }
-    for (const auto& cut : built.cuts) {
-        CameraCut made;
-        made.id = newId();
-        made.camera = cameras[cut.camera];
-        made.start = time + cut.start;
-        made.duration = cut.duration;
-        const auto taken = std::any_of(project.cameraCuts.begin(), project.cameraCuts.end(), [&](const CameraCut& other) { return other.start < made.end() - 1.0e-9 && other.end() > made.start + 1.0e-9; });
-        if (!taken) { project.cameraCuts.push_back(made); }
-    }
-    std::sort(project.cameraCuts.begin(), project.cameraCuts.end(), [](const CameraCut& a, const CameraCut& b) { return a.start < b.start; });
-    // Cuts that meet do so exactly: rounding never leaves one over the next.
-    for (std::size_t index = 1; index < project.cameraCuts.size(); ++index) {
-        auto& previous = project.cameraCuts[index - 1];
-        if (previous.end() > project.cameraCuts[index].start) { previous.duration = spanUntil(previous.start, project.cameraCuts[index].start); }
-    }
+    addCuts(project, built, group.id, time, newId);
+    findGroup(project, group.id)->scene.cuts = cutsOf(project, group.id, time);
     return group.id;
 }
 
@@ -694,26 +806,40 @@ Updated update(Project& project, Id id, const BuiltScene& built, const std::func
     Updated result;
     auto* group = findGroup(project, id);
     if (group == nullptr) { return result; }
-    const auto time = group->scene.start;
     group->scene.file = built.file;
     group->scene.modified = built.modified;
-    std::set<juce::String> found;
+    const auto brought = group->scene.brought;
+    const auto isNew = [&brought](const juce::String& name) { return !brought.contains(name); };
+    // Each of the scene's sources here, by its name in the file.
+    std::map<juce::String, std::shared_ptr<const Asset>> here;
+    // Where its clips start from, most of them: all of it may have been moved.
+    std::map<std::int64_t, int> starts;
+    for (const auto& track : project.tracks) {
+        if (!groupHolds(project, id, track.group)) { continue; }
+        for (const auto& clip : track.clips) {
+            const auto asset = findAsset(project.assets, clip.asset);
+            if (asset == nullptr || asset->sceneObject.name.isEmpty()) { continue; }
+            here.try_emplace(asset->sceneObject.name, asset);
+            if (clip.timeBase == ClipTimeBase::seconds && clip.rate == 1) { ++starts[std::llround((clip.start - clip.offset) * 1.0e6)]; }
+        }
+    }
+    const auto imported = group->scene.start;
+    auto time = imported;
+    const auto most = std::max_element(starts.begin(), starts.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    if (most != starts.end() && !starts.contains(std::llround(imported * 1.0e6))) { time = std::max(0.0, static_cast<double>(most->first) * 1.0e-6); }
+    auto until = 0.0;
     for (const auto& object : built.objects) {
         const auto& name = object.asset->sceneObject.name;
-        std::shared_ptr<const Asset> before;
-        for (const auto& track : project.tracks) {
-            if (!groupHolds(project, id, track.group)) { continue; }
-            for (const auto& clip : track.clips) {
-                const auto asset = findAsset(project.assets, clip.asset);
-                if (asset != nullptr && asset->sceneObject.name == name && before == nullptr) { before = asset; }
-            }
-        }
-        if (before == nullptr) {
+        const auto known = here.find(name);
+        if (known == here.end()) {
+            // One brought before was deleted here since, and stays so.
+            if (!isNew(name)) { continue; }
             addObject(project, object, time, id, newId);
+            until = std::max(until, time + object.start + object.duration);
             result.added.add(name);
             continue;
         }
-        found.insert(name);
+        const auto before = known->second;
         auto after = std::make_shared<Asset>(*object.asset);
         after->id = before->id;
         after->name = before->name;
@@ -728,22 +854,29 @@ Updated update(Project& project, Id id, const BuiltScene& built, const std::func
             for (auto& clip : track.clips) {
                 if (clip.asset != after->id) { continue; }
                 if (motionOf(clip.properties, objectMotion) != before->sceneObject.motion) {
-                    result.kept.add(before->name);
-                    continue;
+                    result.kept.addIfNotAlreadyThere(before->name);
+                } else {
+                    for (const auto property : objectMotion) { clip.properties[std::string(property)] = object.properties.at(std::string(property)); }
                 }
-                for (const auto property : objectMotion) { clip.properties[std::string(property)] = object.properties.at(std::string(property)); }
-                // A clip as long as its object was is as long as it now is.
-                if (track.clips.size() == 1 && clip.timeBase == ClipTimeBase::seconds && clip.rate == 1 && std::abs(clip.start - clip.offset - time) < 1.0e-6) {
-                    clip.start = time + object.start;
+                // One that shows for as long as its object did shows for as
+                // long as it now does; one trimmed since stays as it is.
+                const auto& was = before->sceneObject;
+                const auto same = [](double a, double b) { return std::abs(a - b) < 1.0e-6; };
+                if (track.clips.size() == 1 && clip.timeBase == ClipTimeBase::seconds && clip.rate == 1 && same(clip.offset, was.start) && same(clip.duration, was.duration)) {
+                    clip.start = std::max(0.0, clip.start - clip.offset + object.start);
                     clip.offset = object.start;
                     clip.duration = object.duration;
+                    until = std::max(until, clip.start + clip.duration);
                 }
             }
         });
     }
+    // A camera's keys are in the project's time, and stay where they were made.
+    const auto cutsBefore = cutsOf(project, id, imported);
     for (const auto& camera : built.cameras) {
         const auto existing = std::find_if(project.cameras.begin(), project.cameras.end(), [&](const motion::Camera& item) { return item.scene == id && item.sceneObject.name == camera.link.name; });
         if (existing == project.cameras.end()) {
+            if (!isNew(camera.link.name)) { continue; }
             addCamera(project, camera, time, id, newId);
             result.added.add(juce::String(camera.name));
             continue;
@@ -752,19 +885,40 @@ Updated update(Project& project, Id id, const BuiltScene& built, const std::func
             result.kept.add(juce::String(existing->name));
             continue;
         }
-        const auto moved = startingAt(camera.properties, time);
+        const auto moved = startingAt(camera.properties, imported);
         for (const auto property : cameraMotion) { existing->properties[std::string(property)] = moved.at(std::string(property)); }
         existing->sceneObject.motion = motionOf(existing->properties, cameraMotion);
     }
-    for (const auto& track : project.tracks) {
-        if (!groupHolds(project, id, track.group)) { continue; }
-        for (const auto& clip : track.clips) {
-            const auto asset = findAsset(project.assets, clip.asset);
-            if (asset == nullptr || asset->sceneObject.name.isEmpty() || std::any_of(built.objects.begin(), built.objects.end(), [&](const auto& object) { return object.asset->sceneObject.name == asset->sceneObject.name; })) { continue; }
-            result.missing.addIfNotAlreadyThere(asset->name);
+    // Its cuts as the file now has them, unless they have been changed here.
+    group = findGroup(project, id);
+    if (cutsBefore == group->scene.cuts) {
+        std::vector<CameraCut> own;
+        std::erase_if(project.cameraCuts, [&](const CameraCut& cut) {
+            const auto ours = std::any_of(project.cameras.begin(), project.cameras.end(), [&](const motion::Camera& item) { return item.id == cut.camera && item.scene == id; });
+            if (ours) { own.push_back(cut); }
+            return ours;
+        });
+        addCuts(project, built, id, imported, newId);
+        const auto cuts = cutsOf(project, id, imported);
+        if (cuts == cutsBefore) {
+            // The same: left as they were made.
+            std::erase_if(project.cameraCuts, [&](const CameraCut& cut) { return std::any_of(project.cameras.begin(), project.cameras.end(), [&](const motion::Camera& item) { return item.id == cut.camera && item.scene == id; }); });
+            project.cameraCuts.insert(project.cameraCuts.end(), own.begin(), own.end());
+            std::sort(project.cameraCuts.begin(), project.cameraCuts.end(), [](const CameraCut& a, const CameraCut& b) { return a.start < b.start; });
         }
+        group->scene.cuts = cuts;
+    } else {
+        // Said only when the file's own have changed too.
+        ShortHash hash;
+        for (const auto& cut : built.cuts) { addCut(hash, built.cameras[cut.camera].link.name, cut.start, cut.duration); }
+        result.keptCuts = hash.text() != group->scene.cuts;
     }
-    project.duration = std::max(project.duration, time + built.duration);
+    for (const auto& [name, asset] : here) {
+        if (std::none_of(built.objects.begin(), built.objects.end(), [&name = name](const auto& object) { return object.asset->sceneObject.name == name; })) { result.missing.add(asset->name); }
+    }
+    for (const auto& object : built.objects) { group->scene.brought.addIfNotAlreadyThere(object.asset->sceneObject.name); }
+    for (const auto& camera : built.cameras) { group->scene.brought.addIfNotAlreadyThere(camera.link.name); }
+    project.duration = std::max(project.duration, until);
     return result;
 }
 }

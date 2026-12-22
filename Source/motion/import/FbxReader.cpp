@@ -2,6 +2,8 @@
 
 #include "../model/AssetKinds.h"
 #include "third_party/ufbx/ufbx.h"
+#include "../../../modules/osci_file_import/third_party/chinese_postman/ParallelWork.h"
+#include <array>
 #include <cmath>
 #include <map>
 #include <optional>
@@ -37,6 +39,10 @@ struct Source {
     std::unique_ptr<ufbx_anim, FreeAnimation> together;
     const ufbx_anim* animation = nullptr;
     double begin = 0, frameRate = 24;
+    // Where its bending meshes' points are on each frame, frame after frame:
+    // each frame is worked out once for all of them, as it takes as long as
+    // for one, and there may be too many to hold.
+    juce::TemporaryFile bent {".points"};
     double timeAt(int frame) const { return begin + frame / frameRate; }
     // Everything as it is on a frame.
     Loaded at(int frame, bool shapes) const {
@@ -148,7 +154,8 @@ std::array<float, 3> colourOf(const ufbx_node& node) {
 double viewOf(const ufbx_camera& camera) { return std::max(camera.field_of_view_deg.x, camera.field_of_view_deg.y); }
 }
 
-juce::Result readFbx(const juce::File& file, Scene& scene) {
+juce::Result readFbx(const juce::File& file, Scene& scene, const std::atomic<bool>* cancel, const std::function<void(int, int)>& said) {
+    const auto cancelled = [cancel] { return cancel != nullptr && cancel->load(); };
     ufbx_load_opts options {};
     options.target_axes = ufbx_axes_right_handed_y_up;
     options.target_camera_axes = ufbx_axes_right_handed_y_up;
@@ -158,9 +165,15 @@ juce::Result readFbx(const juce::File& file, Scene& scene) {
     // Nothing a file names is opened: only the file itself is.
     options.load_external_files = false;
     options.ignore_missing_external_files = true;
+    options.progress_cb.fn = [](void* user, const ufbx_progress*) {
+        const auto* stop = static_cast<const std::atomic<bool>*>(user);
+        return stop != nullptr && stop->load() ? UFBX_PROGRESS_CANCEL : UFBX_PROGRESS_CONTINUE;
+    };
+    options.progress_cb.user = const_cast<std::atomic<bool>*>(cancel);
     ufbx_error error {};
     auto source = std::make_shared<Source>();
     source->scene.reset(ufbx_load_file(file.getFullPathName().toRawUTF8(), &options, &error));
+    if (cancelled()) { return juce::Result::fail("Import cancelled."); }
     if (source->scene == nullptr) {
         return juce::Result::fail(error.type == UFBX_ERROR_UNSUPPORTED_VERSION || error.type == UFBX_ERROR_UNRECOGNIZED_FILE_FORMAT ? "This isn't an FBX file osci-motion can read. Export it as FBX 2011 or later."
             : "This FBX file is damaged or incomplete (" + textOf(error.description) + ").");
@@ -181,6 +194,8 @@ juce::Result readFbx(const juce::File& file, Scene& scene) {
         bool bends;
         std::vector<Place> places;
         std::vector<int> shown;
+        // How many points it has, and those of the bending ones before it.
+        std::size_t points = 0, after = 0;
     };
     std::vector<Kept> drawn, seeing;
     std::vector<Camera> cameras;
@@ -191,9 +206,42 @@ juce::Result readFbx(const juce::File& file, Scene& scene) {
             cameras.push_back({textOf(node->name), {}, {}, {}});
         }
     }
+    std::size_t bending = 0;
+    for (auto& kept : drawn) {
+        if (!kept.bends) { continue; }
+        kept.points = loaded.nodes[kept.node]->mesh->num_vertices;
+        kept.after = bending;
+        bending += kept.points;
+    }
+    const auto unwritten = [] { return juce::Result::fail("Couldn't write to the temporary folder. Check there is free disk space."); };
+    auto output = bending > 0 ? std::make_unique<juce::FileOutputStream>(source->bent.getFile()) : nullptr;
+    if (output != nullptr && !output->openedOk()) { return unwritten(); }
+    // A few frames at once, taken in order.
+    constexpr int atOnce = 8;
+    ParallelWork work(std::min(atOnce, juce::SystemStats::getNumPhysicalCpus()));
+    std::array<Loaded, atOnce> ahead;
+    std::vector<std::array<float, 3>> bent(bending);
     for (int frame = 0; frame < scene.frames; ++frame) {
-        const auto now = source->at(frame, false);
+        if (frame % atOnce == 0) {
+            if (cancelled()) { return juce::Result::fail("Import cancelled."); }
+            if (said) { said(frame, scene.frames); }
+            for (auto& one : ahead) { one.reset(); }
+            work.forEach(static_cast<std::size_t>(std::min(atOnce, scene.frames - frame)), [&](std::size_t index) { ahead[index] = source->at(frame + static_cast<int>(index), bending > 0); });
+        }
+        const auto& now = ahead[static_cast<std::size_t>(frame % atOnce)];
         if (now == nullptr) { return juce::Result::fail("This FBX file's animation is damaged."); }
+        for (const auto& kept : drawn) {
+            if (!kept.bends) { continue; }
+            const auto& node = *now->nodes[kept.node];
+            const auto* mesh = node.mesh;
+            if (mesh == nullptr || mesh->skinned_position.values.count != kept.points) { return juce::Result::fail("This FBX file's animation is damaged."); }
+            for (std::size_t point = 0; point < kept.points; ++point) {
+                const auto position = mesh->skinned_position.values[point];
+                const auto at = mesh->skinned_is_local ? ufbx_transform_position(&node.geometry_to_world, position) : position;
+                bent[kept.after + point] = {static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)};
+            }
+        }
+        if (output != nullptr && !output->write(bent.data(), bent.size() * sizeof(bent.front()))) { return unwritten(); }
         for (auto& kept : drawn) {
             const auto& node = *now->nodes[kept.node];
             // A skinned mesh comes placed in the scene.
@@ -214,6 +262,11 @@ juce::Result readFbx(const juce::File& file, Scene& scene) {
             if (!finite(cameras[index].places.back()) || !std::isfinite(cameras[index].fieldOfView.back()) || !std::isfinite(cameras[index].width.back())) { return juce::Result::fail("This FBX file's cameras are damaged."); }
         }
     }
+    if (output != nullptr) {
+        output->flush();
+        if (output->getStatus().failed()) { return unwritten(); }
+        output.reset();
+    }
     scene.cameras = std::move(cameras);
     scene.camera = scene.cameras.empty() ? -1 : 0;
 
@@ -231,16 +284,21 @@ juce::Result readFbx(const juce::File& file, Scene& scene) {
         // A mesh that bends is read where it is in the scene, so it stays put.
         object.places = kept.bends ? std::vector<Place> {Place {}} : std::move(kept.places);
         object.shown = std::move(kept.shown);
-        object.mesh = [source, id = kept.node, bends = kept.bends, triangles, lines](std::size_t index, Mesh& mesh) {
-            const auto now = bends ? source->at(static_cast<int>(index), true) : nullptr;
-            const auto& from = bends && now != nullptr ? *now->nodes[id] : *source->scene->nodes[id];
-            if ((bends && now == nullptr) || from.mesh == nullptr) { return juce::Result::fail("This FBX file's animation is damaged."); }
-            const auto& positions = bends ? from.mesh->skinned_position.values : from.mesh->vertices;
+        object.mesh = [source, id = kept.node, bends = kept.bends, points = kept.points, after = kept.after, bending, triangles, lines](std::size_t index, Mesh& mesh) {
             mesh.points.clear();
-            mesh.points.reserve(positions.count);
-            for (const auto& position : positions) {
-                const auto at = bends && from.mesh->skinned_is_local ? ufbx_transform_position(&from.geometry_to_world, position) : position;
-                mesh.points.push_back({static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)});
+            if (bends) {
+                mesh.points.resize(points);
+                juce::FileInputStream input(source->bent.getFile());
+                const auto size = sizeof(mesh.points.front());
+                if (!input.openedOk() || !input.setPosition(static_cast<juce::int64>((index * bending + after) * size))) { return juce::Result::fail("Couldn't read from the temporary folder."); }
+                for (std::size_t done = 0; done < points;) {
+                    const auto count = std::min<std::size_t>(points - done, 1 << 20);
+                    if (input.read(mesh.points.data() + done, static_cast<int>(count * size)) != static_cast<int>(count * size)) { return juce::Result::fail("Couldn't read from the temporary folder."); }
+                    done += count;
+                }
+            } else {
+                const auto* from = source->scene->nodes[id]->mesh;
+                for (const auto& at : from->vertices) { mesh.points.push_back({static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)}); }
             }
             mesh.triangles = *triangles;
             mesh.lines = *lines;

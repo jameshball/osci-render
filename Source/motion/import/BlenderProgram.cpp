@@ -114,21 +114,18 @@ juce::Result convert(const juce::File& program, const juce::File& file, const ju
             failure = words.substring(12).trim();
         }
     };
-    std::array<char, 4096> buffer {};
-    for (;;) {
-        const auto count = process.readProcessOutput(buffer.data(), static_cast<int>(buffer.size()));
-        if (count <= 0) { break; }
-        for (int index = 0; index < count; ++index) {
-            const auto letter = buffer[static_cast<std::size_t>(index)];
-            if (letter != '\n' && letter != '\r') {
-                // Nothing it says to us is long.
-                if (line.size() < 4096) { line.push_back(letter); }
-                continue;
-            }
-            heard(juce::String::fromUTF8(line.data(), static_cast<int>(line.size())));
-            line.clear();
+    // A letter at a time: more are waited for until there are that many.
+    for (char letter = 0; process.readProcessOutput(&letter, 1) == 1;) {
+        if (letter != '\n' && letter != '\r') {
+            // Nothing it says to us is long.
+            if (line.size() < 4096) { line.push_back(letter); }
+            continue;
         }
+        heard(juce::String::fromUTF8(line.data(), static_cast<int>(line.size())));
+        line.clear();
     }
+    // Done talking, it is done: waited for, so the system lets go of it.
+    process.waitForProcessToFinish(5000);
     {
         const std::lock_guard lock(mutex);
         done = true;

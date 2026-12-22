@@ -238,6 +238,8 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
             scene->setAttribute("y", exactNumber(group.scene.frame.y));
             scene->setAttribute("z", exactNumber(group.scene.frame.z));
             scene->setAttribute("unit", exactNumber(group.scene.frame.unit));
+            scene->setAttribute("cuts", group.scene.cuts);
+            for (const auto& name : group.scene.brought) { scene->createNewChildElement("brought")->setAttribute("name", name); }
         }
         saveEffects(*item, group.effects);
         saveProperties(*item, group.properties);
@@ -432,7 +434,8 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         group.spatialPath = item->getBoolAttribute("spatialPath", false);
         group.quaternionRotation = item->getBoolAttribute("quaternionRotation", false);
         if (const auto* scene = item->getChildByName("scene")) {
-            SceneLink link {scene->getStringAttribute("file"), {scene->getDoubleAttribute("x"), scene->getDoubleAttribute("y"), scene->getDoubleAttribute("z"), scene->getDoubleAttribute("unit")}, scene->getDoubleAttribute("start"), scene->getStringAttribute("modified").getLargeIntValue()};
+            SceneLink link {scene->getStringAttribute("file"), {scene->getDoubleAttribute("x"), scene->getDoubleAttribute("y"), scene->getDoubleAttribute("z"), scene->getDoubleAttribute("unit")}, scene->getDoubleAttribute("start"), scene->getStringAttribute("modified").getLargeIntValue(), {}, scene->getStringAttribute("cuts")};
+            for (const auto* brought : scene->getChildWithTagNameIterator("brought")) { link.brought.add(brought->getStringAttribute("name")); }
             if (link.frame.valid() && std::isfinite(link.start) && link.start >= 0) { group.scene = link; }
         }
         loadEffects(*item, group.effects, identities, notes);
@@ -729,6 +732,8 @@ juce::XmlElement Document::save(const Project& project) {
         if (asset->sceneObject.name.isNotEmpty()) {
             item->setAttribute("sceneObject", asset->sceneObject.name);
             item->setAttribute("sceneMotion", asset->sceneObject.motion);
+            item->setAttribute("sceneStart", exactNumber(asset->sceneObject.start));
+            item->setAttribute("sceneDuration", exactNumber(asset->sceneObject.duration));
         }
         if (asset->extension.equalsIgnoreCase(".lua")) {
             item->createNewChildElement("source")->addTextElement(asset->data.toBase64Encoding());
@@ -891,7 +896,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
         if (asset->name.isEmpty()) { asset->name = "Untitled" + asset->extension; }
         if (asset->extension.equalsIgnoreCase(".lsystem")) { asset->fractalDepth = item->getIntAttribute("fractalDepth", -1); }
         asset->originalSize = asset->extension.equalsIgnoreCase(".obj") && item->getBoolAttribute("originalSize", false);
-        asset->sceneObject = {item->getStringAttribute("sceneObject"), item->getStringAttribute("sceneMotion")};
+        asset->sceneObject = {item->getStringAttribute("sceneObject"), item->getStringAttribute("sceneMotion"), item->getDoubleAttribute("sceneStart"), item->getDoubleAttribute("sceneDuration")};
         if (asset->extension.equalsIgnoreCase(".txt")) {
             const auto* text = item->getChildByName("typography");
             if (text != nullptr) {

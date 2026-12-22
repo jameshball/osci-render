@@ -210,7 +210,7 @@ juce::String sectionOfGroup(const juce::String& group) {
     if (group == "Field of view") {
         return "Lens";
     }
-    if (group == "Solid" || group == "Mirror") {
+    if (group == "Solid" || group == "Mirror" || group == "Simplify") {
         return "Surface";
     }
     return "Appearance";

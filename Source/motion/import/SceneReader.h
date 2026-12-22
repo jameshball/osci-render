@@ -22,7 +22,7 @@ inline juce::String sceneWildcard() {
 // what it made of it: that must outlive the scene.
 inline juce::Result read(const juce::File& file, const std::optional<juce::File>& blender, const juce::File& converted, Scene& scene, const std::atomic<bool>& cancel, const std::function<void(int, int)>& said) {
     if (!file.existsAsFile()) { return juce::Result::fail("There is no file at " + file.getFullPathName() + "."); }
-    if (file.hasFileExtension(".fbx")) { return readFbx(file, scene); }
+    if (file.hasFileExtension(".fbx")) { return readFbx(file, scene, &cancel, said); }
     if (file.hasFileExtension(sceneFileExtension)) { return SceneFile::read(file, scene); }
     if (!blender.has_value()) { return juce::Result::fail("This file needs Blender, which isn't on this computer."); }
     const auto made = blender::convert(*blender, file, converted, cancel, said);

@@ -787,9 +787,9 @@ private:
             std::vector<strokes::Stroke> strokes;
         };
         std::vector<Simplified> simplified;
-        std::vector<std::pair<double, double>> needed;
-        // What else is drawn has its samples first.
-        auto samples = composition.sampleRate / std::max(1.0, composition.beamRate) * beamShare;
+        // What else is drawn has its samples first, though never all of them.
+        const auto cycle = composition.sampleRate / std::max(1.0, composition.beamRate);
+        auto samples = cycle * beamShare;
         for (std::uint32_t surface = 0; surface < items.size(); ++surface) {
             const auto& item = items[surface];
             const auto amount = item.styled != nullptr && !item.bent ? item.clip->lines(time).simplify : 0.0;
@@ -812,15 +812,18 @@ private:
             }
             strokes::dropDoubled(pieces, found.from);
             found.strokes = strokes::join(pieces, limits);
-            for (const auto& stroke : found.strokes) { needed.emplace_back(stroke.worth, stroke.samples()); }
             simplified.push_back(std::move(found));
         }
-        const auto fits = strokes::leastThatFits(std::move(needed), std::max(0.0, samples));
+        std::vector<strokes::Stroke*> all;
+        for (auto& found : simplified) {
+            for (auto& stroke : found.strokes) { all.push_back(&stroke); }
+        }
+        strokes::shareOut(all, std::max(cycle * leastShare, samples));
         for (auto& found : simplified) {
             const auto& item = items[found.surface];
             auto& kept = keptBy[found.surface];
             std::vector<Kept> made;
-            for (const auto& stretch : strokes::drawn(std::move(found.strokes), found.shortest, fits)) {
+            for (const auto& stretch : strokes::drawn(std::move(found.strokes), found.shortest)) {
                 const auto& first = kept[found.from[stretch.first]];
                 const auto& last = kept[found.from[stretch.last]];
                 // Lit as the pieces at its ends are.
@@ -858,7 +861,7 @@ private:
     }
     // How much of a cycle strokes' ends and corners may take, so the rest of
     // it goes on their length.
-    static constexpr double beamShare = .8;
+    static constexpr double beamShare = .8, leastShare = .35;
 
     // Lit: each piece kept, a couple of pixels at a time, the light reaching
     // it found; pieces of it no light reaches dropped, and each run of the

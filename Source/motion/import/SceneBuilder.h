@@ -32,8 +32,10 @@ struct BuiltScene {
     std::vector<BuiltObject> objects;
     std::vector<BuiltCamera> cameras;
     std::vector<BuiltCut> cuts;
-    // Objects left out, and why, to say so.
-    juce::StringArray leftOut;
+    // Objects left out, to say so: ones only there to cut the others to the
+    // camera's view, and ones too detailed to keep. And those of whose copies
+    // there were too many to bring them all.
+    juce::StringArray leftOut, tooLarge, limited;
 };
 
 // Works a scene out, placed `as` it was before when it is brought in again.
@@ -49,6 +51,8 @@ struct Updated {
     // Objects new to it, those it no longer has (left as they were), and
     // those whose motion was changed by hand (which keep it).
     juce::StringArray added, missing, kept;
+    // Whether its cuts changed, but ones changed by hand here were kept.
+    bool keptCuts = false;
 };
 // Brings a group's scene up to date with its file: each object's meshes and
 // how it moves, by its name in the file. What has been done to it here (its

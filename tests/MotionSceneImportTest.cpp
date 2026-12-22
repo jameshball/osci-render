@@ -107,6 +107,7 @@ public:
                     expect(read.wasOk() || read.getErrorMessage().isNotEmpty());
                 }
             }
+            expect(motion::nestedTooDeep(std::string(100000, '[')) && !motion::nestedTooDeep("{\"a\": [[1], \"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\\\"[[\"]}"));
             // A place that is a number, but no sum can be done with.
             auto scene = sceneOf({object("Far", boxMesh(1))}, 2);
             scene.objects[0].places = {Place {}, Place {{1, 0, 0, 1.0e300, 0, 1, 0, 0, 0, 0, 1, 0}}};
@@ -269,6 +270,108 @@ public:
             expect(motion::Document::prepareLoad(motion::Document::save(opened), twice).wasOk());
         }
 
+        beginTest("What shrinks to nothing has keys as anything does, and what is nothing is left out");
+        {
+            auto scene = sceneOf({object("Grows", boxMesh(1)), object("Hidden", boxMesh(1)), object("Point", boxMesh(0)), object("Stays", boxMesh(1))}, 25);
+            const auto sized = [](double size) { return Place {{size, 0, 0, 0, 0, size, 0, 0, 0, 0, size, 0}}; };
+            scene.objects[0].places.clear();
+            for (int frame = 0; frame < 25; ++frame) { scene.objects[0].places.push_back(sized(std::max(0, frame - 4) / 20.0)); }
+            scene.objects[1].places = {sized(0)};
+            const auto built = build(scene);
+            expectEquals(static_cast<int>(built.objects.size()), 2, "what draws nothing is left out");
+            const auto& grows = built.objects[0];
+            expectEquals(grows.asset->source->frameCount() > 1 ? 1 : 0, 0, "one mesh, not one a frame");
+            expectWithinAbsoluteError(grows.properties.at("scale.x").evaluate(0), 0.0, 1.0e-9);
+            expect(grows.properties.at("scale.x").evaluate(1) > grows.properties.at("scale.x").evaluate(.5) && grows.properties.at("scale.x").evaluate(.5) > 0);
+        }
+
+        beginTest("Updating keeps what was done here, whatever it was");
+        {
+            const auto at = [](double x) { return Place {{1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0}}; };
+            const auto moving = [&](double to) {
+                std::vector<Place> places;
+                for (int frame = 0; frame < 48; ++frame) { places.push_back(at(to * frame / 47)); }
+                return places;
+            };
+            // Two things with one name, as an FBX may have.
+            const auto make = [&](double shift, int cut) {
+                auto scene = sceneOf({object("Same", boxMesh(1)), object("Same", boxMesh(2)), object("Trimmed", boxMesh(1)), object("Eased", boxMesh(1)), object("Deleted", boxMesh(1))}, 48);
+                scene.objects[0].places = {at(shift)};
+                scene.objects[1].places = {at(10 + shift)};
+                scene.objects[3].places = moving(5 + shift);
+                motion::scene3d::Camera camera;
+                camera.places = {Place {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 40}}};
+                camera.fieldOfView = {50};
+                camera.width = {0};
+                for (const auto* name : {"One", "Two"}) {
+                    camera.name = name;
+                    scene.cameras.push_back(camera);
+                }
+                scene.cuts = {{0, 0}, {cut, 1}};
+                scene.camera = 0;
+                return scene;
+            };
+            auto built = build(make(0, 24));
+            built.file = "/scenes/a.fbx";
+            const auto imported = [&](double time, motion::Id& group) {
+                motion::Project project;
+                motion::Id next = 100;
+                group = motion::scene3d::addTo(project, built, time, [&next] { return next++; });
+                // As it is once saved and opened.
+                motion::Project opened;
+                expect(motion::Document::prepareLoad(motion::Document::save(project), opened).wasOk());
+                return opened;
+            };
+            motion::Id next = 1000, group = 0;
+            const auto newId = [&next] { return next++; };
+            const auto clipOf = [](motion::Project& project, const juce::String& link) -> motion::Clip* {
+                for (auto& track : project.tracks) {
+                    const auto asset = motion::findAsset(project.assets, track.clips.front().asset);
+                    if (asset != nullptr && asset->sceneObject.name == link) { return &project.tracks.changeById(track.id)->clips.front(); }
+                }
+                return nullptr;
+            };
+            const auto unit = built.frame->unit;
+            {
+                auto project = imported(1, group);
+                clipOf(project, "Trimmed")->duration = .5;
+                auto& curve = clipOf(project, "Eased")->properties["position.x"];
+                auto key = curve.keyframes().front();
+                key.outgoingSlope += 1;
+                curve.setKey(key);
+                const auto eased = curve.keyframes();
+                project.tracks.eraseIf([&](const motion::Track& track) { return motion::findAsset(project.assets, track.clips.front().asset)->sceneObject.name == "Deleted"; });
+                const auto before = std::pair(clipOf(project, "Same")->properties["position.x"].base, clipOf(project, "Same 2")->properties["position.x"].base);
+                const auto result = motion::scene3d::update(project, group, build(make(1, 12), built.frame), newId);
+                expectWithinAbsoluteError(clipOf(project, "Same")->properties["position.x"].base - before.first, unit, 1.0e-5, "each of two with one name is its own");
+                expectWithinAbsoluteError(clipOf(project, "Same 2")->properties["position.x"].base - before.second, unit, 1.0e-5);
+                expectEquals(clipOf(project, "Trimmed")->duration, .5, "a trim stays");
+                expect(clipOf(project, "Eased")->properties["position.x"].keyframes() == eased, "so does how a key eases");
+                expectEquals(result.kept.joinIntoString(","), juce::String("Eased"));
+                expect(clipOf(project, "Deleted") == nullptr && result.added.isEmpty(), "what was deleted doesn't come back");
+                expectEquals(static_cast<int>(project.cameraCuts.size()), 2);
+                expectWithinAbsoluteError(project.cameraCuts[1].start, 1.5, 1.0e-9, "the file's new cut");
+                expect(!result.keptCuts);
+                expectWithinAbsoluteError(project.duration, 3.0, 1.0e-9);
+            }
+            {
+                // A cut changed here stays; and a scene moved later is
+                // updated where it now is.
+                auto project = imported(0, group);
+                project.cameraCuts[0].duration = .75;
+                project.cameraCuts[1].start = .75;
+                project.cameraCuts[1].duration = 1.25;
+                for (const auto& track : std::vector<motion::Track>(project.tracks.begin(), project.tracks.end())) { project.tracks.changeById(track.id)->clips.front().start += 4; }
+                auto changed = make(0, 12);
+                changed.objects.push_back(object("New", boxMesh(1)));
+                const auto result = motion::scene3d::update(project, group, build(changed, built.frame), newId);
+                expect(result.keptCuts);
+                expectWithinAbsoluteError(project.cameraCuts[1].start, .75, 1.0e-9);
+                expectWithinAbsoluteError(clipOf(project, "New")->start, 4.0, 1.0e-6, "with the rest of it");
+                expectWithinAbsoluteError(clipOf(project, "Same")->start, 4.0, 1.0e-6);
+            }
+        }
+
         beginTest("Simplify joins lines into strokes, and draws no more than the beam can");
         {
             namespace strokes = motion::hidden::strokes;
@@ -288,9 +391,33 @@ public:
             expectEquals(static_cast<int>(joined[0].stretches.size()), 1, "drawn as one straight line");
             expectWithinAbsoluteError(joined[0].length, 1.0, 1.0e-6);
             // Turned round or shuffled, it is the same picture.
-            const auto least = strokes::leastThatFits({{.3, 10}, {.2, 10}, {.1, 10}}, 25);
-            expect(least >= .1 && least < .2, "what is worth least goes first");
-            expectEquals(strokes::leastThatFits({{.3, 10}, {.2, 10}}, 25), 0.0, "nothing goes when it all fits");
+            // The beam's time goes to what is worth most; of a great many
+            // worth the same, to as many as it goes round, and always those.
+            const auto shares = [&](const std::vector<double>& worths, double samples) {
+                std::vector<strokes::Stroke> found;
+                for (std::size_t index = 0; index < worths.size(); ++index) {
+                    strokes::Stroke stroke;
+                    stroke.worth = worths[index];
+                    const auto at = static_cast<double>((index * 7) % worths.size());
+                    stroke.stretches.push_back({point(at, 0), point(at, 1)});
+                    found.push_back(std::move(stroke));
+                }
+                std::vector<strokes::Stroke*> all;
+                for (auto& stroke : found) { all.push_back(&stroke); }
+                strokes::shareOut(all, samples);
+                std::vector<double> given;
+                for (const auto& stroke : found) { given.push_back(stroke.share); }
+                return given;
+            };
+            const auto fits = shares({.3, .2}, 8);
+            expect(fits[0] == 1 && fits[1] == 1, "all in full when it all fits");
+            const auto over = shares({.1, .3, .2}, 8);
+            expect(over[1] > 0 && over[0] == 0, "what is worth least goes first");
+            const auto tied = shares(std::vector<double>(1001, .45), 2560);
+            const auto full = std::count(tied.begin(), tied.end(), 1.0), none = std::count(tied.begin(), tied.end(), 0.0);
+            expect(full > 400 && none > 300 && full + none < 1001, "many worth the same: " + juce::String(static_cast<int>(full)) + " in full, " + juce::String(static_cast<int>(none)) + " not at all");
+            const auto justOver = shares(std::vector<double>(641, .45), 2560);
+            expect(std::count(justOver.begin(), justOver.end(), 1.0) >= 639, "only just over, only the last goes");
 
             // A corner: an edge's stays, a pattern's laid on a surface is cut
             // close to it, and takes the beam little longer.

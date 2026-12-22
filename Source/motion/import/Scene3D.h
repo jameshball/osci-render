@@ -60,5 +60,7 @@ struct Scene {
     // Which camera is seen from when, in order; with none, `camera` is.
     std::vector<Cut> cuts;
     int camera = -1;
+    // Objects that scatter more copies than could be brought.
+    juce::StringArray limited;
 };
 }

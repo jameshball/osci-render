@@ -183,6 +183,7 @@ struct TransformPose {
         }
         return false;
     }
+    static bool maySimplify(const std::array<Curve, objectPropertySpecs.size()>& curves) { return mayDiffer(curves, simplifyIndex); }
     // How far round its loop the noise is at a time: its phase, and as many
     // turns as its flow has taken it by then.
     static double noiseTurnAt(const std::array<Curve, objectPropertySpecs.size()>& curves, const NoiseFlow& flow, double time) {
@@ -455,6 +456,11 @@ struct PreparedClip : PreparedClipStage {
     bool mayRestyle() const {
         bool may = false;
         eachLayer(0, [&](const auto& layer, double) { may = may || TransformPose::mayRestyle(layer); });
+        return may;
+    }
+    bool maySimplify() const {
+        bool may = false;
+        eachLayer(0, [&](const auto& layer, double) { may = may || TransformPose::maySimplify(layer); });
         return may;
     }
     // How brightly its surfaces reflect: its own Mirror, or its groups' or

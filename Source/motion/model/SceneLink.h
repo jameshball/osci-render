@@ -22,38 +22,60 @@ struct SceneLink {
     double start = 0;
     // When the file read was last saved (milliseconds), to tell a newer one.
     juce::int64 modified = 0;
+    // The objects and cameras it has brought so far, so ones deleted since
+    // don't come back; and its cuts as they were made (see cutsOf), to tell
+    // whether they have been changed.
+    juce::StringArray brought;
+    juce::String cuts;
     bool operator==(const SceneLink&) const = default;
     explicit operator bool() const { return file.isNotEmpty(); }
 };
-// What an object or camera is called in the file it came from, and how it
-// moved there, to tell whether it has been moved by hand since.
+// What an object or camera is called in the file it came from, how it moved
+// there, and when it showed (seconds from the scene's start), to tell whether
+// it has been moved or trimmed by hand since.
 struct SceneObjectLink {
     juce::String name, motion;
+    double start = 0, duration = 0;
     bool operator==(const SceneObjectLink&) const = default;
 };
 
 inline constexpr std::array<std::string_view, 9> objectMotion {"position.x", "position.y", "position.z", "rotation.x", "rotation.y", "rotation.z", "scale.x", "scale.y", "scale.z"};
 inline constexpr std::array<std::string_view, 7> cameraMotion {"position.x", "position.y", "position.z", "rotation.x", "rotation.y", "rotation.z", "fov"};
-// The values and keys of the properties named, as a short text the same only
-// for the same motion.
+// Numbers and names as a short text, the same only for the same ones.
+class ShortHash {
+public:
+    void add(double value) {
+        const auto bits = std::bit_cast<std::uint64_t>(value == 0 ? 0.0 : value);
+        for (int shift = 0; shift < 64; shift += 8) { byte((bits >> shift) & 255); }
+    }
+    void add(std::string_view text) {
+        for (const auto letter : text) { byte(static_cast<unsigned char>(letter)); }
+        byte(256);
+    }
+    juce::String text() const { return juce::String::toHexString(static_cast<juce::int64>(hash)); }
+
+private:
+    void byte(std::uint64_t value) { hash = (hash ^ value) * 0x100000001b3ull; }
+    std::uint64_t hash = 0xcbf29ce484222325ull;
+};
+// The values, keys (and how they ease) and links of the properties named.
 template <std::size_t size>
 juce::String motionOf(const PropertyMap& properties, const std::array<std::string_view, size>& names) {
-    std::uint64_t hash = 0xcbf29ce484222325ull;
-    const auto add = [&hash](double value) {
-        const auto bits = std::bit_cast<std::uint64_t>(value == 0 ? 0.0 : value);
-        for (int shift = 0; shift < 64; shift += 8) { hash = (hash ^ ((bits >> shift) & 255)) * 0x100000001b3ull; }
-    };
+    ShortHash hash;
     for (const auto name : names) {
         const auto found = properties.find(std::string(name));
         if (found == properties.end()) { continue; }
-        add(found->second.base);
-        add(static_cast<double>(found->second.keyframes().size()));
+        hash.add(found->second.base);
+        hash.add(static_cast<double>(found->second.keyframes().size()));
         for (const auto& key : found->second.keyframes()) {
-            add(key.time);
-            add(key.value);
-            add(static_cast<double>(key.interpolation));
+            for (const auto value : {key.time, key.value, static_cast<double>(key.interpolation), key.incomingSlope, key.outgoingSlope, key.incomingInfluence, key.outgoingInfluence}) { hash.add(value); }
+        }
+        if (const auto& link = found->second.link) {
+            hash.add(static_cast<double>(link->source));
+            hash.add(std::string_view(link->property));
+            for (const auto value : {link->scale, link->offset, link->delay}) { hash.add(value); }
         }
     }
-    return juce::String::toHexString(static_cast<juce::int64>(hash));
+    return hash.text();
 }
 }

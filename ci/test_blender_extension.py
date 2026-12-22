@@ -113,6 +113,72 @@ def main():
         thread.join()
 
 
+def exported(path):
+    """An osci-motion scene as it is written, by its header."""
+    import bpy
+    import struct
+    assert bpy.ops.export_scene.osci_motion(filepath=str(path)) == {"FINISHED"}
+    data = Path(path).read_bytes()
+    return json.loads(data[struct.unpack("<Q", data[8:16])[0]:])
+
+
+def check_scene_export(cube):
+    import bpy
+    scene = bpy.context.scene
+    named = {item.name for item in bpy.data.objects}
+    # Nodes that scatter a mesh of their own, a cube of 12 triangles, on the
+    # four corners of a plane: copies of that, not of the plane.
+    bpy.ops.mesh.primitive_plane_add()
+    plane = bpy.context.object
+    plane.name = "Meadow"
+    group = bpy.data.node_groups.new("Scatter", "GeometryNodeTree")
+    group.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    group.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    nodes = {kind: group.nodes.new(kind) for kind in ("NodeGroupInput", "NodeGroupOutput", "GeometryNodeInstanceOnPoints", "GeometryNodeMeshCube")}
+    group.links.new(nodes["NodeGroupInput"].outputs[0], nodes["GeometryNodeInstanceOnPoints"].inputs["Points"])
+    group.links.new(nodes["GeometryNodeMeshCube"].outputs["Mesh"], nodes["GeometryNodeInstanceOnPoints"].inputs["Instance"])
+    group.links.new(nodes["GeometryNodeInstanceOnPoints"].outputs[0], nodes["NodeGroupOutput"].inputs[0])
+    plane.modifiers.new("Scatter", "NODES").node_group = group
+    # A box that cuts the cube to what the camera sees.
+    box = bpy.data.objects.new("Box", cube.data)
+    scene.collection.objects.link(box)
+    box.parent = scene.camera
+    cutting = cube.modifiers.new("Cut", "BOOLEAN")
+    cutting.operation, cutting.object = "INTERSECT", box
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        # One in another file, with the same name as one here.
+        bpy.data.libraries.write(str(folder / "library.blend"), {cube})
+        with bpy.data.libraries.load(str(folder / "library.blend"), link=True) as (there, here):
+            here.objects = [cube.name]
+        scene.collection.objects.link(here.objects[0])
+        path = folder / "scene.osciscene"
+        header = exported(path)
+        meadow = next(item for item in header["objects"] if item["name"] == "Meadow instances")
+        assert meadow["meshes"][0]["triangles"][2] == 4 * 12, meadow["meshes"][0]["triangles"]
+        assert not any(item["name"] == "Meadow" for item in header["objects"])
+        assert sum(item["name"] == cube.name for item in header["objects"]) == 2
+        assert all(item["shown"][2] == header["frames"] for item in header["objects"])
+        assert not any(item["name"] == "Box" for item in header["objects"])
+        assert cutting.object == box and cutting.show_viewport
+        assert [item.name for item in folder.iterdir() if item.suffix == ".unfinished"] == []
+        # A failed export leaves the scene, and the file before it, alone.
+        before, last = path.read_bytes(), scene.frame_end
+        scene.frame_end = 5000
+        for bad in (path, folder / "missing/scene.osciscene"):
+            try:
+                assert bpy.ops.export_scene.osci_motion(filepath=str(bad)) == {"CANCELLED"}
+            except RuntimeError:
+                pass
+            scene.frame_end = last
+        assert path.read_bytes() == before
+        assert cutting.object == box and cutting.show_viewport
+    for item in list(bpy.data.objects):
+        if item.name not in named or item.library is not None:
+            bpy.data.objects.remove(item)
+    cube.modifiers.clear()
+
+
 def smoke_test():
     import base64
     import importlib
@@ -153,6 +219,7 @@ def smoke_test():
     moved = next(item for item in header["objects"] if item["name"] == cube.name)
     assert header["frames"] == 10 and header["camera"] == 0
     assert moved["places"][2] == 10 and len(moved["meshes"]) == 1 and moved["meshes"][0]["triangles"][2] == 12
+    check_scene_export(cube)
     bpy.data.objects.remove(cube)
     scene = bpy.context.scene
     modern = bpy.app.version >= (4, 3, 0)

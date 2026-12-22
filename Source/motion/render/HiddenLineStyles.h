@@ -4,6 +4,7 @@
 #include "SurfaceLines.h"
 #include <map>
 #include <memory>
+#include <mutex>
 #include <tuple>
 #include <vector>
 
@@ -19,19 +20,68 @@ static_assert(objectPropertySpecs[patternsIndex + static_cast<std::size_t>(surfa
     && objectPropertySpecs[patternsIndex + static_cast<std::size_t>(surface::Pattern::slices)].id == "slices"
     && objectPropertySpecs[patternsIndex + static_cast<std::size_t>(surface::Pattern::rings)].id == "rings");
 
+// The part of it nothing changes, one for all the threads that draw it: a
+// dense mesh's is large, and slow to work out.
+struct SurfaceShape {
+    std::vector<Vec3> corners;
+    std::vector<surface::Face> faces;
+    surface::Smoothing smoothing;
+    surface::Normals normals;
+    // Which faces meet where, for its outline.
+    surface::Topology topology;
+    // Whether it is closed (every edge has a face either side), so the eye
+    // sees only its near side.
+    bool closed = false;
+
+    static std::shared_ptr<const SurfaceShape> of(const PreparedDrawing& drawing) {
+        // Kept for as long as any thread has it. The first to want one works
+        // it out while others that do wait (never the audio thread).
+        struct Slot {
+            std::mutex making;
+            std::weak_ptr<const SurfaceShape> shape;
+        };
+        static std::mutex lock;
+        static std::map<std::uint64_t, std::shared_ptr<Slot>> slots;
+        std::shared_ptr<Slot> slot;
+        {
+            const std::lock_guard guard(lock);
+            if (slots.size() > 256) {
+                std::erase_if(slots, [](const auto& entry) { return entry.second.use_count() == 1 && entry.second->shape.expired(); });
+            }
+            auto& kept = slots[drawing.serial()];
+            if (kept == nullptr) { kept = std::make_shared<Slot>(); }
+            slot = kept;
+        }
+        const std::lock_guard guard(slot->making);
+        auto shape = slot->shape.lock();
+        if (shape == nullptr) {
+            shape = std::make_shared<const SurfaceShape>(made(drawing));
+            slot->shape = shape;
+        }
+        return shape;
+    }
+
+private:
+    static SurfaceShape made(const PreparedDrawing& drawing) {
+        SurfaceShape shape;
+        const auto& mesh = drawing.faces();
+        shape.corners.reserve(mesh.vertices.size());
+        for (const auto& vertex : mesh.vertices) { shape.corners.push_back({vertex.x, vertex.y, vertex.z}); }
+        shape.faces.assign(mesh.triangles.begin(), mesh.triangles.end());
+        shape.smoothing = surface::Smoothing::of(shape.corners, shape.faces);
+        shape.normals = shape.smoothing.normals(shape.corners, shape.faces);
+        shape.topology = surface::Topology::of(shape.corners, shape.faces);
+        const auto& sides = shape.topology.sides;
+        shape.closed = !sides.empty() && std::all_of(sides.begin(), sides.end(), [](const auto& side) { return side.second.size() == 2; });
+        return shape;
+    }
+};
+
 class LaidSurfaces {
 public:
     struct Surface {
         std::shared_ptr<const PreparedSource> source;
-        std::vector<Vec3> corners;
-        std::vector<surface::Face> faces;
-        surface::Smoothing smoothing;
-        surface::Normals normals;
-        // Which faces meet where, for its outline.
-        surface::Topology topology;
-        // Whether it is closed (every edge has a face either side), so the
-        // eye sees only its near side.
-        bool closed = false;
+        std::shared_ptr<const SurfaceShape> shape;
         std::map<std::tuple<int, int, double>, std::vector<surface::Piece>> patterns;
 
         // A pattern laid on it; noise at `turn` round its loop. Of noise that
@@ -42,7 +92,7 @@ public:
             auto found = patterns.find(key);
             if (found == patterns.end()) {
                 if (noise) { std::erase_if(patterns, [](const auto& laid) { return std::get<0>(laid.first) == static_cast<int>(surface::Pattern::noise); }); }
-                found = patterns.emplace(key, surface::pattern(corners, faces, kind, detail, noise ? turn : 0.0)).first;
+                found = patterns.emplace(key, surface::pattern(shape->corners, shape->faces, kind, detail, noise ? turn : 0.0)).first;
             }
             return found->second;
         }
@@ -52,7 +102,7 @@ public:
         surface::Normals placedAt(const std::vector<std::optional<Vec3>>& world, std::vector<Vec3>& placed) const {
             placed.clear();
             for (const auto& corner : world) { placed.push_back(corner.value_or(Vec3 {})); }
-            return smoothing.normals(placed, faces);
+            return shape->smoothing.normals(placed, shape->faces);
         }
     };
 
@@ -63,7 +113,8 @@ public:
     // so the drawing is not freed and its address reused). Past `kept` of
     // them, or of their faces, the longest unused go first, and of those one
     // of a mesh that changes; none used this frame do, so references handed
-    // out within a frame stay good.
+    // out within a frame stay good, nor one lately used of a mesh that stays,
+    // which is about to be again.
     Surface& of(const PreparedDrawing& drawing, const std::shared_ptr<const PreparedSource>& source) {
         auto found = laid.find(&drawing);
         if (found != laid.end()) {
@@ -73,28 +124,18 @@ public:
         const auto wanted = drawing.faces().triangles.size();
         while (laid.size() >= kept || (!laid.empty() && faces + wanted > keptFaces)) {
             auto oldest = laid.end();
-            const auto age = [](const Entry& entry) { return std::pair(entry.used, entry.surface.source == nullptr || entry.surface.source->frameCount() < 2); };
+            const auto stays = [](const Entry& entry) { return entry.surface.source == nullptr || entry.surface.source->frameCount() < 2; };
+            const auto age = [&](const Entry& entry) { return std::pair(entry.used, stays(entry)); };
+            const auto needed = [&](const Entry& entry) { return entry.used + (stays(entry) ? 8 : 0) >= frame; };
             for (auto entry = laid.begin(); entry != laid.end(); ++entry) {
-                if (entry->second.used != frame && (oldest == laid.end() || age(entry->second) < age(oldest->second))) { oldest = entry; }
+                if (!needed(entry->second) && (oldest == laid.end() || age(entry->second) < age(oldest->second))) { oldest = entry; }
             }
             if (oldest == laid.end()) { break; }
-            faces -= oldest->second.surface.faces.size();
+            faces -= oldest->second.surface.shape->faces.size();
             laid.erase(oldest);
         }
         faces += wanted;
-        {
-            Surface made;
-            made.source = source;
-            const auto& mesh = drawing.faces();
-            for (const auto& vertex : mesh.vertices) { made.corners.push_back({vertex.x, vertex.y, vertex.z}); }
-            made.faces.assign(mesh.triangles.begin(), mesh.triangles.end());
-            made.smoothing = surface::Smoothing::of(made.corners, made.faces);
-            made.normals = made.smoothing.normals(made.corners, made.faces);
-            made.topology = surface::Topology::of(made.corners, made.faces);
-            const auto& sides = made.topology.sides;
-            made.closed = !sides.empty() && std::all_of(sides.begin(), sides.end(), [](const auto& side) { return side.second.size() == 2; });
-            found = laid.emplace(&drawing, Entry {std::move(made), frame}).first;
-        }
+        found = laid.emplace(&drawing, Entry {{source, SurfaceShape::of(drawing), {}}, frame}).first;
         return found->second.surface;
     }
 
@@ -103,7 +144,8 @@ private:
         Surface surface;
         std::uint64_t used = 0;
     };
-    // Every worker keeps its own, at about 400 bytes a face.
+    // Shapes are shared, at about 400 bytes a face; the patterns laid on them
+    // are each thread's own.
     static constexpr std::size_t kept = 64, keptFaces = 100000;
     std::size_t faces = 0;
     std::map<const PreparedDrawing*, Entry> laid;
@@ -127,21 +169,21 @@ void smoothLines(const LaidSurfaces::Surface& surface, const std::vector<surface
     // the faces near it alone), so a line stays one stroke.
     std::optional<std::pair<Vec3, osci::Point>> ended;
     for (const auto& piece : pieces) {
-        const auto stretches = surface::stretchesOf(surface.normals, piece, turn);
+        const auto stretches = surface::stretchesOf(surface.shape->normals, piece, turn);
         const auto weightsAt = [&](double share) { return mixed(piece.from, piece.to, share); };
         const auto point = [&](int stretch) {
-            const auto p = surface::smoothAt(surface.corners, surface.faces, surface.normals, piece.face, weightsAt(static_cast<double>(stretch) / stretches));
+            const auto p = surface::smoothAt(surface.shape->corners, surface.shape->faces, surface.shape->normals, piece.face, weightsAt(static_cast<double>(stretch) / stretches));
             return osci::Point(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z));
         };
-        const auto& face = surface.faces[piece.face];
-        const auto flatStart = surface::at(surface.corners, face, piece.from);
+        const auto& face = surface.shape->faces[piece.face];
+        const auto flatStart = surface::at(surface.shape->corners, face, piece.from);
         auto previous = ended.has_value() && surface::detail::placeOf(ended->first) == surface::detail::placeOf(flatStart) ? ended->second : point(0);
         for (int stretch = 1; stretch <= stretches; ++stretch) {
             const auto next = point(stretch);
             line(previous, next, piece.face, weightsAt(static_cast<double>(stretch - 1) / stretches), weightsAt(static_cast<double>(stretch) / stretches));
             previous = next;
         }
-        ended = std::pair {surface::at(surface.corners, face, piece.to), previous};
+        ended = std::pair {surface::at(surface.shape->corners, face, piece.to), previous};
     }
 }
 
@@ -173,7 +215,7 @@ struct Styled {
         auto& surface = laid.of(drawing, owner);
         normals = surface.placedAt(world, corners);
         enclosed = 0;
-        for (const auto& f : surface.faces) { enclosed += corners[f[0]].dot(corners[f[1]].cross(corners[f[2]])); }
+        for (const auto& f : surface.shape->faces) { enclosed += corners[f[0]].dot(corners[f[1]].cross(corners[f[2]])); }
     }
     // Whether a point of a closed surface is on its far side from `eye`.
     bool farFrom(Vec3 eye, std::uint32_t face, const Weights& at, const std::vector<surface::Face>& faces) const {
@@ -224,9 +266,9 @@ inline void restyle(Styled& styled, const std::shared_ptr<const PreparedSource>&
     styled.laidFrom = shapes.size();
     styled.ends.clear();
     const auto add = [&](const std::vector<surface::Piece>& pieces, double amount, double turn, bool laidOn) {
-        const auto culling = laidOn && nearSideOnly && surface.closed && eye.has_value();
+        const auto culling = laidOn && nearSideOnly && surface.shape->closed && eye.has_value();
         smoothLines(surface, pieces, turn, [&](osci::Point from, osci::Point to, std::uint32_t face, const Weights& starts, const Weights& ends) {
-            if (culling && styled.farFrom(*eye, face, starts, surface.faces) && styled.farFrom(*eye, face, ends, surface.faces)) { return; }
+            if (culling && styled.farFrom(*eye, face, starts, surface.shape->faces) && styled.farFrom(*eye, face, ends, surface.shape->faces)) { return; }
             shapes.push_back(dimmed(std::make_unique<osci::Line>(from, to), amount));
             faces.push_back({static_cast<std::int32_t>(face), -1});
             styled.ends.push_back({starts, ends});
@@ -237,7 +279,7 @@ inline void restyle(Styled& styled, const std::shared_ptr<const PreparedSource>&
         add(surface.pattern(static_cast<surface::Pattern>(pattern), static_cast<int>(style.detail), style.noiseTurn), style.patterns[pattern], patternTurn, true);
     }
     styled.eyeOnlyFrom = shapes.size();
-    if (style.outline > 0 && eye.has_value()) { add(surface::outline(styled.corners, surface.faces, styled.normals, surface.topology, *eye, .7, style.simplify > 0), style.outline, outlineTurn, false); }
+    if (style.outline > 0 && eye.has_value()) { add(surface::outline(styled.corners, surface.shape->faces, styled.normals, surface.shape->topology, *eye, .7, style.simplify > 0), style.outline, outlineTurn, false); }
     auto drawing = std::make_shared<PreparedDrawing>(std::move(shapes), true);
     drawing->setFaces(source.faces());
     drawing->setShapeFaces(std::move(faces));

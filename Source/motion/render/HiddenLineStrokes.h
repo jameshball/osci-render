@@ -3,6 +3,7 @@
 #include "HiddenLineDepth.h"
 #include <osci_render_core/osci_render_core.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -52,6 +53,8 @@ struct Stroke {
     // so which are drawn doesn't turn on how strokes happen to join, which
     // changes from frame to frame.
     double worth = 0;
+    // How much of the beam's time it is given (see shareOut).
+    double share = 1;
     static double worthOf(double length, bool edge, double before) { return std::min(length, .3) * (edge ? 1.5 : .45 + .55 * before); }
     // The samples a beam needs to draw it at all: its ends lit and dark, and
     // its corners (see PreparedDrawing::corner; it sweeps through a gentler
@@ -239,7 +242,8 @@ inline std::vector<Stroke> join(std::span<const Piece> pieces, const Limits& lim
                 for (std::int64_t y = -1; y <= 1; ++y) {
                     const auto cell = cells.find(cellKey(cellOf(at.x) + x, cellOf(at.y) + y));
                     if (cell == cells.end()) { continue; }
-                    for (const auto other : cell->second) {
+                    // A dense thing seen small has any number of them.
+                    for (const auto other : std::span(cell->second).first(std::min<std::size_t>(cell->second.size(), 24))) {
                         if (other <= end || other / 2 == end / 2) { continue; }
                         const auto apart = detail::distance(at, screenAt(other));
                         const auto bent = turn(end, other);
@@ -377,24 +381,37 @@ inline std::vector<Stroke> join(std::span<const Piece> pieces, const Limits& lim
     return found;
 }
 
-// How little a stroke may be worth, given that no more than `samples` go on
-// them all.
-inline double leastThatFits(std::vector<std::pair<double, double>> worthAndSamples, double samples) {
-    std::sort(worthAndSamples.begin(), worthAndSamples.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    for (const auto& [worth, needed] : worthAndSamples) {
-        samples -= needed;
-        if (samples < 0) { return worth; }
+// Shares the beam's time out: the strokes worth most drawn in full, as many
+// as `samples` go round, and the last of them dimmer the further over it all
+// is, so none comes or goes at once. Of those worth the same, always the same
+// ones, by where on their surface they start.
+inline void shareOut(const std::vector<Stroke*>& strokes, double samples) {
+    double needed = 0;
+    for (const auto* stroke : strokes) { needed += stroke->samples(); }
+    if (needed <= samples) { return; }
+    std::vector<std::pair<Stroke*, std::array<float, 3>>> order;
+    order.reserve(strokes.size());
+    for (auto* stroke : strokes) {
+        const auto& from = stroke->stretches.front().from;
+        const auto& to = stroke->stretches.back().to;
+        const std::array<float, 3> a {from.x, from.y, from.z}, b {to.x, to.y, to.z};
+        order.emplace_back(stroke, std::min(a, b));
     }
-    return 0;
+    std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first->worth != b.first->worth ? a.first->worth > b.first->worth : a.second < b.second; });
+    const auto fading = std::min(needed - samples, samples * .3);
+    double used = 0;
+    for (const auto& [stroke, from] : order) {
+        used += stroke->samples();
+        stroke->share = fading > 0 ? std::clamp((samples - used) / fading, 0.0, 1.0) : 0.0;
+    }
 }
 
-// What is drawn of the strokes: those shorter than `shortest`, or worth less
-// than `least` (see Stroke::worth), left out, and those nearly so dimmer, in
-// an order that keeps the jumps between them short.
-inline std::vector<Stretch> drawn(std::vector<Stroke> found, double shortest, double least) {
+// What is drawn of the strokes: those shorter than `shortest`, or with no
+// share of the beam, left out, and those nearly so dimmer, in an order that
+// keeps the jumps between them short.
+inline std::vector<Stretch> drawn(std::vector<Stroke> found, double shortest) {
     std::erase_if(found, [&](Stroke& stroke) {
-        const auto shown = [](double value, double none, double full) { return none > 0 ? std::clamp((value - none) / (full - none), 0.0, 1.0) : 1.0; };
-        const auto share = std::min(shown(stroke.length, shortest * .5, shortest), shown(stroke.worth, least, least * 1.25));
+        const auto share = std::min(shortest > 0 ? std::clamp(stroke.length / shortest * 2 - 1, 0.0, 1.0) : 1.0, stroke.share);
         const auto brightness = share * share * (3 - 2 * share);
         for (auto& stretch : stroke.stretches) { stretch.brightness = brightness; }
         return !(brightness > 1.0 / 32);
