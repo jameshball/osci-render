@@ -289,7 +289,6 @@ void MotionEditor::setUpLibrary() {
         preparationRequests.push_back({{}, processor.position.load(), processor.document.generation(), found});
         showNextPreparationSettings();
     };
-    assetLibrary.onCancelImport = [this] { cancelImports(); };
 }
 
 // The Add source menu, under its button.
@@ -456,6 +455,14 @@ void MotionEditor::setUpProperties() {
     // picture's trace, under its timing.
     inspectorLead.add(liveSource, [this] { return liveSource.preferredHeight(); });
     inspectorLead.add(sourceSettings, [this] { return sourceSettings.preferredHeight(); });
+    inspectorLead.add(sceneFile, [this] { return sceneFile.preferredHeight(); });
+    sceneFile.onUpdate = [this](motion::Id group) { updateScene(group); };
+    sceneFile.hasChanged = [this](motion::Id group) { return sceneFileChanged(group); };
+    importStrip.onCancel = [this] {
+        cancelImports();
+        showImportProgress();
+    };
+    addChildComponent(importStrip);
     inspectorLead.add(modelSize, [this] { return modelSize.preferredHeight(); });
     modelSize.onChange = [this](motion::Id id, bool original) { setModelOriginalSize(id, original); };
     compositionSettings.onError = [this, shown = std::make_shared<juce::String>()](const juce::String& message, const juce::String& action, std::function<void()> act) {
@@ -506,6 +513,7 @@ void MotionEditor::setUpProperties() {
     };
     sourceSettings.onApply = [this](motion::Id id, motion::RasterSettings settings) { applySourceSettings(id, settings); };
     modelSize.onHeightChanged = relayoutLead;
+    sceneFile.onHeightChanged = relayoutLead;
     // A change to the characters prepares the text source again in place.
     textAnimation.onApply = [this](motion::Id id, motion::TextSettings settings) {
         const auto& assets = processor.document.project().assets;
@@ -633,6 +641,8 @@ void MotionEditor::setUpTimeline() {
     timeline.onEnterComposition = [this](motion::Id id) { enterComposition(id); };
     timeline.onSelection = [this](motion::Id id) { select(id); };
     timeline.onAddCamera = [this](double time) { addCamera(time); };
+    timeline.onUpdateScene = [this](motion::Id id) { updateScene(id); };
+    timeline.onReplaceSceneFile = [this](motion::Id id) { replaceSceneFile(id); };
     timeline.onMakeUnique = [this](motion::Id id) {
         libraryTabs.setSelectedIndex(0);
         const auto& project = processor.document.project();

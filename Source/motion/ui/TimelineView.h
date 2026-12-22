@@ -73,6 +73,10 @@ public:
     // Double-clicking a camera's shot, or its menu: look through it.
     std::function<void(motion::Id)> onLookThrough;
     std::function<void(motion::Id)> onSelection, onTimingRequested, onMakeUnique, onEnterComposition, onRevealSource;
+    // A 3D scene's group: read its file again, or another in its place.
+    std::function<void(motion::Id)> onUpdateScene, onReplaceSceneFile;
+    // While something is on its way in, nothing asks for files.
+    void setExpecting(bool coming) { expecting = coming; repaint(); }
     std::function<void()> onLoopSelection;
     // The composition's effects row was clicked: show its effects.
     std::function<void()> onShowCompositionEffects;
@@ -845,4 +849,5 @@ private:
     // The clip, or group row, under the pointer: its beam share shows.
     motion::Id hoveredClip = 0;
     int hoveredEdge = -1;
+    bool expecting = false;
 };

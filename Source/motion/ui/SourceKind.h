@@ -33,7 +33,7 @@ inline juce::String sourceKind(const Asset& asset) {
     if (extension == ".svg") { return isDrawing(asset) ? "Drawing" : "Vector"; }
     if (extension == ".json" || extension == ".lottie") { return "Lottie"; }
     if (extension == ".svgs") { return "SVG sequence"; }
-    if (extension == ".obj") { return "3D object"; }
+    if (extension == ".obj" || extension == ".oscimesh") { return "3D object"; }
     // Anything else by its file type.
     return asset.extension.trimCharactersAtStart(".").toUpperCase();
 }

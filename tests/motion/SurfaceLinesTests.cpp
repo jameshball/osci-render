@@ -145,6 +145,34 @@ int main() {
         const auto slope = slopes[slopes.size() / 2];
         check(slope > .1 && slope < .45, "climbing round the higher ball as round the lower: " + std::to_string(std::atan(slope) * 180 / 3.14159265358979323846));
     }
+    // A drum whose base has a little hollow in it, as a rocket's has: as many
+    // lines up it as with none (a step into the hollow is no way round it).
+    {
+        const auto drum = [](double hollow) {
+            std::vector<Vec3> points;
+            std::vector<Face> sides;
+            constexpr std::uint32_t round = 24;
+            // Up the outside from the rim, and in across the base to a disc
+            // that comes down to the rim's height again.
+            const std::array<std::pair<double, double>, 6> profile {{{0, 3}, {1, 3}, {1, 0}, {.6, hollow}, {.4, hollow}, {.2, 0}}};
+            for (const auto& [radius, up] : profile) {
+                for (std::uint32_t step = 0; step < round; ++step) {
+                    const auto angle = 2 * 3.14159265358979323846 * step / round;
+                    points.push_back({radius * std::cos(angle), up, radius * std::sin(angle)});
+                }
+            }
+            for (std::uint32_t ring = 0; ring + 1 < profile.size(); ++ring) {
+                for (std::uint32_t step = 0; step < round; ++step) {
+                    const auto a = ring * round + step, b = ring * round + (step + 1) % round;
+                    sides.push_back({a, b, b + round});
+                    sides.push_back({a, b + round, a + round});
+                }
+            }
+            return pattern(points, sides, Pattern::spiral, 8).size();
+        };
+        const auto flat = drum(0), hollowed = drum(.02);
+        check(flat > 0 && hollowed > 0 && hollowed < flat * 3, "a hollow in its base winds a spiral no tighter: " + std::to_string(flat) + ", " + std::to_string(hollowed));
+    }
     // A flat square, lying down or standing up: a spiral across it is one
     // line, winding in from its edges as a record's groove does, not many
     // starts crowded together.

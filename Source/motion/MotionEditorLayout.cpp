@@ -76,6 +76,10 @@ void MotionEditor::resized() {
     statusArea.removeFromRight(6);
     statusBar.setBounds(statusArea);
     area.removeFromBottom(2);
+    if (importStrip.isVisible()) {
+        importStrip.setBounds(area.removeFromBottom(MotionImportStrip::height).withTrimmedLeft(4).withTrimmedRight(4));
+        area.removeFromBottom(4);
+    }
     workspaceHeight = area.getHeight();
     timelineBounds = area.removeFromBottom(std::clamp(juce::roundToInt(workspaceHeight * timelineFraction), 240, workspaceHeight - 370));
     auto timeline = timelineBounds;

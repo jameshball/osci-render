@@ -328,6 +328,11 @@ void MotionCompositionView::paint(juce::Graphics& g) {
         // the tool strip on the left, and on two lines in a narrow Scene;
         // at the foot when a camera is drawn in the middle.
         const auto message = prepared == nullptr ? juce::String("Preparing...") : emptyMessage();
+        // Nothing to say while what was dropped is on its way.
+        if (message.isEmpty()) {
+            paintOrientation(g);
+            return;
+        }
         const auto room = getLocalBounds().withTrimmedLeft(48).reduced(12, 0);
         const auto width = juce::TextLayout::getStringWidth(motion::style::body(), message) + 28;
         const auto lines = width <= static_cast<float>(room.getWidth()) ? 1 : 2;
@@ -1314,7 +1319,7 @@ juce::String MotionCompositionView::emptyMessage() const {
             if (!silenced && timing.start > now && (!next.has_value() || timing.start < *next)) { next = timing.start; }
         }
     }
-    if (!any) { return "Drop files here, or choose Add source"; }
+    if (!any) { return expecting ? juce::String() : juce::String("Drop files here, or choose Add source"); }
     if (hidden) { return "Clips here are on muted or un-soloed tracks"; }
     const auto grid = project.timeGrid();
     const auto at = "Nothing on screen at " + juce::String(grid.positionLabel(now));

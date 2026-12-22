@@ -130,6 +130,11 @@ public:
         hint.store(hintAt(from, count), std::memory_order_relaxed);
         return std::nullopt;
     }
+    // Workers: whether a frame was still to bake, and is now this worker's.
+    bool claim(std::size_t frame) {
+        auto expected = waiting;
+        return frame < count && states[frame].compare_exchange_strong(expected, baking, std::memory_order_relaxed);
+    }
     // A frame baked, and the fingerprint (its hash) of what it depends on.
     void publish(std::size_t frame, std::shared_ptr<const Frame> result, std::uint64_t print) {
         if (states[frame].load(std::memory_order_relaxed) == done) { return; }

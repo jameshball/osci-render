@@ -210,7 +210,7 @@ juce::String sectionOfGroup(const juce::String& group) {
     if (group == "Field of view") {
         return "Lens";
     }
-    if (group == "Solid" || group == "Mirror") {
+    if (group == "Solid" || group == "Mirror" || group == "Simplify") {
         return "Surface";
     }
     return "Appearance";
@@ -723,6 +723,20 @@ void MotionEditor::globalFocusChanged(juce::Component* focused) {
     if (focused != nullptr && isParentOf(focused) && focused != &searchField && !searchField.isParentOf(focused)) {
         lastWorkFocus = focused;
     }
+    // The window gets the keys itself when what had them went while another
+    // window was in front (a sheet that closes once a file is chosen), and
+    // knows none of the editor's: they go to what is open here.
+    if (focused != nullptr && focused->isParentOf(this)) {
+        juce::MessageManager::callAsync([owner = juce::Component::SafePointer<MotionEditor>(this)] {
+            const auto* now = juce::Component::getCurrentlyFocusedComponent();
+            if (owner == nullptr || now == nullptr || !now->isParentOf(owner)) { return; }
+            if (auto* overlay = owner->findActiveOverlay<osci::OverlayComponent>()) {
+                overlay->grabKeyboardFocus();
+            } else {
+                owner->grabKeyboardFocus();
+            }
+        });
+    }
 }
 
 void MotionEditor::restoreFocusAfterSearch() {
@@ -864,7 +878,7 @@ void MotionEditor::buildSearchIndex() {
     suggestedSearchIds.clear();
     const auto& project = processor.document.project();
     const auto target = motion::findPropertyTarget(project, selection);
-    selectedSearchName = target.has_value() ? juce::String(target->name.data(), target->name.size()) : juce::String();
+    selectedSearchName = target.has_value() ? juce::String::fromUTF8(target->name.data(), static_cast<int>(target->name.size())) : juce::String();
     for (const auto& track : project.tracks) {
         if (track.id == selection) {
             selectedSearchName = juce::String(track.name);

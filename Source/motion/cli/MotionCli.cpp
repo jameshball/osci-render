@@ -267,6 +267,46 @@ void stats(const juce::ArgumentList& args) {
 
 // What a frame is made of once its hidden lines are removed: each clip's
 // drawing and what each mirror shows, with how long and in how many pieces.
+// Where each clip's corners land on screen, to compare with where another
+// program puts them.
+void points(const juce::ArgumentList& args) {
+    const auto files = positional(args);
+    if (files.size() != 1) { juce::ConsoleApplication::fail("points takes one project."); }
+    const auto file = fileArgument(files[0]);
+    motion::ProjectFile read;
+    const auto opened = motion::cli::Recipe::isRecipe(file) ? motion::cli::Recipe::read(file, read.project) : motion::ProjectFile::read(file, read);
+    if (opened.failed()) { juce::ConsoleApplication::fail(opened.getErrorMessage()); }
+    Composition composition;
+    const auto prepared = Composition::prepare(read.project, sampleRateOf(args), composition);
+    if (prepared.failed()) { juce::ConsoleApplication::fail(prepared.getErrorMessage()); }
+    std::map<motion::Id, juce::String> names;
+    for (const auto& track : read.project.tracks) {
+        for (const auto& clip : track.clips) { names[clip.id] = juce::String(track.name); }
+    }
+    auto* all = new juce::DynamicObject();
+    const juce::var result(all);
+    for (const auto time : timesOf(args, composition)) {
+        auto* shown = new juce::DynamicObject();
+        const auto* camera = composition.prepared->activeCamera(time);
+        const auto frame = camera != nullptr ? camera->frame(time) : std::optional(motion::PreparedCamera::fixedFrame());
+        for (const auto& clip : composition.prepared->clips) {
+            if (!frame.has_value() || !clip.active(time) || !clip.visible(time) || clip.source == nullptr) { continue; }
+            const auto* drawing = clip.source->drawingAt(clip.source->frameIndex(clip.localTime(time)));
+            if (drawing == nullptr) { continue; }
+            juce::Array<juce::var> corners;
+            const auto add = [&](const osci::Point& point) {
+                const auto eye = composition.prepared->eyePoint(clip.processPoint(point, time), time);
+                if (eye.has_value() && eye->z > 0) { corners.add(juce::Array<juce::var> {eye->x / eye->z * frame->focalLength, eye->y / eye->z * frame->focalLength}); }
+            };
+            for (const auto& vertex : drawing->faces().vertices) { add(vertex); }
+            for (std::size_t index = 0; drawing->faces().empty() && index < drawing->shapeCount(); ++index) { add(drawing->shape(index)->nextVector(0)); }
+            shown->setProperty(names[clip.editorId()], corners);
+        }
+        all->setProperty(juce::Identifier(juce::String(time, 6)), juce::var(shown));
+    }
+    say(juce::JSON::toString(result, true, 6));
+}
+
 void frame(const juce::ArgumentList& args) {
     const auto files = positional(args);
     if (files.size() != 1) { juce::ConsoleApplication::fail("frame takes one project."); }
@@ -437,6 +477,8 @@ int main(int argc, char* argv[]) {
         "Compares two signals sample by sample, or two projects frame by frame.", {}, diff});
     app.addCommand({"frame", "frame <project> [--frames=N | --at=t1,t2] [--rate=Hz]",
         "What a baked frame is made of: each clip's drawing and what each mirror shows, with length and pieces.", {}, frame});
+    app.addCommand({"points", "points <project> [--frames=N | --at=t1,t2]",
+        "Where the corners of each clip's shapes are on screen (-1 to 1 across the picture), as JSON.", {}, points});
     app.addCommand({"check", "check <folder> [--update] [--frames=N] [--rate=Hz]",
         "Draws every project and recipe under a folder and compares each with the stats kept beside it.", {}, check});
     return app.findAndRunCommand(argc, argv);

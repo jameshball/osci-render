@@ -664,6 +664,9 @@ void MotionEditor::timerCallback() {
         const auto beamRate = processor.document.mainProject().beam.frequencyAt(processor.position.load());
         const auto layers = processor.beamLayers.load(std::memory_order_relaxed);
         const auto simplified = processor.beamSimplified.load(std::memory_order_relaxed);
+        const auto bake = processor.hiddenLineBake();
+        const auto prepared = bake == nullptr || bake->state(bake->frameOf(processor.position.load())) == motion::hidden::Bake::State::done;
+        const auto overloading = simplified && prepared && (processor.playing.load() || layers > 0);
         const auto dot = motion::style::dot();
         // A short line of what is out of the ordinary, beside the rates; its
         // tooltip says the rest. The timeline's ruler shows the bake itself.
@@ -676,8 +679,7 @@ void MotionEditor::timerCallback() {
         if (processor.playing.load() || layers > 0) {
             details.add("Drawing " + juce::String(layers) + (layers == 1 ? " object" : " objects"));
             // Too much to draw in a cycle: its shortest strokes are left out.
-            if (simplified) {
-                overloadSeenAt = juce::Time::getMillisecondCounterHiRes();
+            if (overloading) {
                 details.add("Simplified to fit: too much to draw in one cycle of the beam, so the shortest strokes are left out (a higher sample rate draws more)");
             }
         }
@@ -698,9 +700,7 @@ void MotionEditor::timerCallback() {
                 details.add("Every frame baked: " + baked.joinIntoString(", "));
             }
         }
-        // Overloaded until a moment has passed with nothing simplified, so
-        // the mark doesn't flicker as frames come and go.
-        statusBar.setOverloaded(juce::Time::getMillisecondCounterHiRes() - overloadSeenAt < 1500);
+        statusBar.setOverloaded(overloadMark.update(overloading, prepared, juce::Time::getMillisecondCounterHiRes()));
         statusBar.setStatistics(line.joinIntoString(dot), details.joinIntoString("\n"));
     }
     processor.collectPreparedState();
@@ -722,13 +722,8 @@ void MotionEditor::timerCallback() {
             statusBar.clear();
         }
     }
-    if (pendingImports.empty()) {
-        assetLibrary.setImportStatus({});
-    } else {
-        const auto& task = pendingImports.front();
-        assetLibrary.setImportStatus(task->cancelled.load() ? "Cancelling import..." : "Preparing " + task->name + "\n" + juce::String(juce::roundToInt(task->progress.load() * 100)) + "%"
-            + (pendingImports.size() > 1 ? "  (" + juce::String(static_cast<int>(pendingImports.size() - 1)) + " queued)" : ""));
-    }
+    showImportProgress();
+    watchSceneFiles();
     // An audio export's progress, on its line in the status bar.
     if (exportState != nullptr && exportTask.isNotEmpty()) {
         statusBar.updateTask(exportState->cancelled.load() ? juce::String("Cancelling the export...") : exportTask + motion::style::dot() + juce::String(juce::roundToInt(exportState->progress.load() * 100)) + "%");
@@ -940,6 +935,7 @@ void MotionEditor::select(motion::Id id) {
     sourceSettings.setSelection(id);
     textAnimation.setSelection(id);
     modelSize.setSelection(id);
+    sceneFile.setSelection(id);
     // Cameras have no effects, so selecting one shows its Properties.
     const auto camera = selectionIsCamera();
     timeline.setSelection(id);
@@ -1087,6 +1083,7 @@ void MotionEditor::refreshInspector() {
     sourceSettings.refresh();
     textAnimation.refresh();
     modelSize.refresh();
+    sceneFile.refresh();
     compositionSettings.setShown(selection == 0);
     compositionSettings.refresh();
     inspectorLead.resized();
@@ -1281,7 +1278,7 @@ void MotionEditor::refreshCurveList() {
         curveEditor.setContextCurves({});
         return;
     }
-    curveList.setOwner(motion::kindName(target->kind), juce::String(target->name.data(), target->name.size()));
+    curveList.setOwner(motion::kindName(target->kind), juce::String::fromUTF8(target->name.data(), static_cast<int>(target->name.size())));
     std::vector<MotionCurveList::Channel> channels;
     std::map<std::string, juce::Colour> colours;
     for (const auto& name : curveProperties) {

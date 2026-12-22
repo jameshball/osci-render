@@ -1,4 +1,5 @@
 #include "MotionEditor.h"
+#include "import/SceneReader.h"
 #include "model/SourceParts.h"
 #include "import/SourceDecoding.h"
 #include "live/BlenderCaptureArchive.h"
@@ -129,6 +130,15 @@ void MotionEditor::replaceSourceFile(motion::Id asset) {
 
 bool MotionEditor::importSourceFile(const juce::File& file, motion::Id relink, std::optional<std::pair<double, motion::Id>> placement) {
     const auto extension = file.getFileExtension().toLowerCase();
+    if (motion::scene3d::isScene(file)) {
+        // A scene is many sources: it can't stand in for one.
+        if (relink != 0) {
+            statusBar.show("A 3D scene can't replace a single source. Add it instead.");
+            return false;
+        }
+        importScene(file, placement.has_value() ? placement->first : processor.position.load());
+        return true;
+    }
     if (!osci::files::isSupportedSource(extension)) {
         statusBar.show("This kind of file can't be used as a source.");
         return false;
@@ -280,7 +290,7 @@ void MotionEditor::loadProject(const juce::File& file, bool example) {
 }
 
 void MotionEditor::chooseSourceFile() {
-    chooser = std::make_unique<juce::FileChooser>("Import source", processor.getLastOpenedDirectory(), osci::files::sourceWildcard());
+    chooser = std::make_unique<juce::FileChooser>("Import source", processor.getLastOpenedDirectory(), osci::files::sourceWildcard() + ";" + motion::scene3d::sceneWildcard());
     const juce::Component::SafePointer<MotionEditor> owner(this);
     // Several at once: SVGs among them may be an animation's frames.
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [owner](const juce::FileChooser& chosen) {

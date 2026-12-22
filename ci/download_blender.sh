@@ -20,7 +20,8 @@ curl --fail --location --retry 3 "$base/blender-${version}.sha256" --output "$de
     test -s selected.sha256
     sha256sum --check selected.sha256
     if [[ "$filename" == *.zip ]]; then
-        unzip -q "$filename"
+        # Windows' own tar opens zips; its Git Bash may have no unzip.
+        unzip -q "$filename" 2>/dev/null || "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$filename"
     else
         tar -xf "$filename"
     fi

@@ -19,9 +19,6 @@ MotionAssetLibrary::MotionAssetLibrary(motion::Document& document) : document(do
     status.setJustificationType(juce::Justification::topLeft);
     status.setFont(motion::style::body());
     addAndMakeVisible(status);
-    cancelImport.setButtonText("Cancel import");
-    cancelImport.onClick = [this] { if (onCancelImport) { onCancelImport(); } };
-    addChildComponent(cancelImport);
     edit.iconSize = motion::style::iconLarge;
     edit.onClick = [this] {
         const auto row = hoveredRow;
@@ -60,12 +57,6 @@ MotionAssetLibrary::MotionAssetLibrary(motion::Document& document) : document(do
 void MotionAssetLibrary::updateLiveStatus() {
     const auto row = list.getSelectedRow();
     if (validAssetRow(row) && assets[static_cast<std::size_t>(row)]->liveIdentity != nullptr) { updateStatus(); list.repaint(); }
-}
-
-void MotionAssetLibrary::setImportStatus(const juce::String& message) {
-    if (importStatus == message) { return; }
-    importStatus = message;
-    updateStatus();
 }
 
 void MotionAssetLibrary::refresh() {
@@ -123,14 +114,13 @@ void MotionAssetLibrary::revealAsset(motion::Id id) {
 }
 
 void MotionAssetLibrary::updateStatus() {
-    cancelImport.setVisible(importStatus.isNotEmpty());
     status.setColour(juce::Label::textColourId, osci::Colours::text().withAlpha(0.6f));
     const auto row = list.getSelectedRow();
     // Only say something the row does not already show.
     juce::String help;
     if (validAssetRow(row) && assets[static_cast<std::size_t>(row)]->liveIdentity != nullptr && liveStatus) { help = liveStatus(assetId(row)); }
     if (definitionRow(row) && !document.canReferenceComposition(assetId(row))) { help = "It contains the composition you're editing, so it can't go inside it."; }
-    status.setText(importStatus.isNotEmpty() ? importStatus : help, juce::dontSendNotification);
+    status.setText(help, juce::dontSendNotification);
     // Laid out once the event that changed it is over: resizing the list
     // rebuilds its rows, and a click on one is still being handled.
     triggerAsyncUpdate();
@@ -159,7 +149,7 @@ bool MotionAssetLibrary::wantsSearch() const {
     if (search.getText().isNotEmpty() || search.hasKeyboardFocus(false)) { return true; }
     const auto rows = static_cast<int>(document.project().assets.size() + document.mainProject().definitions.size());
     // The list's room without the field: the panel less what sits at its foot.
-    const auto room = getHeight() - (cancelImport.isVisible() ? 30 : 0) - status.getHeight();
+    const auto room = getHeight() - status.getHeight();
     return rows * list.getRowHeight() > room;
 }
 
@@ -171,13 +161,10 @@ void MotionAssetLibrary::resized() {
         search.setBounds(area.removeFromTop(motion::style::controlHeight).reduced(4, 0));
         area.removeFromTop(motion::style::gap);
     }
-    if (cancelImport.isVisible()) {
-        cancelImport.setBounds(area.removeFromBottom(30).reduced(6, 2));
-    }
     const auto row = list.getSelectedRow();
     const bool live = validAssetRow(row) && assets[static_cast<std::size_t>(row)]->liveIdentity != nullptr;
     // The status line takes room only when it has something to say.
-    const auto statusHeight = status.getText().isEmpty() && importStatus.isEmpty() ? 0 : live ? 48 : 52;
+    const auto statusHeight = status.getText().isEmpty() ? 0 : live ? 48 : 52;
     status.setBounds(area.removeFromBottom(statusHeight).reduced(6, statusHeight > 0 ? 4 : 0));
     list.setBounds(area);
     // Under the words saying nothing matches.
@@ -232,7 +219,7 @@ void MotionAssetLibrary::placeEdit() {
 // An empty list says where sources come from (the search field hides
 // then); a search that finds nothing says so.
 void MotionAssetLibrary::paint(juce::Graphics& graphics) {
-    if (!assets.empty() || !definitions.empty()) { return; }
+    if (!assets.empty() || !definitions.empty() || expecting) { return; }
     const auto filter = search.getText().trim();
     if (filter.isEmpty()) {
         graphics.setColour(osci::Colours::textMuted());
@@ -363,7 +350,18 @@ juce::Path MotionAssetLibrary::traceThumbnail(const motion::Asset& asset) {
     if (const auto* generator = motion::generatorOf(asset)) { return motion::ui::generatorPicture(*generator, 1, 0); }
     // Enough samples for text's many small outlines; traced once per source.
     if (asset.source == nullptr || asset.source->frameCount() == 0) { return {}; }
-    return motion::ui::traceSource(*asset.source, asset.source->frameCount() / 2, 2000);
+    // Partway through, or the frame nearest that with something to show.
+    const auto count = asset.source->frameCount();
+    auto frame = count / 2;
+    for (std::size_t away = 0; away <= count / 2; ++away) {
+        const auto shows = [&](std::size_t at) {
+            const auto* drawing = at < count ? asset.source->drawingAt(at) : nullptr;
+            return drawing != nullptr && !drawing->empty();
+        };
+        if (shows(count / 2 + away)) { frame = count / 2 + away; break; }
+        if (shows(count / 2 - away)) { frame = count / 2 - away; break; }
+    }
+    return motion::ui::traceSource(*asset.source, frame, 2000);
 }
 
 void MotionAssetLibrary::paintThumbnail(juce::Graphics& graphics, int row, juce::Rectangle<float> well) const {

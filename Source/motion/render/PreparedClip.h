@@ -36,10 +36,12 @@ struct LineStyle {
     std::array<double, patternCount> patterns {};
     double detail = objectPropertySpecs[fillDetailIndex].defaultValue;
     double noiseTurn = 0;
-    bool plain() const { return edges == 1 && outline == 0 && std::all_of(patterns.begin(), patterns.end(), [](double amount) { return amount == 0; }); }
+    double simplify = 0;
+    bool plain() const { return edges == 1 && outline == 0 && simplify == 0 && std::all_of(patterns.begin(), patterns.end(), [](double amount) { return amount == 0; }); }
     void include(const LineStyle& outer) {
         edges *= outer.edges;
         outline = std::max(outline, outer.outline);
+        simplify = std::max(simplify, outer.simplify);
         for (std::size_t pattern = 0; pattern < patternCount; ++pattern) { patterns[pattern] = std::max(patterns[pattern], outer.patterns[pattern]); }
     }
 };
@@ -181,6 +183,7 @@ struct TransformPose {
         }
         return false;
     }
+    static bool maySimplify(const std::array<Curve, objectPropertySpecs.size()>& curves) { return mayDiffer(curves, simplifyIndex); }
     // How far round its loop the noise is at a time: its phase, and as many
     // turns as its flow has taken it by then.
     static double noiseTurnAt(const std::array<Curve, objectPropertySpecs.size()>& curves, const NoiseFlow& flow, double time) {
@@ -197,6 +200,7 @@ struct TransformPose {
         LineStyle style;
         style.edges = linesAmount(curves, edgesIndex, time);
         style.outline = linesAmount(curves, outlineIndex, time);
+        style.simplify = linesAmount(curves, simplifyIndex, time);
         for (std::size_t pattern = 0; pattern < patternCount; ++pattern) { style.patterns[pattern] = linesAmount(curves, patternsIndex + pattern, time); }
         return style;
     }
@@ -452,6 +456,11 @@ struct PreparedClip : PreparedClipStage {
     bool mayRestyle() const {
         bool may = false;
         eachLayer(0, [&](const auto& layer, double) { may = may || TransformPose::mayRestyle(layer); });
+        return may;
+    }
+    bool maySimplify() const {
+        bool may = false;
+        eachLayer(0, [&](const auto& layer, double) { may = may || TransformPose::maySimplify(layer); });
         return may;
     }
     // How brightly its surfaces reflect: its own Mirror, or its groups' or

@@ -38,6 +38,12 @@ struct ProjectFile {
         // Nested past anything osci-motion writes: JUCE would read it until
         // the stack runs out.
         const auto declared = static_cast<std::size_t>(juce::ByteOrder::littleEndianInt(static_cast<const char*>(data) + 4));
+        // Cut short, what is left of it may still read as a project: one with
+        // parts missing, and nothing said of them.
+        if (declared > size - 8) {
+            file.problem = Problem::damaged;
+            return damaged({});
+        }
         const auto text = juce::String::fromUTF8(static_cast<const char*>(data) + 8, static_cast<int>(std::min(declared, size - 8)));
         if (osci::xmlNestingDepth(text) > 256) {
             file.problem = Problem::damaged;

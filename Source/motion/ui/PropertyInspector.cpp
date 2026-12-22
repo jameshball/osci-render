@@ -181,10 +181,11 @@ void MotionPropertyInspector::refresh() {
     // With nothing to name, the panel's own name, quietly.
     const auto unnamed = !editable && !heading.has_value();
     title.setColour(juce::Label::textColourId, unnamed ? osci::Colours::textMuted() : osci::Colours::text());
-    if (!title.isBeingEdited()) { title.setText(editable ? juce::String(found->name.data(), found->name.size()) : heading.has_value() ? heading->first : juce::String("Properties"), juce::dontSendNotification); }
+    if (!title.isBeingEdited()) { title.setText(editable ? juce::String::fromUTF8(found->name.data(), static_cast<int>(found->name.size())) : heading.has_value() ? heading->first : juce::String("Properties"), juce::dontSendNotification); }
     // With several clips selected the header says so; edits apply to the
     // one named.
-    auto kindText = !editable ? (heading.has_value() ? heading->second : juce::String()) : found->kind == motion::TargetKind::scope ? juce::String() : found->kind == motion::TargetKind::clip ? sourceKind(target) : juce::String(motion::kindName(found->kind));
+    auto kindText = !editable ? (heading.has_value() ? heading->second : juce::String()) : found->kind == motion::TargetKind::scope ? juce::String() : found->kind == motion::TargetKind::clip ? sourceKind(target)
+        : found->kind == motion::TargetKind::group && holdsModels() ? juce::String("3D scene") : juce::String(motion::kindName(found->kind));
     // Never the same word twice: a camera named Camera is just Camera.
     if (kindText.equalsIgnoreCase(title.getText().trim())) { kindText.clear(); }
     const auto shownKind = editable && selectionCount > 1 ? "Editing 1 of " + juce::String(selectionCount) : kindText;
@@ -445,7 +446,17 @@ void MotionPropertyInspector::Content::paint(juce::Graphics& g) {
     }
 }
 
-bool MotionPropertyInspector::isAdvanced(const Row& row) {
+// Whether the target is a model made of many faces, or a 3D scene's group.
+bool MotionPropertyInspector::holdsModels() const {
+    const auto& project = processor.document.project();
+    const auto* group = motion::findGroup(project, target);
+    if (group != nullptr) { return static_cast<bool>(group->scene); }
+    const auto* clip = motion::findClip(project, target);
+    const auto asset = clip != nullptr ? motion::findAsset(project.assets, clip->asset) : nullptr;
+    return asset != nullptr && (asset->extension.equalsIgnoreCase(".oscimesh") || asset->extension.equalsIgnoreCase(".obj"));
+}
+
+bool MotionPropertyInspector::isAdvanced(const Row& row) const {
     if (row.section == "Shading") { return true; }
     // The Scope's rarely used rows.
     if (row.section == "Picture") {
@@ -453,7 +464,10 @@ bool MotionPropertyInspector::isAdvanced(const Row& row) {
         const auto& id = row.fields.front()->spec.id;
         return id == "afterglow" || id == "ambient" || id == "visualiserSmoothing";
     }
-    return row.section == "Surface" && !(row.fields.size() == 1 && row.fields.front()->spec.id == "reflects");
+    if (row.section != "Surface" || row.fields.size() != 1) { return row.section == "Surface"; }
+    // Mirror always shows; Simplify where there is a model to simplify.
+    const auto& id = row.fields.front()->spec.id;
+    return !(id == "reflects" || (id == "simplify" && holdsModels()));
 }
 
 bool MotionPropertyInspector::isDriven(std::string_view property) const {
@@ -551,6 +565,10 @@ void MotionPropertyInspector::build() {
         if (spec.id == "beam") {
             editor.setTooltip("This object's share of the beam's time, as a multiple of its even share: more draws it slower and brighter; 0 leaves it out");
         }
+        if (spec.id == "simplify") {
+            const auto scene = motion::findGroup(processor.document.project(), target) != nullptr;
+            editor.setTooltip(scene ? "Joins lines and leaves out small ones, so the rest are brighter: at least this much for every object in the group" : "Joins lines and leaves out small ones, so the rest are brighter");
+        }
         if (spec.axis.size() == 1) {
             editor.setPrefix(juce::String(spec.axis.data(), spec.axis.size()));
             editor.setAxisColour(motion::style::axisColour(spec.axis, osci::Colours::textMuted()));
@@ -573,15 +591,15 @@ void MotionPropertyInspector::build() {
     // One order for every target: what makes it, then how it draws
     // (Surface, its pictures a reference to play with, in view without
     // scrolling), then (after the lead's timing) the specs' order:
-    // Transform, Lens or Audio, Appearance, and Shading last. Mirror leads
-    // Surface's rows, above its advanced ones.
+    // Transform, Lens or Audio, Appearance, and Shading last. Mirror (and a
+    // model's Simplify) lead Surface's rows, above its advanced ones.
     const auto surfaceBegin = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row->section == "Surface"; });
     const auto surfaceEnd = std::find_if(surfaceBegin, rows.end(), [](const auto& row) { return row->section != "Surface"; });
-    std::stable_partition(surfaceBegin, surfaceEnd, [](const auto& row) { return !isAdvanced(*row); });
+    std::stable_partition(surfaceBegin, surfaceEnd, [this](const auto& row) { return !isAdvanced(*row); });
     // The Scope's folded rows after the rest, under a fold that names them.
     const auto pictureBegin = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row->section == "Picture"; });
     const auto pictureEnd = std::find_if(pictureBegin, rows.end(), [](const auto& row) { return row->section != "Picture"; });
-    std::stable_partition(pictureBegin, pictureEnd, [](const auto& row) { return !isAdvanced(*row); });
+    std::stable_partition(pictureBegin, pictureEnd, [this](const auto& row) { return !isAdvanced(*row); });
     if (pictureBegin != pictureEnd) {
         advanced.setText("Afterglow, background, smoothing");
     } else {

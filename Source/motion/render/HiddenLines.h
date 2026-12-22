@@ -9,6 +9,7 @@
 #include "HiddenLineReflections.h"
 #include "HiddenLineScene.h"
 #include "HiddenLineShapes.h"
+#include "HiddenLineStrokes.h"
 #include "HiddenLineStyles.h"
 #include "HiddenLineDicing.h"
 #include "HiddenLineTour.h"
@@ -88,7 +89,17 @@ inline std::vector<std::array<std::int32_t, 2>> facesAlong(const PreparedDrawing
         return Key {rounded(point.x), rounded(point.y), rounded(point.z)};
     };
     const auto edgeKey = [](Key a, Key b) { return a < b ? std::pair {a, b} : std::pair {b, a}; };
-    std::map<std::pair<Key, Key>, std::array<std::int32_t, 2>> edges;
+    struct Hash {
+        std::size_t operator()(const std::pair<Key, Key>& edge) const {
+            std::uint64_t hash = 0;
+            for (const auto& end : {edge.first, edge.second}) {
+                for (const auto value : end) { hash = (hash ^ static_cast<std::uint64_t>(value)) * 0x9e3779b97f4a7c15ull; hash ^= hash >> 32; }
+            }
+            return static_cast<std::size_t>(hash);
+        }
+    };
+    std::unordered_map<std::pair<Key, Key>, std::array<std::int32_t, 2>, Hash> edges;
+    edges.reserve(mesh.triangles.size() * 2);
     for (std::size_t triangle = 0; triangle < mesh.triangles.size(); ++triangle) {
         const auto index = static_cast<std::int32_t>(triangle);
         for (std::size_t corner = 0; corner < 3; ++corner) {

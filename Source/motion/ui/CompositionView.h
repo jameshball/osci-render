@@ -18,6 +18,8 @@
 
 class MotionCompositionView : public juce::Component, public juce::DragAndDropTarget, public juce::TooltipClient, private juce::Timer {
 public:
+    // While something is on its way in, nothing asks for files.
+    void setExpecting(bool coming) { expecting = coming; repaint(); }
     explicit MotionCompositionView(MotionProcessor& processor);
     ~MotionCompositionView() override;
     // The selection the editor shows everywhere: highlighted here, with its gizmo.
@@ -467,4 +469,5 @@ private:
     std::optional<HandleDrag> handleDrag;
     int hoverGeneratorHandle = -1;
     float wheelSteps = 0;
+    bool expecting = false;
 };

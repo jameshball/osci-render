@@ -28,6 +28,9 @@ public:
     static constexpr std::uint64_t maximumFrames = 100000;
     static constexpr std::size_t minimumPointsPerFrame = 16, maximumPointsPerFrame = 16384;
     static constexpr double maximumFrameRate = 240;
+    // Of the way to a source with these: making them, the rest compressing
+    // them for the project.
+    static constexpr double madeShare = .5;
     struct Result {
         std::shared_ptr<const PreparedPointFrames> source;
         std::string error;

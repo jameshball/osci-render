@@ -108,7 +108,7 @@ public:
             for (auto& thread : threads) { thread.join(); }
             if (cancelled(cancel)) { return {nullptr, "Video preparation cancelled."}; }
             if (!failure.empty()) { return {nullptr, failure}; }
-            if (progress != nullptr) { progress->store(.2 + .8 * static_cast<double>(first + count) / frames); }
+            if (progress != nullptr) { progress->store(PreparedPointFrames::madeShare * (.2 + .8 * static_cast<double>(first + count) / static_cast<double>(frames))); }
         }
         return PreparedPointFrames::create(fitted.videoFrameRate, frames, stride, std::move(points));
     }

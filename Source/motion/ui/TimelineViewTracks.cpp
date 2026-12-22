@@ -26,8 +26,14 @@ void MotionTimelineView::showGroupMenu(motion::Id id) {
     motion::ui::showDocumentMenu(groupMenu(id), *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) { groupMenuChosen(id, result); });
 }
 
-juce::PopupMenu MotionTimelineView::groupMenu(motion::Id) const {
+juce::PopupMenu MotionTimelineView::groupMenu(motion::Id id) const {
     juce::PopupMenu menu;
+    const auto* group = motion::findGroup(processor.document.project(), id);
+    if (group != nullptr && group->scene) {
+        menu.addItem(6, "Update from " + juce::File::createFileWithoutCheckingPath(group->scene.file).getFileName());
+        menu.addItem(7, "Replace 3D scene file...");
+        menu.addSeparator();
+    }
     menu.addItem(1, "Edit group");
     menu.addItem(2, "Add track to group");
     menu.addItem(3, "Add nested group");
@@ -42,6 +48,11 @@ void MotionTimelineView::groupMenuChosen(motion::Id id, int result) {
     cancelClipGesture();
     if (result == 1) { selectClip(id); return; }
     if (result == 3) { createGroup(0, id); return; }
+    if (result == 6 || result == 7) {
+        const auto& act = result == 6 ? onUpdateScene : onReplaceSceneFile;
+        if (act) { act(id); }
+        return;
+    }
     if (result == 2) {
         motion::Track track;
         track.id = processor.document.newId();

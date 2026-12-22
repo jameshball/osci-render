@@ -557,6 +557,7 @@ juce::Result Document::makeCompositionUnique(Id clipId, Id& definitionId) {
     for (auto& camera : copy->cameras) {
         camera.target = remap(camera.target);
         camera.parent = remap(camera.parent);
+        camera.scene = groups.contains(camera.scene) ? groups.at(camera.scene) : 0;
     }
     pruneReferences(*copy);
     // Only this definition is forked. Media and referenced child definitions

@@ -293,8 +293,10 @@ struct PreparedComposition {
         const auto hatches = std::any_of(cameras.begin(), cameras.end(), [](const auto& camera) { return camera.mayHatch(); });
         if (purpose == CompositionPurpose::signal && preparationError.isEmpty() && (hides || !lights.empty() || reflective || restyled || hatches)) {
             hiddenLines = std::make_shared<hidden::Bake>(std::make_shared<const Project>(project), project.frameRate, project.duration, reach, sampleRate);
-            // The beam's rate only sizes hatching: without it, any rate bakes the same.
-            hiddenLines->settings = {.hides = hides, .lights = !lights.empty(), .reflects = reflective, .restyles = restyled, .hatches = hatches, .beamRate = hatches ? beamRate : 0.0, .scope = project.scope};
+            // The beam's rate sizes hatching, and what simplifying leaves for
+            // it to draw: without them, any rate bakes the same.
+            const auto simplifies = std::any_of(clips.begin(), clips.end(), [](const auto& clip) { return !clip.light && clip.maySimplify(); });
+            hiddenLines->settings = {.hides = hides, .lights = !lights.empty(), .reflects = reflective, .restyles = restyled, .hatches = hatches, .beamRate = hatches || simplifies ? beamRate : 0.0, .scope = project.scope};
             hiddenLines->loudness = loudness;
         }
     }

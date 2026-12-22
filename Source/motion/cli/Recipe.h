@@ -1,6 +1,9 @@
 #pragma once
 
 #include "../import/SourceDecoding.h"
+#include "../import/SceneBuilder.h"
+#include "../import/FbxReader.h"
+#include "../import/SceneFile.h"
 #include "../model/ProjectFile.h"
 #include "../model/LightPresets.h"
 #include "../model/Vec3.h"
@@ -82,6 +85,10 @@ inline juce::File appFFmpeg() {
 //   "groups": [{"name": "Car", "properties": {"position.y": -0.3}, "keys": {"rotation.z": [[0, 0], [2, 3]]}},
 //              {"name": "Body", "parent": "Car"}],
 //   "objects": [{"name": "Shell", "file": "car.obj", "group": "Body"}, ...]
+// A whole 3D scene, an FBX file or as osci-motion's Blender extension writes it, brings its
+// objects, motion and cameras; "looks" set the properties of its objects, by
+// name ("*" is all of them), and its duration is the recipe's if none is given:
+//   "scene": {"file": "launch.osciscene", "skip": ["Cube"], "looks": {"*": {"simplify": 50}, "Smoke": {"edges": 0}}}
 // Files are found beside the recipe.
 class Recipe {
 public:
@@ -158,9 +165,14 @@ private:
                 if (added.failed()) { return juce::Result::fail(group["name"].toString() + ": " + added.getErrorMessage()); }
             }
         }
+        if (recipe.hasProperty("scene")) {
+            const auto added = addScene(recipe["scene"], recipe.hasProperty("duration"));
+            if (added.failed()) { return juce::Result::fail("scene: " + added.getErrorMessage()); }
+        }
         const auto* objects = recipe["objects"].getArray();
-        if (objects == nullptr || objects->isEmpty()) { return juce::Result::fail("A recipe needs \"objects\" to draw."); }
-        for (const auto& object : *objects) {
+        if (!recipe.hasProperty("scene") && (objects == nullptr || objects->isEmpty())) { return juce::Result::fail("A recipe needs \"objects\" to draw."); }
+        for (int index = 0; objects != nullptr && index < objects->size(); ++index) {
+            const auto& object = objects->getReference(index);
             const auto added = addObject(object);
             if (added.failed()) { return juce::Result::fail(juce::String(object["name"].toString()) + ": " + added.getErrorMessage()); }
         }
@@ -223,6 +235,38 @@ private:
 
     static double number(const juce::var& object, const char* name, double otherwise) {
         return object.hasProperty(name) ? static_cast<double>(object[name]) : otherwise;
+    }
+
+    juce::Result addScene(const juce::var& settings, bool timed) {
+        const auto file = folder.getChildFile(settings["file"].toString());
+        scene3d::Scene scene;
+        const auto read = file.hasFileExtension("fbx") ? scene3d::readFbx(file, scene) : scene3d::SceneFile::read(file, scene);
+        if (read.failed()) { return read; }
+        if (const auto* skipped = settings["skip"].getArray()) {
+            std::erase_if(scene.objects, [&](const auto& object) { return skipped->contains(object.name); });
+        }
+        scene3d::BuiltScene built;
+        const auto made = scene3d::build(scene, file.getFileNameWithoutExtension(), built);
+        if (made.failed()) { return made; }
+        if (!timed) { project.duration = built.duration; }
+        const auto& looks = settings["looks"];
+        for (auto& object : built.objects) {
+            for (const auto& name : {juce::String("*"), object.asset->name}) {
+                const auto* values = looks[juce::Identifier(name)].getDynamicObject();
+                if (values == nullptr) { continue; }
+                for (const auto& value : values->getProperties()) {
+                    const auto found = object.properties.find(value.name.toString().toStdString());
+                    if (found == object.properties.end()) { return juce::Result::fail(object.asset->name + " has no \"" + value.name.toString() + "\"."); }
+                    found->second = Curve(static_cast<double>(value.value));
+                }
+            }
+        }
+        const auto before = project.tracks.size();
+        const auto group = scene3d::addTo(project, built, 0, [this] { return next++; });
+        named[built.name] = group;
+        for (auto track = before; track < project.tracks.size(); ++track) { named.try_emplace(juce::String(project.tracks[track].name), project.tracks[track].clips.front().id); }
+        for (const auto& camera : project.cameras) { named.try_emplace(juce::String(camera.name), camera.id); }
+        return juce::Result::ok();
     }
 
     juce::Result addGroup(const juce::var& settings) {

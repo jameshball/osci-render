@@ -3,7 +3,7 @@
 <JUCERPROJECT id="OsciMotion01" name="osci-motion" projectType="audioplug"
               useAppConfig="0" addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1"
               pluginManufacturer="jameshball" cppLanguageStandard="20" projectLineFeed="&#10;"
-              headerPath="./include" version="0.1.2.15" companyName="James H Ball"
+              headerPath="./include" version="0.1.2.20" companyName="James H Ball"
               companyWebsite="https://osci-render.com" companyEmail="james@ball.sh"
               defines="NOMINMAX=1&#10;INTERNET_FLAG_NO_AUTO_REDIRECT=0&#10;OSCI_PREMIUM=1&#10;JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1&#10;JUCE_MODAL_LOOPS_PERMITTED=1&#10;MOODYCAMEL_ATOMICOPS=1&#10;OSCI_GUI_ENABLE_VISUALISER=1&#10;OSCI_GUI_ENABLE_CHOWDSP_RESAMPLING=1&#10;OSCI_LICENSING_BACKEND_PUBLIC_KEY_B64=&quot;k+h7shISLMQLpxigeGnb47E7CuO+EK0XQTFSTApC7RE=&quot;&#10;OSCI_LICENSING_RELEASE_PUBLIC_KEY_B64=&quot;RP/nTsRlcw7c19gM6Cw8QU7JjhO+RxrPiTkJtS52n9s=&quot;&#10;OSCI_MOTION=1&#10;OSCI_STANDALONE_SHOW_MIDI_SETTINGS=0&#10;TVG_STATIC=1&#10;THORVG_LOTTIE_LOADER_SUPPORT=1"
               pluginManufacturerCode="Jhba" pluginCode="Osmo" bundleIdentifier="sh.ball.oscimotion"
@@ -21,6 +21,8 @@
         <FILE id="SBWt8K" name="FiraSans-SemiBold.ttf" compile="0" resource="1"
               file="Resources/fonts/FiraSans-SemiBold.ttf"/>
       </GROUP>
+      <FILE id="MotSceneExportPy" name="scene.py" compile="0" resource="1"
+            file="blender/osci_render/scene.py"/>
       <GROUP id="{6B1D2C3E-4F50-4A61-8B72-9C83D4E5F603}" name="licenses">
         <FILE id="bcc00d" name="third-party-chinese-postman.txt" compile="0"
               resource="1" file="Resources/licenses/third-party-chinese-postman.txt"/>
@@ -66,6 +68,10 @@
               resource="1" file="Resources/licenses/third-party-material-symbols.txt"/>
         <FILE id="c9e916" name="third-party-melatonin-blur.txt" compile="0"
               resource="1" file="Resources/licenses/third-party-melatonin-blur.txt"/>
+        <FILE id="MotLicMeshopt" name="third-party-meshoptimizer.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-meshoptimizer.txt"/>
+        <FILE id="MotLicUfbx" name="third-party-ufbx.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-ufbx.txt"/>
         <FILE id="fd82a6" name="third-party-moodycamel.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-moodycamel.txt"/>
         <FILE id="50d2ec" name="third-party-opus.txt" compile="0" resource="1"
@@ -521,6 +527,8 @@
             resource="0" file="Source/motion/MotionEditorPanels.cpp"/>
       <FILE id="MotMotionEditorSourcescpp" name="MotionEditorSources.cpp"
             compile="1" resource="0" file="Source/motion/MotionEditorSources.cpp"/>
+      <FILE id="MotMotionEditorScenesCpp" name="MotionEditorScenes.cpp" compile="1"
+            resource="0" file="Source/motion/MotionEditorScenes.cpp"/>
       <FILE id="MotOutputChannelscpp" name="OutputChannels.cpp" compile="1"
             resource="0" file="Source/motion/OutputChannels.cpp"/>
       <FILE id="MotOutputChannelsh" name="OutputChannels.h" compile="0" resource="0"
@@ -562,6 +570,14 @@
               resource="0" file="Source/motion/import/RasterBeamBuilder.h"/>
         <FILE id="MotimportRasterDecodercpp" name="RasterDecoder.cpp" compile="1"
               resource="0" file="Source/motion/import/RasterDecoder.cpp"/>
+        <FILE id="MotimportFbxReaderCpp" name="FbxReader.cpp" compile="1" resource="0"
+              file="Source/motion/import/FbxReader.cpp"/>
+        <FILE id="MotimportMeshSimplifierCpp" name="MeshSimplifier.cpp" compile="1"
+              resource="0" file="Source/motion/import/MeshSimplifier.cpp"/>
+        <FILE id="MotimportBlenderProgramCpp" name="BlenderProgram.cpp" compile="1"
+              resource="0" file="Source/motion/import/BlenderProgram.cpp"/>
+        <FILE id="MotimportSceneBuilderCpp" name="SceneBuilder.cpp" compile="1"
+              resource="0" file="Source/motion/import/SceneBuilder.cpp"/>
         <FILE id="MotimportRasterDecoderh" name="RasterDecoder.h" compile="0"
               resource="0" file="Source/motion/import/RasterDecoder.h"/>
         <FILE id="MotimportRasterSourcePreparerh" name="RasterSourcePreparer.h"

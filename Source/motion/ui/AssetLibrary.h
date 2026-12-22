@@ -14,6 +14,8 @@
 
 class MotionAssetLibrary : public juce::Component, private juce::ListBoxModel, private juce::ScrollBar::Listener, private juce::AsyncUpdater {
 public:
+    // While something is on its way in, nothing asks for files.
+    void setExpecting(bool coming) { expecting = coming; repaint(); }
     // While a source is written in the Scene, its edit button rests.
     void setEditingSource(bool editing) { edit.setEnabled(!editing); }
     explicit MotionAssetLibrary(motion::Document& document);
@@ -24,7 +26,6 @@ public:
     std::function<void(motion::Id)> onInsert, onOpenComposition, onRemoveComposition, onReplace, onEditDrawing;
     // A source removed with its clips: Delete, or its menu's Remove.
     std::function<void(motion::Id)> onRemoveSource;
-    std::function<void()> onCancelImport;
     // A search here that found nothing, searched across everything.
     std::function<void(const juce::String&)> onSearchEverywhere;
     std::function<void(motion::Id)> onBake;
@@ -32,8 +33,6 @@ public:
     motion::Id chosen() const { return validRow(list.getSelectedRow()) ? assetId(list.getSelectedRow()) : 0; }
     std::function<juce::String(motion::Id)> liveStatus;
     void updateLiveStatus();
-
-    void setImportStatus(const juce::String& message);
 
     void refresh();
     // As refresh, when what the list shows has changed since it was built:
@@ -162,8 +161,7 @@ private:
     motion::ui::SearchEverywhereButton searchEverywhere;
     motion::Id renaming = 0;
     juce::Label status;
-    juce::TextButton cancelImport;
     motion::icons::Button edit {"Edit source", motion::icons::Icon::pen};
     bool modelRow(int row) const;
-    juce::String importStatus;
+    bool expecting = false;
 };
