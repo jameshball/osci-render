@@ -251,7 +251,7 @@ void MotionEditor::watchSceneFiles() {
         const auto modified = file.getLastModificationTime().toMilliseconds();
         seen[group.id] = modified;
         const auto before = sceneFilesSeen.find(group.id);
-        const auto known = before != sceneFilesSeen.end() ? std::max(before->second, group.scene.modified) : group.scene.modified;
+        const auto known = before != sceneFilesSeen.end() ? std::max<juce::int64>(before->second, group.scene.modified) : group.scene.modified;
         if (modified <= known) { continue; }
         statusBar.show(file.getFileName() + " has changed on disk.", MotionStatusBar::Kind::notice, "Update", [owner = juce::Component::SafePointer<MotionEditor>(this), id = group.id] {
             if (owner != nullptr) { owner->updateScene(id); }
