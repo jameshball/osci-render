@@ -232,6 +232,9 @@ public:
     bool getForceDisableBrightnessInput() const { return forceDisableBrightnessInput.load(); }
     bool getForceDisableRgbInput() const { return forceDisableRgbInput.load(); }
 
+    // A saved osci-render or sosci project, or null where the data isn't one that can be opened.
+    static std::unique_ptr<juce::XmlElement> readProject(const void* data, int sizeInBytes);
+
     void setOfflineRenderActive(bool active) { offlineRenderActive.store(active); }
     bool isOfflineRenderActive() const { return offlineRenderActive.load(); }
 

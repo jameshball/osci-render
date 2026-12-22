@@ -425,6 +425,11 @@ void CommonPluginEditor::openProject(const juce::File& file) {
             osci::showOverlayMessage(*this, "Open Project Failed", "Could not read:\n" + file.getFullPathName());
             return;
         }
+        // Saving would otherwise write the open project over a file that never loaded.
+        if (CommonAudioProcessor::readProject(data.getData(), (int)data.getSize()) == nullptr) {
+            osci::showOverlayMessage(*this, "Open Project Failed", appName + " can't read this project, so it may be damaged:\n" + file.getFullPathName());
+            return;
+        }
         audioProcessor.setStateInformation(data.getData(), data.getSize());
         audioProcessor.projectEdited = false;
         audioProcessor.currentProjectFile = file.getFullPathName();

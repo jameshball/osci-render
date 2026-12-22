@@ -355,6 +355,31 @@ void CommonAudioProcessor::saveStandaloneProjectFilePathToXml(juce::XmlElement& 
     xml.setAttribute("projectFilePath", currentProjectFile);
 }
 
+std::unique_ptr<juce::XmlElement> CommonAudioProcessor::readProject(const void* data, int sizeInBytes) {
+    std::unique_ptr<juce::XmlElement> xml;
+
+    const uint32_t magicXmlNumber = 0x21324356;
+    if (sizeInBytes > 8 && juce::ByteOrder::littleEndianInt(data) == magicXmlNumber) {
+        // this is a binary xml format
+        xml = getXmlFromBinary(data, sizeInBytes);
+    } else {
+        // this is a text xml format
+        xml = juce::XmlDocument::parse(juce::String((const char*)data, sizeInBytes));
+    }
+
+    if (xml == nullptr || !xml->hasTagName("project")) {
+        juce::Logger::writeToLog("readProject: failed to parse XML from state data");
+        return nullptr;
+    }
+
+    const auto* version = xml->getChildByName("version");
+    if (version != nullptr && version->getAllSubText().startsWith("v1.")) {
+        juce::Logger::writeToLog("readProject: ignoring v1.x state format");
+        return nullptr;
+    }
+    return xml;
+}
+
 void CommonAudioProcessor::restoreStandaloneProjectFilePathFromXml(const juce::XmlElement& xml)
 {
     if (!juce::JUCEApplicationBase::isStandaloneApp())
