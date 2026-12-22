@@ -741,6 +741,8 @@ private:
         juce::String name;
         std::uint64_t generation = 0;
         motion::Id settingsOf = 0; // the source whose settings this applies
+        motion::Id changes = 0; // the source this prepares again, whatever changed
+        bool superseded = false; // stopped for a newer change to the same source
         // A 3D scene: the frame it is on of how many, then its lines made.
         bool scene = false;
         // Known to take a while: said from the start.
