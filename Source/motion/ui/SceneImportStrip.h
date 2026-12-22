@@ -42,15 +42,16 @@ public:
         g.setColour(motion::style::hairline());
         g.drawRoundedRectangle(bounds, motion::style::radiusPanel, 1.0f);
         auto area = getLocalBounds().withTrimmedLeft(12).withRight(cancel.getX() - 12);
-        const auto text = [&](const juce::String& words, const juce::Font& font, juce::Colour colour) {
-            g.setFont(font);
-            g.setColour(colour);
-            const auto width = std::min(area.getWidth(), juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(font, words))) + 1);
-            g.drawText(words, area.removeFromLeft(width), juce::Justification::centredLeft, true);
+        const auto text = [&](const juce::String& words, float width) {
+            g.drawText(words, area.removeFromLeft(std::min(area.getWidth(), juce::roundToInt(std::ceil(width)) + 1)), juce::Justification::centredLeft, true);
             area.removeFromLeft(12);
         };
-        text(name, motion::style::title(), osci::Colours::text());
-        text(doing, motion::style::body(), osci::Colours::textMuted());
+        g.setFont(motion::style::title());
+        g.setColour(osci::Colours::text());
+        text(name, juce::TextLayout::getStringWidth(motion::style::title(), name));
+        g.setFont(motion::style::body());
+        g.setColour(osci::Colours::textMuted());
+        text(doing, juce::TextLayout::getStringWidth(motion::style::body(), doing));
         if (done < 0 || area.getWidth() < 40) { return; }
         const auto track = area.toFloat().withSizeKeepingCentre(static_cast<float>(area.getWidth()), 4.0f);
         g.setColour(juce::Colours::white.withAlpha(.1f));
