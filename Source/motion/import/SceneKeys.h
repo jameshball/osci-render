@@ -88,44 +88,100 @@ inline Vec3 eulerOf(const Quaternion& q, Vec3 before = {}) {
     return away(a) <= away(b) + 1.0e-9 ? a : b;
 }
 
-// Which frames need a key so that everything between two keys, blended, is no
-// further off than allowed: `stray(low, high, frame)` is how far off `frame`
-// is, with 1 the most allowed. Just the first when nothing moves.
-template <typename Stray>
-std::vector<int> keyFrames(int frames, Stray&& stray) {
-    std::vector<int> keys {0};
-    if (frames < 2) { return keys; }
-    const auto still = [&] {
-        for (int frame = 1; frame < frames; ++frame) {
-            if (stray(0, 0, frame) > 1) { return false; }
+// How values given frame by frame go between two of them, as an eased curve
+// (each axis its own cubic, leaving one key and arriving at the other as
+// steeply as follows them best).
+struct Eased {
+    int low = 0, high = 0;
+    // A frame's change at each end, along each axis.
+    Vec3 leaves, arrives;
+
+    static Eased of(const std::vector<Vec3>& values, int low, int high) {
+        Eased fit {low, high, {}, {}};
+        const auto span = high - low;
+        const auto at = [&values](int frame) { return values[static_cast<std::size_t>(frame)]; };
+        const auto from = at(low), to = at(high);
+        const auto straight = (to - from) / std::max(1, span);
+        fit.leaves = fit.arrives = straight;
+        if (span < 3) { return fit; }
+        // Least squares for the two slopes.
+        double aa = 0, ab = 0, bb = 0;
+        Vec3 ay, by;
+        for (int frame = low + 1; frame < high; ++frame) {
+            const auto t = static_cast<double>(frame - low) / span, u = 1 - t;
+            const auto a = t * u * u * span, b = -t * t * u * span;
+            const auto rest = at(frame) - (from * (u * u * (1 + 2 * t)) + to * (t * t * (3 - 2 * t)));
+            aa += a * a;
+            ab += a * b;
+            bb += b * b;
+            ay = ay + rest * a;
+            by = by + rest * b;
         }
-        return true;
-    }();
-    if (still) { return keys; }
-    std::vector<std::pair<int, int>> pending {{0, frames - 1}};
-    std::vector<char> kept(static_cast<std::size_t>(frames), 0);
-    kept.front() = kept.back() = 1;
+        const auto determinant = aa * bb - ab * ab;
+        if (!(std::abs(determinant) > 1.0e-12 * aa * bb)) { return fit; }
+        fit.leaves = (ay * bb - by * ab) / determinant;
+        fit.arrives = (by * aa - ay * ab) / determinant;
+        return fit;
+    }
+    Vec3 between(const std::vector<Vec3>& values, int frame) const {
+        if (high <= low) { return values[static_cast<std::size_t>(low)]; }
+        const auto span = high - low;
+        const auto t = static_cast<double>(frame - low) / span, u = 1 - t;
+        return values[static_cast<std::size_t>(low)] * (u * u * (1 + 2 * t)) + values[static_cast<std::size_t>(high)] * (t * t * (3 - 2 * t))
+            + leaves * (t * u * u * span) - arrives * (t * t * u * span);
+    }
+};
+
+// The keys values given frame by frame need so that everything between them
+// is no further off than allowed: `stray(value, frame)` is how far off a
+// frame is, with 1 the most allowed. Just the first when nothing moves.
+struct Keys {
+    std::vector<int> frames {0};
+    // How each stretch between two of them goes.
+    std::vector<Eased> between;
+};
+template <typename Stray>
+Keys keysOf(const std::vector<Vec3>& values, int first, int last, Stray&& stray) {
+    Keys keys;
+    keys.frames = {first};
+    bool still = true;
+    for (int frame = first; frame <= last && still; ++frame) { still = stray(values[static_cast<std::size_t>(first)], frame) <= 1; }
+    if (still || last <= first) { return keys; }
+    std::vector<Eased> pending {Eased::of(values, first, last)};
     while (!pending.empty()) {
-        const auto [low, high] = pending.back();
+        const auto fit = pending.back();
         pending.pop_back();
         double worst = 1;
         int split = -1;
-        for (int frame = low + 1; frame < high; ++frame) {
-            const auto off = stray(low, high, frame);
+        for (int frame = fit.low + 1; frame < fit.high; ++frame) {
+            const auto off = stray(fit.between(values, frame), frame);
             if (off > worst) {
                 worst = off;
                 split = frame;
             }
         }
-        if (split < 0) { continue; }
-        kept[static_cast<std::size_t>(split)] = 1;
-        pending.emplace_back(low, split);
-        pending.emplace_back(split, high);
+        if (split < 0) {
+            keys.between.push_back(fit);
+            continue;
+        }
+        pending.push_back(Eased::of(values, split, fit.high));
+        pending.push_back(Eased::of(values, fit.low, split));
     }
-    keys.clear();
-    for (int frame = 0; frame < frames; ++frame) {
-        if (kept[static_cast<std::size_t>(frame)] != 0) { keys.push_back(frame); }
+    // Two stretches one curve would do for are one: splitting where a long
+    // stretch was worst can leave more than are needed.
+    for (std::size_t index = 0; index + 1 < keys.between.size();) {
+        const auto joined = Eased::of(values, keys.between[index].low, keys.between[index + 1].high);
+        bool fits = true;
+        for (int frame = joined.low + 1; frame < joined.high && fits; ++frame) { fits = stray(joined.between(values, frame), frame) <= 1; }
+        if (!fits) {
+            ++index;
+            continue;
+        }
+        keys.between[index] = joined;
+        keys.between.erase(keys.between.begin() + static_cast<std::ptrdiff_t>(index) + 1);
+        index = index > 0 ? index - 1 : 0;
     }
+    for (const auto& fit : keys.between) { keys.frames.push_back(fit.high); }
     return keys;
 }
 }

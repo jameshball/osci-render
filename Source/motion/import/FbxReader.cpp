@@ -96,11 +96,17 @@ juce::Result readFbx(const juce::File& file, Scene& scene) {
     const auto& loaded = *source->scene;
     source->frameRate = loaded.settings.frames_per_second;
     if (!std::isfinite(source->frameRate) || source->frameRate < 1 || source->frameRate > 1000) { source->frameRate = 24; }
-    // The longest of its animations: the others are often a still pose.
+    // The take that moves the most: some programs write one for the scene and
+    // others for each thing in it. The longest of those that move as much.
     source->animation = loaded.anim;
     double end = 0;
+    std::size_t most = 0;
     for (const auto* stack : loaded.anim_stacks) {
-        if (stack->time_end - stack->time_begin <= end - source->begin) { continue; }
+        std::size_t moves = 0;
+        for (const auto* layer : stack->layers) { moves += layer->anim_props.count; }
+        const auto length = stack->time_end - stack->time_begin;
+        if (!(length > 0) || moves < most || (moves == most && length <= end - source->begin)) { continue; }
+        most = moves;
         source->animation = stack->anim;
         source->begin = stack->time_begin;
         end = stack->time_end;

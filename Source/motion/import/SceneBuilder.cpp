@@ -444,11 +444,24 @@ private:
         return properties;
     }
 
-    void key(PropertyMap& properties, const char* name, const std::vector<int>& at, const std::vector<double>& values) const {
-        auto& curve = properties[name];
-        curve.base = values[static_cast<std::size_t>(at.front())];
-        if (at.size() < 2) { return; }
-        for (const auto frame : at) { curve.setKey({frame / scene.frameRate, values[static_cast<std::size_t>(frame)], Interpolation::linear}); }
+    // Three properties' keys, one for each axis.
+    void key(PropertyMap& properties, const std::array<const char*, 3>& names, const Keys& keys, const std::vector<Vec3>& values) const {
+        for (std::size_t axis = 0; axis < names.size(); ++axis) {
+            if (names[axis] == nullptr) { continue; }
+            auto& curve = properties[names[axis]];
+            const auto at = [&](int frame) { return values[static_cast<std::size_t>(frame)][axis]; };
+            curve.base = at(keys.frames.front());
+            // An axis nothing happens along needs none of the others' keys...
+            // but keys a point has together are moved together.
+            for (std::size_t index = 0; index < keys.frames.size() && keys.frames.size() > 1; ++index) {
+                Keyframe made {keys.frames[index] / scene.frameRate, at(keys.frames[index]), Interpolation::cubic};
+                if (index > 0) { made.incomingSlope = keys.between[index - 1].arrives[axis] * scene.frameRate; }
+                if (index < keys.between.size()) { made.outgoingSlope = keys.between[index].leaves[axis] * scene.frameRate; }
+                if (index == 0) { made.incomingSlope = made.outgoingSlope; }
+                if (index == keys.between.size()) { made.outgoingSlope = made.incomingSlope; }
+                curve.setKey(made);
+            }
+        }
     }
 
     // Keys that move it as it moved, to within half a pixel where it is seen
@@ -463,48 +476,16 @@ private:
             scales.push_back(pose.scale);
             turns.push_back(pose.rotation);
         }
-        // Frames it isn't shown on need no keys: it waits where it next is.
-        if (frameCount > 1) {
-            for (int frame = 0; frame < frameCount; ++frame) {
-                const auto from = static_cast<std::size_t>(std::clamp(frame, first, last));
-                const auto to = static_cast<std::size_t>(frame);
-                positions[to] = positions[from];
-                scales[to] = scales[from];
-                turns[to] = turns[from];
-            }
-        }
-        const auto share = [](int low, int high, int frame) { return high > low ? static_cast<double>(frame - low) / (high - low) : 0.0; };
-        const auto item = [](const auto& items, int frame) -> const auto& { return items[static_cast<std::size_t>(frame)]; };
-        const auto positionKeys = keyFrames(frameCount, [&](int low, int high, int frame) {
-            const auto blended = item(positions, low) + (item(positions, high) - item(positions, low)) * share(low, high, frame);
-            return (blended - item(positions, frame)).length() / allowed;
-        });
-        const auto apart = [](const Quaternion& a, const Quaternion& b) { return 2 * std::acos(std::clamp(std::abs(a.dot(b)), 0.0, 1.0)); };
-        const auto turnKeys = keyFrames(frameCount, [&](int low, int high, int frame) {
-            return apart(Quaternion::slerp(item(turns, low), item(turns, high), share(low, high, frame)), item(turns, frame)) * std::max(reach, 1.0e-6) / allowed;
-        });
-        const auto scaleKeys = keyFrames(frameCount, [&](int low, int high, int frame) {
-            const auto blended = item(scales, low) + (item(scales, high) - item(scales, low)) * share(low, high, frame);
-            return (blended - item(scales, frame)).length() * std::max(reach, 1.0e-6) / allowed;
-        });
-        const auto each = [&](const char* x, const char* y, const char* z, std::vector<int> at, const std::vector<Vec3>& values) {
-            if (at.size() > 1) {
-                std::erase_if(at, [&](int frame) { return frame <= first || frame >= last; });
-                at.insert(at.begin(), first);
-                if (last > first) { at.push_back(last); }
-            }
-            for (std::size_t axis = 0; axis < 3; ++axis) {
-                std::vector<double> along;
-                for (const auto& value : values) { along.push_back(value[axis]); }
-                key(properties, axis == 0 ? x : axis == 1 ? y : z, at, along);
-            }
-        };
-        each("position.x", "position.y", "position.z", positionKeys, positions);
-        each("scale.x", "scale.y", "scale.z", scaleKeys, scales);
         std::vector<Vec3> angles;
         for (const auto& turn : turns) { angles.push_back(eulerOf(turn, angles.empty() ? Vec3 {} : angles.back())); }
-        each("rotation.x", "rotation.y", "rotation.z", turnKeys, angles);
+        const auto from = frameCount > 1 ? first : 0, to = frameCount > 1 ? last : 0;
+        const auto item = [](const auto& items, int frame) -> const auto& { return items[static_cast<std::size_t>(frame)]; };
+        key(properties, {"position.x", "position.y", "position.z"}, keysOf(positions, from, to, [&](Vec3 value, int frame) { return (value - item(positions, frame)).length() / allowed; }), positions);
+        key(properties, {"rotation.x", "rotation.y", "rotation.z"}, keysOf(angles, from, to, [&](Vec3 value, int frame) { return apart(value, item(turns, frame)) * std::max(reach, 1.0e-6) / allowed; }), angles);
+        key(properties, {"scale.x", "scale.y", "scale.z"}, keysOf(scales, from, to, [&](Vec3 value, int frame) { return (value - item(scales, frame)).length() * std::max(reach, 1.0e-6) / allowed; }), scales);
     }
+    // How far a turn by angles is from another, in radians.
+    static double apart(Vec3 angles, const Quaternion& turn) { return 2 * std::acos(std::clamp(std::abs(Quaternion::fromEulerDegrees(angles.x, angles.y, angles.z).dot(turn)), 0.0, 1.0)); }
 
     void buildCameras() {
         for (const auto& camera : cameras) {
@@ -528,30 +509,14 @@ private:
                 if (!sampled.out) { nearest = std::min(nearest, sampled.closest); }
             }
             const auto allowed = nearest * pixel / 3;
-            const auto share = [](int low, int high, int frame) { return high > low ? static_cast<double>(frame - low) / (high - low) : 0.0; };
             const auto item = [](const auto& items, int frame) -> const auto& { return items[static_cast<std::size_t>(frame)]; };
-            const auto count = static_cast<int>(camera.places.size());
-            const auto moves = keyFrames(count, [&](int low, int high, int frame) {
-                return (item(positions, low) + (item(positions, high) - item(positions, low)) * share(low, high, frame) - item(positions, frame)).length() / allowed;
-            });
-            const auto turned = keyFrames(count, [&](int low, int high, int frame) {
-                const auto blended = item(angles, low) + (item(angles, high) - item(angles, low)) * share(low, high, frame);
-                const auto off = 2 * std::acos(std::clamp(std::abs(Quaternion::fromEulerDegrees(blended.x, blended.y, blended.z).dot(item(turns, frame))), 0.0, 1.0));
-                return off / (half * pixel / 3);
-            });
-            for (std::size_t axis = 0; axis < 3; ++axis) {
-                std::vector<double> position, angle;
-                for (const auto& value : positions) { position.push_back(value[axis]); }
-                for (const auto& value : angles) { angle.push_back(value[axis]); }
-                key(made.properties, cameraPropertySpecs[axis].id.data(), moves, position);
-                key(made.properties, cameraPropertySpecs[axis + 3].id.data(), turned, angle);
-            }
-            std::vector<double> lens;
+            const auto last = static_cast<int>(camera.places.size()) - 1;
+            key(made.properties, {"position.x", "position.y", "position.z"}, keysOf(positions, 0, last, [&](Vec3 value, int frame) { return (value - item(positions, frame)).length() / allowed; }), positions);
+            key(made.properties, {"rotation.x", "rotation.y", "rotation.z"}, keysOf(angles, 0, last, [&](Vec3 value, int frame) { return apart(value, item(turns, frame)) / (half * pixel / 3); }), angles);
             const auto within = keptWithin.find(static_cast<std::size_t>(&camera - cameras.data()));
-            for (const auto fov : camera.fieldOfView) { lens.push_back(std::clamp(within != keptWithin.end() ? std::min(fov, within->second) : fov, 1.0, 179.0)); }
-            key(made.properties, "fov", keyFrames(static_cast<int>(lens.size()), [&](int low, int high, int frame) {
-                return std::abs(item(lens, low) + (item(lens, high) - item(lens, low)) * share(low, high, frame) - item(lens, frame)) / .02;
-            }), lens);
+            std::vector<Vec3> lens;
+            for (const auto fov : camera.fieldOfView) { lens.push_back({std::clamp(within != keptWithin.end() ? std::min(fov, within->second) : fov, 1.0, 179.0), 0, 0}); }
+            key(made.properties, {"fov", nullptr, nullptr}, keysOf(lens, 0, static_cast<int>(lens.size()) - 1, [&](Vec3 value, int frame) { return std::abs(value.x - item(lens, frame).x) / .02; }), lens);
             made.link = {made.name, motionOf(made.properties, cameraMotion)};
             built.cameras.push_back(std::move(made));
         }
@@ -614,7 +579,6 @@ Id addObject(Project& project, const BuiltObject& object, double time, Id group,
     auto clip = Document::makeClip(newId(), *asset, time + object.start);
     clip.duration = object.duration;
     clip.offset = object.start;
-    clip.quaternionRotation = true;
     for (const auto& [property, curve] : object.properties) { clip.properties[property] = curve; }
     Track track;
     track.id = newId();
