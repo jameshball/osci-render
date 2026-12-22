@@ -107,6 +107,11 @@ public:
                     expect(read.wasOk() || read.getErrorMessage().isNotEmpty());
                 }
             }
+            // A place that is a number, but no sum can be done with.
+            auto scene = sceneOf({object("Far", boxMesh(1))}, 2);
+            scene.objects[0].places = {Place {}, Place {{1, 0, 0, 1.0e300, 0, 1, 0, 0, 0, 0, 1, 0}}};
+            motion::scene3d::BuiltScene built;
+            expect(motion::scene3d::build(scene, "Far", built).getErrorMessage().contains("damaged"));
         }
 
         beginTest("Motion comes in as the keys that made it");

@@ -23,6 +23,7 @@ public:
         : scene(scene), built(built), cancel(cancel), progress(progress), work(std::max(1, juce::SystemStats::getNumPhysicalCpus())) {}
 
     juce::Result run() {
+        if (!sound()) { return juce::Result::fail("This 3D scene is damaged: something in it is impossibly far away or large. Export it again."); }
         built.frameRate = scene.frameRate;
         built.duration = scene.frames / scene.frameRate;
         const auto fixed = built.frame;
@@ -51,6 +52,17 @@ public:
     }
 
 private:
+    // Whether every place is one that can be worked with: a damaged file may
+    // have numbers that are too much for the sums done with them.
+    bool sound() const {
+        const auto usable = [](const std::vector<Place>& places) {
+            return std::all_of(places.begin(), places.end(), [](const Place& place) { return std::all_of(place.m.begin(), place.m.end(), [](double value) { return std::abs(value) < 1.0e12; }); });
+        };
+        return std::all_of(scene.objects.begin(), scene.objects.end(), [&](const auto& object) { return usable(object.places); })
+            && std::all_of(scene.cameras.begin(), scene.cameras.end(), [&](const auto& camera) {
+                return usable(camera.places) && std::all_of(camera.width.begin(), camera.width.end(), [](double value) { return std::abs(value) < 1.0e12; });
+            });
+    }
     bool cancelled() const { return cancel != nullptr && cancel->load(std::memory_order_relaxed); }
 
     // What is known of an object from a few frames of it.

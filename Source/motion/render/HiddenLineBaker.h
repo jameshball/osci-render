@@ -79,8 +79,7 @@ public:
                         frame = rows.fetch_add(1, std::memory_order_relaxed) * inARow;
                         end = frame + inARow;
                     }
-                    // Any a stopped worker gave back, once all have been round.
-                    if (frame >= bake.frameCount()) { return bake.claim(); }
+                    if (frame >= bake.frameCount()) { return std::nullopt; }
                     if (bake.claim(frame++)) { return frame - 1; }
                 }
             }, cancel);
