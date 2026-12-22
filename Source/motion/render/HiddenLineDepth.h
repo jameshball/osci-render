@@ -110,6 +110,13 @@ public:
         planes.clear();
     }
     bool isEmpty() const { return empty; }
+    // The inverse depth of the nearest surface at a point: 0 where there is
+    // none.
+    double nearest(double x, double y) const {
+        const auto column = cell(std::floor(toPixelX(x))), row = cell(std::floor(toPixelY(y)));
+        if (empty || column < 0 || row < 0 || column >= width || row >= height) { return 0; }
+        return std::max(0.0, static_cast<double>(pixels[static_cast<std::size_t>(row) * static_cast<std::size_t>(width) + static_cast<std::size_t>(column)].w));
+    }
 
     // Draws a triangle of surface; corners must be in front of the eye.
     void triangle(Screen a, Screen b, Screen c) {

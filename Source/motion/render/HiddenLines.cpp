@@ -797,12 +797,12 @@ private:
                 const auto a = shape.nextVector(0), b = shape.nextVector(1);
                 const auto start = onFrame(*item.clip, a), end = onFrame(*item.clip, b);
                 if (!start.has_value() || !end.has_value()) { continue; }
-                pieces.push_back({a, b, *start, *end, kept[index].outline});
+                pieces.push_back({a, b, *start, *end, kept[index].outline, kept[index].outline ? standsBefore(*start, *end) : 1.0});
                 found.from.push_back(index);
             }
             strokes::dropDoubled(pieces, found.from);
             found.strokes = strokes::join(pieces, limits);
-            for (const auto& stroke : found.strokes) { needed.emplace_back(stroke.worth(), stroke.samples()); }
+            for (const auto& stroke : found.strokes) { needed.emplace_back(stroke.worth, stroke.samples()); }
             simplified.push_back(std::move(found));
         }
         const auto fits = strokes::leastThatFits(std::move(needed), std::max(0.0, samples));
@@ -831,6 +831,20 @@ private:
             lostBy[found.surface] = 1;
         }
         return true;
+    }
+    // How far behind an outline what it stands before is: 0 for a crease in
+    // one surface, 1 where there is nothing behind it, or something a twelfth as
+    // far again.
+    double standsBefore(const Screen& start, const Screen& end) const {
+        if (depth.isEmpty()) { return 1; }
+        const auto length = std::hypot(end.x - start.x, end.y - start.y);
+        if (!(length > 0)) { return 0; }
+        const auto aside = 3 * DepthBuffer::pixel / length;
+        const auto x = (start.x + end.x) * .5, y = (start.y + end.y) * .5;
+        const auto acrossX = -(end.y - start.y) * aside, acrossY = (end.x - start.x) * aside;
+        const auto one = depth.nearest(x + acrossX, y + acrossY), other = depth.nearest(x - acrossX, y - acrossY);
+        const auto near = std::max(one, other), far = std::min(one, other);
+        return near > 0 ? std::min(1.0, (near - far) / near * 12) : 0.0;
     }
     // How much of a cycle strokes' ends and corners may take, so the rest of
     // it goes on their length.

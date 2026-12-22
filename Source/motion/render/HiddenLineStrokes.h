@@ -25,6 +25,9 @@ struct Piece {
     // On a surface's outline, which curves as the surface does however
     // coarsely it is made, rather than along an edge.
     bool curves = false;
+    // How far behind it is what it stands before, 0 (at it) to 1 (far off, or
+    // nothing): how much an outline says.
+    double before = 1;
 };
 // A straight stretch of a stroke, over the pieces from `first` to `last` (as
 // they come along it, either way round), how bright it is drawn, and whether
@@ -40,10 +43,13 @@ struct Stroke {
     std::vector<Stretch> stretches;
     Screen start, end;
     double length = 0;
-    // Mostly along edges of something made: drawn before the outlines of what
-    // is all outline (smoke), which there is never an end of.
-    bool edge = true;
-    double worth() const { return edge ? length * 2 : length; }
+    // How much it says, to choose what is drawn when the beam can't draw it
+    // all: an edge of something made as much as it is long; an outline as much
+    // as it stands out from what is behind it. Past a length all say as much,
+    // so which are drawn doesn't turn on how strokes happen to join, which
+    // changes from frame to frame.
+    double worth = 0;
+    static double worthOf(double length, bool edge, double before) { return std::min(length, .3) * (edge ? 1.5 : .45 + .55 * before); }
     // The samples a beam needs to draw it at all: its ends lit and dark, and
     // its corners.
     double samples() const { return 4 + .6 * static_cast<double>(stretches.size() - 1); }
@@ -329,8 +335,14 @@ inline std::vector<Stroke> join(std::span<const Piece> pieces, const Limits& lim
             eased.push_back(line.back());
             std::swap(line, eased);
         }
-        Stroke stroke {{}, line.front().at, line.back().at, length, true};
-        stroke.edge = std::count_if(line.begin(), line.end(), [&](const Drawn& point) { return pieces[point.piece / 2].curves; }) * 2 <= static_cast<std::ptrdiff_t>(line.size());
+        Stroke stroke {{}, line.front().at, line.back().at, length};
+        double outline = 0, before = 0;
+        for (const auto& point : line) {
+            const auto& piece = pieces[point.piece / 2];
+            outline += piece.curves ? 1 : 0;
+            before += piece.curves ? piece.before : 0;
+        }
+        stroke.worth = Stroke::worthOf(length, outline * 2 <= static_cast<double>(line.size()), outline > 0 ? before / outline : 0);
         for (std::size_t index = 0; index + 1 < line.size(); ++index) {
             const auto first = line[index].piece, last = index + 2 < line.size() ? line[index + 1].piece : along.back();
             stroke.stretches.push_back({line[index].point, line[index + 1].point, first / 2, last / 2, (first & 1) != 0, (last & 1) != 0, stroke.stretches.empty()});
@@ -353,7 +365,7 @@ inline double leastThatFits(std::vector<std::pair<double, double>> worthAndSampl
     std::sort(worthAndSamples.begin(), worthAndSamples.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     for (const auto& [worth, needed] : worthAndSamples) {
         samples -= needed;
-        if (samples < 0) { return worth * 2; }
+        if (samples < 0) { return worth; }
     }
     return 0;
 }
@@ -363,8 +375,8 @@ inline double leastThatFits(std::vector<std::pair<double, double>> worthAndSampl
 // an order that keeps the jumps between them short.
 inline std::vector<Stretch> drawn(std::vector<Stroke> found, double shortest, double least) {
     std::erase_if(found, [&](Stroke& stroke) {
-        const auto shown = [](double value, double full) { return full > 0 ? std::clamp(value / (full * .5) - 1, 0.0, 1.0) : 1.0; };
-        const auto share = std::min(shown(stroke.length, shortest), shown(stroke.worth(), least));
+        const auto shown = [](double value, double none, double full) { return none > 0 ? std::clamp((value - none) / (full - none), 0.0, 1.0) : 1.0; };
+        const auto share = std::min(shown(stroke.length, shortest * .5, shortest), shown(stroke.worth, least, least * 1.25));
         const auto brightness = share * share * (3 - 2 * share);
         for (auto& stretch : stroke.stretches) { stretch.brightness = brightness; }
         return !(brightness > 1.0 / 32);

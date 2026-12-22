@@ -174,7 +174,7 @@ private:
             const auto ahead = -from.dot(column(eye, 2));
             if (ahead > 0) { narrowest = std::min(narrowest, std::max(std::abs(from.dot(column(eye, 0))), std::abs(from.dot(column(eye, 1)))) / ahead); }
         }
-        return std::isfinite(narrowest) ? 2 * std::atan(narrowest * .88) * 180 / std::numbers::pi : 180;
+        return std::isfinite(narrowest) ? 2 * std::atan(narrowest * .85) * 180 / std::numbers::pi : 180;
     }
     bool carried(const Object& object, const Camera& camera) const {
         const auto seenFrom = [&](int frame, Vec3 point) {
