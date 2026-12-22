@@ -32,7 +32,7 @@
 #include "ui/LiveSourcePanel.h"
 #include "ui/ModelSizeInspector.h"
 #include "ui/SceneFileInspector.h"
-#include "ui/SceneImportStrip.h"
+#include "ui/ImportStrip.h"
 #include "ui/OutputPanel.h"
 #include "ui/CompositionPanel.h"
 #include "ui/ScopeTransport.h"
@@ -588,7 +588,9 @@ private:
     MotionTextAnimationPanel textAnimation { processor };
     MotionModelSizeInspector modelSize { processor };
     MotionSceneFileInspector sceneFile { processor };
-    MotionSceneImportStrip sceneImport;
+    MotionImportStrip importStrip;
+    MotionImportPatience importPatience;
+    bool expectingImport = false;
     // A 3D object's size, from Properties: fitted or its file's own.
     void setModelOriginalSize(motion::Id asset, bool original);
     MotionCompositionPanel compositionSettings { processor };
@@ -741,6 +743,8 @@ private:
         motion::Id settingsOf = 0; // the source whose settings this applies
         // A 3D scene: the frame it is on of how many, then its lines made.
         bool scene = false;
+        // Known to take a while: said from the start.
+        bool slow = false;
         std::atomic<int> frame {0}, frames {0};
         std::atomic<bool> building {false};
     };
@@ -754,7 +758,7 @@ private:
     void replaceSceneFile(motion::Id group);
     bool sceneFileChanged(motion::Id group) const;
     void watchSceneFiles();
-    void showSceneProgress();
+    void showImportProgress();
     // When each scene's file was last seen saved, by its group.
     std::map<motion::Id, juce::int64> sceneFilesSeen;
     juce::uint32 sceneFilesLookedAt = 0;

@@ -722,15 +722,8 @@ void MotionEditor::timerCallback() {
             statusBar.clear();
         }
     }
-    showSceneProgress();
+    showImportProgress();
     watchSceneFiles();
-    if (pendingImports.empty() || pendingImports.front()->scene) {
-        assetLibrary.setImportStatus({});
-    } else {
-        const auto& task = pendingImports.front();
-        assetLibrary.setImportStatus(task->cancelled.load() ? "Cancelling import..." : "Preparing " + task->name + "\n" + juce::String(juce::roundToInt(task->progress.load() * 100)) + "%"
-            + (pendingImports.size() > 1 ? "  (" + juce::String(static_cast<int>(pendingImports.size() - 1)) + " queued)" : ""));
-    }
     // An audio export's progress, on its line in the status bar.
     if (exportState != nullptr && exportTask.isNotEmpty()) {
         statusBar.updateTask(exportState->cancelled.load() ? juce::String("Cancelling the export...") : exportTask + motion::style::dot() + juce::String(juce::roundToInt(exportState->progress.load() * 100)) + "%");

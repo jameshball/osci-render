@@ -289,7 +289,6 @@ void MotionEditor::setUpLibrary() {
         preparationRequests.push_back({{}, processor.position.load(), processor.document.generation(), found});
         showNextPreparationSettings();
     };
-    assetLibrary.onCancelImport = [this] { cancelImports(); };
 }
 
 // The Add source menu, under its button.
@@ -459,13 +458,11 @@ void MotionEditor::setUpProperties() {
     inspectorLead.add(sceneFile, [this] { return sceneFile.preferredHeight(); });
     sceneFile.onUpdate = [this](motion::Id group) { updateScene(group); };
     sceneFile.hasChanged = [this](motion::Id group) { return sceneFileChanged(group); };
-    sceneImport.onCancel = [this] {
-        for (const auto& task : pendingImports) {
-            if (task->scene) { task->cancelled.store(true); }
-        }
-        showSceneProgress();
+    importStrip.onCancel = [this] {
+        cancelImports();
+        showImportProgress();
     };
-    addChildComponent(sceneImport);
+    addChildComponent(importStrip);
     inspectorLead.add(modelSize, [this] { return modelSize.preferredHeight(); });
     modelSize.onChange = [this](motion::Id id, bool original) { setModelOriginalSize(id, original); };
     compositionSettings.onError = [this, shown = std::make_shared<juce::String>()](const juce::String& message, const juce::String& action, std::function<void()> act) {

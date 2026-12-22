@@ -79,10 +79,11 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
     auto task = std::make_shared<ImportState>();
     task->name = file.getFileNameWithoutExtension();
     task->scene = true;
+    task->slow = program.has_value();
     task->generation = processor.document.generation();
     const auto within = processor.document.editingComposition();
     pendingImports.push_back(task);
-    showSceneProgress();
+    showImportProgress();
     const juce::Component::SafePointer<MotionEditor> owner(this);
     imports.addJob([owner, file, time, group, program, frame, task, within] {
         auto built = std::make_shared<motion::scene3d::BuiltScene>();
@@ -111,7 +112,7 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
         juce::MessageManager::callAsync([owner, file, time, group, task, built, result, within] {
             if (owner == nullptr) { return; }
             owner->importEnded(task);
-            owner->showSceneProgress();
+            owner->showImportProgress();
             auto& document = owner->processor.document;
             if (task->cancelled.load() || document.generation() != task->generation) { return; }
             if (result.failed()) {
@@ -262,31 +263,43 @@ void MotionEditor::watchSceneFiles() {
     sceneFile.refresh();
 }
 
-// The strip under the timeline, there while a scene is read.
-void MotionEditor::showSceneProgress() {
-    const auto found = std::find_if(pendingImports.begin(), pendingImports.end(), [](const auto& task) { return task->scene; });
-    const auto reading = found != pendingImports.end();
-    if (sceneImport.isVisible() != reading) {
-        sceneImport.setVisible(reading);
-        timeline.setExpecting(reading);
-        composition.setExpecting(reading);
-        assetLibrary.setExpecting(reading);
+// The strip under the timeline: the source being prepared, and how far it is.
+void MotionEditor::showImportProgress() {
+    const auto busy = !pendingImports.empty();
+    if (expectingImport != busy) {
+        // Where files are asked for says nothing while one is on its way.
+        expectingImport = busy;
+        timeline.setExpecting(busy);
+        composition.setExpecting(busy);
+        assetLibrary.setExpecting(busy);
+    }
+    const auto shown = importPatience.update(busy, busy && pendingImports.front()->slow, juce::Time::getMillisecondCounterHiRes());
+    if (importStrip.isVisible() != shown) {
+        importStrip.setVisible(shown);
         resized();
     }
-    if (!reading) { return; }
-    const auto& task = **found;
-    if (task.cancelled.load()) {
-        sceneImport.stopping();
+    if (!busy) {
+        importStrip.finished();
         return;
     }
+    const auto& task = *pendingImports.front();
+    if (task.cancelled.load()) {
+        // Stopped for a newer change to the same source: that comes next.
+        if (!queuedSourceSettings.has_value()) { importStrip.stopping(); }
+        return;
+    }
+    const auto waiting = static_cast<int>(pendingImports.size()) - 1;
+    const auto progress = task.progress.load();
     const auto frame = task.frame.load(), frames = task.frames.load();
-    if (task.building.load()) {
+    if (!task.scene) {
+        importStrip.show(task.name, "Preparing", progress > 0 ? progress : -1, waiting);
+    } else if (task.building.load()) {
         // Reading in Blender takes about two thirds of it, when it does.
         const auto from = frames > 0 ? .66 : 0.0;
-        sceneImport.show(task.name, "Preparing its lines", from + (1 - from) * task.progress.load());
+        importStrip.show(task.name, "Preparing its lines", from + (1 - from) * progress, waiting);
     } else if (frames > 0) {
-        sceneImport.show(task.name, "Reading frame " + juce::String(frame) + " of " + juce::String(frames), .66 * frame / frames);
+        importStrip.show(task.name, "Reading frame " + juce::String(frame) + " of " + juce::String(frames), .66 * frame / frames, waiting);
     } else {
-        sceneImport.show(task.name, "Starting", -1);
+        importStrip.show(task.name, "Starting", -1, waiting);
     }
 }

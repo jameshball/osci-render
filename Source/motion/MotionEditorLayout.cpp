@@ -76,8 +76,8 @@ void MotionEditor::resized() {
     statusArea.removeFromRight(6);
     statusBar.setBounds(statusArea);
     area.removeFromBottom(2);
-    if (sceneImport.isVisible()) {
-        sceneImport.setBounds(area.removeFromBottom(MotionSceneImportStrip::height).withTrimmedLeft(4).withTrimmedRight(4));
+    if (importStrip.isVisible()) {
+        importStrip.setBounds(area.removeFromBottom(MotionImportStrip::height).withTrimmedLeft(4).withTrimmedRight(4));
         area.removeFromBottom(4);
     }
     workspaceHeight = area.getHeight();

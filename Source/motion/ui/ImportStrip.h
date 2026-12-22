@@ -3,16 +3,44 @@
 #include "MotionStyle.h"
 #include <functional>
 
-// Under the timeline while a 3D scene is read: which, what is happening, how
-// far it is, and Cancel. It is where the scene is about to appear.
-class MotionSceneImportStrip final : public juce::Component {
+// When a strip saying what is under way shows: only for what takes a while, and
+// then long enough to be read, so quick work never flashes it up and away.
+class MotionImportPatience {
+public:
+    // `slow`: known to take a while, so there from the start.
+    bool update(bool busy, bool slow, double milliseconds) {
+        if (busy) {
+            // Told late (the window busy elsewhere) is not a rest: only being told it had stopped is.
+            if (!wasBusy && milliseconds - busyAt > between) { since = milliseconds; }
+            busyAt = milliseconds;
+            if (!shown && (slow || milliseconds - since >= before)) {
+                shown = true;
+                shownAt = milliseconds;
+            }
+        } else if (milliseconds - busyAt > between && milliseconds - shownAt >= atLeast) {
+            shown = false;
+        }
+        wasBusy = busy;
+        return shown;
+    }
+
+private:
+    // One thing right after another is the same work going on.
+    static constexpr double before = 500, atLeast = 500, between = 150;
+    bool shown = false, wasBusy = false;
+    double since = 0, busyAt = -1.0e9, shownAt = -1.0e9;
+};
+
+// Under the timeline while a source is prepared, whatever it is: which, what is
+// happening, how far it is, and Cancel. It is where it is about to appear.
+class MotionImportStrip final : public juce::Component {
 public:
     static constexpr int height = 36;
 
-    MotionSceneImportStrip() {
-        setName("3D scene import");
+    MotionImportStrip() {
+        setName("Import progress");
         cancel.setButtonText("Cancel");
-        cancel.setName("Cancel 3D scene import");
+        cancel.setName("Cancel import");
         // Buttons are as light as the strip is: a shade lighter, to show on it.
         cancel.setColour(juce::TextButton::buttonColourId, osci::Colours::surfaceRaised().interpolatedWith(juce::Colours::white, .08f));
         // It goes with the strip: the focus it took would go with it, and with
@@ -26,12 +54,21 @@ public:
     std::function<void()> onCancel;
 
     // `share` below 0: not yet known how far it is, so no bar.
-    void show(const juce::String& scene, const juce::String& now, double share) {
-        if (name == scene && doing == now && std::abs(done - share) < 1.0e-4) { return; }
-        name = scene;
-        doing = now;
+    // `waiting`: how many more come after it, which Cancel stops too.
+    void show(const juce::String& source, const juce::String& now, double share, int waiting = 0) {
+        const auto all = waiting > 0 ? now + motion::style::dot() + juce::String(waiting) + " more waiting" : now;
+        if (name == source && doing == all && std::abs(done - share) < 1.0e-4 && cancel.isEnabled()) { return; }
+        name = source;
+        doing = all;
         done = share;
         cancel.setEnabled(true);
+        cancel.setButtonText(waiting > 0 ? "Cancel all" : "Cancel");
+        repaint();
+    }
+    // Done, and only still here to be read.
+    void finished() {
+        if (done < 0 || done == 1) { return; }
+        done = 1;
         repaint();
     }
     void stopping() {
