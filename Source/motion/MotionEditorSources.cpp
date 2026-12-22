@@ -576,7 +576,8 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
     auto task = std::make_shared<ImportState>();
     task->name = asset->name;
     task->generation = generation;
-    task->settingsOf = request.settingsChange && request.replacement != nullptr ? request.replacement->id : 0;
+    task->changes = request.replacement != nullptr ? request.replacement->id : 0;
+    task->settingsOf = request.settingsChange ? task->changes : 0;
     pendingImports.push_back(task);
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const auto videoDecoder = processor.getFFmpegFile();
@@ -622,7 +623,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             // A change that won't be applied stops showing, unless a newer
             // one is waiting.
             const auto unapplied = [&owner] {
-                owner->textAnimation.clearPending();
+                if (!owner->queuedTextAnimation.has_value()) { owner->textAnimation.clearPending(); }
                 if (!owner->queuedSourceSettings.has_value()) { owner->sourceSettings.clearPending(); }
             };
             if (task->cancelled.load() || owner->processor.document.generation() != generation) {
@@ -747,7 +748,10 @@ void MotionEditor::applySourceSettings(motion::Id id, motion::RasterSettings set
     // source's, and otherwise waits for what is under way.
     if (!pendingImports.empty()) {
         for (const auto& task : pendingImports) {
-            if (task->settingsOf == id) { task->cancelled.store(true); }
+            if (task->settingsOf == id) {
+                task->superseded = true;
+                task->cancelled.store(true);
+            }
         }
         queuedSourceSettings = QueuedSourceSettings {id, settings, processor.document.generation()};
         return;
@@ -782,13 +786,19 @@ void MotionEditor::importEnded(const std::shared_ptr<ImportState>& task) {
 }
 
 void MotionEditor::cancelImports() {
-    for (const auto& task : pendingImports) { task->cancelled.store(true); }
-    if (queuedTextAnimation.has_value()) {
+    // A change to a source that waits for these still follows them, unless it
+    // is to one being stopped.
+    const auto stopping = [this](motion::Id source) { return std::any_of(pendingImports.begin(), pendingImports.end(), [source](const auto& task) { return task->changes == source; }); };
+    if (queuedTextAnimation.has_value() && stopping(queuedTextAnimation->asset)) {
         queuedTextAnimation.reset();
         textAnimation.clearPending();
     }
-    queuedSourceSettings.reset();
-    sourceSettings.clearPending();
+    if (queuedSourceSettings.has_value() && stopping(queuedSourceSettings->asset)) { queuedSourceSettings.reset(); }
+    if (!queuedSourceSettings.has_value()) { sourceSettings.clearPending(); }
+    for (const auto& task : pendingImports) {
+        task->superseded = false;
+        task->cancelled.store(true);
+    }
 }
 
 void MotionEditor::addGenerator(const motion::GeneratorDefinition& definition, std::optional<motion::LightPreset> preset, std::string_view named, const motion::PropertyMap& settings) {

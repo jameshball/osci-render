@@ -1038,29 +1038,13 @@ void OscirenderAudioProcessor::setStateInformation(const void* data, int sizeInB
         return;
     }
 
-    std::unique_ptr<juce::XmlElement> xml;
-
-    const uint32_t magicXmlNumber = 0x21324356;
-    if (sizeInBytes > 8 && juce::ByteOrder::littleEndianInt(data) == magicXmlNumber) {
-        // this is a binary xml format
-        xml = getXmlFromBinary(data, sizeInBytes);
-    } else {
-        // this is a text xml format
-        xml = juce::XmlDocument::parse(juce::String((const char*)data, sizeInBytes));
-    }
-
-    if (xml.get() == nullptr || !xml->hasTagName("project")) {
-        juce::Logger::writeToLog("setStateInformation: failed to parse XML from state data");
+    const auto xml = readProject(data, sizeInBytes);
+    if (xml == nullptr) {
         return;
     }
 
     restoreStandaloneProjectFilePathFromXml(*xml);
 
-        auto versionXml = xml->getChildByName("version");
-        if (versionXml != nullptr && versionXml->getAllSubText().startsWith("v1.")) {
-            juce::Logger::writeToLog("setStateInformation: ignoring v1.x state format");
-            return;
-        }
         auto version = xml->hasAttribute("version") ? xml->getStringAttribute("version") : "2.0.0";
         juce::Logger::writeToLog("setStateInformation: restoring state version " + version);
 

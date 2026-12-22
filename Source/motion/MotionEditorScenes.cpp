@@ -285,7 +285,7 @@ void MotionEditor::showImportProgress() {
     const auto& task = *pendingImports.front();
     if (task.cancelled.load()) {
         // Stopped for a newer change to the same source: that comes next.
-        if (!queuedSourceSettings.has_value()) { importStrip.stopping(); }
+        if (!task.superseded) { importStrip.stopping(); }
         return;
     }
     const auto waiting = static_cast<int>(pendingImports.size()) - 1;
