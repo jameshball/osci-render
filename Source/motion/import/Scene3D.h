@@ -42,8 +42,10 @@ struct Object {
 struct Camera {
     juce::String name;
     std::vector<Place> places;
-    // Degrees, on each frame or one for all of them.
-    std::vector<double> fieldOfView;
+    // Degrees across the longer side of its picture, on each frame or one for
+    // all of them; 0 for a camera without perspective, and then how wide what
+    // it sees is.
+    std::vector<double> fieldOfView, width;
 };
 
 struct Cut {

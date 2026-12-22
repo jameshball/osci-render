@@ -111,6 +111,12 @@ private:
             }
         }
         if (along[0].empty()) { return false; }
+        const auto middle = [&along](std::size_t axis) {
+            auto values = along[axis];
+            std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2), values.end());
+            return values[values.size() / 2];
+        };
+        giveDepth({middle(0), middle(1), middle(2)});
         Vec3 least, most;
         const auto between = [](std::vector<double>& values, double share) {
             const auto index = static_cast<std::ptrdiff_t>(share * static_cast<double>(values.size() - 1));
@@ -125,11 +131,40 @@ private:
         for (std::size_t index = 0; index < samples.size(); ++index) { samples[index].closest = closestTo(samples[index].points); }
         return true;
     }
+    // osci-motion's cameras all have perspective. One without looks all but
+    // the same from far off through a narrow lens, as wide as it was where the
+    // scene is; not so far that depths run together.
+    void giveDepth(Vec3 middle) {
+        cameras = scene.cameras;
+        constexpr double narrow = 4;
+        for (auto& camera : cameras) {
+            if (std::none_of(camera.fieldOfView.begin(), camera.fieldOfView.end(), [](double fov) { return !(fov > 0); })) { continue; }
+            const auto count = std::max(camera.places.size(), camera.fieldOfView.size());
+            std::vector<Place> places;
+            std::vector<double> lens;
+            for (std::size_t frame = 0; frame < count; ++frame) {
+                auto place = atFrame(camera.places, static_cast<int>(frame));
+                const auto fov = atFrame(camera.fieldOfView, static_cast<int>(frame));
+                if (!(fov > 0)) {
+                    const auto back = column(place, 2).normalized(1.0e-300).value_or(Vec3 {0, 0, 1});
+                    const auto from = column(place, 3);
+                    const auto away = atFrame(camera.width, static_cast<int>(frame)) / 2 / std::tan(narrow * std::numbers::pi / 360) + (middle - from).dot(back);
+                    place.m[3] += back.x * away;
+                    place.m[7] += back.y * away;
+                    place.m[11] += back.z * away;
+                }
+                places.push_back(place);
+                lens.push_back(fov > 0 ? fov : narrow);
+            }
+            camera.places = std::move(places);
+            camera.fieldOfView = std::move(lens);
+        }
+    }
     Vec3 placed(Vec3 point) const { return (point - centre) * unit; }
     // Seen by a camera of its own, or else by one looking at all of it.
     double closestTo(const std::vector<std::vector<Vec3>>& points) const {
         auto closest = std::numeric_limits<double>::infinity();
-        for (const auto& camera : scene.cameras) {
+        for (const auto& camera : cameras) {
             for (std::size_t frame = 0; frame < frames.size(); ++frame) {
                 const auto& place = atFrame(camera.places, frames[frame]);
                 const auto from = column(place, 3), back = column(place, 2).normalized(1.0e-300).value_or(Vec3 {0, 0, 1});
@@ -153,11 +188,11 @@ private:
             const auto& object = scene.objects[index];
             if (!samples[index].shows) { samples[index].out = true; }
             if (object.meshCount != 1 || object.places.size() < 2) { continue; }
-            for (const auto& camera : scene.cameras) {
+            for (const auto& camera : cameras) {
                 if (camera.places.size() < 2 || !carried(object, camera) || !holdsScene(index)) { continue; }
                 samples[index].out = true;
                 built.leftOut.add(object.name);
-                keptWithin[static_cast<std::size_t>(&camera - scene.cameras.data())] = viewOf(object, camera);
+                keptWithin[static_cast<std::size_t>(&camera - cameras.data())] = viewOf(object, camera);
                 break;
             }
         }
@@ -446,7 +481,7 @@ private:
     }
 
     void buildCameras() {
-        for (const auto& camera : scene.cameras) {
+        for (const auto& camera : cameras) {
             BuiltCamera made;
             made.name = camera.name.isNotEmpty() ? camera.name.toStdString() : "Camera";
             made.properties = defaultProperties(cameraPropertySpecs);
@@ -486,7 +521,7 @@ private:
                 key(made.properties, cameraPropertySpecs[axis + 3].id.data(), turned, angle);
             }
             std::vector<double> lens;
-            const auto within = keptWithin.find(static_cast<std::size_t>(&camera - scene.cameras.data()));
+            const auto within = keptWithin.find(static_cast<std::size_t>(&camera - cameras.data()));
             for (const auto fov : camera.fieldOfView) { lens.push_back(std::clamp(within != keptWithin.end() ? std::min(fov, within->second) : fov, 1.0, 179.0)); }
             key(made.properties, "fov", keyFrames(static_cast<int>(lens.size()), [&](int low, int high, int frame) {
                 return std::abs(item(lens, low) + (item(lens, high) - item(lens, low)) * share(low, high, frame) - item(lens, frame)) / .02;
@@ -511,6 +546,8 @@ private:
     ParallelWork work;
     std::vector<int> frames;
     std::vector<Sampled> samples;
+    // The scene's cameras, each with perspective.
+    std::vector<Camera> cameras;
     // The view each camera whose scene was cut to it keeps to, by camera.
     std::map<std::size_t, double> keptWithin;
     Vec3 centre;

@@ -139,12 +139,11 @@ def base_colour(shape):
 
 
 def field_of_view(camera, scene):
-    """Degrees across the longer side of the picture, and how much further
-    back a camera without perspective stands to look all but the same."""
+    """Degrees across the longer side of the picture, or for a camera without
+    perspective 0 and how wide what it sees is."""
     data = camera.data
     if data.type == "ORTHO":
-        narrow = math.radians(4)
-        return math.degrees(narrow), data.ortho_scale / 2 / math.tan(narrow / 2)
+        return 0, data.ortho_scale
     width, height = scene.render.resolution_x * scene.render.pixel_aspect_x, scene.render.resolution_y * scene.render.pixel_aspect_y
     if data.sensor_fit == "VERTICAL" and width > height:
         return math.degrees(2 * math.atan(math.tan(data.angle / 2) * width / height)), 0
@@ -220,13 +219,11 @@ def write(path, scene=None, packed=True, progress=None, frames=None):
                 evaluated = shape.evaluated_get(depsgraph)
                 place = UP @ np.array(evaluated.matrix_world, np.float64)
                 if shape.type == "CAMERA":
-                    fov, back = field_of_view(evaluated, scene)
-                    if back:
-                        place = place.copy()
-                        place[:3, 3] += place[:3, 2] / max(np.linalg.norm(place[:3, 2]), 1e-12) * back
-                    record = cameras.setdefault(shape.name, {"places": [], "fov": []})
+                    fov, width = field_of_view(evaluated, scene)
+                    record = cameras.setdefault(shape.name, {"places": [], "fov": [], "width": []})
                     record["places"].append(place[:3])
                     record["fov"].append(fov)
+                    record["width"].append(width)
                     continue
                 if drawn(shape) and not (shape.is_instancer and shape.instance_type in {"VERTS", "FACES"} and not shape.show_instancer_for_render):
                     record = entry(shape.name, shape)
@@ -287,7 +284,7 @@ def write(path, scene=None, packed=True, progress=None, frames=None):
     active = scene.camera.name if scene.camera and scene.camera.name in names else (names[0] if names else None)
     writer.finish({
         "version": 1, "fps": scene.render.fps / scene.render.fps_base, "frames": count, "objects": described,
-        "cameras": [{"name": name, "places": writer.block(np.array(record["places"]), "<f8", 12), "fov": writer.block(np.array(record["fov"]), "<f8", 1)} for name, record in cameras.items()],
+        "cameras": [{"name": name, "places": writer.block(np.array(record["places"]), "<f8", 12), "fov": writer.block(np.array(record["fov"]), "<f8", 1), "width": writer.block(np.array(record["width"]), "<f8", 1)} for name, record in cameras.items()],
         "camera": names.index(active) if active else -1, "cuts": cuts, "stopped": stopped,
     })
     return {"objects": len(described), "cameras": len(cameras), "frames": count, "stopped": stopped}

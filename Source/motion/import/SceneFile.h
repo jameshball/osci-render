@@ -110,8 +110,10 @@ private:
         for (const auto& described : *cameras) {
             Camera camera;
             camera.name = described["name"].toString();
-            const auto fov = block(described["fov"]);
-            if (!loadPlaces(described["places"], camera.places) || !fov.has_value() || !load(*fov, camera.fieldOfView, maximumSourceFrames) || !counted(camera.places.size()) || !counted(camera.fieldOfView.size())) { return damaged(); }
+            const auto fov = block(described["fov"]), width = block(described["width"]);
+            if (!loadPlaces(described["places"], camera.places) || !fov.has_value() || !load(*fov, camera.fieldOfView, maximumSourceFrames) || !width.has_value() || !load(*width, camera.width, maximumSourceFrames) || camera.width.size() != camera.fieldOfView.size() || !counted(camera.places.size()) || !counted(camera.fieldOfView.size())) { return damaged(); }
+            const auto usable = [](double value) { return std::isfinite(value) && value >= 0; };
+            if (!std::all_of(camera.fieldOfView.begin(), camera.fieldOfView.end(), usable) || !std::all_of(camera.width.begin(), camera.width.end(), usable)) { return damaged(); }
             scene.cameras.push_back(std::move(camera));
         }
         scene.camera = static_cast<int>(header["camera"]);
