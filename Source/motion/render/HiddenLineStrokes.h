@@ -384,7 +384,8 @@ inline std::vector<Stroke> join(std::span<const Piece> pieces, const Limits& lim
 // Shares the beam's time out: the strokes worth most drawn in full, as many
 // as `samples` go round, and the last of them dimmer the further over it all
 // is, so none comes or goes at once. Of those worth the same, always the same
-// ones, by where on their surface they start.
+// ones, by where on their surface they start. One there isn't time for leaves
+// it to the next, but the first is always drawn, and leaves some to others.
 inline void shareOut(const std::vector<Stroke*>& strokes, double samples) {
     double needed = 0;
     for (const auto* stroke : strokes) { needed += stroke->samples(); }
@@ -401,8 +402,11 @@ inline void shareOut(const std::vector<Stroke*>& strokes, double samples) {
     const auto fading = std::min(needed - samples, samples * .3);
     double used = 0;
     for (const auto& [stroke, from] : order) {
-        used += stroke->samples();
-        stroke->share = fading > 0 ? std::clamp((samples - used) / fading, 0.0, 1.0) : 0.0;
+        const auto own = stroke->samples();
+        const auto left = (samples - used - own) / std::max(fading, 1.0e-9);
+        const auto first = stroke == order.front().first;
+        stroke->share = first ? 1.0 : std::clamp(left, 0.0, 1.0);
+        if (stroke->share > 0) { used += first ? std::min(own, samples * .6) : own; }
     }
 }
 

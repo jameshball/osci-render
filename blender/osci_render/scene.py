@@ -25,6 +25,7 @@ UP = np.array(((1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1)), np.floa
 # What osci-motion takes of one scene, and of the copies one object scatters.
 MOST_FRAMES = 3600
 MOST_SCATTERED = 4000000
+MOST_COPIES = 200000
 SHAPES = {"MESH", "CURVE", "CURVES", "SURFACE", "META", "FONT", "POINTCLOUD"}
 
 
@@ -88,6 +89,14 @@ def arrays_of(mesh):
     if not len(triangles) and not len(lines):
         return None
     return points, triangles.astype(np.uint32), lines.astype(np.uint32)
+
+
+def copies(arrays, places):
+    """A mesh in each of many places, as one."""
+    points, triangles, lines = arrays
+    base = np.arange(len(places)).reshape(-1, 1) * len(points)
+    placed = np.einsum("nij,pj->npi", places[:, :3, :3], points.astype(np.float64)) + places[:, None, :3, 3]
+    return placed.reshape(-1, 3).astype(np.float32), (triangles[None] + base).ravel(), (lines[None] + base).ravel()
 
 
 def joined(parts):
@@ -246,12 +255,13 @@ def write(path, scene=None, packed=True, progress=None, frames=None):
                 if meshes[known] is None:
                     continue
                 owner = instance.parent.original
-                parts = scattered.setdefault(owner.name_full, {"owner": owner, "source": shape.original, "parts": [], "size": 0})
+                parts = scattered.setdefault(owner.name_full, {"owner": owner, "source": shape.original, "parts": {}, "size": 0, "copies": 0})
                 parts["size"] += len(meshes[known][1]) // 3 + len(meshes[known][2]) // 2
-                if parts["size"] > MOST_SCATTERED:
+                parts["copies"] += 1
+                if parts["size"] > MOST_SCATTERED or parts["copies"] > MOST_COPIES:
                     limited.add(owner.name)
                     continue
-                parts["parts"].append((meshes[known], np.array(instance.matrix_world, np.float64)))
+                parts["parts"].setdefault(known, []).append(np.array(instance.matrix_world, np.float64))
             for shape in scene.objects:
                 evaluated = shape.evaluated_get(depsgraph)
                 place = UP @ np.array(evaluated.matrix_world, np.float64)
@@ -273,7 +283,7 @@ def write(path, scene=None, packed=True, progress=None, frames=None):
                 owner = found["owner"]
                 if owner.hide_render or not owner.visible_get(view_layer=layer):
                     continue
-                parts = [((points @ matrix[:3, :3].T + matrix[:3, 3]).astype(np.float32), triangles, lines) for (points, triangles, lines), matrix in found["parts"]]
+                parts = [copies(meshes[known], np.array(places)) for known, places in found["parts"].items()]
                 record = entry(key + " instances", owner.name + " instances", found["source"])
                 add(record, joined(parts) if parts else None, index)
                 record["places"].append(UP[:3])

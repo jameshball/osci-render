@@ -214,6 +214,10 @@ juce::Result readFbx(const juce::File& file, Scene& scene, const std::atomic<boo
         bending += kept.points;
     }
     const auto unwritten = [] { return juce::Result::fail("Couldn't write to the temporary folder. Check there is free disk space."); };
+    const auto bytes = static_cast<juce::int64>(bending * sizeof(std::array<float, 3>)) * scene.frames;
+    if (bytes > source->bent.getFile().getParentDirectory().getBytesFreeOnVolume()) {
+        return juce::Result::fail("Not enough free disk space to read this FBX file's animation: it takes " + juce::File::descriptionOfSizeInBytes(bytes) + " while it is read. Export fewer frames, or simpler meshes.");
+    }
     auto output = bending > 0 ? std::make_unique<juce::FileOutputStream>(source->bent.getFile()) : nullptr;
     if (output != nullptr && !output->openedOk()) { return unwritten(); }
     // A few frames at once, taken in order.

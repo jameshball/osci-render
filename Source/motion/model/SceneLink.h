@@ -3,6 +3,7 @@
 #include "Animation.h"
 #include <array>
 #include <bit>
+#include <cmath>
 #include <string_view>
 
 namespace motion {
@@ -41,11 +42,13 @@ struct SceneObjectLink {
 
 inline constexpr std::array<std::string_view, 9> objectMotion {"position.x", "position.y", "position.z", "rotation.x", "rotation.y", "rotation.z", "scale.x", "scale.y", "scale.z"};
 inline constexpr std::array<std::string_view, 7> cameraMotion {"position.x", "position.y", "position.z", "rotation.x", "rotation.y", "rotation.z", "fov"};
-// Numbers and names as a short text, the same only for the same ones.
+// Numbers and names as a short text, the same only for the same ones: numbers
+// to a ten-millionth, as saved and opened again they may be a hair off.
 class ShortHash {
 public:
     void add(double value) {
-        const auto bits = std::bit_cast<std::uint64_t>(value == 0 ? 0.0 : value);
+        const auto rounded = std::round(value * 1.0e7);
+        const auto bits = std::bit_cast<std::uint64_t>(rounded == 0 ? 0.0 : rounded);
         for (int shift = 0; shift < 64; shift += 8) { byte((bits >> shift) & 255); }
     }
     void add(std::string_view text) {

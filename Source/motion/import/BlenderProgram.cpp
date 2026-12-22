@@ -132,6 +132,8 @@ juce::Result convert(const juce::File& program, const juce::File& file, const ju
     }
     ended.notify_one();
     watcher.join();
+    // What it was still writing, should it have been stopped.
+    juce::File(scene.getFullPathName() + ".unfinished").deleteFile();
     if (cancel.load()) {
         scene.deleteFile();
         return juce::Result::fail("Import cancelled.");

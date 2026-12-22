@@ -3,6 +3,7 @@
 #include "Scene3D.h"
 #include "../model/Document.h"
 #include <atomic>
+#include <set>
 
 // A 3D scene as what it is in a project: a clip for each object, moved by
 // keys, and cameras with their cuts.
@@ -56,6 +57,7 @@ struct Updated {
 };
 // Brings a group's scene up to date with its file: each object's meshes and
 // how it moves, by its name in the file. What has been done to it here (its
-// look, lights on it, effects, and motion changed by hand) stays.
-Updated update(Project& project, Id group, const BuiltScene& built, const std::function<Id()>& newId);
+// look, lights on it, effects, and motion changed by hand) stays. Sources
+// used `elsewhere`, in other compositions, stay as they are there.
+Updated update(Project& project, Id group, const BuiltScene& built, const std::function<Id()>& newId, const std::set<Id>& elsewhere = {});
 }

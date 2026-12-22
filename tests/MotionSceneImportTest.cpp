@@ -107,7 +107,6 @@ public:
                     expect(read.wasOk() || read.getErrorMessage().isNotEmpty());
                 }
             }
-            expect(motion::nestedTooDeep(std::string(100000, '[')) && !motion::nestedTooDeep("{\"a\": [[1], \"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\\\"[[\"]}"));
             // A place that is a number, but no sum can be done with.
             auto scene = sceneOf({object("Far", boxMesh(1))}, 2);
             scene.objects[0].places = {Place {}, Place {{1, 0, 0, 1.0e300, 0, 1, 0, 0, 0, 0, 1, 0}}};
@@ -206,6 +205,22 @@ public:
                 if (made.asset->name.startsWith("Wheel")) { expect(made.properties.at("rotation.z").animated() || made.properties.at("rotation.x").animated(), "wheels turn"); }
             }
             expect(built.cameras[0].properties.at("position.x").animated(), "the camera moves with them");
+            // Saved, opened and brought up to date with the same file, nothing
+            // in it seems to have been moved by hand.
+            for (const auto* name : {"toy.fbx", "cuts.osciscene", "changing.osciscene"}) {
+                Scene again;
+                expect(open(fixture(name), again).wasOk());
+                auto file = build(again);
+                file.file = "/scenes/file";
+                motion::Project project, opened;
+                motion::Id next = 100;
+                const auto newId = [&next] { return next++; };
+                const auto group = motion::scene3d::addTo(project, file, 1.3, newId);
+                expect(motion::Document::prepareLoad(motion::Document::save(project), opened).wasOk());
+                const auto result = motion::scene3d::update(opened, group, build(again, file.frame), newId);
+                expect(result.kept.isEmpty() && result.added.isEmpty() && result.missing.isEmpty() && !result.keptCuts, juce::String(name) + " kept " + result.kept.joinIntoString(", "));
+                expect(motion::findGroup(opened, group)->scene.cuts == motion::findGroup(project, group)->scene.cuts);
+            }
         }
 
         beginTest("Cuts and a camera without perspective");
@@ -277,6 +292,20 @@ public:
             scene.objects[0].places.clear();
             for (int frame = 0; frame < 25; ++frame) { scene.objects[0].places.push_back(sized(std::max(0, frame - 4) / 20.0)); }
             scene.objects[1].places = {sized(0)};
+            // Hidden in full size, and then shown growing from nothing.
+            auto late = scene.objects[0];
+            late.name = "Late";
+            late.shown.assign(25, 0);
+            for (int frame = 0; frame < 5; ++frame) {
+                late.places[static_cast<std::size_t>(frame)] = sized(1);
+                late.shown[static_cast<std::size_t>(frame)] = -1;
+            }
+            late.places[5] = sized(0);
+            scene.objects.push_back(late);
+            const auto all = build(scene);
+            expectEquals(static_cast<int>(all.objects.size()), 3);
+            expectEquals(all.objects[2].asset->name, juce::String("Late"));
+            scene.objects.pop_back();
             const auto built = build(scene);
             expectEquals(static_cast<int>(built.objects.size()), 2, "what draws nothing is left out");
             const auto& grows = built.objects[0];
@@ -332,6 +361,21 @@ public:
                 return nullptr;
             };
             const auto unit = built.frame->unit;
+            {
+                auto scene = sceneOf({object("Cube", boxMesh(1)), object("Cube", boxMesh(1)), object("Cube 2", boxMesh(1))}, 1);
+                const auto named = build(scene);
+                expectEquals(named.objects[0].asset->sceneObject.name, juce::String("Cube"));
+                expectEquals(named.objects[1].asset->sceneObject.name, juce::String("Cube 3"));
+                expectEquals(named.objects[2].asset->sceneObject.name, juce::String("Cube 2"), "one with a name of its own keeps it");
+            }
+            {
+                // A source another composition has too stays as it is there.
+                auto project = imported(0, group);
+                const auto shared = clipOf(project, "Trimmed")->asset;
+                const auto count = project.assets.size();
+                motion::scene3d::update(project, group, build(make(1, 12), built.frame), newId, {shared});
+                expect(clipOf(project, "Trimmed")->asset != shared && motion::findAsset(project.assets, shared) != nullptr && project.assets.size() == count + 1);
+            }
             {
                 auto project = imported(1, group);
                 clipOf(project, "Trimmed")->duration = .5;
@@ -416,6 +460,25 @@ public:
             const auto tied = shares(std::vector<double>(1001, .45), 2560);
             const auto full = std::count(tied.begin(), tied.end(), 1.0), none = std::count(tied.begin(), tied.end(), 0.0);
             expect(full > 400 && none > 300 && full + none < 1001, "many worth the same: " + juce::String(static_cast<int>(full)) + " in full, " + juce::String(static_cast<int>(none)) + " not at all");
+            // One that alone takes longer than there is, and small ones.
+            {
+                strokes::Stroke spiral;
+                spiral.worth = .45;
+                for (int turn = 0; turn < 3000; ++turn) { spiral.stretches.push_back({point(turn, 0), point(turn, turn % 2)}); }
+                strokes::Stroke edge;
+                edge.worth = .2;
+                edge.stretches.push_back({point(0, 0), point(0, 1)});
+                auto small1 = edge, small2 = edge;
+                small2.stretches.front().from.x = 1;
+                strokes::shareOut({&small1, &spiral, &small2}, 100);
+                expect(spiral.share == 1 && small1.share > 0 && small2.share > 0, "a long one is drawn, and leaves some of the beam to others");
+                auto second = spiral;
+                second.worth = .3;
+                spiral = edge;
+                spiral.worth = .45;
+                strokes::shareOut({&spiral, &second, &small1}, 100);
+                expect(spiral.share == 1 && second.share == 0 && small1.share > 0, "one that doesn't fit leaves its time to the next");
+            }
             const auto justOver = shares(std::vector<double>(641, .45), 2560);
             expect(std::count(justOver.begin(), justOver.end(), 1.0) >= 639, "only just over, only the last goes");
 

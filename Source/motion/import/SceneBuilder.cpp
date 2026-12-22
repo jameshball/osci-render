@@ -74,7 +74,7 @@ private:
             auto& link = linkOf(item);
             if (used.insert(link.name).second) { continue; }
             const auto name = link.name;
-            for (int number = 2; !used.insert(link.name = name + " " + juce::String(number)).second || all.contains(link.name); ++number) {}
+            for (int number = 2; all.contains(link.name) || !used.insert(link.name).second; ++number) { link.name = name + " " + juce::String(number); }
         }
     }
     // Whether every place is one that can be worked with: a damaged file may
@@ -315,7 +315,7 @@ private:
         std::vector<Pose> poses;
         // Shrunk to nothing it has no turn: that of when it last was, or will
         // next be, something. One that never is draws nothing.
-        std::size_t there = 0;
+        auto there = still ? std::size_t {0} : static_cast<std::size_t>(first);
         const auto gone = [](const Place& place) { return std::max({column(place, 0).length(), column(place, 1).length(), column(place, 2).length()}) * 1.0e9 < 1; };
         while (there < object.places.size() && gone(object.places[there])) { ++there; }
         if (there == object.places.size()) { return juce::Result::ok(); }
@@ -357,7 +357,7 @@ private:
         // As it is when it first shows is as it was made: turned 0 and scaled
         // 1, whichever way up and in whatever units its file has it. Unless it
         // stretches as it goes, which only its own axes say.
-        const auto rest = skewed ? Pose {} : poses[still ? 0 : std::max(static_cast<std::size_t>(first), there)];
+        const auto rest = skewed ? Pose {} : poses[there];
         const auto stretches = std::any_of(poses.begin(), poses.end(), [&](const Pose& pose) {
             const Vec3 by {pose.scale.x / rest.scale.x, pose.scale.y / rest.scale.y, pose.scale.z / rest.scale.z};
             return std::abs(by.x - by.y) > 1.0e-4 * std::abs(by.x) || std::abs(by.y - by.z) > 1.0e-4 * std::abs(by.y);
@@ -802,7 +802,7 @@ Id addTo(Project& project, const BuiltScene& built, double time, const std::func
     return group.id;
 }
 
-Updated update(Project& project, Id id, const BuiltScene& built, const std::function<Id()>& newId) {
+Updated update(Project& project, Id id, const BuiltScene& built, const std::function<Id()>& newId, const std::set<Id>& elsewhere) {
     Updated result;
     auto* group = findGroup(project, id);
     if (group == nullptr) { return result; }
@@ -843,8 +843,20 @@ Updated update(Project& project, Id id, const BuiltScene& built, const std::func
         auto after = std::make_shared<Asset>(*object.asset);
         after->id = before->id;
         after->name = before->name;
-        for (auto& asset : project.assets) {
-            if (asset == before) { asset = after; }
+        if (elsewhere.contains(before->id)) {
+            // Another composition has it too, and hasn't been updated.
+            after->id = newId();
+            after->name = Document::uniqueAssetName(project, before->name);
+            project.assets.push_back(after);
+            project.tracks.changeEach([&](const Track& track) { return groupHolds(project, id, track.group); }, [&](Track& track) {
+                for (auto& clip : track.clips) {
+                    if (clip.asset == before->id) { clip.asset = after->id; }
+                }
+            });
+        } else {
+            for (auto& asset : project.assets) {
+                if (asset == before) { asset = after; }
+            }
         }
         // Its clips move as the file now has it, unless they have been moved
         // since; everything else about them stays.
@@ -914,7 +926,7 @@ Updated update(Project& project, Id id, const BuiltScene& built, const std::func
         result.keptCuts = hash.text() != group->scene.cuts;
     }
     for (const auto& [name, asset] : here) {
-        if (std::none_of(built.objects.begin(), built.objects.end(), [&name = name](const auto& object) { return object.asset->sceneObject.name == name; })) { result.missing.add(asset->name); }
+        if (!built.tooLarge.contains(name) && std::none_of(built.objects.begin(), built.objects.end(), [&name = name](const auto& object) { return object.asset->sceneObject.name == name; })) { result.missing.add(asset->name); }
     }
     for (const auto& object : built.objects) { group->scene.brought.addIfNotAlreadyThere(object.asset->sceneObject.name); }
     for (const auto& camera : built.cameras) { group->scene.brought.addIfNotAlreadyThere(camera.link.name); }

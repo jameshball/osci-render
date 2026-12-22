@@ -1,6 +1,5 @@
 #pragma once
 
-#include "JsonDepth.h"
 #include "Scene3D.h"
 #include "../model/AssetKinds.h"
 #include "../model/PreparedDrawing.h"
@@ -302,7 +301,7 @@ inline juce::Result read(const juce::MemoryBlock& data, Animation& animation) {
     if (!fill(&headerBytes, 4) || headerBytes == 0 || headerBytes > 16 * 1024 * 1024) { return invalid(); }
     std::string text(headerBytes, '\0');
     juce::var header;
-    if (!fill(text.data(), text.size()) || nestedTooDeep(text) || juce::JSON::parse(juce::String::fromUTF8(text.data(), static_cast<int>(text.size())), header).failed()) { return invalid(); }
+    if (!fill(text.data(), text.size()) || juce::JSON::parse(juce::String::fromUTF8(text.data(), static_cast<int>(text.size())), header).failed()) { return invalid(); }
     if (static_cast<int>(header["version"]) != 1) { return juce::Result::fail("This 3D object was made by a newer osci-motion."); }
     const auto* frames = header["frames"].getArray();
     const auto* meshes = header["meshes"].getArray();

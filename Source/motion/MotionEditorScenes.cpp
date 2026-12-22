@@ -3,6 +3,8 @@
 #include "import/SceneBuilder.h"
 #include "import/SceneReader.h"
 #include "ui/NeedsBlenderSheet.h"
+#include <numeric>
+#include <set>
 
 // Bringing 3D scenes in, and up to date with their files.
 
@@ -121,14 +123,32 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
                 owner->statusBar.show("Another composition was opened while " + file.getFileName() + " was being read, so it wasn't added. Add it again where you want it.", MotionStatusBar::Kind::warning);
                 return;
             }
+            // Past this a project may be too large a file to open again.
+            const auto held = std::accumulate(document.mainProject().assets.begin(), document.mainProject().assets.end(), std::uint64_t {0}, [](std::uint64_t sum, const auto& asset) { return sum + (asset != nullptr ? asset->data.getSize() : 0); });
+            const auto coming = std::accumulate(built->objects.begin(), built->objects.end(), std::uint64_t {0}, [](std::uint64_t sum, const auto& object) { return sum + object.asset->data.getSize(); });
+            if (held + coming > (std::uint64_t {1} << 30) * 5 / 4) {
+                owner->statusBar.show(file.getFileName() + " would make this project too large to open again. Simplify its meshes, or start a new project for it.");
+                return;
+            }
             const auto newId = [&document] { return document.newId(); };
             if (group != 0) {
                 if (motion::findGroup(document.project(), group) == nullptr) {
                     owner->statusBar.show("The scene was removed while its file was being read, so it wasn't updated.", MotionStatusBar::Kind::warning);
                     return;
                 }
+                // Sources other compositions have too.
+                std::set<motion::Id> elsewhere;
+                const auto uses = [&elsewhere](const motion::Composition& other) {
+                    for (const auto& track : other.tracks) {
+                        for (const auto& clip : track.clips) { elsewhere.insert(clip.asset); }
+                    }
+                };
+                if (composition != 0) { uses(document.mainProject()); }
+                for (const auto& definition : document.mainProject().definitions) {
+                    if (definition->id != composition) { uses(*definition); }
+                }
                 motion::scene3d::Updated changes;
-                document.edit("Update 3D scene", [&](motion::Project& project) { changes = motion::scene3d::update(project, group, *built, newId); });
+                document.edit("Update 3D scene", [&](motion::Project& project) { changes = motion::scene3d::update(project, group, *built, newId, elsewhere); });
                 owner->assetLibrary.refresh();
                 owner->select(group);
                 owner->statusBar.show(updated(file, *built, changes), MotionStatusBar::Kind::notice);
