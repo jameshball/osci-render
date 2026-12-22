@@ -21,11 +21,11 @@
         <FILE id="SBWt8K" name="FiraSans-SemiBold.ttf" compile="0" resource="1"
               file="Resources/fonts/FiraSans-SemiBold.ttf"/>
       </GROUP>
+      <FILE id="MotSceneExportPy" name="scene.py" compile="0" resource="1"
+            file="blender/osci_render/scene.py"/>
       <GROUP id="{6B1D2C3E-4F50-4A61-8B72-9C83D4E5F603}" name="licenses">
         <FILE id="bcc00d" name="third-party-chinese-postman.txt" compile="0"
               resource="1" file="Resources/licenses/third-party-chinese-postman.txt"/>
-        <FILE id="MotSceneExportPy" name="scene.py" compile="0" resource="1"
-              file="blender/osci_render/scene.py"/>
         <FILE id="432a1f" name="third-party-chowdsp-utils.txt" compile="0"
               resource="1" file="Resources/licenses/third-party-chowdsp-utils.txt"/>
         <FILE id="0c8a63" name="third-party-chromium-cubic-bezier.txt" compile="0"
@@ -68,6 +68,10 @@
               resource="1" file="Resources/licenses/third-party-material-symbols.txt"/>
         <FILE id="c9e916" name="third-party-melatonin-blur.txt" compile="0"
               resource="1" file="Resources/licenses/third-party-melatonin-blur.txt"/>
+        <FILE id="MotLicMeshopt" name="third-party-meshoptimizer.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-meshoptimizer.txt"/>
+        <FILE id="MotLicUfbx" name="third-party-ufbx.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-ufbx.txt"/>
         <FILE id="fd82a6" name="third-party-moodycamel.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-moodycamel.txt"/>
         <FILE id="50d2ec" name="third-party-opus.txt" compile="0" resource="1"

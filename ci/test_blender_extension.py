@@ -129,6 +129,32 @@ def smoke_test():
     assert bpy.app.handlers.frame_change_post.count(extension.send_scene_to_osci_render) == 1
     assert bpy.app.handlers.depsgraph_update_post.count(extension.send_scene_to_osci_render) == 1
     scene = bpy.context.scene
+    # A moving cube and the camera, as osci-motion opens them.
+    import json
+    import tempfile
+    cube = bpy.data.objects.get("Cube")
+    if cube is None:
+        bpy.ops.mesh.primitive_cube_add()
+        cube = bpy.context.object
+    scene.frame_start, scene.frame_end = 1, 10
+    for frame, x in ((1, 0), (10, 3)):
+        cube.location.x = x
+        cube.keyframe_insert("location", frame=frame)
+    if scene.camera is None:
+        scene.camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+        scene.collection.objects.link(scene.camera)
+    with tempfile.TemporaryDirectory() as folder:
+        path = folder + "/test.osciscene"
+        assert bpy.ops.export_scene.osci_motion(filepath=path) == {"FINISHED"}
+        with open(path, "rb") as file:
+            data = file.read()
+    assert data[:8] == b"OSCISCN1"
+    header = json.loads(data[struct.unpack("<Q", data[8:16])[0]:])
+    moved = next(item for item in header["objects"] if item["name"] == cube.name)
+    assert header["frames"] == 10 and header["camera"] == 0
+    assert moved["places"][2] == 10 and len(moved["meshes"]) == 1 and moved["meshes"][0]["triangles"][2] == 12
+    bpy.data.objects.remove(cube)
+    scene = bpy.context.scene
     modern = bpy.app.version >= (4, 3, 0)
     if modern:
         bpy.ops.object.grease_pencil_add(type='EMPTY')
