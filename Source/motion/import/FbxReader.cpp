@@ -3,6 +3,7 @@
 #include "../model/AssetKinds.h"
 #include "third_party/ufbx/ufbx.h"
 #include <cmath>
+#include <map>
 #include <optional>
 
 namespace motion::scene3d {
@@ -27,8 +28,13 @@ Place placeOf(const ufbx_matrix& matrix) {
 bool finite(const Place& place) { return std::all_of(place.m.begin(), place.m.end(), [](double value) { return std::isfinite(value); }); }
 
 // The file, and the animation of it that plays.
+struct FreeAnimation {
+    void operator()(ufbx_anim* animation) const { ufbx_free_anim(animation); }
+};
 struct Source {
     Loaded scene;
+    // Takes put together, when it takes several to say how it all moves.
+    std::unique_ptr<ufbx_anim, FreeAnimation> together;
     const ufbx_anim* animation = nullptr;
     double begin = 0, frameRate = 24;
     double timeAt(int frame) const { return begin + frame / frameRate; }
@@ -40,6 +46,72 @@ struct Source {
         return Loaded(ufbx_evaluate_scene(scene.get(), animation, timeAt(frame), &options, nullptr));
     }
 };
+
+// How much a take moves: its curves that change.
+std::size_t movesIn(const ufbx_anim_stack& stack) {
+    std::size_t moves = 0;
+    for (const auto* layer : stack.layers) {
+        for (const auto& property : layer->anim_props) {
+            for (const auto* curve : property.anim_value->curves) {
+                if (curve != nullptr && curve->keyframes.count > 1 && curve->max_value - curve->min_value > 1.0e-6) { ++moves; }
+            }
+        }
+    }
+    return moves;
+}
+
+// Which of a file's takes play, and when they end. Most files have one, or
+// one for the whole scene that is as long as any and moves the most. Blender
+// writes one for each thing and each action, "Wheel|WheelAction", tried on
+// everything: then it is each thing's own that play, together.
+double chooseAnimation(Source& source) {
+    const auto& scene = *source.scene;
+    source.animation = scene.anim;
+    double end = 0;
+    std::size_t most = 0;
+    const ufbx_anim_stack* best = nullptr;
+    std::map<juce::String, const ufbx_anim_stack*> own;
+    bool perThing = scene.anim_stacks.count > 1;
+    for (const auto* stack : scene.anim_stacks) {
+        const auto length = stack->time_end - stack->time_begin;
+        const auto moves = movesIn(*stack);
+        if (length > 0 && (best == nullptr || moves > most || (moves == most && length > best->time_end - best->time_begin))) {
+            best = stack;
+            most = moves;
+        }
+        const auto name = textOf(stack->name);
+        const auto thing = name.upToFirstOccurrenceOf("|", false, false), action = name.fromFirstOccurrenceOf("|", false, false);
+        perThing = perThing && action.isNotEmpty() && ufbx_find_node_len(&scene, thing.toRawUTF8(), thing.getNumBytesAsUTF8()) != nullptr;
+        if (!perThing || !(length > 0)) { continue; }
+        // Its own action by name, or the first when none is.
+        const auto [known, isNew] = own.try_emplace(thing, stack);
+        if (!isNew && action.startsWith(thing) && !textOf(known->second->name).fromFirstOccurrenceOf("|", false, false).startsWith(thing)) { known->second = stack; }
+    }
+    if (best == nullptr) { return end; }
+    if (perThing && own.size() > 1) {
+        std::vector<std::uint32_t> layers;
+        source.begin = std::numeric_limits<double>::infinity();
+        for (const auto& [thing, stack] : own) {
+            for (auto* layer : stack->layers) {
+                // Each says how its own thing moves, not what to add to that.
+                layer->blended = layer->additive = false;
+                layers.push_back(layer->typed_id);
+            }
+            source.begin = std::min(source.begin, stack->time_begin);
+            end = std::max(end, stack->time_end);
+        }
+        ufbx_anim_opts options {};
+        options.layer_ids = {layers.data(), layers.size()};
+        source.together.reset(ufbx_create_anim(&scene, &options, nullptr));
+        if (source.together != nullptr) {
+            source.animation = source.together.get();
+            return end;
+        }
+    }
+    source.animation = best->anim;
+    source.begin = best->time_begin;
+    return best->time_end;
+}
 
 // Its faces as triangles, by the corners of its own points.
 std::vector<std::array<std::uint32_t, 3>> trianglesOf(const ufbx_mesh& mesh) {
@@ -96,21 +168,7 @@ juce::Result readFbx(const juce::File& file, Scene& scene) {
     const auto& loaded = *source->scene;
     source->frameRate = loaded.settings.frames_per_second;
     if (!std::isfinite(source->frameRate) || source->frameRate < 1 || source->frameRate > 1000) { source->frameRate = 24; }
-    // The take that moves the most: some programs write one for the scene and
-    // others for each thing in it. The longest of those that move as much.
-    source->animation = loaded.anim;
-    double end = 0;
-    std::size_t most = 0;
-    for (const auto* stack : loaded.anim_stacks) {
-        std::size_t moves = 0;
-        for (const auto* layer : stack->layers) { moves += layer->anim_props.count; }
-        const auto length = stack->time_end - stack->time_begin;
-        if (!(length > 0) || moves < most || (moves == most && length <= end - source->begin)) { continue; }
-        most = moves;
-        source->animation = stack->anim;
-        source->begin = stack->time_begin;
-        end = stack->time_end;
-    }
+    const auto end = chooseAnimation(*source);
     const auto frames = std::llround((end - source->begin) * source->frameRate) + 1;
     if (!(frames >= 1)) { return juce::Result::fail("This FBX file's animation is damaged."); }
     if (static_cast<std::uint64_t>(frames) > maximumSourceFrames) { return juce::Result::fail("A 3D scene can have up to 3600 frames; this has " + juce::String(static_cast<juce::int64>(frames)) + ". Export a shorter range."); }
