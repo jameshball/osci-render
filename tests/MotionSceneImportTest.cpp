@@ -1,4 +1,6 @@
 #include <JuceHeader.h>
+#include <mutex>
+#include <set>
 #include "../Source/motion/import/FbxReader.h"
 #include "../Source/motion/import/MeshAnimation.h"
 #include "../Source/motion/import/MeshSimplifier.h"
@@ -320,6 +322,29 @@ public:
             expectEquals(grows.asset->source->frameCount() > 1 ? 1 : 0, 0, "one mesh, not one a frame");
             expectWithinAbsoluteError(grows.properties.at("scale.x").evaluate(0), 0.0, 1.0e-9);
             expect(grows.properties.at("scale.x").evaluate(1) > grows.properties.at("scale.x").evaluate(.5) && grows.properties.at("scale.x").evaluate(.5) > 0);
+        }
+
+        beginTest("How far it is goes on while one object that changes takes most of the time");
+        {
+            auto scene = sceneOf({object("Still", boxMesh(1)), object("Smoke", ballMesh(12, .1))}, 200);
+            auto& smoke = scene.objects[1];
+            smoke.meshCount = 200;
+            smoke.shown.clear();
+            for (int frame = 0; frame < 200; ++frame) { smoke.shown.push_back(frame); }
+            std::atomic<double> progress {0};
+            std::mutex lock;
+            std::set<double> told;
+            smoke.mesh = [&](std::size_t index, Mesh& mesh) {
+                mesh = ballMesh(6 + static_cast<int>(index % 7), .1);
+                const std::lock_guard guard(lock);
+                told.insert(progress.load());
+                return juce::Result::ok();
+            };
+            motion::scene3d::BuiltScene built;
+            expect(motion::scene3d::build(scene, "Smoke", built, nullptr, &progress).wasOk());
+            expect(told.size() > 8, juce::String(static_cast<int>(told.size())) + " steps while its meshes are read");
+            expect(*told.rbegin() < .35, "leaving room for what comes after");
+            expectWithinAbsoluteError(progress.load(), 1.0, 1.0e-9);
         }
 
         beginTest("Updating keeps what was done here, whatever it was");

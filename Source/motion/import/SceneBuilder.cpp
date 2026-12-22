@@ -34,11 +34,10 @@ public:
         std::vector<std::optional<BuiltObject>> made(scene.objects.size());
         std::vector<juce::Result> results(scene.objects.size(), juce::Result::ok());
         tooLarge.assign(scene.objects.size(), 0);
-        std::atomic<std::size_t> done {0};
+        reached.assign(scene.objects.size(), 0);
         work.forEach(scene.objects.size(), [&](std::size_t index) {
-            if (samples[index].out || cancelled()) { return; }
-            results[index] = buildObject(index, made[index]);
-            if (progress != nullptr) { progress->store(static_cast<double>(++done) / static_cast<double>(scene.objects.size() + 1), std::memory_order_relaxed); }
+            if (!samples[index].out && !cancelled()) { results[index] = buildObject(index, made[index]); }
+            advance(index, 1);
         }, true);
         if (cancelled()) { return juce::Result::fail("Import cancelled."); }
         for (const auto& result : results) {
@@ -87,6 +86,21 @@ private:
             && std::all_of(scene.cameras.begin(), scene.cameras.end(), [&](const auto& camera) {
                 return usable(camera.places) && std::all_of(camera.width.begin(), camera.width.end(), [](double value) { return std::abs(value) < 1.0e12; });
             });
+    }
+    // How far an object has come, 0 to 1, told as how far they all have: each
+    // counts for its meshes, as one that changes takes longer than all the
+    // rest together.
+    void advance(std::size_t index, double share) {
+        if (progress == nullptr) { return; }
+        const juce::SpinLock::ScopedLockType guard(reaching);
+        reached[index] = std::max(reached[index], share);
+        double done = 0, all = 0;
+        for (std::size_t object = 0; object < reached.size(); ++object) {
+            const auto weight = static_cast<double>(std::max<std::size_t>(scene.objects[object].meshCount, 1));
+            done += weight * reached[object];
+            all += weight;
+        }
+        progress->store(done / all, std::memory_order_relaxed);
     }
     bool cancelled() const { return cancel != nullptr && cancel->load(std::memory_order_relaxed); }
 
@@ -394,7 +408,7 @@ private:
         }
         meshanimation::Animation animation;
         animation.frameRate = scene.frameRate;
-        const auto gathered = gather(animation, wanted.size(), read, samples[index].closest, rough);
+        const auto gathered = gather(animation, wanted.size(), read, samples[index].closest, rough, [&](double share) { advance(index, share * gathering); });
         if (gathered.failed()) { return gathered; }
         // A mesh nothing is left of (all at one point) shows nothing.
         std::vector<int> kept(animation.meshes.size(), -1);
@@ -449,7 +463,8 @@ private:
         asset->name = object.name.isNotEmpty() ? object.name : "Object";
         asset->sceneObject = {asset->name.toStdString(), motionOf(made.properties, objectMotion), made.start, made.duration};
         asset->extension = meshanimation::extension;
-        asset->data = meshanimation::write(animation);
+        asset->data = meshanimation::write(animation, [&](double share) { advance(index, gathering + share * writing); });
+        advance(index, gathering + writing);
         animation = {};
         const auto decoded = asset->data.getSize() > maximumSourceBytes ? juce::Result::fail("Too large.") : decodeAsset(*asset, cancel);
         if (cancelled()) { return juce::Result::fail("Import cancelled."); }
@@ -468,7 +483,7 @@ private:
     // time, and each surface made simple once it is whole: as they come, a
     // long simulation would not fit in memory.
     template <typename Read>
-    juce::Result gather(meshanimation::Animation& animation, std::size_t count, Read&& read, double closest, bool rough) {
+    juce::Result gather(meshanimation::Animation& animation, std::size_t count, Read&& read, double closest, bool rough, const std::function<void(double)>& said) {
         // Its surfaces: a mesh, and those after it that are the same moved,
         // which keep only their points.
         std::vector<Poses> surfaces;
@@ -514,6 +529,7 @@ private:
                 }
             }
             if (surfaces.size() > 1) { finish(surfaces.size() - 1); }
+            said(static_cast<double>(from + meshes.size()) / static_cast<double>(count));
             if (cancelled()) { return juce::Result::fail("Import cancelled."); }
         }
         finish(surfaces.size());
@@ -634,6 +650,11 @@ private:
     ParallelWork work;
     std::vector<int> frames;
     std::vector<Sampled> samples;
+    // How far each object has come (see advance), and how much of its time
+    // making its meshes simple and writing them take; the rest checks them.
+    juce::SpinLock reaching;
+    std::vector<double> reached;
+    static constexpr double gathering = .3, writing = .5;
     // Objects over what a project keeps of one, by object.
     std::vector<char> tooLarge;
     // The scene's cameras, each with perspective.

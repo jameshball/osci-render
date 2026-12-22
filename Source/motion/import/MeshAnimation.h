@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <numbers>
 #include <optional>
 #include <tuple>
@@ -211,7 +212,8 @@ void writeCorners(juce::OutputStream& stream, const std::vector<std::array<std::
 
 // Its meshes as a file, each to the nearest step: a 65535th of the object's
 // largest size, over all its frames. None when it has nothing to draw.
-inline juce::MemoryBlock write(const Animation& animation) {
+// `said` is told how much of it is written, 0 to 1.
+inline juce::MemoryBlock write(const Animation& animation, const std::function<void(double)>& said = {}) {
     std::array<float, 3> least {}, most {};
     bool any = false;
     for (const auto& mesh : animation.meshes) {
@@ -254,6 +256,7 @@ inline juce::MemoryBlock write(const Animation& animation) {
         std::vector<std::array<std::int32_t, 3>> last, now;
         std::vector<char> low, high;
         for (std::size_t index = 0; index < animation.meshes.size(); ++index) {
+            if (said) { said(static_cast<double>(index) / static_cast<double>(animation.meshes.size())); }
             const auto& mesh = animation.meshes[index];
             now.resize(mesh.points.size());
             low.clear();
