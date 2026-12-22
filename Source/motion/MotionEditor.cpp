@@ -1285,7 +1285,7 @@ void MotionEditor::refreshCurveList() {
         curveEditor.setContextCurves({});
         return;
     }
-    curveList.setOwner(motion::kindName(target->kind), juce::String(target->name.data(), target->name.size()));
+    curveList.setOwner(motion::kindName(target->kind), juce::String::fromUTF8(target->name.data(), static_cast<int>(target->name.size())));
     std::vector<MotionCurveList::Channel> channels;
     std::map<std::string, juce::Colour> colours;
     for (const auto& name : curveProperties) {

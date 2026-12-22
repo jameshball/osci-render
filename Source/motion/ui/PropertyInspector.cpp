@@ -181,7 +181,7 @@ void MotionPropertyInspector::refresh() {
     // With nothing to name, the panel's own name, quietly.
     const auto unnamed = !editable && !heading.has_value();
     title.setColour(juce::Label::textColourId, unnamed ? osci::Colours::textMuted() : osci::Colours::text());
-    if (!title.isBeingEdited()) { title.setText(editable ? juce::String(found->name.data(), found->name.size()) : heading.has_value() ? heading->first : juce::String("Properties"), juce::dontSendNotification); }
+    if (!title.isBeingEdited()) { title.setText(editable ? juce::String::fromUTF8(found->name.data(), static_cast<int>(found->name.size())) : heading.has_value() ? heading->first : juce::String("Properties"), juce::dontSendNotification); }
     // With several clips selected the header says so; edits apply to the
     // one named.
     auto kindText = !editable ? (heading.has_value() ? heading->second : juce::String()) : found->kind == motion::TargetKind::scope ? juce::String() : found->kind == motion::TargetKind::clip ? sourceKind(target)

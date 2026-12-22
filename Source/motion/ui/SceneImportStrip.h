@@ -15,6 +15,10 @@ public:
         cancel.setName("Cancel 3D scene import");
         // Buttons are as light as the strip is: a shade lighter, to show on it.
         cancel.setColour(juce::TextButton::buttonColourId, osci::Colours::surfaceRaised().interpolatedWith(juce::Colours::white, .08f));
+        // It goes with the strip: the focus it took would go with it, and with
+        // that every shortcut.
+        cancel.setWantsKeyboardFocus(false);
+        cancel.setMouseClickGrabsKeyboardFocus(false);
         cancel.onClick = [this] { if (onCancel) { onCancel(); } };
         addAndMakeVisible(cancel);
         setInterceptsMouseClicks(false, true);

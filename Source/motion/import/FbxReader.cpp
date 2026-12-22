@@ -315,15 +315,15 @@ juce::Result readFbx(const juce::File& file, Scene& scene, const std::atomic<boo
 }
 }
 
-#if defined(__clang__) || defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Weverything"
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
 #elif defined(_MSC_VER)
 #pragma warning(push, 0)
 #endif
 #include "third_party/ufbx/ufbx.c"
-#if defined(__clang__) || defined(__GNUC__)
-#pragma GCC diagnostic pop
+#if defined(__clang__)
+#pragma clang diagnostic pop
 #elif defined(_MSC_VER)
 #pragma warning(pop)
 #endif

@@ -444,7 +444,7 @@ void MotionEditor::editRecorded(const motion::Project& before) {
     }
     const auto what = pendingAnimation.size() == 1 ? setting : groups.size() == 1 ? *groups.begin() : juce::String(static_cast<int>(pendingAnimation.size())) + " settings";
     const auto target = motion::findPropertyTarget(project, *targets.begin());
-    const auto where = targets.size() > 1 ? juce::String(static_cast<int>(targets.size())) + " items" : target.has_value() ? juce::String(target->name.data(), target->name.size()) : juce::String("it");
+    const auto where = targets.size() > 1 ? juce::String(static_cast<int>(targets.size())) + " items" : target.has_value() ? juce::String::fromUTF8(target->name.data(), static_cast<int>(target->name.size())) : juce::String("it");
     statusBar.show(what + " changed for the whole of " + where + ".", MotionStatusBar::Kind::notice, "Animate this change", [this] { animatePending(); });
 }
 

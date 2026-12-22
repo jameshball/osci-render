@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <unordered_map>
@@ -109,9 +110,16 @@ public:
     };
     class Iterator {
     public:
+        // What the standard algorithms ask of one.
+        using iterator_category = std::input_iterator_tag;
+        using value_type = Group;
+        using difference_type = std::ptrdiff_t;
+        using pointer = void;
+        using reference = Group;
         Iterator(const Grouped& of, std::size_t at) : of(&of), at(at) {}
         Group operator*() const { return of->group(at); }
         Iterator& operator++() { ++at; return *this; }
+        Iterator operator++(int) { auto before = *this; ++at; return before; }
         bool operator==(const Iterator& other) const { return at == other.at; }
     private:
         const Grouped* of;

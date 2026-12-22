@@ -864,7 +864,7 @@ void MotionEditor::buildSearchIndex() {
     suggestedSearchIds.clear();
     const auto& project = processor.document.project();
     const auto target = motion::findPropertyTarget(project, selection);
-    selectedSearchName = target.has_value() ? juce::String(target->name.data(), target->name.size()) : juce::String();
+    selectedSearchName = target.has_value() ? juce::String::fromUTF8(target->name.data(), static_cast<int>(target->name.size())) : juce::String();
     for (const auto& track : project.tracks) {
         if (track.id == selection) {
             selectedSearchName = juce::String(track.name);
