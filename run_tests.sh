@@ -111,7 +111,7 @@ SUPPRESSIONS="$ROOT/ci/tsan_suppressions.txt"
 
 if [[ "$SANITIZER" == "tsan" ]]; then
     SAN_CFLAGS="-fsanitize=thread -fno-omit-frame-pointer -g"
-    SAN_LDFLAGS="-fsanitize=thread -Wl,-no_compact_unwind"
+    SAN_LDFLAGS="-fsanitize=thread"
     SAN_LABEL="ThreadSanitizer"
     TSAN_DYLIB=$(find "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang" \
                       -name 'libclang_rt.tsan_osx_dynamic.dylib' 2>/dev/null | head -1)
@@ -124,7 +124,7 @@ if [[ "$SANITIZER" == "tsan" ]]; then
     SAN_GREP="ThreadSanitizer"
 elif [[ "$SANITIZER" == "asan" ]]; then
     SAN_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g"
-    SAN_LDFLAGS="-fsanitize=address -Wl,-no_compact_unwind"
+    SAN_LDFLAGS="-fsanitize=address"
     SAN_LABEL="AddressSanitizer"
     ASAN_DYLIB=$(find "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang" \
                       -name 'libclang_rt.asan_osx_dynamic.dylib' 2>/dev/null | head -1)
