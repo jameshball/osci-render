@@ -68,13 +68,13 @@ private:
     // a file may use one for several, which are told apart by their order.
     template <typename Item, typename LinkOf>
     static void nameApart(std::vector<Item>& items, LinkOf&& linkOf) {
-        std::set<juce::String> all, used;
+        std::set<std::string> all, used;
         for (auto& item : items) { all.insert(linkOf(item).name); }
         for (auto& item : items) {
             auto& link = linkOf(item);
             if (used.insert(link.name).second) { continue; }
             const auto name = link.name;
-            for (int number = 2; all.contains(link.name) || !used.insert(link.name).second; ++number) { link.name = name + " " + juce::String(number); }
+            for (int number = 2; all.contains(link.name) || !used.insert(link.name).second; ++number) { link.name = name + " " + std::to_string(number); }
         }
     }
     // Whether every place is one that can be worked with: a damaged file may
@@ -447,7 +447,7 @@ private:
 
         auto asset = std::make_shared<Asset>();
         asset->name = object.name.isNotEmpty() ? object.name : "Object";
-        asset->sceneObject = {asset->name, motionOf(made.properties, objectMotion), made.start, made.duration};
+        asset->sceneObject = {asset->name.toStdString(), motionOf(made.properties, objectMotion), made.start, made.duration};
         asset->extension = meshanimation::extension;
         asset->data = meshanimation::write(animation);
         animation = {};
@@ -700,13 +700,13 @@ Id addCamera(Project& project, const BuiltCamera& camera, double time, Id group,
     return id;
 }
 
-void addCut(ShortHash& hash, const juce::String& camera, double start, double duration) {
-    hash.add(std::string_view(camera.toStdString()));
+void addCut(ShortHash& hash, const std::string& camera, double start, double duration) {
+    hash.add(std::string_view(camera));
     for (const auto value : {start, duration}) { hash.add(std::round(value * 1.0e5)); }
 }
 // A scene's cuts as they are in a project, from its start, to tell whether
 // they have been changed.
-juce::String cutsOf(const Project& project, Id group, double time) {
+std::string cutsOf(const Project& project, Id group, double time) {
     ShortHash hash;
     for (const auto& cut : project.cameraCuts) {
         const auto camera = std::find_if(project.cameras.begin(), project.cameras.end(), [&](const motion::Camera& item) { return item.id == cut.camera && item.scene == group; });
@@ -748,9 +748,9 @@ Id addTo(Project& project, const BuiltScene& built, double time, const std::func
     Group group;
     group.id = newId();
     group.name = built.name.isNotEmpty() ? built.name.toStdString() : "3D scene";
-    group.scene = {built.file, built.frame.value_or(SceneFrame {}), time, built.modified, {}, {}};
-    for (const auto& object : built.objects) { group.scene.brought.add(object.asset->sceneObject.name); }
-    for (const auto& camera : built.cameras) { group.scene.brought.add(camera.link.name); }
+    group.scene = {built.file.toStdString(), built.frame.value_or(SceneFrame {}), time, built.modified, {}, {}};
+    for (const auto& object : built.objects) { group.scene.brought.push_back(object.asset->sceneObject.name); }
+    for (const auto& camera : built.cameras) { group.scene.brought.push_back(camera.link.name); }
     // An empty project is as long as its first scene.
     const auto empty = std::all_of(project.tracks.begin(), project.tracks.end(), [](const Track& track) { return track.clips.empty(); });
     project.duration = empty ? time + built.duration : std::max(project.duration, time + built.duration);
@@ -811,19 +811,19 @@ Updated update(Project& project, Id id, const BuiltScene& built, const std::func
     Updated result;
     auto* group = findGroup(project, id);
     if (group == nullptr) { return result; }
-    group->scene.file = built.file;
+    group->scene.file = built.file.toStdString();
     group->scene.modified = built.modified;
     const auto brought = group->scene.brought;
-    const auto isNew = [&brought](const juce::String& name) { return !brought.contains(name); };
+    const auto isNew = [&brought](const std::string& name) { return std::find(brought.begin(), brought.end(), name) == brought.end(); };
     // Each of the scene's sources here, by its name in the file.
-    std::map<juce::String, std::shared_ptr<const Asset>> here;
+    std::map<std::string, std::shared_ptr<const Asset>> here;
     // Where its clips start from, most of them: all of it may have been moved.
     std::map<std::int64_t, int> starts;
     for (const auto& track : project.tracks) {
         if (!groupHolds(project, id, track.group)) { continue; }
         for (const auto& clip : track.clips) {
             const auto asset = findAsset(project.assets, clip.asset);
-            if (asset == nullptr || asset->sceneObject.name.isEmpty()) { continue; }
+            if (asset == nullptr || asset->sceneObject.name.empty()) { continue; }
             here.try_emplace(asset->sceneObject.name, asset);
             if (clip.timeBase == ClipTimeBase::seconds && clip.rate == 1) { ++starts[std::llround((clip.start - clip.offset) * 1.0e6)]; }
         }
@@ -933,8 +933,12 @@ Updated update(Project& project, Id id, const BuiltScene& built, const std::func
     for (const auto& [name, asset] : here) {
         if (!built.tooLarge.contains(name) && std::none_of(built.objects.begin(), built.objects.end(), [&name = name](const auto& object) { return object.asset->sceneObject.name == name; })) { result.missing.add(asset->name); }
     }
-    for (const auto& object : built.objects) { group->scene.brought.addIfNotAlreadyThere(object.asset->sceneObject.name); }
-    for (const auto& camera : built.cameras) { group->scene.brought.addIfNotAlreadyThere(camera.link.name); }
+    for (const auto& object : built.objects) {
+        if (isNew(object.asset->sceneObject.name)) { group->scene.brought.push_back(object.asset->sceneObject.name); }
+    }
+    for (const auto& camera : built.cameras) {
+        if (isNew(camera.link.name)) { group->scene.brought.push_back(camera.link.name); }
+    }
     project.duration = std::max(project.duration, until);
     return result;
 }

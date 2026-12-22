@@ -4,7 +4,10 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdint>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace motion {
 // How a 3D scene was placed when it was brought in: its middle, and how much
@@ -18,24 +21,24 @@ struct SceneFrame {
 // What a group of a 3D scene's objects came from, to bring it in again when
 // the file changes. None (no file) for any other group.
 struct SceneLink {
-    juce::String file;
+    std::string file;
     SceneFrame frame;
     double start = 0;
     // When the file read was last saved (milliseconds), to tell a newer one.
-    juce::int64 modified = 0;
+    std::int64_t modified = 0;
     // The objects and cameras it has brought so far, so ones deleted since
     // don't come back; and its cuts as they were made (see cutsOf), to tell
     // whether they have been changed.
-    juce::StringArray brought;
-    juce::String cuts;
+    std::vector<std::string> brought;
+    std::string cuts;
     bool operator==(const SceneLink&) const = default;
-    explicit operator bool() const { return file.isNotEmpty(); }
+    explicit operator bool() const { return !file.empty(); }
 };
 // What an object or camera is called in the file it came from, how it moved
 // there, and when it showed (seconds from the scene's start), to tell whether
 // it has been moved or trimmed by hand since.
 struct SceneObjectLink {
-    juce::String name, motion;
+    std::string name, motion;
     double start = 0, duration = 0;
     bool operator==(const SceneObjectLink&) const = default;
 };
@@ -55,7 +58,11 @@ public:
         for (const auto letter : text) { byte(static_cast<unsigned char>(letter)); }
         byte(256);
     }
-    juce::String text() const { return juce::String::toHexString(static_cast<juce::int64>(hash)); }
+    std::string text() const {
+        std::string hex;
+        for (int shift = 60; shift >= 0; shift -= 4) { hex.push_back("0123456789abcdef"[(hash >> shift) & 15]); }
+        return hex;
+    }
 
 private:
     void byte(std::uint64_t value) { hash = (hash ^ value) * 0x100000001b3ull; }
@@ -63,7 +70,7 @@ private:
 };
 // The values, keys (and how they ease) and links of the properties named.
 template <std::size_t size>
-juce::String motionOf(const PropertyMap& properties, const std::array<std::string_view, size>& names) {
+std::string motionOf(const PropertyMap& properties, const std::array<std::string_view, size>& names) {
     ShortHash hash;
     for (const auto name : names) {
         const auto found = properties.find(std::string(name));

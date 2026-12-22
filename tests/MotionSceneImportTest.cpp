@@ -288,7 +288,7 @@ public:
             expectWithinAbsoluteError(clipOf("Stays")->properties["position.x"].base - was, -3 * built.frame->unit, 1.0e-6, "it goes where the file now has it");
             expectEquals(clipOf("Moved")->properties["position.y"].base, byHand, "what was moved by hand stays there");
             expect(clipOf("Goes") != nullptr && clipOf("New") != nullptr);
-            expectEquals(motion::findGroup(opened, group)->scene.file, juce::String("/scenes/second.blend"));
+            expectEquals(juce::String(motion::findGroup(opened, group)->scene.file), juce::String("/scenes/second.blend"));
             motion::Project twice;
             expect(motion::Document::prepareLoad(motion::Document::save(opened), twice).wasOk());
         }
@@ -361,7 +361,7 @@ public:
             };
             motion::Id next = 1000, group = 0;
             const auto newId = [&next] { return next++; };
-            const auto clipOf = [](motion::Project& project, const juce::String& link) -> motion::Clip* {
+            const auto clipOf = [](motion::Project& project, const std::string& link) -> motion::Clip* {
                 for (auto& track : project.tracks) {
                     const auto asset = motion::findAsset(project.assets, track.clips.front().asset);
                     if (asset != nullptr && asset->sceneObject.name == link) { return &project.tracks.changeById(track.id)->clips.front(); }
@@ -372,9 +372,9 @@ public:
             {
                 auto scene = sceneOf({object("Cube", boxMesh(1)), object("Cube", boxMesh(1)), object("Cube 2", boxMesh(1))}, 1);
                 const auto named = build(scene);
-                expectEquals(named.objects[0].asset->sceneObject.name, juce::String("Cube"));
-                expectEquals(named.objects[1].asset->sceneObject.name, juce::String("Cube 3"));
-                expectEquals(named.objects[2].asset->sceneObject.name, juce::String("Cube 2"), "one with a name of its own keeps it");
+                expectEquals(juce::String(named.objects[0].asset->sceneObject.name), juce::String("Cube"));
+                expectEquals(juce::String(named.objects[1].asset->sceneObject.name), juce::String("Cube 3"));
+                expectEquals(juce::String(named.objects[2].asset->sceneObject.name), juce::String("Cube 2"), "one with a name of its own keeps it");
             }
             {
                 // A source another composition has too stays as it is there.
