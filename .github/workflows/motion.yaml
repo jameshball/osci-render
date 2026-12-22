@@ -100,32 +100,6 @@ jobs:
           source ./ci/setup-env.sh
           source ./ci/test.sh Motion MotionLive MotionBake MotionRaster MotionVideo
 
-      # An unpublished run hands its Windows binaries over for testing on
-      # other Windows machines: the CLI is built here too, after the tests.
-      - name: Build osci-motion-cli (Windows)
-        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && !inputs.publish
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          source ./ci/setup-env.sh
-          eval "$PROJUCER_PATH --resave '$ROOT/osci-motion-cli.jucer'"
-          VS_WHERE="C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
-          MSBUILD_EXE=$("$VS_WHERE" -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe")
-          cd "$ROOT/Builds/MotionCli/VisualStudio2022"
-          "$MSBUILD_EXE" "//m" "osci-motion-cli.sln" "//p:MultiProcessorCompilation=true" "//p:Configuration=Release" "//p:Platform=x64" "//p:PreferredToolArchitecture=x64"
-          find . -name "osci-motion-cli.exe"
-
-      - name: Upload Windows test binaries
-        if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
-        with:
-          name: osci-motion-windows-test
-          retention-days: 7
-          path: |
-            Builds/Test/VisualStudio2022/x64/Release/ConsoleApp/osci-render-test.exe
-            Builds/MotionCli/VisualStudio2022/x64/Release/ConsoleApp/osci-motion-cli.exe
-
       - name: Say it passed
         id: done
         shell: bash
@@ -138,6 +112,7 @@ jobs:
     timeout-minutes: 90
     outputs:
       passed: ${{ steps.done.outputs.passed }}
+      sha256: ${{ steps.seal.outputs.sha256 }}
     steps:
       - name: Fix up git URLs
         run: echo -e '[url "https://github.com/"]\n  insteadOf = "git@github.com:"' >> ~/.gitconfig
@@ -257,23 +232,28 @@ jobs:
         shell: bash
         run: mv "packaging/build/osci-motion.exe" "bin/${OUTPUT_NAME}.exe"
 
-      - name: Upload installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: osci-motion-${{ inputs.platform }}
-          retention-days: 7
-          if-no-files-found: error
-          path: bin/${{ env.OUTPUT_NAME }}.${{ inputs.kind }}
+      # The repository is public, and so is what a run uploads: the installer
+      # goes to the publish job encrypted, and only when it is to be published.
+      - name: Seal installer
+        if: inputs.publish
+        id: seal
+        shell: bash
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+        run: |
+          INSTALLER="bin/${OUTPUT_NAME}.${{ inputs.kind }}"
+          mkdir -p sealed
+          bash ci/seal.sh seal "$INSTALLER" "sealed/installer.sealed"
+          echo "sha256=$(openssl dgst -sha256 "$INSTALLER" | sed 's/.* //')" >> "$GITHUB_OUTPUT"
 
-      # The app itself too, to run as built on a test machine without
-      # installing it.
-      - name: Upload Windows app
-        if: runner.os == 'Windows'
+      - name: Upload sealed installer
+        if: inputs.publish
         uses: actions/upload-artifact@v4
         with:
-          name: osci-motion-windows-app
-          retention-days: 7
-          path: Builds/osci-motion/VisualStudio2022/x64/Release/Standalone Plugin/osci-motion.exe
+          name: osci-motion-${{ inputs.platform }}-sealed
+          retention-days: 1
+          if-no-files-found: error
+          path: sealed/installer.sealed
 
       - name: Say it passed
         id: done
@@ -289,6 +269,9 @@ jobs:
     runs-on: ubuntu-24.04
     continue-on-error: ${{ inputs.os != 'macos-latest' }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
     env:
       PUBLISH_API_TOKEN: ${{ secrets.PUBLISH_API_TOKEN }}
       RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
@@ -297,8 +280,19 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: osci-motion-${{ inputs.platform }}
-          path: bin
+          name: osci-motion-${{ inputs.platform }}-sealed
+          path: sealed
+
+      - name: Open installer
+        shell: bash
+        run: |
+          mkdir -p bin
+          INSTALLER="bin/osci-motion.${{ inputs.kind }}"
+          bash ci/seal.sh open sealed/installer.sealed "$INSTALLER"
+          if [[ "$(openssl dgst -sha256 "$INSTALLER" | sed 's/.* //')" != "${{ needs.build.outputs.sha256 }}" ]]; then
+            echo "::error::the installer isn't the one that was built"
+            exit 1
+          fi
 
       - name: Publish release artifact
         shell: bash
@@ -321,3 +315,12 @@ jobs:
             --artifact-kind "${{ inputs.kind }}" \
             --artifact "bin/osci-motion.${{ inputs.kind }}" \
             --notes "Auto-published by CI from ${GITHUB_SHA}"
+
+      # Kept if publishing failed, so that this job can be run again.
+      - name: Delete sealed installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=osci-motion-${{ inputs.platform }}-sealed" --jq '.artifacts[].id' | while read -r id; do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/$id"
+          done

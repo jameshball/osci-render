@@ -28,7 +28,7 @@ on:
         options: [all, osci-motion, osci-installer]
         default: all
       publish:
-        description: Publish the builds to release-plane (off builds and tests only; osci-motion uploads its builds as run artifacts)
+        description: Publish the builds to release-plane (off builds and tests only)
         type: boolean
         default: true
 
