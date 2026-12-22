@@ -28,6 +28,9 @@ struct Piece {
     // How far behind it is what it stands before, 0 (at it) to 1 (far off, or
     // nothing): how much an outline says.
     double before = 1;
+    // Laid on a surface (a spiral, slices), which curves with it a little:
+    // its corners are cut close, so it still turns at an edge.
+    bool laid = false;
 };
 // A straight stretch of a stroke, over the pieces from `first` to `last` (as
 // they come along it, either way round), how bright it is drawn, and whether
@@ -51,8 +54,17 @@ struct Stroke {
     double worth = 0;
     static double worthOf(double length, bool edge, double before) { return std::min(length, .3) * (edge ? 1.5 : .45 + .55 * before); }
     // The samples a beam needs to draw it at all: its ends lit and dark, and
-    // its corners.
-    double samples() const { return 4 + .6 * static_cast<double>(stretches.size() - 1); }
+    // its corners (see PreparedDrawing::corner; it sweeps through a gentler
+    // turn, which costs it little).
+    double samples() const {
+        double needed = 4;
+        for (std::size_t index = 1; index < stretches.size(); ++index) {
+            const auto along = [](const Stretch& stretch) { return Vec3 {stretch.to.x - stretch.from.x, stretch.to.y - stretch.from.y, stretch.to.z - stretch.from.z}; };
+            const auto a = along(stretches[index - 1]), b = along(stretches[index]);
+            needed += a.dot(b) < .9 * std::sqrt(a.dot(a) * b.dot(b)) ? 1 : .35;
+        }
+        return needed;
+    }
 };
 struct Limits {
     // Strokes shorter than half of this are left out, and ones as long are
@@ -256,7 +268,8 @@ inline std::vector<Stroke> join(std::span<const Piece> pieces, const Limits& lim
         Screen at;
         osci::Point point;
         std::uint32_t piece;
-        bool corner;
+        // How far to either side its corner may be cut: 0 for an edge's.
+        double cut;
     };
     std::vector<Drawn> line, eased;
     std::vector<char> walked(pieces.size(), 0), kept;
@@ -309,10 +322,11 @@ inline std::vector<Stroke> join(std::span<const Piece> pieces, const Limits& lim
         for (std::size_t index = 0; index < path.size(); ++index) {
             if (kept[index] == 0) { continue; }
             const auto after = along[std::min(index, along.size() - 1)], before = along[index > 0 ? index - 1 : 0];
-            line.push_back({path[index], points[index], after, !pieces[after / 2].curves || !pieces[before / 2].curves});
+            const auto cutOf = [](const Piece& piece) { return piece.curves ? std::numeric_limits<double>::infinity() : piece.laid ? 6 * DepthBuffer::pixel : 0.0; };
+            line.push_back({path[index], points[index], after, std::min(cutOf(pieces[after / 2]), cutOf(pieces[before / 2]))});
         }
         // An outline's corners are cut, twice over (Chaikin 1974), so it curves
-        // as the surface it goes round does.
+        // as the surface it goes round does; a laid line's are, but closer.
         for (int pass = 0; pass < 2 && line.size() > 2; ++pass) {
             const auto between = [](const Drawn& a, const Drawn& b, double share) {
                 const auto part = static_cast<float>(share);
@@ -320,17 +334,21 @@ inline std::vector<Stroke> join(std::span<const Piece> pieces, const Limits& lim
                 drawn.at = {a.at.x + (b.at.x - a.at.x) * share, a.at.y + (b.at.y - a.at.y) * share, a.at.w + (b.at.w - a.at.w) * share};
                 drawn.point = osci::Point(a.point.x + (b.point.x - a.point.x) * part, a.point.y + (b.point.y - a.point.y) * part, a.point.z + (b.point.z - a.point.z) * part);
                 drawn.piece = a.piece;
-                drawn.corner = false;
+                drawn.cut = std::min(a.cut, b.cut);
                 return drawn;
             };
             eased.assign(1, line.front());
             for (std::size_t index = 1; index + 1 < line.size(); ++index) {
-                if (line[index].corner) {
-                    eased.push_back(line[index]);
+                const auto& before = line[index - 1];
+                const auto& at = line[index];
+                const auto& after = line[index + 1];
+                if (!(at.cut > 0)) {
+                    eased.push_back(at);
                     continue;
                 }
-                eased.push_back(between(line[index - 1], line[index], .75));
-                eased.push_back(between(line[index], line[index + 1], .25));
+                const auto share = [&at](const Drawn& other) { return std::min(.25, at.cut / std::max(detail::distance(at.at, other.at), 1.0e-9)); };
+                eased.push_back(between(before, at, 1 - share(before)));
+                eased.push_back(between(at, after, share(after)));
             }
             eased.push_back(line.back());
             std::swap(line, eased);

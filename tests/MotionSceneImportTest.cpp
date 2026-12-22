@@ -286,6 +286,23 @@ public:
             const auto least = strokes::leastThatFits({{.3, 10}, {.2, 10}, {.1, 10}}, 25);
             expect(least >= .1 && least < .2, "what is worth least goes first");
             expectEquals(strokes::leastThatFits({{.3, 10}, {.2, 10}}, 25), 0.0, "nothing goes when it all fits");
+
+            // A corner: an edge's stays, a pattern's laid on a surface is cut
+            // close to it, and takes the beam little longer.
+            const auto turning = [&](bool laid) {
+                std::vector<strokes::Piece> corner;
+                corner.push_back({point(-.5, 0), point(0, 0), {-.5, 0, 1}, {0, 0, 1}});
+                corner.push_back({point(0, 0), point(0, .5), {0, 0, 1}, {0, .5, 1}});
+                for (auto& piece : corner) { piece.laid = laid; }
+                return strokes::join(corner, limits).front();
+            };
+            const auto edge = turning(false), laid = turning(true);
+            expectEquals(static_cast<int>(edge.stretches.size()), 2, "an edge turns at its corner");
+            expect(laid.stretches.size() > 2, "a laid line curves round it");
+            double furthest = 0;
+            for (const auto& stretch : laid.stretches) { furthest = std::max(furthest, std::min(std::abs(static_cast<double>(stretch.from.x)), .5 - std::abs(static_cast<double>(stretch.from.x)))); }
+            expect(furthest < .03, "and only near it");
+            expect(laid.samples() < edge.samples() + 2, "for few more samples");
         }
 
         beginTest("A dense scene fits the beam");

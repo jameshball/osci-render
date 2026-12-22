@@ -484,11 +484,13 @@ struct Climb {
             if (value > 1.0e299) { value = 0; }
             climb.highest = std::max(climb.highest, value);
         }
-        // All the way round: back to the lowest points from inside.
+        // All the way round: back to the lowest points from inside. A step in
+        // to somewhere not far up (a rocket's base, a little hollow) is no
+        // way round, which is as long as any climb.
         std::vector<double> back;
         for (std::uint32_t point = 0; point < points.size(); ++point) {
             for (const auto& [other, length] : next[point]) {
-                if (inward(point, other)) { back.push_back(up[other] + length); }
+                if (inward(point, other) && up[other] + length > climb.highest * .75) { back.push_back(up[other] + length); }
             }
         }
         if (!back.empty()) {

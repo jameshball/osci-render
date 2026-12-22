@@ -55,8 +55,8 @@ private:
         bool cut;
         LineNormals normals;
         double brightness = 1;
-        // Part of its surface's outline.
-        bool outline = false;
+        // Part of its surface's outline, or of a pattern laid on it.
+        bool outline = false, laid = false;
     };
 
     bool cancelled() const { return cancel != nullptr && cancel->load(std::memory_order_relaxed); }
@@ -674,8 +674,9 @@ private:
             auto* shape = item.drawing->shape(index);
             if (shape == nullptr || !(shape->length() > 0)) { continue; }
             const auto outline = item.styled != nullptr && index >= item.styled->eyeOnlyFrom;
+            const auto laid = item.styled != nullptr && !outline && index >= item.styled->laidFrom;
             if (!hiding) {
-                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape), outline});
+                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape), outline, laid});
                 continue;
             }
             const auto line = dynamic_cast<osci::Line*>(shape) != nullptr;
@@ -714,15 +715,15 @@ private:
                 visibleRuns([&](double t) { return screen(eye(*item.clip, shape->nextVector(static_cast<float>(t)))); }, length);
             }
             if (runs.size() == 1 && runs.front().first <= 0 && runs.front().second >= 1) {
-                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape), outline});
+                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape), outline, laid});
                 continue;
             }
             lost = true;
             const auto keep = [&](double a, double b, double brightness) {
                 if (line) {
-                    kept.push_back({std::make_unique<osci::Line>(shape->nextVector(static_cast<float>(a)), shape->nextVector(static_cast<float>(b))), true, normalsOf(surface, index).part(a, b), brightness, outline});
+                    kept.push_back({std::make_unique<osci::Line>(shape->nextVector(static_cast<float>(a)), shape->nextVector(static_cast<float>(b))), true, normalsOf(surface, index).part(a, b), brightness, outline, laid});
                 } else {
-                    kept.push_back({std::make_unique<ShapePart>(*shape, item.styled != nullptr ? std::shared_ptr<const void>(item.styled->drawing) : std::shared_ptr<const void>(item.source), static_cast<float>(a), static_cast<float>(b)), true, normalsOf(surface, index).part(a, b), brightness, outline});
+                    kept.push_back({std::make_unique<ShapePart>(*shape, item.styled != nullptr ? std::shared_ptr<const void>(item.styled->drawing) : std::shared_ptr<const void>(item.source), static_cast<float>(a), static_cast<float>(b)), true, normalsOf(surface, index).part(a, b), brightness, outline, laid});
                 }
             };
             eachRun([&](double a, double b, double brightness) { keep(a, b, brightnessOf(shape) * brightness); });
@@ -806,7 +807,7 @@ private:
                 const auto a = shape.nextVector(0), b = shape.nextVector(1);
                 const auto start = onFrame(*item.clip, a), end = onFrame(*item.clip, b);
                 if (!start.has_value() || !end.has_value()) { continue; }
-                pieces.push_back({a, b, *start, *end, kept[index].outline, kept[index].outline ? standsBefore(*start, *end) : 1.0});
+                pieces.push_back({a, b, *start, *end, kept[index].outline, kept[index].outline ? standsBefore(*start, *end) : 1.0, kept[index].laid});
                 found.from.push_back(index);
             }
             strokes::dropDoubled(pieces, found.from);
