@@ -664,6 +664,9 @@ void MotionEditor::timerCallback() {
         const auto beamRate = processor.document.mainProject().beam.frequencyAt(processor.position.load());
         const auto layers = processor.beamLayers.load(std::memory_order_relaxed);
         const auto simplified = processor.beamSimplified.load(std::memory_order_relaxed);
+        const auto bake = processor.hiddenLineBake();
+        const auto prepared = bake == nullptr || bake->state(bake->frameOf(processor.position.load())) == motion::hidden::Bake::State::done;
+        const auto overloading = simplified && prepared && (processor.playing.load() || layers > 0);
         const auto dot = motion::style::dot();
         // A short line of what is out of the ordinary, beside the rates; its
         // tooltip says the rest. The timeline's ruler shows the bake itself.
@@ -676,8 +679,7 @@ void MotionEditor::timerCallback() {
         if (processor.playing.load() || layers > 0) {
             details.add("Drawing " + juce::String(layers) + (layers == 1 ? " object" : " objects"));
             // Too much to draw in a cycle: its shortest strokes are left out.
-            if (simplified) {
-                overloadSeenAt = juce::Time::getMillisecondCounterHiRes();
+            if (overloading) {
                 details.add("Simplified to fit: too much to draw in one cycle of the beam, so the shortest strokes are left out (a higher sample rate draws more)");
             }
         }
@@ -698,9 +700,7 @@ void MotionEditor::timerCallback() {
                 details.add("Every frame baked: " + baked.joinIntoString(", "));
             }
         }
-        // Overloaded until a moment has passed with nothing simplified, so
-        // the mark doesn't flicker as frames come and go.
-        statusBar.setOverloaded(juce::Time::getMillisecondCounterHiRes() - overloadSeenAt < 1500);
+        statusBar.setOverloaded(overloadMark.update(overloading, prepared, juce::Time::getMillisecondCounterHiRes()));
         statusBar.setStatistics(line.joinIntoString(dot), details.joinIntoString("\n"));
     }
     processor.collectPreparedState();

@@ -21,6 +21,16 @@ public:
             return action->isVisible() ? action->getButtonText() : juce::String();
         };
 
+        beginTest("The beam is only said to be overloaded by frames that are prepared");
+        {
+            MotionOverloadMark mark;
+            for (int step = 0; step < 100; ++step) { expect(!mark.update(true, false, step * 33.0), "not while they still draw every line"); }
+            expect(!mark.update(true, true, 3300), "nor by what was drawn just before one was");
+            expect(mark.update(true, true, 3333), "but by one that is, and still too much");
+            expect(mark.update(false, true, 4000) && mark.update(true, false, 4700), "for a moment after");
+            expect(!mark.update(true, false, 4900));
+        }
+
         beginTest("A problem during a task shows at once, and the task's line comes back when it goes");
         {
             MotionStatusBar bar;

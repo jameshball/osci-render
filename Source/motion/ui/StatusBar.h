@@ -8,6 +8,24 @@
 // button to act on it when there is something to do, and live beam
 // statistics on the right, led by a small red mark while frames are more
 // than the beam has time to draw.
+// Whether to say the beam is overloaded: frames leave strokes out to fit, and
+// have been prepared (their hidden lines removed). One that hasn't draws every
+// line it has for now, which says nothing of how it will be. It is said until
+// a moment has passed without, so it doesn't flicker as frames come and go.
+class MotionOverloadMark {
+public:
+    bool update(bool simplified, bool prepared, double milliseconds) {
+        // What is drawn may still be of the moment before: prepared twice.
+        if (simplified && prepared && wasPrepared) { seen = milliseconds; }
+        wasPrepared = prepared;
+        return milliseconds - seen < 1500;
+    }
+
+private:
+    bool wasPrepared = false;
+    double seen = -1.0e9;
+};
+
 class MotionStatusBar final : public juce::Component, private juce::Timer {
 public:
     enum class Kind { notice, warning, error };

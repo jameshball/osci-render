@@ -723,7 +723,7 @@ private:
     MotionStatusBar statusBar;
     // Errors and warnings, raised above the status bar so they're seen.
     // When a frame was last simplified to fit the beam's time.
-    double overloadSeenAt = -1.0e9;
+    MotionOverloadMark overloadMark;
     motion::Id selection = 0;
     motion::Id curveTarget = 0;
     std::string curvePropertyName = "position.x";
