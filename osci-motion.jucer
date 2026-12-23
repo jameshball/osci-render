@@ -541,6 +541,8 @@
       <FILE id="MotCliDiff" name="SignalDiff.h" compile="0" resource="0"
             file="Source/motion/cli/SignalDiff.h"/>
       <FILE id="MotCliRecipe" name="Recipe.h" compile="0" resource="0" file="Source/motion/cli/Recipe.h"/>
+      <FILE id="MotCliProps" name="PropertyReference.h" compile="0" resource="0"
+            file="Source/motion/cli/PropertyReference.h"/>
       <FILE id="MotCliScope" name="ScopeRender.h" compile="0" resource="0"
             file="Source/motion/cli/ScopeRender.h"/>
       <FILE id="MotMotionEditorSourcescpp" name="MotionEditorSources.cpp"

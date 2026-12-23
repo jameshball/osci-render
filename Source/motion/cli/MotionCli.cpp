@@ -3,6 +3,7 @@
 #include "FrameStats.h"
 #include "SignalDiff.h"
 #include "ScopeRender.h"
+#include "PropertyReference.h"
 #include "../export/SignalExporter.h"
 #include "../../video/VideoEncodingConstants.h"
 
@@ -456,23 +457,52 @@ void check(const juce::ArgumentList& args) {
     say(juce::String(same) + " same, " + juce::String(changed) + (update ? " updated, " : " changed, ") + juce::String(added) + " new, " + juce::String(failed) + " failed");
     if (failed > 0 || (changed > 0 && !update)) { juce::ConsoleApplication::fail({}); }
 }
+
+// What a recipe can use, or all that one thing in it has to set.
+void properties(const juce::ArgumentList& args) {
+    const auto names = positional(args);
+    if (names.isEmpty()) {
+        std::cout << PropertyReference::list();
+        return;
+    }
+    const auto found = PropertyReference::of(names[0]);
+    if (found.isEmpty()) { juce::ConsoleApplication::fail("Nothing is called \"" + names[0] + "\". \"osci-motion properties\" lists what there is."); }
+    std::cout << found;
+}
+
+bool isNamed(const juce::ConsoleApplication::Command& command, const juce::String& name) { return juce::StringArray::fromTokens(command.commandOption, "|", {}).contains(name); }
+
+// Every command, or all about the one named.
+void help(const juce::ConsoleApplication& app, const juce::String& name, const juce::ArgumentList& args) {
+    for (const auto& command : app.getCommands()) {
+        if (name.isNotEmpty() && !name.startsWith("-") && name != "help" && isNamed(command, name)) {
+            app.printCommandDetails(args, command);
+            return;
+        }
+    }
+    say("osci-motion makes and draws projects from the terminal, as Export draws them. Without a command, it opens the app.\n"
+        "Times are in seconds. --rate=Hz sets the sample rate (the project's own unless given).\n");
+    app.printCommandList(args);
+}
 }
 
 namespace motion::cli {
 bool isCommand(const juce::ArgumentList& arguments) {
-    if (arguments.size() == 0) { return false; }
-    const auto first = arguments[0].text;
-    return std::any_of(std::begin(commandNames), std::end(commandNames), [&first](const char* name) { return first == name; });
+    return arguments.size() > 0 && meansCommand(arguments[0].text.toStdString());
 }
 
 int run(const juce::ArgumentList& arguments) {
     const juce::ScopedJuceInitialiser_GUI initialiser;
     juce::ConsoleApplication app;
-    app.addHelpCommand("--help|-h", "osci-motion: draws projects offline, as Export draws them. Without a command, opens the app.\n"
-        "Times are in seconds; --rate=Hz sets the sample rate (the project's own).", false);
+    // "help render" and "render --help" say all there is about one command.
+    app.addCommand({"help|--help|-h", "help [command]", "Lists the commands, or says more about one.", {}, [&app](const juce::ArgumentList& args) { help(app, args.size() > 1 ? args[1].text : juce::String(), args); }});
+    app.addCommand({"--version", "--version", "Prints the version.", {}, [](const juce::ArgumentList&) { say("osci-motion " + juce::String(ProjectInfo::versionString)); }});
     app.addCommand({"make", "make <scene.recipe.json> [--out=scene.osci-motion]",
         "Makes a project from a recipe: objects from generators or files, their properties and keys, a camera.",
-        "Every command takes a recipe wherever it takes a project. See Source/motion/cli/Recipe.h for the format.", make});
+        "A recipe is a project written as text. Every command takes one wherever it takes a project.\n"
+        "How to write one: https://osci-render.com/motion/recipes", make});
+    app.addCommand({"properties", "properties [name]",
+        "What a recipe can use: every object, effect and light preset, or all that one of them has to set.", {}, properties});
     app.addCommand({"render", "render <project> [--out=signal.wav] [--output=xy|xyz|xyz-inverted|xyrgb] [--previews=folder [--sheet] [--frames=N | --at=t1,t2] [--whole | --video=file.mp4]] [--rate=Hz]",
         "Writes the beam's signal (XYRGB unless --output; beside the project unless --out), and pictures of frames as the Preview shows them.",
         "With --previews and no --out, writes only the pictures, rendered by the app: a short stretch up to each frame, in seconds,\n"
@@ -489,6 +519,16 @@ int run(const juce::ArgumentList& arguments) {
         "Where the corners of each clip's shapes are on screen (-1 to 1 across the picture), as JSON.", {}, points});
     app.addCommand({"check", "check <folder> [--update] [--frames=N] [--rate=Hz]",
         "Draws every project and recipe under a folder and compares each with the stats kept beside it.", {}, check});
-    return app.findAndRunCommand(arguments);
+    const auto named = arguments[0].text;
+    const auto& commands = app.getCommands();
+    if (std::none_of(commands.begin(), commands.end(), [&named](const auto& command) { return isNamed(command, named); })) {
+        std::cerr << "There is no command \"" << named << "\". \"osci-motion help\" lists them." << std::endl;
+        return 1;
+    }
+    if (arguments.containsOption("--help|-h")) {
+        help(app, named, arguments);
+        return 0;
+    }
+    return app.findAndRunCommand(arguments, true);
 }
 }

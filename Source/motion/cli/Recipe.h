@@ -98,9 +98,9 @@ inline juce::File appFFmpeg() {
 // many times bigger it's made ({"unit": 1} keeps the file's own measurements):
 //   "scene": {"file": "launch.osciscene", "place": {"x": 0, "y": 1, "z": 0, "unit": 0.5}}
 // Files are found beside the recipe.
-// A property its target hasn't got, a value outside the property's range, or
-// a name two things share where one is meant, is a mistake that would draw
-// something else without saying so: it fails, naming every one it finds.
+// A field or a property that doesn't exist, a value outside the property's
+// range, or a name two things share where one is meant, is a mistake that
+// would draw something else without saying so: it fails, naming it.
 class Recipe {
 public:
     // Recipes are named <scene>.recipe.json.
@@ -127,6 +127,8 @@ private:
 
     juce::Result make(const juce::var& recipe) {
         if (!recipe.isObject()) { return juce::Result::fail("A recipe is a JSON object."); }
+        const auto known = onlyHas(recipe, {"name", "description", "picture", "duration", "fps", "bpm", "beatsPerBar", "timeDisplay", "sampleRate", "export", "define", "beam", "groups", "scene", "objects", "camera", "cameras", "cuts", "effects", "modulators"});
+        if (known.failed()) { return known; }
         if (recipe.hasProperty("name")) { project.name = recipe["name"].toString(); }
         // What it is, under its name on the start screen.
         project.description = recipe["description"].toString().trim();
@@ -146,6 +148,8 @@ private:
         // How it exports: {"width", "height", "codec", "crf", "soundtrack"}.
         const auto& exporting = recipe["export"];
         if (exporting.isObject()) {
+            const auto exportKnown = onlyHas(exporting, {"width", "height", "codec", "crf", "soundtrack"});
+            if (exportKnown.failed()) { return juce::Result::fail("export: " + exportKnown.getErrorMessage()); }
             auto& settings = project.exportSettings;
             settings.width = static_cast<int>(number(exporting, "width", settings.width));
             settings.height = static_cast<int>(number(exporting, "height", settings.height));
@@ -201,6 +205,8 @@ private:
         const auto* cuts = recipe["cuts"].getArray();
         if (cuts != nullptr) {
             for (const auto& item : *cuts) {
+                const auto cutKnown = onlyHas(item, {"camera", "start", "duration"});
+                if (cutKnown.failed()) { return juce::Result::fail("cuts: " + cutKnown.getErrorMessage()); }
                 const auto missing = "A cut is to a camera by its name, not \"" + item["camera"].toString() + "\".";
                 Id camera = 0;
                 const auto found = meant(item["camera"].toString(), missing, camera);
@@ -273,7 +279,7 @@ private:
         for (const auto& route : project.routes) {
             if (!specFor(project, route.target, route.property).has_value()) { problems.addIfNotAlreadyThere("A modulator drives \"" + juce::String(route.property) + "\", which its target hasn't got"); }
         }
-        return problems.isEmpty() ? juce::Result::ok() : juce::Result::fail(problems.joinIntoString("; ") + ".");
+        return problems.isEmpty() ? juce::Result::ok() : juce::Result::fail(problems.joinIntoString("; ") + ". \"osci-motion properties <name>\" lists what something has.");
     }
 
     // What a name is given to: only one thing, if anything is to be meant by it.
@@ -288,11 +294,26 @@ private:
         return juce::Result::ok();
     }
 
+    // A field nothing reads would be left out of what is drawn without saying
+    // so (a misspelt "keys"), so it is a mistake.
+    static juce::Result onlyHas(const juce::var& given, std::initializer_list<const char*> fields) {
+        const auto* object = given.getDynamicObject();
+        if (object == nullptr) { return juce::Result::ok(); }
+        juce::StringArray known;
+        for (const auto* field : fields) { known.add(field); }
+        for (const auto& [name, value] : object->getProperties()) {
+            if (!known.contains(name.toString())) { return juce::Result::fail("There is no \"" + name.toString() + "\" here. It can have " + known.joinIntoString(", ") + "."); }
+        }
+        return juce::Result::ok();
+    }
+
     static double number(const juce::var& object, const char* name, double otherwise) {
         return object.hasProperty(name) ? static_cast<double>(object[name]) : otherwise;
     }
 
     juce::Result addScene(const juce::var& settings, bool timed) {
+        const auto known = onlyHas(settings, {"file", "skip", "looks", "place"});
+        if (known.failed()) { return known; }
         const auto file = folder.getChildFile(settings["file"].toString());
         scene3d::Scene scene;
         const auto read = file.hasFileExtension("fbx") ? scene3d::readFbx(file, scene) : scene3d::SceneFile::read(file, scene);
@@ -304,6 +325,8 @@ private:
         std::optional<SceneFrame> place;
         if (settings.hasProperty("place")) {
             const auto& wanted = settings["place"];
+            const auto placeKnown = onlyHas(wanted, {"x", "y", "z", "unit"});
+            if (placeKnown.failed()) { return juce::Result::fail("place: " + placeKnown.getErrorMessage()); }
             place = SceneFrame {number(wanted, "x", 0), number(wanted, "y", 0), number(wanted, "z", 0), number(wanted, "unit", 1)};
             if (!place->valid()) { return juce::Result::fail("A scene's \"unit\" is more than 0."); }
         }
@@ -331,6 +354,8 @@ private:
     }
 
     juce::Result addGroup(const juce::var& settings) {
+        const auto known = onlyHas(settings, {"name", "parent", "properties", "keys", "effects"});
+        if (known.failed()) { return known; }
         Group group;
         group.id = next++;
         const auto name = settings["name"].toString();
@@ -366,6 +391,8 @@ private:
     }
 
     juce::Result addObject(const juce::var& object) {
+        const auto known = onlyHas(object, {"name", "generator", "file", "text", "typography", "preset", "start", "duration", "offset", "rate", "track", "group", "properties", "keys", "effects", "fractalDepth", "bake", "raster"});
+        if (known.failed()) { return known; }
         auto asset = std::make_shared<Asset>();
         asset->id = next++;
         const auto generator = object["generator"].toString();
@@ -403,6 +430,8 @@ private:
         // How a script is run to draw it.
         const auto& bake = object["bake"];
         if (bake.isObject()) {
+            const auto bakeKnown = onlyHas(bake, {"duration", "frameRate", "pointsPerFrame"});
+            if (bakeKnown.failed()) { return juce::Result::fail("bake: " + bakeKnown.getErrorMessage()); }
             asset->bakeSettings.duration = number(bake, "duration", asset->bakeSettings.duration);
             asset->bakeSettings.frameRate = number(bake, "frameRate", asset->bakeSettings.frameRate);
             asset->bakeSettings.pointsPerFrame = static_cast<int>(number(bake, "pointsPerFrame", asset->bakeSettings.pointsPerFrame));
@@ -412,6 +441,8 @@ private:
         // How an image or a video is traced.
         const auto& raster = object["raster"];
         if (raster.isObject()) {
+            const auto rasterKnown = onlyHas(raster, {"mode", "shading", "threshold", "invert", "resolution", "pointsPerFrame", "frameRate"});
+            if (rasterKnown.failed()) { return juce::Result::fail("raster: " + rasterKnown.getErrorMessage()); }
             auto& settings = asset->rasterSettings;
             const auto mode = raster.getProperty("mode", "contours").toString();
             if (mode != "contours" && mode != "scanlines" && mode != "hilbert") { return juce::Result::fail("A raster's mode is contours, scanlines or hilbert."); }
@@ -479,6 +510,8 @@ private:
     }
 
     juce::Result addCamera(const juce::var& settings) {
+        const auto known = onlyHas(settings, {"name", "lookAt", "group", "path", "properties", "keys"});
+        if (known.failed()) { return known; }
         Camera camera;
         camera.id = next++;
         const auto target = settings["lookAt"].toString();
@@ -502,6 +535,8 @@ private:
     }
 
     juce::Result addModulator(const juce::var& settings) {
+        const auto known = onlyHas(settings, {"name", "waveform", "rate", "beats", "phase", "band", "routes"});
+        if (known.failed()) { return known; }
         Modulator modulator;
         modulator.id = next++;
         modulator.name = settings["name"].toString().toStdString();
@@ -529,6 +564,8 @@ private:
         const auto* routes = settings["routes"].getArray();
         if (routes == nullptr || routes->isEmpty()) { return juce::Result::fail("A modulator needs \"routes\" to drive."); }
         for (const auto& item : *routes) {
+            const auto routeKnown = onlyHas(item, {"to", "property", "amount", "mode"});
+            if (routeKnown.failed()) { return juce::Result::fail("routes: " + routeKnown.getErrorMessage()); }
             const auto to = item["to"].toString();
             ModulationRoute route;
             const auto target = meant(to, "There is no object \"" + to + "\" to drive (or a camera, or \"scope\").", route.target);
@@ -550,6 +587,8 @@ private:
         const auto* items = list.getArray();
         if (items == nullptr) { return juce::Result::fail("Effects are a list of {\"type\", \"properties\", \"keys\"}."); }
         for (const auto& item : *items) {
+            const auto effectKnown = onlyHas(item, {"type", "name", "properties", "keys"});
+            if (effectKnown.failed()) { return effectKnown; }
             const auto type = item["type"].toString();
             const auto* definition = effectDefinition(type.toStdString());
             if (definition == nullptr) { return juce::Result::fail("There is no effect \"" + type + "\"."); }
@@ -574,6 +613,8 @@ private:
         if (!given.isObject()) {
             return juce::Result::ok();
         }
+        const auto known = onlyHas(given, {"family", "bold", "italic", "align", "lineSpacing", "tracking", "animation", "characterDelay", "characterDuration", "hold", "amount"});
+        if (known.failed()) { return juce::Result::fail("typography: " + known.getErrorMessage()); }
         settings.family = given["family"].toString();
         settings.style = (static_cast<bool>(given["bold"]) ? TextSettings::bold : 0) | (static_cast<bool>(given["italic"]) ? TextSettings::italic : 0);
         const auto align = given["align"].toString();
@@ -645,6 +686,8 @@ private:
     // An expression of t keyed every so often from 0 to `duration`, each key
     // with the curve's slope there.
     juce::Result expressionKeys(Curve& curve, const juce::var& keys, double duration) const {
+        const auto known = onlyHas(keys, {"expression", "every"});
+        if (known.failed()) { return known; }
         Formula at;
         const auto parsed = formula(keys["expression"].toString(), at);
         if (parsed.failed()) { return parsed; }
@@ -666,6 +709,8 @@ private:
     // expressions of t, keyed every so often as its position and the turn
     // that faces it there (its yaw unwound, so a whole turn goes round).
     juce::Result cameraPath(Camera& camera, const juce::var& path) const {
+        const auto known = onlyHas(path, {"position", "look", "every"});
+        if (known.failed()) { return known; }
         const auto* position = path["position"].getArray();
         const auto* look = path["look"].getArray();
         if (position == nullptr || look == nullptr || position->size() != 3 || look->size() != 3) { return juce::Result::fail("A path has \"position\" and \"look\", each three expressions (x, y, z)."); }

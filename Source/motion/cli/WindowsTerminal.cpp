@@ -14,12 +14,11 @@
 #include "CommandNames.h"
 
 namespace {
-bool isCommand(const wchar_t* argument) {
-    for (const auto* name : motion::cli::commandNames) {
-        std::wstring wide(name, name + std::char_traits<char>::length(name));
-        if (wide == argument) { return true; }
-    }
-    return false;
+// Commands are plain ASCII, so anything else is a file to open.
+bool isCommand(std::wstring_view argument) {
+    std::string plain;
+    for (const auto c : argument) { plain += c < 128 ? static_cast<char>(c) : '.'; }
+    return motion::cli::meansCommand(plain);
 }
 
 // What follows the program's own name, exactly as it was typed.
