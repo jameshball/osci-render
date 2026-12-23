@@ -373,9 +373,12 @@ void MotionEditor::handleCommandLine(const juce::String& commandLine) {
             failCommandLineRender("pass an existing .osci-motion project after --render-video <output>.");
             return;
         }
-        // The render is of that project alone: unsaved work open here isn't
-        // discarded or rendered in its place.
-        if (processor.document.unsaved()) {
+        // The render is of that project alone. What is open in a launch that
+        // only renders is the last session, which is kept as it was, so its
+        // unsaved changes are no matter; an app in use may not lose its own.
+        if (!launched) {
+            processor.document.markSaved();
+        } else if (processor.document.unsaved()) {
             failCommandLineRender("the open project has unsaved changes; save it first.");
             return;
         }
