@@ -43,6 +43,7 @@ Name: "deletefiles"; Description: "Remove any existing settings (Clean installat
 
 [Files]
 Source: "{#MyAppStandaloneSource}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StringChange(MyAppStandaloneSource, '.exe', '.com')}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#TextureInteropSpoutLibrarySource}"; DestDir: "{commonappdata}\osci-render"; DestName: "SpoutLibrary.dll"; Flags: ignoreversion
 
 [InstallDelete]

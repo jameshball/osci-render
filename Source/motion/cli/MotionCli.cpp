@@ -1,4 +1,5 @@
 #include "MotionCli.h"
+#include "CommandNames.h"
 #include "FrameStats.h"
 #include "SignalDiff.h"
 #include "ScopeRender.h"
@@ -461,8 +462,7 @@ namespace motion::cli {
 bool isCommand(const juce::ArgumentList& arguments) {
     if (arguments.size() == 0) { return false; }
     const auto first = arguments[0].text;
-    static const juce::StringArray commands {"--help", "-h", "make", "render", "video", "stats", "diff", "frame", "points", "check"};
-    return commands.contains(first);
+    return std::any_of(std::begin(commandNames), std::end(commandNames), [&first](const char* name) { return first == name; });
 }
 
 int run(const juce::ArgumentList& arguments) {
