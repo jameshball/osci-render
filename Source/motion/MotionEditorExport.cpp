@@ -408,7 +408,7 @@ void MotionEditor::continueCommandLineRender() {
     sliderBakes.update();
     if (sliderBakes.busy()) { return; }
     commandLineRenderStarted = true;
-    if (!processor.ensureFFmpegExists()) { failCommandLineRender("FFmpeg is unavailable."); return; }
+    if (!processor.ensureFFmpegExists()) { failCommandLineRender("FFmpeg isn't installed. Open osci-motion and export a video once, and it will download it."); return; }
     std::shared_ptr<OfflineVisualiserParameters> beamSnapshot;
     try {
         beamSnapshot = std::make_shared<OfflineVisualiserParameters>(processor.visualiserParameters, OfflineVisualiserParameters::ExternalModulation::replace);

@@ -60,9 +60,14 @@ int wmain(int argc, wchar_t* argv[]) {
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
         AssignProcessToJobObject(job, process.hProcess);
+        // It writes UTF-8, which this terminal has to be told to show names
+        // with accents; what it had is put back.
+        const auto shown = GetConsoleOutputCP();
+        SetConsoleOutputCP(CP_UTF8);
         ResumeThread(process.hThread);
         WaitForSingleObject(process.hProcess, INFINITE);
         GetExitCodeProcess(process.hProcess, &result);
+        if (shown != 0) { SetConsoleOutputCP(shown); }
     }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
