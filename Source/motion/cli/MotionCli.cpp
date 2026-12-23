@@ -1,4 +1,4 @@
-#include <JuceHeader.h>
+#include "MotionCli.h"
 #include "FrameStats.h"
 #include "SignalDiff.h"
 #include "ScopeRender.h"
@@ -141,7 +141,7 @@ juce::File renderVideo(const juce::ArgumentList& args, const juce::File& project
     say("Rendering " + project.getFileName() + (stills.empty() ? juce::String() : " (" + juce::String(static_cast<int>(stills.size())) + " stills)") + " with the app...");
     const auto start = juce::Time::getMillisecondCounterHiRes();
     juce::String said;
-    const auto rendered = ScopeRender::video(project, destination, ScopeRender::app(args.getValueForOption("--app")), stills, &said);
+    const auto rendered = ScopeRender::video(project, destination, stills, &said);
     if (rendered.failed()) { juce::ConsoleApplication::fail(rendered.getErrorMessage()); }
     // The rate it rendered at, as the app said.
     for (const auto& line : juce::StringArray::fromLines(said)) {
@@ -457,19 +457,27 @@ void check(const juce::ArgumentList& args) {
 }
 }
 
-int main(int argc, char* argv[]) {
+namespace motion::cli {
+bool isCommand(const juce::ArgumentList& arguments) {
+    if (arguments.size() == 0) { return false; }
+    const auto first = arguments[0].text;
+    static const juce::StringArray commands {"--help", "-h", "make", "render", "video", "stats", "diff", "frame", "points", "check"};
+    return commands.contains(first);
+}
+
+int run(const juce::ArgumentList& arguments) {
     const juce::ScopedJuceInitialiser_GUI initialiser;
     juce::ConsoleApplication app;
-    app.addHelpCommand("--help|-h", "osci-motion-cli: draws osci-motion projects offline, as Export draws them.\n"
-        "Times are in seconds; --rate=Hz sets the sample rate (the project's own).", true);
+    app.addHelpCommand("--help|-h", "osci-motion: draws projects offline, as Export draws them. Without a command, opens the app.\n"
+        "Times are in seconds; --rate=Hz sets the sample rate (the project's own).", false);
     app.addCommand({"make", "make <scene.recipe.json> [--out=scene.osci-motion]",
         "Makes a project from a recipe: objects from generators or files, their properties and keys, a camera.",
         "Every command takes a recipe wherever it takes a project. See Source/motion/cli/Recipe.h for the format.", make});
-    app.addCommand({"render", "render <project> [--out=signal.wav] [--output=xy|xyz|xyz-inverted|xyrgb] [--previews=folder [--sheet] [--frames=N | --at=t1,t2] [--whole | --video=file.mp4] [--app=osci-motion.app]] [--rate=Hz]",
+    app.addCommand({"render", "render <project> [--out=signal.wav] [--output=xy|xyz|xyz-inverted|xyrgb] [--previews=folder [--sheet] [--frames=N | --at=t1,t2] [--whole | --video=file.mp4]] [--rate=Hz]",
         "Writes the beam's signal (XYRGB unless --output; beside the project unless --out), and pictures of frames as the Preview shows them.",
         "With --previews and no --out, writes only the pictures, rendered by the app: a short stretch up to each frame, in seconds,\n"
         "or with --whole a video of all of it, kept in that folder (--video takes them from one rendered before). --sheet puts them on one image.", render});
-    app.addCommand({"video", "video <project> [--out=file.mp4|.mov, as its codec has it] [--app=osci-motion.app]",
+    app.addCommand({"video", "video <project> [--out=file.mp4|.mov, as its codec has it]",
         "Renders the project to video with the app, as Export does.", {}, video});
     app.addCommand({"stats", "stats <project> [--frames=N | --at=t1,t2] [--json] [--rate=Hz]",
         "Each frame's beam in numbers: drawn and travelled length, brightness, a fingerprint of its samples.", {}, stats});
@@ -481,5 +489,6 @@ int main(int argc, char* argv[]) {
         "Where the corners of each clip's shapes are on screen (-1 to 1 across the picture), as JSON.", {}, points});
     app.addCommand({"check", "check <folder> [--update] [--frames=N] [--rate=Hz]",
         "Draws every project and recipe under a folder and compares each with the stats kept beside it.", {}, check});
-    return app.findAndRunCommand(argc, argv);
+    return app.findAndRunCommand(arguments);
+}
 }

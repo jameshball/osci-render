@@ -8,30 +8,15 @@ namespace motion::cli {
 // does (its beam, glow and persistence), and stills are taken from the video.
 // One renderer, never a likeness of it.
 struct ScopeRender {
-    // The app to render with: `given` (--app), else $OSCI_MOTION_APP, else the
-    // newest build beside this one in the repository.
-    static juce::File app(const juce::String& given) {
-        const auto named = given.isNotEmpty() ? given : juce::SystemStats::getEnvironmentVariable("OSCI_MOTION_APP", {});
-        if (named.isNotEmpty()) { return executableOf(juce::File::getCurrentWorkingDirectory().getChildFile(named)); }
-        // This program is at Builds/MotionCli/<platform>/build/<config>/.
-        auto root = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
-        for (int level = 0; level < 6; ++level) { root = root.getParentDirectory(); }
-        juce::File newest;
-        for (const auto* config : {"Release", "Debug"}) {
-            const auto found = executableOf(root.getChildFile("Builds/osci-motion/MacOSX/build").getChildFile(config).getChildFile("osci-motion.app"));
-            if (found.existsAsFile() && (newest == juce::File() || found.getLastModificationTime() > newest.getLastModificationTime())) { newest = found; }
-        }
-        return newest;
-    }
     // FFmpeg as the app downloads it.
     static juce::File ffmpeg() { return appFFmpeg(); }
 
     // `project` (a recipe is made into one first) rendered to `destination`
-    // by `app`: all of it, or with `stills` only the stretches up to them
+    // by another copy of this app: all of it, or with `stills` only the stretches up to them
     // (see Stretches), one after another, a frame of each in seconds.
     // `said`: what the app said of it (its rate among it).
-    static juce::Result video(const juce::File& project, const juce::File& destination, const juce::File& app, const std::vector<double>& stills = {}, juce::String* said = nullptr) {
-        if (!app.existsAsFile()) { return juce::Result::fail("There is no osci-motion app to render with: build it, or pass --app=<osci-motion.app>."); }
+    static juce::Result video(const juce::File& project, const juce::File& destination, const std::vector<double>& stills = {}, juce::String* said = nullptr) {
+        const auto app = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
         auto source = project;
         juce::TemporaryFile made(".osci-motion");
         if (Recipe::isRecipe(project)) {
@@ -88,12 +73,6 @@ private:
         }
         process.wait(-1);
         return output.toString();
-    }
-
-    // A macOS bundle's program, or the file itself.
-    static juce::File executableOf(const juce::File& file) {
-        if (file.isDirectory() && file.hasFileExtension(".app")) { return file.getChildFile("Contents/MacOS").getChildFile(file.getFileNameWithoutExtension()); }
-        return file;
     }
 };
 }
