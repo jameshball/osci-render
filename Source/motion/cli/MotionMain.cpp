@@ -36,7 +36,10 @@ int __stdcall WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 }
 #else
 int main(int argc, char* argv[]) {
-    const juce::ArgumentList arguments(argc, argv);
+    // Read as UTF-8, which JUCE's own (argc, argv) doesn't: names have accents.
+    juce::StringArray typed;
+    for (int index = 1; index < argc; ++index) { typed.add(juce::String::fromUTF8(argv[index])); }
+    const juce::ArgumentList arguments("osci-motion", typed);
     if (motion::cli::isCommand(arguments)) { return motion::cli::run(arguments); }
     juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;
     return juce::JUCEApplicationBase::main(argc, const_cast<const char**>(argv));
