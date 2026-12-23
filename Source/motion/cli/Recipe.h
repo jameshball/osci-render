@@ -92,6 +92,11 @@ inline juce::File appFFmpeg() {
 // objects, motion and cameras; "looks" set the properties of its objects, by
 // name ("*" is all of them), and its duration is the recipe's if none is given:
 //   "scene": {"file": "launch.osciscene", "skip": ["Cube"], "looks": {"*": {"simplify": 50}, "Smoke": {"edges": 0}}}
+// It's centred and sized to fit, as the app does it, by where its points are.
+// "place" fixes that instead, so that whatever is in it, what's beside it stays
+// beside it: the point of the file (Y up) that is put in the middle, and how
+// many times bigger it's made ({"unit": 1} keeps the file's own measurements):
+//   "scene": {"file": "launch.osciscene", "place": {"x": 0, "y": 1, "z": 0, "unit": 0.5}}
 // Files are found beside the recipe.
 // A property its target hasn't got, a value outside the property's range, or
 // a name two things share where one is meant, is a mistake that would draw
@@ -296,7 +301,13 @@ private:
             std::erase_if(scene.objects, [&](const auto& object) { return skipped->contains(object.name); });
         }
         scene3d::BuiltScene built;
-        const auto made = scene3d::build(scene, file.getFileNameWithoutExtension(), built);
+        std::optional<SceneFrame> place;
+        if (settings.hasProperty("place")) {
+            const auto& wanted = settings["place"];
+            place = SceneFrame {number(wanted, "x", 0), number(wanted, "y", 0), number(wanted, "z", 0), number(wanted, "unit", 1)};
+            if (!place->valid()) { return juce::Result::fail("A scene's \"unit\" is more than 0."); }
+        }
+        const auto made = scene3d::build(scene, file.getFileNameWithoutExtension(), built, nullptr, nullptr, place);
         if (made.failed()) { return made; }
         if (!timed) { project.duration = built.duration; }
         const auto& looks = settings["looks"];
