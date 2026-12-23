@@ -21,6 +21,7 @@ on:
       - packaging/sosci.pkgproj
       - packaging/osci-motion.iss
       - packaging/osci-motion.pkgproj
+      - packaging/osci-motion-postinstall.sh
   workflow_dispatch:
     inputs:
       products:

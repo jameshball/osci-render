@@ -27,6 +27,7 @@ DefaultDirName={autopf}\{#MyAppName}
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ChangesAssociations=yes
+ChangesEnvironment=yes
 DisableProgramGroupPage=yes
 OutputDir=build
 OutputBaseFilename={#MyAppName}
@@ -64,8 +65,47 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  EnvironmentKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+
 function InitializeSetup: Boolean;
 begin
   Dependency_AddVC2015To2022;
   Result := True;
+end;
+
+// "osci-motion" works in a terminal: the app's folder is on the PATH while
+// it's installed. The rest of the PATH is kept exactly as it was, and is left
+// alone if it can't be read.
+procedure AddToPath(Folder: String);
+var
+  Path: String;
+begin
+  if not RegQueryStringValue(HKLM, EnvironmentKey, 'Path', Path) then Exit;
+  if Pos(';' + Lowercase(Folder) + ';', ';' + Lowercase(Path) + ';') > 0 then Exit;
+  if (Path <> '') and (Path[Length(Path)] <> ';') then Path := Path + ';';
+  RegWriteExpandStringValue(HKLM, EnvironmentKey, 'Path', Path + Folder);
+end;
+
+procedure RemoveFromPath(Folder: String);
+var
+  Path: String;
+  At: Integer;
+begin
+  if not RegQueryStringValue(HKLM, EnvironmentKey, 'Path', Path) then Exit;
+  At := Pos(';' + Lowercase(Folder) + ';', ';' + Lowercase(Path) + ';');
+  if At = 0 then Exit;
+  // With the semicolon before it, or after it when it comes first.
+  if At > 1 then Delete(Path, At - 1, Length(Folder) + 1) else Delete(Path, 1, Length(Folder) + 1);
+  RegWriteExpandStringValue(HKLM, EnvironmentKey, 'Path', Path);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then AddToPath(ExpandConstant('{app}'));
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then RemoveFromPath(ExpandConstant('{app}'));
 end;
