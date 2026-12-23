@@ -383,11 +383,13 @@ void MotionEditor::handleCommandLine(const juce::String& commandLine) {
         commandLineProjectFile = project;
     }
     if (remaining.isEmpty()) { return; }
+    const auto files = remaining.joinIntoString(" ");
     if (!launched) {
-        launchFiles = (launchFiles + " " + remaining.joinIntoString(" ")).trim();
+        // macOS asks for a launch's files again, on top of JUCE.
+        if (files != launchFiles) { launchFiles = (launchFiles + " " + files).trim(); }
         return;
     }
-    CommonPluginEditor::handleCommandLine(remaining.joinIntoString(" "));
+    CommonPluginEditor::handleCommandLine(files);
 }
 
 void MotionEditor::failCommandLineRender(const juce::String& message) {

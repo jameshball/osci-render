@@ -209,7 +209,8 @@ void CommonPluginEditor::handleCommandLine(const juce::String& commandLine) {
     paths.removeEmptyStrings();
     for (auto path : paths) {
         path = path.trim().unquoted();
-        const auto file = juce::File::createFileWithoutCheckingPath(path);
+        // A name typed in a terminal is found from where that is.
+        const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(path);
         if (!file.existsAsFile()) {
             osci::showOverlayMessage(*this, "Invalid Command Line", "File not found: " + path);
         } else if (!openFile(file)) {
