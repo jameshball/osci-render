@@ -368,22 +368,23 @@ juce::PopupMenu MotionEditor::addSourceMenu() {
     }
     menu.addSubMenu("Mirror", mirrors, true, icons::unit(motion::ui::pictures::mirrorBall().lines, icons::ink()));
     menu.addSeparator();
-    // Live: what other apps send, drawn as it arrives, never prepared ahead.
-    juce::PopupMenu live;
-    live.addItem(item(AddMenuId::blenderSource, "Blender", icons::glyph::live(), [](MotionEditor& editor) { editor.addBlenderSource(); }));
+    // What other apps send, drawn as it arrives, never prepared ahead: the
+    // pictures being shared now, and Blender.
     if (motion::LiveTextureController::available()) {
+        juce::PopupMenu pictures;
         const auto senders = motion::LiveTextureController::senders();
-        live.addSectionHeader(motion::texture::technology());
         for (std::size_t index = 0; index < senders.size(); ++index) {
-            live.addItem(item(AddMenuId::firstTexture + static_cast<int>(index), senders[index].describe(), icons::glyph::screen(), [sender = senders[index]](MotionEditor& editor) { editor.addTextureSource(sender); }));
+            pictures.addItem(item(AddMenuId::firstTexture + static_cast<int>(index), senders[index].describe(), icons::glyph::screen(), [sender = senders[index]](MotionEditor& editor) { editor.addTextureSource(sender); }));
         }
         if (senders.empty()) {
             juce::PopupMenu::Item none("No app is sharing a picture");
             none.isEnabled = false;
-            live.addItem(std::move(none));
+            pictures.addItem(std::move(none));
         }
+        menu.addSubMenu(motion::texture::technology(), pictures, true, icons::stroked(icons::glyph::screen(), icons::ink()));
     }
-    menu.addSubMenu("Live", live, true, icons::stroked(icons::glyph::live(), icons::ink()));
+    menu.addItem(item(AddMenuId::blenderSource, "Blender", icons::glyph::live(), [](MotionEditor& editor) { editor.addBlenderSource(); }));
+    menu.addSeparator();
     // The examples that ship with osci-motion, by kind, each pictured as
     // it draws (a blank space until its picture is made).
     juce::PopupMenu examples;
@@ -587,7 +588,9 @@ void MotionEditor::setUpTimeline() {
     };
     timelineDivider.onStart = [this] {
         fractionGlide.reset();
-        dividerStart = timelineFraction;
+        // From the height it has, which a small window keeps within limits of
+        // its own, so that it follows from the first pixel.
+        dividerStart = static_cast<double>(timelineBounds.getHeight()) / workspaceHeight;
     };
     timelineDivider.onDrag = [this](int delta) {
         timelineFraction = std::clamp(dividerStart - static_cast<double>(delta) / workspaceHeight, 0.25, 0.65);

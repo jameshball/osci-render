@@ -42,8 +42,11 @@ juce::String titleIn(const juce::String& path, const juce::String& text) {
     if (path == addSource + "Light" + separator + "Presets") {
         return "Add " + text + " light";
     }
-    if (path.startsWith(addSource + "Live")) {
-        return text == "Blender" ? juce::String("Add Blender source") : "Add " + text;
+    if (path == addSource + motion::texture::technology()) {
+        return "Add " + text;
+    }
+    if (path == "Add source" && text == "Blender") {
+        return "Add Blender source";
     }
     if (path.startsWith(addSource + "Examples" + separator)) {
         return "Add example: " + capitalised(text) + " (" + exampleKind(submenu).toLowerCase() + ")";

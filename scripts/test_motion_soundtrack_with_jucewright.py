@@ -100,7 +100,9 @@ try:
     # outputs the scope takes them from the audio.
     step("widen workspace", "resize-window", "--w", 1440, "--h", 800)
     step("open output", "click", "--class", "MotionOutputButton", "--exact")
-    step("select XY output", "select-option", "--name", "Scope signal form", "--exact", "--text", "XY")
+    # On a device with two outputs its name says that it takes them from the audio.
+    if subprocess.run(session.cli("select-option", "--name", "Scope signal form", "--exact", "--text", "XY"), capture_output=True).returncode != 0:
+        step("select XY output", "select-option", "--name", "Scope signal form", "--exact", "--text", "XY  (turns audio off)")
     for variable, form, needs in (("MOTION_TEST_XYRGB", "XYRGB with colour", "five"), ("MOTION_TEST_XYZ", "XYZ with brightness", "three")):
         if os.environ.get(variable) != "1":
             continue

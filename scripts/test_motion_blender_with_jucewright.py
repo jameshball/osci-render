@@ -94,7 +94,6 @@ try:
     # Added at once, listening, with a clip at the playhead; its settings
     # are in Properties.
     step("open source menu", "click", "--name", "Add source", "--exact")
-    step("open Live", "click", "--name", "Live", "--role", "menuItem", "--exact")
     step("choose Blender input", "click", "--name", "Blender", "--role", "menuItem", "--exact")
     command("wait-for-locator", "--name", "Blender", "--role", "label", "--exact", "--timeout-ms", "10000")
     step("set local port", "set-value", "--component-name", "Blender port", str(port))

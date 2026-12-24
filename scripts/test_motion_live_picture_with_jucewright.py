@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A picture another app shares (Syphon, Spout) is added from Add source > Live, drawn live, traced as its settings say, and captured to export."""
+"""A picture another app shares (Syphon, Spout) is added from Add source > Syphon (or Spout), drawn live, traced as its settings say, and captured to export."""
 import json
 import subprocess
 from jucewright_osci_browser.cli import parse_args
@@ -53,12 +53,12 @@ try:
     command("wait-for-locator", "--class", "MotionEditor", "--exact")
     step("resize workspace", "resize-window", "--w", 1440, "--h", 900)
     step("open Add source", "click", "--name", "Add source", "--exact")
-    step("open Live", "click", "--name", "Live", "--role", "menuItem", "--exact")
+    step("open Syphon", "click", "--name", "Syphon", "--role", "menuItem", "--exact")
     time.sleep(.4)
     step("menu screenshot", "screenshot", "--file", session.artifact_dir / "menu.png", "--scale", "2")
     sender = find(lambda n: n.get("role") == "menuItem" and "Simple Server" in str(n.get("name", "")))
     if sender is None:
-        raise RuntimeError("The Live menu should list Simple Server while it shares its picture")
+        raise RuntimeError("The Syphon menu should list Simple Server while it shares its picture")
     step("add the sender", "click", "--name", sender["name"], "--role", "menuItem", "--exact")
     session.wait_for_undo("Add object clip")
     time.sleep(4)

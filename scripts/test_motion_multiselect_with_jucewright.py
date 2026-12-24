@@ -6,6 +6,7 @@ This is a usability stress pass, not the finished music-video benchmark.
 import json
 import struct
 import subprocess
+import time
 import xml.etree.ElementTree as ET
 from jucewright_osci_browser.cli import parse_args
 from jucewright_osci_browser.session import BrowserSession
@@ -50,6 +51,11 @@ try:
         source.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M10 10 L90 10 L50 90 Z"/></svg>')
         step("import selection source", "drop-files", "--file", source, "--class", "MotionEditor", "--exact")
         command("wait-for-locator", "--name", source.name, "--class", "juce::Label", "--exact")
+        # Its clip lands a moment after its name shows.
+        for _ in range(30):
+            if len(saved_clips()) > index:
+                break
+            time.sleep(.2)
     step("select first clip", "click", "--class", "MotionTimelineView", "--position", "244,68")
     step("extend selection", "click", "--class", "MotionTimelineView", "--position", "244,108", "--modifiers", "shift")
     step("move selected clips", "drag", "--class", "MotionTimelineView", "--position", "244,68", "--dx", "140", "--dy", "0", "--steps", "12")
