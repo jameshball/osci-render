@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <vector>
 
 namespace motion {
@@ -46,4 +47,62 @@ struct TimedText {
         std::stable_sort(lines.begin(), lines.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
     }
 };
+
+// Lines after a change to when they show: which each was before, and where
+// the one changed is now.
+struct ArrangedLines {
+    TimedText text;
+    std::vector<std::size_t> from;
+    std::size_t index = 0;
+};
+enum class LinePart { whole, start, end };
+
+// Line `index` moved by `delta` seconds, or only its start or end. It stops at
+// the lines either side and at `first` and `last`, but passes over lines it
+// already shares time with. To the thousandth, as lines are kept.
+inline ArrangedLines shiftLine(const TimedText& text, std::size_t index, LinePart part, double delta, double first, double last) {
+    ArrangedLines result {text, {}, index};
+    auto& line = result.text.lines[index];
+    constexpr auto touching = 1.0e-6;
+    auto low = std::max(0.0, std::min(first, line.start)), high = std::max(last, line.end);
+    for (std::size_t other = 0; other < text.lines.size(); ++other) {
+        if (other == index) { continue; }
+        if (text.lines[other].end <= line.start + touching) {
+            low = std::max(low, text.lines[other].end);
+        } else if (text.lines[other].start >= line.end - touching) {
+            high = std::min(high, text.lines[other].start);
+        }
+    }
+    const auto kept = [](double time) { return std::round(time * 1000) / 1000; };
+    if (part == LinePart::whole) {
+        const auto length = line.end - line.start;
+        const auto start = kept(std::max(low, std::min(line.start + delta, high - length)));
+        for (auto& word : line.sung) { word.time = kept(word.time + start - line.start); }
+        line.start = start;
+        line.end = kept(start + length);
+    } else if (part == LinePart::start) {
+        line.start = kept(std::max(low, std::min(line.start + delta, line.end - TimedText::shortest)));
+    } else {
+        line.end = kept(std::min(high, std::max(line.end + delta, line.start + TimedText::shortest)));
+    }
+    result.from.resize(text.lines.size());
+    std::iota(result.from.begin(), result.from.end(), std::size_t {0});
+    std::stable_sort(result.from.begin(), result.from.end(), [&](auto a, auto b) { return result.text.lines[a].start < result.text.lines[b].start; });
+    TimedText ordered;
+    for (std::size_t at = 0; at < result.from.size(); ++at) {
+        ordered.lines.push_back(result.text.lines[result.from[at]]);
+        if (result.from[at] == index) { result.index = at; }
+    }
+    result.text = std::move(ordered);
+    return result;
+}
+inline ArrangedLines withoutLine(const TimedText& text, std::size_t index) {
+    ArrangedLines result;
+    for (std::size_t at = 0; at < text.lines.size(); ++at) {
+        if (at == index) { continue; }
+        result.text.lines.push_back(text.lines[at]);
+        result.from.push_back(at);
+    }
+    return result;
+}
 }

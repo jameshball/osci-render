@@ -11,4 +11,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel = nullptr
 // (see TimedTextFiles.h), centred and wrapped unless its settings say. How many
 // lines had no time to read goes in `unread`.
 juce::Result lyricsFromFile(Asset& asset, int* unread = nullptr);
+// Gives decoded lyrics' lines other times, or leaves some out. Quick enough
+// for a drag: no letter is set again.
+juce::Result arrangeLyrics(Asset& asset, const ArrangedLines& arranged);
 }

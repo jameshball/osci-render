@@ -1,4 +1,5 @@
 #include "MotionEditor.h"
+#include "ui/TextSourceEditor.h"
 #include "ui/CanvasSizeEditor.h"
 #include "ui/MarkerPanel.h"
 #include "ui/GeneratorIcons.h"
@@ -624,6 +625,18 @@ void MotionEditor::setUpTimeline() {
     };
     previewDivider.onReset = [this] { glideFraction(previewFraction, 0.5); };
     timeline.onOpenSource = [this](motion::Id id) { composition.onOpenSource(id); };
+    timeline.onOpenLine = [this](motion::Id clip, std::size_t line) {
+        composition.onOpenSource(clip);
+        const auto& project = processor.document.project();
+        const auto* found = motion::findClip(project, clip);
+        const auto asset = found != nullptr ? motion::findAsset(project.assets, found->asset) : nullptr;
+        auto* editor = dynamic_cast<MotionTextSourceEditor*>(sceneEditor.get());
+        if (editor == nullptr || asset == nullptr || asset->lyrics == nullptr) { return; }
+        // A line can be several rows of the text.
+        int row = 0;
+        for (std::size_t before = 0; before < std::min(line, asset->lyrics->lines.size()); ++before) { row += 1 + asset->lyrics->lines[before].text.retainCharacters("\n").length(); }
+        editor->showRow(row);
+    };
     timeline.onEditTempo = [this](double beat, double bpm, std::optional<double> replacing) {
         const auto& changes = processor.document.project().tempoChanges;
         const auto existing = changes != nullptr && replacing.has_value() ? std::find_if(changes->begin(), changes->end(), [&](const auto& change) { return change.beat == *replacing; }) : std::vector<motion::TempoChange>::const_iterator();

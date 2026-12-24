@@ -210,6 +210,8 @@ public:
 
     void mouseDoubleClick(const juce::MouseEvent& event) override;
     std::function<void(motion::Id)> onOpenSource;
+    // Opens the editor of a clip's lyrics at one of their lines.
+    std::function<void(motion::Id clip, std::size_t line)> onOpenLine;
 
     // One convention across the timeline and graph: the wheel and
     // trackpad pan (Shift makes the wheel horizontal), Cmd/Ctrl+wheel or a
@@ -457,6 +459,49 @@ private:
     // Moves keys by a project-time delta on a copy of the gesture's project.
     // Fails when a moved key would land on a key that is not moving.
     static bool moveKeys(motion::Project& project, const std::vector<KeyRef>& keys, double delta);
+    // A line of lyrics or subtitles, by the clip that shows it.
+    struct LineRef {
+        motion::Id clip = 0;
+        std::size_t index = 0;
+        bool operator==(const LineRef&) const = default;
+    };
+    struct LineHit {
+        LineRef line;
+        motion::LinePart part = motion::LinePart::whole;
+    };
+    // `grabbed`: the time under the pointer when it began; `from`: when what
+    // is dragged was.
+    struct LineDrag {
+        LineRef line;
+        motion::LinePart part = motion::LinePart::whole;
+        double grabbed = 0, from = 0;
+    };
+    struct LinePlace {
+        motion::ClipTiming timing;
+        motion::TimedLine line;
+        int y = 0;
+    };
+    // The lane of a track's lines (Row::lane).
+    static constexpr const char* linesLane = "lines";
+    mutable std::optional<LineRef> selectedLine;
+    std::optional<LineRef> hoveredLine;
+    static std::shared_ptr<const motion::TimedText> linesOf(const motion::Project& project, const motion::Clip& clip);
+    // Where a line is drawn, empty if its clip doesn't show it.
+    juce::Rectangle<float> lineBounds(const motion::ClipTiming& timing, const motion::TimedLine& line, juce::Range<float> rows) const;
+    // The lines inside their clip; true if their words show, in place of its name.
+    bool paintClipLines(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, juce::Rectangle<float> bounds, juce::Colour colour, float opacity) const;
+    void paintLinesLane(juce::Graphics& g, const Row& row, int y, int height) const;
+    void paintLineLabel(juce::Graphics& g) const;
+    std::optional<LinePlace> linePlace(const LineRef& ref) const;
+    std::optional<LineHit> lineAt(juce::Point<int> point) const;
+    void hoverLine(const std::optional<LineRef>& line);
+    void lineDown(const juce::MouseEvent& event);
+    void dragLine(int x, juce::ModifierKeys modifiers);
+    bool nudgeSelectedLine(int frames);
+    void deleteSelectedLine();
+    void showLineMenu();
+    // Changes the lines `ref`'s clip shows, in `project`; `ref` follows its line.
+    static juce::Result arrangeLine(motion::Project& project, LineRef& ref, const std::function<motion::ArrangedLines(const motion::TimedText&, const motion::ClipTiming&)>& change);
     void beginKeyDrag(const KeyRef& grabbed, int x) {
         edit.begin();
         gesture = KeyDrag {selectedKeys, grabbed, x};
@@ -746,7 +791,7 @@ private:
     // The composition's effects' animated parameters.
     static std::vector<Row> compositionLanes(const motion::Project& project);
     // Whether a track has any key lanes to show (trackLanes' rows, unbuilt).
-    static bool hasLanes(const motion::Track& track);
+    static bool hasLanes(const motion::Project& project, const motion::Track& track);
     void rebuildRows() const;
     // Row heights: lanes are fixed; tracks use their own height or the
     // default; groups use the default.
@@ -897,7 +942,7 @@ private:
     // Middle-dragging grabs the view: time follows sideways, tracks up and down.
     struct Pan { juce::Point<int> down; double scrollTime; int scrollY; };
     // The one gesture under way, if any; starting another replaces it.
-    std::variant<std::monostate, ClipDrag, KeyDrag, BeamDrag, LoopDrag, EndDrag, BarDrag, HeightDrag, CutDrag, CameraKeyDrag, TrackDrag, MarkerDrag, Scrub, NamesResize, Pan, KeyMarquee, ClipMarquee> gesture;
+    std::variant<std::monostate, ClipDrag, KeyDrag, LineDrag, BeamDrag, LoopDrag, EndDrag, BarDrag, HeightDrag, CutDrag, CameraKeyDrag, TrackDrag, MarkerDrag, Scrub, NamesResize, Pan, KeyMarquee, ClipMarquee> gesture;
     template <typename T> T* active() { return std::get_if<T>(&gesture); }
     template <typename T> const T* active() const { return std::get_if<T>(&gesture); }
     // A clip or marker drag, or a scrub: what cancelClipGesture() ends.

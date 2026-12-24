@@ -294,6 +294,7 @@ std::optional<std::pair<double, motion::Id>> MotionTimelineView::dropTarget(juce
 
 void MotionTimelineView::selectClips(const std::vector<motion::Id>& ids) {
     clearCameraSelection();
+    selectedLine.reset();
     selectedKeys.clear();
     selectedClips = {ids.begin(), ids.end()};
     notifySelection(ids.empty() ? 0 : ids.front());
@@ -423,7 +424,7 @@ void MotionTimelineView::refreshTracks() {
             headers.push_back(std::move(header));
             found = headers.end() - 1;
         }
-        const auto lanes = !group && hasLanes(track);
+        const auto lanes = !group && hasLanes(project, track);
         (*found)->update(track, group, collapsedGroups.contains(track.id), lanes, expandedTracks.contains(track.id));
     };
     if (!project.effects.empty()) {
@@ -737,6 +738,7 @@ void MotionTimelineView::paint(juce::Graphics& g) {
     }
     paintCameraBand(g);
     paintEnd(g);
+    paintLineLabel(g);
     if (snapGuide.has_value()) {
         const auto x = timeX(*snapGuide);
         if (x >= namesWidth && x <= getWidth()) {
@@ -797,6 +799,7 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
         setMouseCursor(motion::grabbingCursor());
         return;
     }
+    selectedLine.reset();
     if (onNamesEdge(event) && event.mods.isLeftButtonDown()) {
         gesture = NamesResize {};
         return;
@@ -842,6 +845,7 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
     if (event.y < rulerHeight && event.x < namesWidth) { return; }
     if (event.y >= rulerHeight && laneAtY(event.y) != nullptr) {
         if (event.x < namesWidth) { return; }
+        if (laneAtY(event.y)->lane == linesLane) { lineDown(event); return; }
         // Keys in a lane are what Delete acts on now, not a camera's.
         clearCameraSelection();
         const auto key = keyAt(event.getPosition());
@@ -1007,6 +1011,8 @@ juce::Rectangle<int> MotionTimelineView::hoverBounds(motion::Id id) const {
 }
 
 void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
+    const auto line = lineAt(event.getPosition());
+    hoverLine(line.has_value() ? std::optional<LineRef>(line->line) : std::nullopt);
     if (onNamesEdge(event)) {
         setHover(0, 0, event.x);
         setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
@@ -1096,6 +1102,15 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
         setTooltip("Beam: drag up to give this object more of the beam's time; " + motion::style::shortcutText("Cmd-click") + " adds a key");
         return;
     }
+    if (line.has_value()) {
+        setHover(0, 0, event.x);
+        const auto place = linePlace(line->line);
+        const auto grid = processor.document.project().timeGrid();
+        const auto start = place->timing.projectTime(place->line.start), end = place->timing.projectTime(place->line.end);
+        setMouseCursor(line->part == motion::LinePart::whole ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::LeftRightResizeCursor);
+        setTooltip(place->line.text + "\n" + grid.positionLabel(start) + " - " + grid.positionLabel(end) + "  (" + grid.durationLabel(start, end) + "). Double-click to change its words");
+        return;
+    }
     int row = 0;
     const auto* clip = clipAt(event.getPosition(), row);
     juce::String tip;
@@ -1135,6 +1150,7 @@ void MotionTimelineView::mouseExit(const juce::MouseEvent&) {
     if (hoveredBar != 0) { hoveredBar = 0; repaint(); }
     if (hoveredEdge >= 0) { hoveredEdge = -1; repaint(); }
     hoverEnd(false);
+    hoverLine(std::nullopt);
     setHover(0, 0, beamPointer);
     hoverJoin(std::nullopt);
     if (hoveredBlend != 0) { hoveredBlend = 0; repaint(); }
@@ -1195,6 +1211,7 @@ void MotionTimelineView::mouseDrag(const juce::MouseEvent& event) {
         return;
     }
     if (active<KeyDrag>() != nullptr) { dragKeys(event.x, event.mods); return; }
+    if (active<LineDrag>() != nullptr) { dragLine(event.x, event.mods); return; }
     auto* clipMarquee = active<ClipMarquee>();
     if (clipMarquee != nullptr) {
         clipMarquee->area = juce::Rectangle<int>(clipMarquee->start, event.getPosition());
@@ -1282,6 +1299,12 @@ void MotionTimelineView::mouseDoubleClick(const juce::MouseEvent& event) {
         return;
     }
     const auto* lane = event.y >= rulerHeight ? laneAtY(event.y) : nullptr;
+    if (lane != nullptr && lane->lane == linesLane) {
+        endDocumentDrag(false);
+        const auto line = lineAt(event.getPosition());
+        if (line.has_value() && onOpenLine) { onOpenLine(line->line.clip, line->line.index); }
+        return;
+    }
     if (lane != nullptr) {
         if (event.x >= namesWidth && !keyAt(event.getPosition()).has_value()) { addKeyAt(*lane, event.x, event.mods); }
         return;
@@ -1364,6 +1387,10 @@ bool MotionTimelineView::keyPressed(const juce::KeyPress& key) {
         repaint();
         return true;
     }
+    if ((key.getKeyCode() == juce::KeyPress::deleteKey || key.getKeyCode() == juce::KeyPress::backspaceKey) && selectedLine.has_value()) {
+        deleteSelectedLine();
+        return true;
+    }
     if ((key.getKeyCode() == juce::KeyPress::deleteKey || key.getKeyCode() == juce::KeyPress::backspaceKey) && !selectedKeys.empty()) {
         deleteSelectedKeys();
         return true;
@@ -1377,6 +1404,7 @@ bool MotionTimelineView::keyPressed(const juce::KeyPress& key) {
     const auto arrow = key.getKeyCode() == juce::KeyPress::leftKey ? -1 : key.getKeyCode() == juce::KeyPress::rightKey ? 1 : 0;
     if (arrow != 0 && key.getModifiers().isAltDown() && !key.getModifiers().isCommandDown()) {
         const auto frames = arrow * (key.getModifiers().isShiftDown() ? 10 : 1);
+        if (selectedLine.has_value()) { return nudgeSelectedLine(frames); }
         if (!selectedKeys.empty()) { return nudgeSelectedKeys(frames); }
         if (!selectedClips.empty()) { return nudgeSelectedClips(frames); }
     }
@@ -1447,6 +1475,8 @@ juce::String MotionTimelineView::dragLabel() const {
             return "Move marker";
         } else if constexpr (std::is_same_v<Drag, KeyDrag>) {
             return drag.keys.size() > 1 ? "Move keys" : "Move key";
+        } else if constexpr (std::is_same_v<Drag, LineDrag>) {
+            return drag.part == motion::LinePart::whole ? "Move line" : "Trim line";
         } else if constexpr (std::is_same_v<Drag, BeamDrag>) {
             return "Change Beam share";
         } else if constexpr (std::is_same_v<Drag, LoopDrag>) {
@@ -1478,7 +1508,9 @@ bool MotionTimelineView::endDocumentDrag(bool commit) {
             // The selection goes back with what was dragged.
             const auto* keyDrag = std::get_if<KeyDrag>(&ended);
             const auto* cameraKeyDrag = std::get_if<CameraKeyDrag>(&ended);
+            const auto* lineDrag = std::get_if<LineDrag>(&ended);
             if (keyDrag != nullptr) { selectedKeys = keyDrag->keys; }
+            if (lineDrag != nullptr) { selectedLine = lineDrag->line; }
             if (cameraKeyDrag != nullptr) { selectedCameraKey = std::make_pair(cameraKeyDrag->camera, cameraKeyDrag->from); }
         }
     }
@@ -1517,6 +1549,7 @@ void MotionTimelineView::flushSelection() {
 
 void MotionTimelineView::selectClip(motion::Id id) {
     clearCameraSelection();
+    selectedLine.reset();
     selectedKeys.clear();
     selectedClips.clear();
     if (isClip(id)) { selectedClips.insert(id); }
@@ -1581,6 +1614,15 @@ std::optional<double> MotionTimelineView::magnet(double time, const motion::Proj
             const auto timing = clip.timing(project.tempo());
             consider(timing.start);
             consider(timing.end());
+            // So do lines, to put things on the words (a line being dragged
+            // stops at the others by itself).
+            const auto words = active<LineDrag>() == nullptr && timing.rate != 0 ? linesOf(project, clip) : nullptr;
+            if (words != nullptr) {
+                for (const auto& line : words->lines) {
+                    const auto time = timing.projectTime(line.start);
+                    if (time > timing.start && time < timing.end()) { consider(time); }
+                }
+            }
             // Keys count whether or not lanes are open: clips show them as ticks.
             if (timing.rate == 0) { continue; }
             for (const auto& [name, curve] : clip.properties) {

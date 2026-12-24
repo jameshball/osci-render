@@ -115,6 +115,14 @@ public:
         repaint();
     }
     void focusText() { text.grabKeyboardFocus(); text.moveCaretToEnd(); }
+    // Puts the caret at the end of a row, counted from 0.
+    void showRow(int row) {
+        const auto written = text.getText();
+        auto end = written.indexOfChar('\n');
+        for (; row > 0 && end >= 0; --row) { end = written.indexOfChar(end + 1, '\n'); }
+        text.grabKeyboardFocus();
+        text.setCaretPosition(end >= 0 ? end : written.length());
+    }
 
 
     void resized() override {

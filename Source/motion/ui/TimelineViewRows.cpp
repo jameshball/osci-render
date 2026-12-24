@@ -41,6 +41,7 @@ void MotionTimelineView::paintLane(juce::Graphics& g, const Row& row, int y, int
     // Only the columns being repainted (during playback, the playhead's strip).
     const auto repainted = g.getClipBounds();
     if (repainted.isEmpty()) { return; }
+    if (row.lane == linesLane) { paintLinesLane(g, row, y, height); return; }
     const auto view = LaneRangeView {processor.document.generation(), processor.document.scopeGeneration(), processor.document.revision(), scrollTime, pixelsPerSecond, namesWidth, getWidth()};
     if (laneRangeView != view) {
         laneRangeView = view;
@@ -273,6 +274,11 @@ void MotionTimelineView::ensureTrackRows() const {
         std::erase_if(selectedTracks, [&project](auto id) {
             return motion::findGroup(project, id) == nullptr && project.tracks.findById(id) == nullptr;
         });
+        if (selectedLine.has_value()) {
+            const auto* clip = motion::findClip(project, selectedLine->clip);
+            const auto lines = clip != nullptr ? linesOf(project, *clip) : nullptr;
+            if (lines == nullptr || selectedLine->index >= lines->lines.size()) { selectedLine.reset(); }
+        }
         // A key stays selected while its owner (a clip or an effect) still
         // has it; each owner is looked up once.
         std::unordered_map<motion::Id, std::optional<motion::PropertyTarget>> owners;
@@ -311,7 +317,8 @@ void MotionTimelineView::addEffectLanes(std::vector<Row>& lanes, const std::vect
     }
 }
 
-bool MotionTimelineView::hasLanes(const motion::Track& track) {
+bool MotionTimelineView::hasLanes(const motion::Project& project, const motion::Track& track) {
+    if (std::any_of(track.clips.begin(), track.clips.end(), [&project](const auto& clip) { return linesOf(project, clip) != nullptr; })) { return true; }
     const auto keyed = [](const motion::EffectInstance& effect) {
         const auto* definition = motion::effectDefinition(effect.type);
         return definition != nullptr && std::any_of(definition->parameters.begin(), definition->parameters.end(), [&effect](const auto& parameter) {
@@ -328,6 +335,17 @@ bool MotionTimelineView::hasLanes(const motion::Track& track) {
 
 std::vector<MotionTimelineView::Row> MotionTimelineView::trackLanes(const motion::Project& project, const motion::Track& track) {
     std::vector<Row> lanes;
+    // What its clips say, first.
+    Row words;
+    for (const auto& clip : track.clips) {
+        if (linesOf(project, clip) != nullptr) { words.owners.push_back(clip.id); }
+    }
+    if (!words.owners.empty()) {
+        words.lane = linesLane;
+        words.label = "Lines";
+        words.colour = motion::style::key();
+        lanes.push_back(std::move(words));
+    }
     // What the clips key, in the order Properties lists it.
     std::vector<motion::PropertySpec> keyedSpecs;
     for (const auto& clip : track.clips) {

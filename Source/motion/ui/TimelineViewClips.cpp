@@ -478,6 +478,7 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
     const auto hovered = clip.id == hoveredClip && !active;
     g.setColour((hovered ? base.brighter(.1f) : base).withAlpha(opacity));
     g.fillRoundedRectangle(bounds, motion::style::radiusControl);
+    const auto worded = paintClipLines(g, clip, track, bounds, hovered ? base.brighter(.1f) : base, opacity);
     if (active) {
         g.setColour(motion::style::accent().withAlpha(opacity));
         g.drawRoundedRectangle(bounds.reduced(.75f), motion::style::radiusControl, 1.5f);
@@ -558,7 +559,7 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
         g.drawText(badges, juce::Rectangle<float>(right - badgeWidth, labelBounds.getY(), badgeWidth, labelBounds.getHeight()), juce::Justification::centred);
     }
     // A name longer than the clip fades out at its edge instead of an ellipsis.
-    {
+    if (!worded) {
         juce::Graphics::ScopedSaveState clipLabel(g);
         // Cut at the clip's sides only: a band shorter than the font would cut its descenders.
         g.reduceClipRegion(labelBounds.withY(bounds.getY()).withHeight(bounds.getHeight()).toNearestInt());
@@ -568,7 +569,7 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
         const auto fill = (hovered ? base.brighter(.1f) : base).withAlpha(opacity);
         // Over a beam share the name sits on the clip's own colour, so the
         // share's fill, edge and keys never run through it.
-        if (shareShown) {
+        if (shareShown && linesOf(project, clip) == nullptr) {
             const auto chipWidth = std::min(textWidth + 6, labelBounds.getWidth() + 3);
             g.setColour(fill);
             g.fillRoundedRectangle(labelBounds.withX(labelBounds.getX() - 3).withWidth(chipWidth).withSizeKeepingCentre(chipWidth, font.getHeight() + 2), 3);

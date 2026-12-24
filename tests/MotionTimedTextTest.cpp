@@ -184,6 +184,70 @@ public:
             expect(decode("no times").failed() && decode("[0:01.0 - 0:02.0] fine\n[nonsense] not").failed());
         }
 
+        beginTest("A line moves and trims as far as the lines either side of it");
+        {
+            const auto text = timedtext::readPlain("[0:01.0 - 0:02.0] <0:01.0>one <0:01.5>word\n[0:03.0 - 0:05.0] two\n[0:05.0 - 0:07.0] three\n[0:06.0 - 0:08.0] over three\n").text;
+            const auto times = [](const motion::ArrangedLines& arranged) { return std::pair {arranged.text.lines[arranged.index].start, arranged.text.lines[arranged.index].end}; };
+            using Part = motion::LinePart;
+            using Times = std::pair<double, double>;
+            const auto moved = motion::shiftLine(text, 0, Part::whole, .75, 0, 20);
+            expect(times(moved) == Times {1.75, 2.75} && moved.text.lines[0].sung[1].time == 2.25, "its words are sung later too");
+            expect(times(motion::shiftLine(text, 0, Part::whole, 9, 0, 20)) == Times {2, 3}, "it stops where the next starts");
+            expect(times(motion::shiftLine(text, 1, Part::whole, -9, 0, 20)) == Times {2, 4});
+            expect(times(motion::shiftLine(text, 1, Part::end, 1, 0, 20)) == Times {3, 5}, "touching already");
+            expect(times(motion::shiftLine(text, 1, Part::start, 9, 0, 20)) == Times {4.95, 5}, "never gone altogether");
+            expect(times(motion::shiftLine(text, 0, Part::whole, -9, .5, 20)) == Times {.5, 1.5}, "no earlier than its clip");
+            expect(times(motion::shiftLine(text, 3, Part::end, 9, 0, 9.5)) == Times {6, 9.5}, "nor past its end");
+            // Two that share time may pass each other, and are put in order.
+            const auto passed = motion::shiftLine(text, 3, Part::whole, -1, 0, 20);
+            expect(times(passed) == Times {5, 7} && passed.index == 3);
+            const auto before = motion::shiftLine(text, 2, Part::whole, 1.5, 0, 20);
+            expect(times(before) == Times {6.5, 8.5} && before.index == 3 && before.from == std::vector<std::size_t> {0, 1, 3, 2});
+        }
+
+        beginTest("Lines given other times are the same as if they had been read so");
+        {
+            motion::Asset asset;
+            asset.id = 1;
+            asset.extension = ".lyrics";
+            const juce::String plain("[0:01.000 - 0:02.000] One\n[0:03.000 - 0:05.000] Two & three\n[0:05.000 - 0:07.000] A far longer line than those\n");
+            asset.data.replaceAll(plain.toRawUTF8(), plain.getNumBytesAsUTF8());
+            expect(motion::decodeAsset(asset).wasOk());
+            auto arranged = asset;
+            expect(motion::arrangeLyrics(arranged, motion::shiftLine(*asset.lyrics, 0, motion::LinePart::end, .5, 0, 20)).wasOk());
+            const auto drawing = [](const motion::Asset& of, double time) { return of.source->drawingAt(of.source->frameIndex(time)); };
+            expect(drawing(arranged, 2.25) == drawing(asset, 1.5) && drawing(asset, 2.25)->shapeCount() == 0, "the same drawing, for longer");
+            const auto same = [&](const motion::Asset& changed) {
+                auto read = changed;
+                expect(motion::decodeAsset(read).wasOk());
+                expect(*read.lyrics == *changed.lyrics && read.source->frameCount() == changed.source->frameCount());
+                for (const auto time : {.5, 1.5, 2.25, 4.0, 6.0, 9.0}) {
+                    expectEquals(static_cast<int>(drawing(read, time)->shapeCount()), static_cast<int>(drawing(changed, time)->shapeCount()));
+                    if (drawing(read, time)->shapeCount() > 0) { expectWithinAbsoluteError(drawing(read, time)->shape(0)->nextVector(0).x, drawing(changed, time)->shape(0)->nextVector(0).x, 1.0e-5f); }
+                }
+            };
+            same(arranged);
+            // Without the longest line the others grow to fill the frame.
+            auto shorter = asset;
+            expect(motion::arrangeLyrics(shorter, motion::withoutLine(*asset.lyrics, 2)).wasOk());
+            expect(drawing(shorter, 1.5) != drawing(asset, 1.5) && shorter.lyrics->lines.size() == 2);
+            same(shorter);
+            expect(motion::arrangeLyrics(shorter, motion::withoutLine(*shorter.lyrics, 0)).wasOk());
+            expect(motion::arrangeLyrics(shorter, motion::withoutLine(*shorter.lyrics, 0)).failed() && shorter.lyrics->lines.size() == 1, "the last stays");
+            // As quick as a drag needs, with a film's worth.
+            juce::String film;
+            for (int line = 0; line < 1500; ++line) { film << "[" << timedtext::timeText(line * 2) << " - " << timedtext::timeText(line * 2 + 1) << "] Line " << line << "\n"; }
+            motion::Asset many;
+            many.extension = ".lyrics";
+            many.data.replaceAll(film.toRawUTF8(), film.getNumBytesAsUTF8());
+            expect(motion::decodeAsset(many).wasOk());
+            const auto started = juce::Time::getMillisecondCounterHiRes();
+            for (int times = 0; times < 10; ++times) { expect(motion::arrangeLyrics(many, motion::shiftLine(*many.lyrics, 700, motion::LinePart::whole, .01, 0, 5000)).wasOk()); }
+            const auto each = (juce::Time::getMillisecondCounterHiRes() - started) / 10;
+            logMessage("Moving one of 1500 lines: " + juce::String(each, 1) + " ms");
+            expect(each < 150);
+        }
+
         beginTest("A film's worth is read quickly, and too much is refused");
         {
             juce::String film;

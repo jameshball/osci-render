@@ -19,13 +19,27 @@
 #include "../../../modules/osci_file_import/third_party/chinese_postman/ParallelWork.h"
 #include "../../../modules/osci_file_import/third_party/tinyobjloader/tiny_obj_loader.h"
 #include <cstring>
+#include <map>
 #include <new>
+#include <numeric>
 #include "../../parser/lottie/LottieParser.h"
 #include "../../parser/lottie/DotLottieArchive.h"
 #include "SvgSequence.h"
 #include "../live/TextureSource.h"
 
 namespace motion {
+// Lines set in their source's font, and what was drawn from them.
+struct LyricSheet {
+    struct Line {
+        std::vector<juce::GlyphArrangement> rows;
+        float widest = 0;
+    };
+    std::vector<std::shared_ptr<const Line>> lines;
+    float scale = 0, widest = 0;
+    // The drawing for each few lines that show at once.
+    std::map<std::vector<const Line*>, std::shared_ptr<const PreparedDrawing>> drawings;
+};
+
 namespace {
 using ImportShapes = std::vector<std::unique_ptr<osci::Shape>>;
 
@@ -356,34 +370,18 @@ juce::Result prepareAnimatedText(Asset& asset, const juce::GlyphArrangement& gly
     }, cancel, progress, [settled](int frame) { return frame > settled; }, {}, true);
 }
 
-// Lyrics or subtitles: a frame for every stretch the same lines show, blank
-// between, each as long as it lasts. All are one size, set by the widest row
-// and the tallest line, and rows sit on the same places, so nothing jumps or
-// grows as one line gives way to the next.
-juce::Result prepareLyrics(Asset& asset, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
-    const auto invalid = asset.textSettings.validate();
-    if (invalid.isNotEmpty()) { return juce::Result::fail(invalid); }
-    auto read = timedtext::readPlain(asset.data.toString());
-    if (!read) { return juce::Result::fail(read.error); }
-    if (read.unread > 0) { return juce::Result::fail("Start each line with its times, like [0:12.500 - 0:15.000]."); }
-    const auto& lines = read.text.lines;
+// Lyrics or subtitles as frames: one for every stretch the same lines show,
+// blank between, each as long as it lasts. All are one size, set by the widest
+// row and the tallest line, and rows sit on the same places, so nothing jumps
+// or grows as one line gives way to the next. `sheet` has the lines' rows, and
+// drawings made before, used again where they still fit.
+juce::Result drawLyrics(Asset& asset, TimedText text, LyricSheet sheet, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
+    const auto& lines = text.lines;
     const auto& settings = asset.textSettings;
     const auto font = settings.font(30);
     const auto rowHeight = font.getHeight() * static_cast<float>(settings.lineSpacing);
-    asset.missingLetters.clear();
-    // Each line's rows, set once.
-    std::vector<std::vector<juce::GlyphArrangement>> rows(lines.size());
     float widest = 0;
-    for (std::size_t index = 0; index < lines.size(); ++index) {
-        if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }
-        juce::StringArray set;
-        for (const auto& row : juce::StringArray::fromLines(lines[index].text)) { set.addArray(textlayout::balanced(row, settings.wrap)); }
-        for (const auto& row : set) {
-            auto glyphs = textlayout::row(font, row, &asset.missingLetters);
-            if (glyphs.getNumGlyphs() > 0) { widest = std::max(widest, glyphs.getBoundingBox(0, glyphs.getNumGlyphs(), true).getWidth()); }
-            rows[index].push_back(std::move(glyphs));
-        }
-    }
+    for (const auto& line : sheet.lines) { widest = std::max(widest, line->widest); }
     if (!(widest > 0)) { return juce::Result::fail(asset.missingLetters.isNotEmpty() ? textlayout::missingMessage(asset.missingLetters) : juce::String("These lyrics have no letters that can be drawn.")); }
     // Every moment what shows changes, and what shows from each.
     std::vector<double> moments {0};
@@ -393,59 +391,84 @@ juce::Result prepareLyrics(Asset& asset, const std::atomic<bool>* cancel, std::a
     }
     std::sort(moments.begin(), moments.end());
     moments.erase(std::unique(moments.begin(), moments.end(), [](double a, double b) { return b - a < 1.0e-6; }), moments.end());
-    std::vector<std::vector<std::size_t>> showing(moments.size());
+    std::vector<std::vector<const LyricSheet::Line*>> showing(moments.size());
     std::size_t tallest = 1;
     for (std::size_t index = 0; index < lines.size(); ++index) {
-        for (auto moment = static_cast<std::size_t>(std::lower_bound(moments.begin(), moments.end(), lines[index].start - 1.0e-6) - moments.begin()); moment < moments.size() && moments[moment] < lines[index].end - 1.0e-6; ++moment) { showing[moment].push_back(index); }
+        for (auto moment = static_cast<std::size_t>(std::lower_bound(moments.begin(), moments.end(), lines[index].start - 1.0e-6) - moments.begin()); moment < moments.size() && moments[moment] < lines[index].end - 1.0e-6; ++moment) { showing[moment].push_back(sheet.lines[index].get()); }
     }
-    for (const auto& shown : showing) {
-        std::size_t count = 0;
-        for (const auto index : shown) { count += rows[index].size(); }
-        tallest = std::max(tallest, count);
-    }
+    const auto rowsIn = [](const auto& shown) { return std::accumulate(shown.begin(), shown.end(), std::size_t {0}, [](auto sum, const auto* line) { return sum + line->rows.size(); }); };
+    for (const auto& shown : showing) { tallest = std::max(tallest, rowsIn(shown)); }
     const auto scale = 1.8f / std::max(widest, rowHeight * static_cast<float>(tallest));
+    if (scale != sheet.scale || widest != sheet.widest) { sheet.drawings.clear(); }
+    sheet.scale = scale;
+    sheet.widest = widest;
     std::vector<std::shared_ptr<const PreparedDrawing>> frames;
     std::vector<double> ends;
-    const auto blank = std::make_shared<const PreparedDrawing>(std::vector<std::unique_ptr<osci::Shape>> {});
     std::size_t shapesMade = 0;
     for (std::size_t moment = 0; moment < moments.size(); ++moment) {
         if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }
         // Past the last line it stays blank, for as long as a source can last,
         // rather than starting over.
         ends.push_back(moment + 1 < moments.size() ? moments[moment + 1] : 86400.0);
-        if (showing[moment].empty()) {
-            frames.push_back(blank);
-            continue;
-        }
-        std::size_t count = 0, at = 0;
-        for (const auto index : showing[moment]) { count += rows[index].size(); }
-        juce::Path path;
-        for (const auto index : showing[moment]) {
-            for (auto glyphs : rows[index]) {
-                const auto side = settings.alignment == 0 ? -widest / 2 : settings.alignment == 2 ? widest / 2 : 0.0f;
-                // Capitals' middles about the middle.
-                const auto baseline = (static_cast<float>(at++) - static_cast<float>(count - 1) / 2) * rowHeight + font.getAscent() * .36f;
-                glyphs.moveRangeOfGlyphs(0, glyphs.getNumGlyphs(), side + textlayout::offset(glyphs, settings.alignment), baseline);
-                glyphs.createPath(path);
+        auto& made = sheet.drawings[showing[moment]];
+        if (made == nullptr) {
+            const auto count = rowsIn(showing[moment]);
+            std::size_t at = 0;
+            juce::Path path;
+            for (const auto* line : showing[moment]) {
+                for (auto glyphs : line->rows) {
+                    const auto side = settings.alignment == 0 ? -widest / 2 : settings.alignment == 2 ? widest / 2 : 0.0f;
+                    // Capitals' middles about the middle.
+                    const auto baseline = (static_cast<float>(at++) - static_cast<float>(count - 1) / 2) * rowHeight + font.getAscent() * .36f;
+                    glyphs.moveRangeOfGlyphs(0, glyphs.getNumGlyphs(), side + textlayout::offset(glyphs, settings.alignment), baseline);
+                    glyphs.createPath(path);
+                }
             }
+            ImportShapes shapes;
+            if (count > 0) { SvgParser::pathToShapes(path, shapes, false); }
+            shapesMade += shapes.size();
+            if (shapesMade > maximumSourceShapes) { return juce::Result::fail("This is more lettering than one source can hold. Split it into shorter files."); }
+            for (auto& shape : shapes) { shape->scale(scale, scale, 1); }
+            const auto blank = shapes.empty();
+            auto drawing = std::make_shared<PreparedDrawing>(std::move(shapes));
+            if (!blank) { drawing->setFaces(fill::of(*drawing)); }
+            made = std::move(drawing);
         }
-        ImportShapes shapes;
-        SvgParser::pathToShapes(path, shapes, false);
-        shapesMade += shapes.size();
-        if (shapesMade > maximumSourceShapes) { return juce::Result::fail("This is more lettering than one source can hold. Split it into shorter files."); }
-        for (auto& shape : shapes) { shape->scale(scale, scale, 1); }
-        auto drawing = std::make_shared<PreparedDrawing>(std::move(shapes));
-        drawing->setFaces(fill::of(*drawing));
-        frames.push_back(std::move(drawing));
+        frames.push_back(made);
         if (progress != nullptr) { progress->store(static_cast<double>(moment + 1) / static_cast<double>(moments.size() + 1)); }
     }
     auto timing = FrameTiming::createFromEndSeconds(std::move(ends));
     if (!timing) { return juce::Result::fail("These times can't be used: lyrics last a day at most."); }
     asset.source = std::make_shared<const PreparedSource>(std::move(frames), timing.timing);
-    asset.lyrics = std::make_shared<const TimedText>(std::move(read.text));
+    asset.lyrics = std::make_shared<const TimedText>(std::move(text));
+    asset.lyricSheet = std::make_shared<const LyricSheet>(std::move(sheet));
     asset.audio.reset();
     if (progress != nullptr) { progress->store(1.0); }
     return juce::Result::ok();
+}
+
+juce::Result prepareLyrics(Asset& asset, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
+    const auto invalid = asset.textSettings.validate();
+    if (invalid.isNotEmpty()) { return juce::Result::fail(invalid); }
+    auto read = timedtext::readPlain(asset.data.toString());
+    if (!read) { return juce::Result::fail(read.error); }
+    if (read.unread > 0) { return juce::Result::fail("Start each line with its times, like [0:12.500 - 0:15.000]."); }
+    const auto font = asset.textSettings.font(30);
+    asset.missingLetters.clear();
+    LyricSheet sheet;
+    for (const auto& line : read.text.lines) {
+        if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }
+        auto set = std::make_shared<LyricSheet::Line>();
+        for (const auto& written : juce::StringArray::fromLines(line.text)) {
+            for (const auto& row : textlayout::balanced(written, asset.textSettings.wrap)) {
+                auto glyphs = textlayout::row(font, row, &asset.missingLetters);
+                if (glyphs.getNumGlyphs() > 0) { set->widest = std::max(set->widest, glyphs.getBoundingBox(0, glyphs.getNumGlyphs(), true).getWidth()); }
+                set->rows.push_back(std::move(glyphs));
+            }
+        }
+        sheet.lines.push_back(std::move(set));
+    }
+    return drawLyrics(asset, std::move(read.text), std::move(sheet), cancel, progress);
 }
 
 bool finiteNumber(const juce::var& value) {
@@ -664,6 +687,18 @@ juce::Result decodeGpla(Asset& asset, const std::atomic<bool>* cancel, std::atom
             return juce::Result::ok();
         }, cancel, progress);
 }
+}
+
+juce::Result arrangeLyrics(Asset& asset, const ArrangedLines& arranged) {
+    if (asset.lyricSheet == nullptr || arranged.from.size() != arranged.text.lines.size()) { return juce::Result::fail("These lyrics aren't ready yet."); }
+    if (arranged.text.empty()) { return juce::Result::fail("It's the only line. Delete the clip instead."); }
+    auto sheet = *asset.lyricSheet;
+    sheet.lines.clear();
+    for (const auto line : arranged.from) { sheet.lines.push_back(asset.lyricSheet->lines.at(line)); }
+    const auto written = timedtext::writePlain(arranged.text);
+    const auto result = drawLyrics(asset, arranged.text, std::move(sheet), nullptr, nullptr);
+    if (result.wasOk()) { asset.data.replaceAll(written.toRawUTF8(), written.getNumBytesAsUTF8()); }
+    return result;
 }
 
 juce::Result lyricsFromFile(Asset& asset, int* unread) {

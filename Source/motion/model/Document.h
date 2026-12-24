@@ -24,6 +24,7 @@
 #include "Vec3.h"
 
 namespace motion {
+struct LyricSheet;
 struct Asset {
     Id id = 0;
     std::shared_ptr<const LiveSourceIdentity> liveIdentity;
@@ -45,6 +46,8 @@ struct Asset {
     juce::String missingLetters;
     // Lyrics' or subtitles' lines, read from its data when decoded.
     std::shared_ptr<const TimedText> lyrics;
+    // Those lines as set in its font, for arrangeLyrics().
+    std::shared_ptr<const LyricSheet> lyricSheet;
     int fractalDepth = 3;
     // A 3D object at its file's own size and place, rather than fitted to
     // the screen; and how much fitting scaled it (found when decoded).

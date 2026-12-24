@@ -118,8 +118,12 @@ bool MotionTimelineView::paintBeamShare(juce::Graphics& g, motion::Id id, juce::
         // Like a waveform: a quiet fill. The selected object shows its edge
         // and keys, as Premiere shows a selected clip's rubber band; hovered,
         // they light up to be dragged.
-        g.setColour(juce::Colours::white.withAlpha((lit ? .13f : .075f) * opacity));
-        g.fillPath(fill);
+        // A clip of lyrics has its lines there instead.
+        const auto* clip = motion::findClip(project, id);
+        if (clip == nullptr || linesOf(project, *clip) == nullptr) {
+            g.setColour(juce::Colours::white.withAlpha((lit ? .13f : .075f) * opacity));
+            g.fillPath(fill);
+        }
         if (!lit && !chosen) { return true; }
         const auto ink = lit ? motion::style::accent().withAlpha(opacity) : juce::Colours::white.withAlpha(.5f * opacity);
         g.setColour(ink);

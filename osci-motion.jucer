@@ -951,6 +951,8 @@
               resource="0" file="Source/motion/ui/TimelineViewClips.cpp"/>
         <FILE id="MotuiTimelineViewKeyscpp" name="TimelineViewKeys.cpp" compile="1"
               resource="0" file="Source/motion/ui/TimelineViewKeys.cpp"/>
+        <FILE id="MotuiTimelineViewLinescpp" name="TimelineViewLines.cpp" compile="1"
+              resource="0" file="Source/motion/ui/TimelineViewLines.cpp"/>
         <FILE id="MotuiTimelineViewNavigationcpp" name="TimelineViewNavigation.cpp"
               compile="1" resource="0" file="Source/motion/ui/TimelineViewNavigation.cpp"/>
         <FILE id="MotuiTimelineViewRowscpp" name="TimelineViewRows.cpp" compile="1"
