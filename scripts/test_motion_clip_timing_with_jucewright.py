@@ -96,9 +96,9 @@ try:
     _, clips = saved()
     assert float(clips['3'].get('duration')) == 8
     edit("Clip start", 3)
-    command("wait-for-locator", "--name", "The requested timing is invalid or overlaps another clip on this track.", "--exact")
+    # Onto the next clip, which it blends into.
     _, clips = saved()
-    assert float(clips['3'].get('start')) == 0
+    assert float(clips['3'].get('start')) == 3
     edit("Clip start", 2)
     edit("Clip source offset", 1.25)
     edit("Clip speed", 2)
