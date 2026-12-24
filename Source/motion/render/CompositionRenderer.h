@@ -255,6 +255,12 @@ struct PreparedComposition {
             // fade: what they are is not known ahead.
             const auto turning = stageBlends(stages);
             const auto addClip = [&](PreparedClip&& made) {
+                // A glitch tears the lines as they are drawn: which are hidden,
+                // and how they are lit, is as without it, or its pieces would
+                // hide one another, and be worked out again at every tear.
+                if (purpose == CompositionPurpose::culling) {
+                    made.eachEffect([](PreparedEffect& effect) { effect.enabled = effect.enabled && effect.kind != EffectKind::glitch; });
+                }
                 for (const auto& blend : turning) {
                     if (made.light || made.delayed || made.liveIdentity != nullptr) {
                         made.fades.push_back(blend.edge);

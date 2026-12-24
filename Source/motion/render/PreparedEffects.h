@@ -109,25 +109,27 @@ inline Piece pieceAt(double height, double parts, const std::array<int, 6>& cuts
 // this `tear` takes the band, and in one of the three colours the picture is
 // striped with, set apart by `split`. Every third line or so takes each
 // colour, so the beam draws nothing more than it did.
-inline osci::Point tear(osci::Point input, double slide, double torn, double split, double bands, std::int64_t tear) {
+inline osci::Point tear(osci::Point input, double strength, double slide, double torn, double split, double bands, std::int64_t tear) {
     const auto height = (static_cast<double>(input.y) + 1) * .5;
     const auto piece = pieceAt(height, bands / 3.5, {1, 1, 2, 3, 5, 9}, tear, 3);
     const auto band = piece.part * 16 + piece.within;
-    // The colours are finer than any band, so lines side by side differ.
-    const auto strip = pieceAt(height, 14, {3, 5, 7, 8, 11, 14}, tear, 5);
-    const auto stripe = static_cast<int>((static_cast<std::int64_t>(chance(strip.part, tear, 7) * 3) + strip.within) % 3);
+    // The colours are finer than any band, so lines side by side differ, and
+    // stay as they are from one tear to the next.
+    constexpr double stripes = 41;
+    const auto stripe = static_cast<int>(((static_cast<std::int64_t>(std::floor(height * stripes)) % 3) + 3) % 3);
     const auto taken = chance(band, tear, 1) < torn;
     // Most slip a little and a few go far.
     const auto side = chance(band, tear, 2) * 2 - 1;
     const auto far = side * (.25 + .75 * side * side);
     auto output = input;
-    output.x += static_cast<float>((taken ? far * slide : 0.0) + (stripe - 1) * split * (taken ? .16 : .05));
+    output.x += static_cast<float>(strength * ((taken ? far * slide : 0.0) + (stripe - 1) * split * (taken ? .16 : .05)));
     // A point with no colour of its own takes its clip's later: left alone.
     const auto light = std::max({input.r, input.g, input.b});
     if (!(light > 0)) { return output; }
     constexpr std::array<std::array<float, 3>, 3> parts {{{1, .06f, .22f}, {.08f, 1, .4f}, {.2f, .32f, 1}}};
     const auto& part = parts[static_cast<std::size_t>(stripe)];
-    const auto mix = static_cast<float>(split);
+    // The colours part before the pieces do.
+    const auto mix = static_cast<float>(split * std::min(1.0, 2.2 * strength));
     return output.withColour(input.r + mix * (light * part[0] - input.r), input.g + mix * (light * part[1] - input.g), input.b + mix * (light * part[2] - input.b));
 }
 }
@@ -215,7 +217,7 @@ struct PreparedEffect {
             case Kind::spiralCrush: output = spiralCrush(input, values[1], values[2], values[3], values[4]); break;
             case Kind::kaleidoscope: output = copies::kaleidoscope(input, copy, parameters.segment, values[2], values[3], values[4]); break;
             case Kind::duplicator: output = copies::duplicate(input, parameters.place, values[2]); break;
-            case Kind::glitch: output = glitch::tear(input, values[1], values[2], values[3], std::round(values[4]), parameters.tear); break;
+            case Kind::glitch: return glitch::tear(input, strength, values[1], values[2], values[3], std::round(values[4]), parameters.tear);
             // Its copies differ in time, not place (see lagAt).
             case Kind::delay: break;
         }
