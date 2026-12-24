@@ -18,11 +18,12 @@ enum class GeneratorKind {
     spiral, lissajous, spirograph, rose, wave,
     grid, polarGrid, hexGrid,
     box, sphere, torus, cylinder, cone,
+    particles,
     ambientLight, directionalLight, pointLight, spotLight,
 };
 
 // How generators are grouped where they are chosen.
-enum class GeneratorCategory { shape, curve, grid, solid, light };
+enum class GeneratorCategory { shape, curve, grid, solid, particles, light };
 
 struct GeneratorDefinition {
     GeneratorKind kind;
@@ -131,6 +132,30 @@ inline constexpr auto cone = std::to_array<PropertySpec>({
     {"generator.height", "Height", "Height", "", 0, 4, 1, .01, 3, ""},
     {"generator.segments", "Segments", "Segments", "", 3, 64, 16, 1, 0, ""},
 });
+// Many small things on the move (see Particles.h): how many show at once, how
+// far and wide they are thrown, how heavy they are, how long each lasts, and
+// how much of its way it draws behind it. The clip's place, turn, size and
+// colour are each one's as it is born. A floor at its lowest is none.
+inline constexpr double noFloor = -10;
+inline constexpr auto particles = std::to_array<PropertySpec>({
+    {"particles.many", "How many", "How many", "", 0, 2000, 84, 1, 0, ""},
+    {"particles.area.x", "Area width", "Area", "X", 0, 20, 2.1, .01, 2, ""},
+    {"particles.area.y", "Area height", "Area", "Y", 0, 20, 2.4, .01, 2, ""},
+    {"particles.area.z", "Area depth", "Area", "Z", 0, 20, 1.4, .01, 2, ""},
+    {"particles.far", "Far", "Throw", "Far", 0, 20, .65, .005, 3, ""},
+    {"particles.wide", "Wide", "Throw", "Wide", 0, 360, 360, 1, 0, "°"},
+    {"particles.weight", "Weight", "Weight", "", -100, 100, 10, .5, 0, "%"},
+    {"particles.lasts", "Lasts", "Lasts", "", .05, 60, 1.9, .01, 2, "s"},
+    {"particles.tail", "Tail", "Tail", "", 0, 100, 12, .5, 0, "%"},
+    {"particles.size", "Size", "Size", "", 0, 4, .05, .001, 3, ""},
+    {"particles.ends.hue", "Ends as hue", "Ends as", "H", -unbounded, unbounded, 33, 1, 0, "°"},
+    {"particles.ends.saturation", "Ends as saturation", "Ends as", "S", 0, 100, 86, 1, 0, "%"},
+    {"particles.ends.brightness", "Ends as brightness", "Ends as", "B", 0, 100, 100, 1, 0, "%"},
+    {"particles.hollow", "Hollow", "Hollow", "", 0, 100, 0, 1, 0, "%"},
+    {"particles.swirl", "Swirl", "Swirl", "", 0, 100, 0, 1, 0, "%"},
+    {"particles.floor", "Floor", "Floor", "", noFloor, 10, noFloor, .01, 2, ""},
+    {"particles.bounce", "Bounce", "Bounce", "", 0, 100, 0, 1, 0, "%"},
+});
 // A light's colour is its clip's Colour, dimmed by its Opacity. Intensity
 // scales it; Range is how far a point or spot light reaches, fading to
 // nothing there; Cone is a spot light's full angle, and Edge softness how much
@@ -172,7 +197,7 @@ inline double spotRim(double degrees) { return spotLength * std::tan(degrees * s
 inline double spotReach(double intensity) { return spotLength + .06 + .06 * intensity; }
 }
 
-inline constexpr std::array<GeneratorDefinition, 23> generatorDefinitions {{
+inline constexpr std::array<GeneratorDefinition, 24> generatorDefinitions {{
     {GeneratorKind::rectangle, "rectangle", "Rectangle", GeneratorCategory::shape, generator_specs::rectangle},
     {GeneratorKind::ellipse, "ellipse", "Ellipse", GeneratorCategory::shape, generator_specs::ellipse},
     {GeneratorKind::polygon, "polygon", "Polygon", GeneratorCategory::shape, generator_specs::polygon},
@@ -192,6 +217,7 @@ inline constexpr std::array<GeneratorDefinition, 23> generatorDefinitions {{
     {GeneratorKind::torus, "torus", "Torus", GeneratorCategory::solid, generator_specs::torus},
     {GeneratorKind::cylinder, "cylinder", "Cylinder", GeneratorCategory::solid, generator_specs::cylinder},
     {GeneratorKind::cone, "cone", "Cone", GeneratorCategory::solid, generator_specs::cone},
+    {GeneratorKind::particles, "particles", "Particles", GeneratorCategory::particles, generator_specs::particles},
     {GeneratorKind::pointLight, "pointLight", "Point light", GeneratorCategory::light, generator_specs::pointLight},
     {GeneratorKind::spotLight, "spotLight", "Spot light", GeneratorCategory::light, generator_specs::spotLight},
     {GeneratorKind::directionalLight, "directionalLight", "Directional light", GeneratorCategory::light, generator_specs::directionalLight},
@@ -241,6 +267,7 @@ inline std::string_view generatorCategoryName(GeneratorCategory category) {
         case GeneratorCategory::curve: return "Curves";
         case GeneratorCategory::grid: return "Grids";
         case GeneratorCategory::solid: return "3D";
+        case GeneratorCategory::particles: return "Particles";
         case GeneratorCategory::light: return "Lights";
     }
     return "";
@@ -253,6 +280,7 @@ inline std::string_view generatorCategoryLabel(GeneratorCategory category) {
         case GeneratorCategory::curve: return "Curve";
         case GeneratorCategory::grid: return "Grid";
         case GeneratorCategory::solid: return "3D shape";
+        case GeneratorCategory::particles: return "Particles";
         case GeneratorCategory::light: return "Light";
     }
     return "";

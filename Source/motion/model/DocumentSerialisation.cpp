@@ -276,6 +276,12 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
             if (clip.quaternionRotation) { item->setAttribute("quaternionRotation", true); }
             if (clip.blend.kind != ClipBlend {}.kind) { item->setAttribute("blend", blendKindNames[static_cast<std::size_t>(clip.blend.kind)]); }
             if (clip.blend.pieces != ClipBlend {}.pieces) { item->setAttribute("blendPieces", clip.blend.pieces); }
+            if (clip.particles != ParticleChoice {}) {
+                item->setAttribute("particles", particles::wayNames[static_cast<std::size_t>(clip.particles.way)]);
+                item->setAttribute("particleLook", particles::lookNames[static_cast<std::size_t>(clip.particles.look)]);
+                if (clip.particles.from != 0) { item->setAttribute("particlesFrom", juce::String(clip.particles.from)); }
+                item->setAttribute("particleSeed", clip.particles.seed);
+            }
             if (clip.lines != LineChange::cut) { item->setAttribute("lines", lineChangeNames[static_cast<std::size_t>(clip.lines)]); }
             saveEffects(*item, clip.effects);
             saveProperties(*item, clip.properties);
@@ -507,6 +513,18 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
                 } else {
                     notes.note("Blend this version doesn't have, made a morph", clipName);
                 }
+            }
+            if (item->hasAttribute("particles")) {
+                const auto named = [&](const char* attribute, const auto& names) {
+                    const auto name = item->getStringAttribute(attribute).toStdString();
+                    const auto match = std::find(names.begin(), names.end(), name);
+                    if (match == names.end()) { notes.note("Kind of particles this version doesn't have", clipName); }
+                    return match == names.end() ? std::ptrdiff_t {0} : match - names.begin();
+                };
+                clip.particles.way = static_cast<particles::Way>(named("particles", particles::wayNames));
+                clip.particles.look = static_cast<particles::Look>(named("particleLook", particles::lookNames));
+                clip.particles.from = static_cast<Id>(std::max<juce::int64>(0, item->getStringAttribute("particlesFrom").getLargeIntValue()));
+                clip.particles.seed = item->getIntAttribute("particleSeed", 1);
             }
             if (item->hasAttribute("lines")) {
                 const auto change = std::find(lineChangeNames.begin(), lineChangeNames.end(), item->getStringAttribute("lines").toStdString());

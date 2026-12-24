@@ -72,14 +72,24 @@ inline std::vector<ListedProperty> propertiesOf(const Project& project, Id id, b
         // They do nothing where one line cuts to the next.
         for (const auto& spec : lyricPropertySpecs) { listed.push_back({spec, "Lyrics", true, clip->lines != LineChange::cut}); }
     }
+    const auto particles = generator != nullptr && generator->category == GeneratorCategory::particles;
     if (generator != nullptr) {
-        for (const auto& spec : generator->parameters) { listed.push_back({spec, generatorName, true}); }
+        for (const auto& spec : generator->parameters) {
+            // The colour they start in, straight before the one they end in.
+            if (particles && spec.id == "particles.ends.hue") {
+                for (const auto& own : objectPropertySpecs) {
+                    if (own.group == "Colour") { listed.push_back({own, generatorName, true}); }
+                }
+            }
+            listed.push_back({spec, generatorName, true});
+        }
     }
     const auto surface = hasSurface(project, id);
     const auto live = asset != nullptr && asset->liveIdentity != nullptr;
     std::vector<ListedProperty> rest;
     for (const auto& spec : propertySpecs(*target)) {
         if (!hasProperty(generator, spec.id, surface) || (live && spec.id == "lit")) { continue; }
+        if (particles && spec.group == "Colour") { continue; }
         // A light's colour is half of what it is.
         if (light && spec.group == "Colour") {
             listed.push_back({spec, generatorName, true});

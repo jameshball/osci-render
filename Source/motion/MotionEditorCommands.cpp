@@ -414,6 +414,13 @@ void MotionEditor::editRecorded(const motion::Project& before) {
     const auto time = project.frameTime(processor.position.load());
     auto changes = motion::staticChanges(before, project);
     std::erase_if(changes, [&](const auto& change) { return !motion::canAnimateAt(project, change, time); });
+    // Particles coming out another way start again from good values for it:
+    // those are where it begins, not a move to animate.
+    std::erase_if(changes, [&](const auto& change) {
+        const auto* was = motion::findClip(before, change.target);
+        const auto* is = motion::findClip(project, change.target);
+        return was != nullptr && is != nullptr && was->particles != is->particles;
+    });
     if (changes.empty()) { return; }
     if (autoKeyButton.getToggleState()) {
         const juce::ScopedValueSetter<bool> busy(animating, true);

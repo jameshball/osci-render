@@ -1721,7 +1721,7 @@ std::optional<motion::ui::generator_handles::Context> MotionCompositionView::han
 std::vector<MotionCompositionView::ShownHandle> MotionCompositionView::shownHandles(const motion::ui::generator_handles::Context& context) const {
     std::vector<ShownHandle> result;
     const auto view = camera.view();
-    const auto list = motion::generator::handles(*context.definition, context.values);
+    const auto list = context.handles();
     for (std::size_t index = 0; index < list.size(); ++index) {
         const auto at = screenPoint(view, context.world(list[index].at));
         if (at.has_value() && getLocalBounds().toFloat().expanded(8).contains(*at)) { result.push_back({index, list[index], *at}); }
@@ -1754,6 +1754,32 @@ void MotionCompositionView::paintGeneratorHandles(juce::Graphics& g) const {
     if (handleDrag.has_value()) { context->values = handleDrag->values; }
     const auto shown = shownHandles(*context);
     const auto lit = handleDrag.has_value() ? static_cast<int>(handleDrag->index) : hoverGeneratorHandle;
+    // What particles' handles are on: a fan or an area, and one's way.
+    if (context->particles.has_value()) {
+        const auto view = camera.view();
+        const auto guides = context->particleHandles();
+        const auto traced = [&](const std::vector<motion::Vec3>& points) {
+            juce::Path path;
+            bool begun = false;
+            for (const auto& point : points) {
+                const auto at = screenPoint(view, context->world(point));
+                if (!at.has_value()) { begun = false; continue; }
+                if (begun) { path.lineTo(*at); } else { path.startNewSubPath(*at); }
+                begun = true;
+            }
+            return path;
+        };
+        g.setColour(osci::Colours::text().withAlpha(.7f));
+        for (const auto& line : guides.lines) { g.strokePath(traced(line), juce::PathStrokeType(1.2f)); }
+        const float dashes[] {2.5f, 4.0f};
+        juce::Path dashed;
+        const auto way = traced(guides.path);
+        if (!way.isEmpty()) {
+            juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createDashedStroke(dashed, way, dashes, 2);
+            g.setColour(osci::Colours::text().withAlpha(.95f));
+            g.fillPath(dashed);
+        }
+    }
     for (const auto& item : shown) { motion::ui::generator_handles::paint(g, item.at, item.handle, static_cast<int>(item.index) == lit); }
     for (const auto& item : shown) {
         if (static_cast<int>(item.index) == lit) { motion::ui::generator_handles::paintHint(g, item.at, motion::ui::generator_handles::hint(*context, item.handle), getLocalBounds().toFloat(), getLocalBounds().toFloat().removeFromTop(96).removeFromRight(96)); }
@@ -1787,7 +1813,7 @@ void MotionCompositionView::dragHandle(const juce::MouseEvent& event) {
             }
         }
         if (!to.has_value()) { return; }
-        next = motion::generator::drag(definition, drag.index, drag.values, drag.previous, *to, event.mods.isShiftDown());
+        next = drag.context.dragged(drag.index, drag.handle, drag.values, drag.previous, *to, event.mods.isShiftDown());
         drag.previous = *to;
     }
     drag.values = next;

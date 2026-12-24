@@ -3,6 +3,7 @@
 #include "Animation.h"
 #include "Effects.h"
 #include "ClipTiming.h"
+#include "ParticleChoice.h"
 #include "SharedList.h"
 #include "Tempo.h"
 #include <algorithm>
@@ -72,6 +73,8 @@ struct Clip {
     ClipBlend blend;
     // Lyrics' and subtitles' only.
     LineChange lines = LineChange::cut;
+    // A clip of particles' only.
+    ParticleChoice particles;
 
     // Canonical fields above use beats for musical clips, seconds otherwise.
     // Resolved content remains seconds so visual curves and their tangents are

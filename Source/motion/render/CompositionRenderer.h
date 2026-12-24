@@ -19,6 +19,7 @@
 #include "SampleClock.h"
 #include "TimeCache.h"
 #include "LyricParts.h"
+#include "ParticleSource.h"
 #include "PreparedClip.h"
 #include "PreparedCamera.h"
 #include <array>
@@ -195,6 +196,68 @@ struct PreparedComposition {
             if (index == 0) { return project; }
             return *definitions.at(stages[index - 1].clip->composition);
         };
+        // Every one of a clip's particles there will be, in its scope's space:
+        // where each starts and goes is set as it is born, by its clip's
+        // values then. `deep`: how many clips it came through to here.
+        const auto swarmOf = [&](auto&& self, const Composition& scope, const ClipTiming& scopeClock, const Clip& clip, int deep) -> particles::Swarm {
+            const auto& specs = generator_specs::particles;
+            const auto curves = std::make_shared<std::array<Curve, objectPropertySpecs.size()>>();
+            const auto dialled = std::make_shared<std::vector<Curve>>(specs.size());
+            drivers.driveAll(*curves, clip.properties, objectPropertySpecs, scope, scopeClock, clip.id);
+            drivers.driveAll(*dialled, clip.properties, specs, scope, scopeClock, clip.id);
+            const auto spatial = prepareSpatial(clip.spatialPath, clip.quaternionRotation, *curves);
+            const auto timing = clip.timing(scope.tempo());
+            const auto another = std::any_of(specs.begin(), specs.end(), [&clip](const auto& spec) { return spec.group == "Ends as" && clip.properties.contains(std::string(spec.id)); });
+            particles::Emitter emitter;
+            emitter.until = timing.localTime(timing.end());
+            emitter.seed = clip.particles.seed;
+            // What moves it or its colour; its opacity and share of the beam act on all at once.
+            emitter.steady = std::all_of(curves->begin(), curves->begin() + 9, [](const Curve& curve) { return curve.steady(); })
+                && std::all_of(curves->begin() + colourIndex, curves->begin() + colourIndex + 3, [](const Curve& curve) { return curve.steady(); })
+                && std::all_of(dialled->begin(), dialled->end(), [](const Curve& curve) { return curve.steady(); });
+            emitter.dials = [curves, dialled, another, choice = clip.particles](double time) {
+                const auto value = [&](std::size_t index) { return generator_specs::particles[index].clamp((*dialled)[index].evaluate(time)); };
+                particles::Dials dials;
+                dials.way = choice.way;
+                dials.look = choice.look;
+                dials.many = value(0);
+                dials.area = {value(1), value(2), value(3)};
+                dials.far = value(4);
+                dials.wide = value(5);
+                dials.weight = value(6);
+                dials.lasts = value(7);
+                dials.tail = value(8);
+                dials.size = value(9);
+                dials.colour = {(*curves)[colourIndex].evaluate(time), std::clamp((*curves)[colourIndex + 1].evaluate(time), 0.0, 100.0), std::clamp((*curves)[colourIndex + 2].evaluate(time), 0.0, 100.0)};
+                dials.ends = another ? particles::Hue {value(10), value(11), value(12)} : dials.colour;
+                dials.hollow = value(13);
+                dials.swirl = value(14);
+                if (value(15) > generator_specs::noFloor) { dials.floor = value(15); }
+                dials.bounce = value(16);
+                return dials;
+            };
+            emitter.pose = [curves, spatial](double time) {
+                const auto at = TransformPose::at(*curves, time, spatial.get());
+                particles::Pose pose;
+                pose.position = {at.translation[0], at.translation[1], at.translation[2]};
+                pose.scale = {at.scale[0], at.scale[1], at.scale[2]};
+                for (std::size_t axis = 0; axis < 3; ++axis) { pose.axes[axis] = {at.rotation[0][axis], at.rotation[1][axis], at.rotation[2][axis]}; }
+                return pose;
+            };
+            for (const auto& track : scope.tracks) {
+                emitter.feeds = emitter.feeds || std::any_of(track.clips.begin(), track.clips.end(), [&clip](const auto& other) { return other.particles.from == clip.id && other.particles.way == particles::Way::burst; });
+            }
+            particles::Swarm source;
+            const auto* parent = clip.particles.from != 0 && deep < 4 ? findClip(scope, clip.particles.from) : nullptr;
+            const auto asset = parent != nullptr ? findAsset(project.assets, parent->asset) : nullptr;
+            const auto* kind = asset != nullptr ? generatorOf(*asset) : nullptr;
+            if (kind != nullptr && kind->kind == GeneratorKind::particles) {
+                source = self(self, scope, scopeClock, *parent, deep + 1);
+                emitter.source = &source;
+                emitter.fromSource = [theirs = parent->timing(scope.tempo()), timing](double time) { return timing.localTime(theirs.projectTime(time)); };
+            }
+            return particles::Swarm::made(emitter);
+        };
         std::map<std::vector<Id>, PreparedBlend> blendsByKey;
         const auto expanded = expandComposition(project, [&](const auto&, const auto& stages) {
             if (preparationError.isNotEmpty()) { return; }
@@ -219,10 +282,22 @@ struct PreparedComposition {
                 drivers.driveAll(parameters, clip.properties, generator->parameters, scopeOf(stages, stages.size() - 1), leaf.scopeClock, clip.id);
                 std::vector<double> values(parameters.size());
                 const auto steady = std::all_of(parameters.begin(), parameters.end(), [](const Curve& curve) { return curve.steady(); });
-                item.source = generator::clipSource(*generator, steady ? 0.0 : contentEnd, project.frameRate, [&](double seconds) {
+                if (generator->kind == GeneratorKind::particles) {
+                    const auto& scope = scopeOf(stages, stages.size() - 1);
+                    const auto timing = clip.timing(scope.tempo());
+                    item.particles = particles::drawnFrom(swarmOf(swarmOf, scope, leaf.scopeClock, clip, 0), timing.localTime(timing.end()), project.frameRate, purpose == CompositionPurpose::editorGeometry);
+                    item.source = item.particles->source;
+                    // Already where, and the colour, they were born.
+                    for (std::size_t index = 0; index < objectPropertySpecs.size(); ++index) {
+                        if (index < 9 || (index >= colourIndex && index < colourIndex + 3) || (index >= anchorIndex && index < anchorIndex + 3)) { item.curves[index] = Curve(objectPropertySpecs[index].defaultValue); }
+                    }
+                    item.spatial.reset();
+                } else {
+                    item.source = generator::clipSource(*generator, steady ? 0.0 : contentEnd, project.frameRate, [&](double seconds) {
                     for (std::size_t index = 0; index < parameters.size(); ++index) { values[index] = parameters[index].evaluate(seconds); }
                     return values;
-                });
+                    });
+                }
             }
             // An L-system is drawn at this clip's depth, keyed, modulated and
             // linked like any property; a depth between two grows the next.

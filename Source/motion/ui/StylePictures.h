@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "../model/LightPresets.h"
 #include "../model/MirrorPresets.h"
+#include "../model/ParticleChoice.h"
 #include "../model/Timeline.h"
 #include "../render/HiddenLineHatching.h"
 #include "../render/SurfaceLines.h"
@@ -404,5 +405,35 @@ inline Picture linePicture(LineChange change) {
         picture.lines = b;
     }
     return picture;
+}
+
+// How particles come out.
+inline Picture particlePicture(particles::Way way) {
+    juce::Path path;
+    const auto stroke = [&path](float ax, float ay, float bx, float by) {
+        path.startNewSubPath(ax, ay);
+        path.lineTo(bx, by);
+    };
+    if (way == particles::Way::burst) {
+        for (int spoke = 0; spoke < 10; ++spoke) {
+            const auto angle = juce::MathConstants<float>::twoPi * static_cast<float>(spoke) / 10;
+            stroke(.36f * std::sin(angle), -.36f * std::cos(angle), .92f * std::sin(angle), -.92f * std::cos(angle));
+        }
+    } else if (way == particles::Way::jet) {
+        stroke(0, .95f, 0, -.35f);
+        stroke(0, .95f, -.42f, -.35f);
+        stroke(0, .95f, .42f, -.35f);
+        for (const auto side : {-1.0f, 1.0f}) {
+            path.startNewSubPath(.47f * side, -.55f);
+            path.quadraticTo(.68f * side, -.95f, .95f * side, -.2f);
+        }
+        stroke(0, -.6f, 0, -.85f);
+    } else if (way == particles::Way::fall) {
+        for (int dash = 0; dash < 5; ++dash) { stroke(-.95f + .42f * static_cast<float>(dash), -.9f, -.73f + .42f * static_cast<float>(dash), -.9f); }
+        for (const auto& [x, y] : std::array<std::array<float, 2>, 8> {{{-.75f, -.5f}, {-.1f, -.3f}, {.5f, -.55f}, {.85f, -.05f}, {-.5f, .2f}, {.2f, .4f}, {-.85f, .7f}, {.65f, .65f}}}) { stroke(x, y, x, y + .24f); }
+    } else {
+        for (const auto& [x, y] : std::array<std::array<float, 2>, 11> {{{-.85f, -.5f}, {-.25f, -.8f}, {.4f, -.45f}, {.9f, -.75f}, {-.6f, .05f}, {.05f, -.1f}, {.7f, .15f}, {-.9f, .65f}, {-.3f, .6f}, {.35f, .6f}, {.9f, .75f}}}) { path.addEllipse(x - .045f, y - .045f, .09f, .09f); }
+    }
+    return {path, {}};
 }
 }

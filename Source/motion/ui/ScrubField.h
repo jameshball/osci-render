@@ -84,7 +84,7 @@ public:
         if (axisColour.has_value() || prefix.isNotEmpty()) {
             g.setFont(motion::style::caption());
             g.setColour(axisColour.value_or(osci::Colours::textMuted()).withAlpha(isEnabled() ? 1.0f : .4f));
-            g.drawText(prefix, text.removeFromLeft(9), juce::Justification::centredLeft);
+            g.drawText(prefix, text.removeFromLeft(prefix.length() > 1 ? juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(g.getCurrentFont(), prefix))) + 2 : 9), juce::Justification::centredLeft);
         }
         g.setFont(motion::style::body());
         g.setColour(osci::Colours::text().withAlpha(isEnabled() ? 1.0f : .4f));

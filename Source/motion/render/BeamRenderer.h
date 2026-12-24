@@ -142,7 +142,13 @@ public:
             planCycleRate = cycleRate;
             planAdvancing = advancing;
         }
-        return evaluate(composition, index);
+        auto point = evaluate(composition, index);
+        if (planGain < 1) {
+            point.r *= planGain;
+            point.g *= planGain;
+            point.b *= planGain;
+        }
+        return point;
     }
 
     // Plans one cycle at `time` without sampling, so the editor can show how
@@ -353,6 +359,15 @@ private:
             measure(composition, {.clip = &composition.clips[entry.clip], .source = nullptr, .frame = 0, .length = 0, .start = {}, .end = {}, .minimum = std::max<std::int64_t>(2, drawing.minimumTraversalSamples(blanking)), .share = entry.share,
                 .drawing = &drawing, .shown = 1, .coarse = std::max<std::int64_t>(2, drawing.coarseTraversalSamples(blanking)), .world = true});
         }
+        // A few particles with the whole beam to themselves are no brighter
+        // than they are among many.
+        double wanted = 0;
+        auto particles = layerCount > 0 && !composition.scope.xyOnly;
+        for (std::size_t index = 0; index < layerCount; ++index) {
+            wanted += (*layers)[index].share;
+            particles = particles && (*layers)[index].clip != nullptr && (*layers)[index].clip->particles != nullptr;
+        }
+        planGain = particles ? static_cast<float>(std::clamp(wanted / particles::enough, 0.0, 1.0)) : 1.0f;
         finishPlan(composition, first, end, rate);
     }
 
@@ -838,6 +853,8 @@ private:
     std::array<Ends, maximumLayers> ends{};
     std::size_t segmentCount = 0, layerCount = 0, lastSegment = 0;
     bool planSimplified = false, realtime = false;
+    // How bright the cycle is drawn.
+    float planGain = 1;
     bool planned = false, planAdvancing = true, improving = true;
     std::int64_t planFirst = 0, planEnd = 0;
     double planRate = 0, planTime = 0, planCycleRate = 0;

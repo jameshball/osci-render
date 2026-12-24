@@ -218,8 +218,10 @@ void MotionPropertyInspector::refreshValues() {
             const auto overridden = (aimed && (property == "rotation.x" || property == "rotation.y")) || unaimedOrbit;
             // A driven value says so down its left edge, in the Graph's lilac.
             field->editor.setAccent(isDriven(property) ? std::optional<juce::Colour>(motion::style::result()) : std::nullopt);
-            // A property the project never stored shows its default.
-            field->editor.setValue(editing.value(target, property, field->spec.defaultValue));
+            // A property the project never stored shows its default; the colour
+            // particles end in, the one they start in.
+            const auto starts = property.starts_with("particles.ends.") ? editing.value(target, "colour." + property.substr(15), field->spec.defaultValue) : field->spec.defaultValue;
+            field->editor.setValue(editing.value(target, property, starts));
             // A locked track's values show but do not edit.
             field->editor.setEnabled(!shown.locked && !overridden);
             if (property == "rotation.x" || property == "rotation.y") { field->editor.setTooltip(overridden ? "Look at aims this camera, so it ignores this. Z still rolls it." : juce::String()); }
@@ -417,7 +419,8 @@ void MotionPropertyInspector::Row::resized() {
     auto line = area.removeFromTop(motion::style::controlHeight);
     layoutGutter(line, grid);
     if (compact()) {
-        fields.front()->editor.setBounds(line.withX(grid.value).withWidth(grid.column));
+        fields.back()->editor.setBounds(line.withX(grid.value).withWidth(grid.column));
+        if (pair()) { fields.front()->editor.setBounds(line.withX(grid.column + motion::style::gap).withWidth(grid.column)); }
         return;
     }
     for (std::size_t index = 0; index < fields.size(); ++index) {
@@ -458,6 +461,7 @@ bool MotionPropertyInspector::holdsModels() const {
 
 bool MotionPropertyInspector::isAdvanced(const Row& row) const {
     if (row.section == "Shading") { return true; }
+    if (row.section == "Particles") { return row.group == "Ends as" || row.group == "Hollow" || row.group == "Swirl" || row.group == "Floor" || row.group == "Bounce"; }
     // The Scope's rarely used rows.
     if (row.section == "Picture") {
         if (row.fields.empty()) { return false; }
@@ -546,7 +550,7 @@ void MotionPropertyInspector::build() {
                 row->mode->onClick = [this] { onCentreAnchor(target); };
                 row->addAndMakeVisible(*row->mode);
             }
-            if (row->group == "Colour") {
+            if (row->group == "Colour" || row->group == "Ends as") {
                 row->swatch = std::make_unique<Swatch>();
                 row->swatch->onClick = [this, raw] { openColourPicker(*raw); };
                 row->addAndMakeVisible(*row->swatch);
@@ -569,6 +573,11 @@ void MotionPropertyInspector::build() {
             const auto scene = motion::findGroup(processor.document.project(), target) != nullptr;
             editor.setTooltip(scene ? "Joins lines and leaves out small ones, so the rest are brighter: at least this much for every object in the group" : "Joins lines and leaves out small ones, so the rest are brighter");
         }
+        if (spec.id == "particles.floor") { editor.setNotation({[](double value) { return value <= motion::generator_specs::noFloor ? juce::String("None") : juce::String(value, 2); }, [](const juce::String& text) -> std::optional<double> {
+            if (text.trim().equalsIgnoreCase("none") || text.trim().isEmpty()) { return motion::generator_specs::noFloor; }
+            return text.getDoubleValue();
+        }}); }
+        if (spec.axis.size() > 1) { editor.setPrefix(juce::String(spec.axis.data(), spec.axis.size())); }
         if (spec.axis.size() == 1) {
             editor.setPrefix(juce::String(spec.axis.data(), spec.axis.size()));
             editor.setAxisColour(motion::style::axisColour(spec.axis, osci::Colours::textMuted()));
@@ -603,7 +612,7 @@ void MotionPropertyInspector::build() {
     if (pictureBegin != pictureEnd) {
         advanced.setText("Afterglow, background, smoothing");
     } else {
-        advanced.setText("Advanced");
+        advanced.setText(std::any_of(rows.begin(), rows.end(), [](const auto& row) { return row->section == "Particles"; }) ? "More" : "Advanced");
     }
     const auto making = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return !row->first; });
     if (making <= surfaceBegin) { std::rotate(making, surfaceBegin, surfaceEnd); }
@@ -618,6 +627,10 @@ void MotionPropertyInspector::build() {
     solidTiles.reset();
     presetTiles.reset();
     lineTiles.reset();
+    wayTiles.reset();
+    outTiles.reset();
+    lookList.reset();
+    sourceList.reset();
     shadingTiles.reset();
     const auto lists = [this](std::string_view property) { return std::any_of(listed.begin(), listed.end(), [&](const auto& shown) { return shown.spec.id == property; }); };
     if (lists("hatching")) {
@@ -679,6 +692,7 @@ void MotionPropertyInspector::build() {
         };
         content.addAndMakeVisible(*surfaceTiles);
     }
+    if (lists("particles.many")) { addParticleChoices(); }
     if (lists("lyrics.in")) {
         using motion::LineChange;
         using motion::ui::pictures::linePicture;
@@ -778,6 +792,7 @@ bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, 
             changed = true;
         }
     }
+    if (wayTiles != nullptr) { changed = refreshParticles(found, time) || changed; }
     // The Scope's folded rows; one keyed or driven stays out.
     for (auto& row : rows) {
         if (row->section != "Picture" || !isAdvanced(*row)) { continue; }
@@ -811,6 +826,146 @@ bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, 
     return changed || wasAvailable != advancedAvailable;
 }
 
+MotionPropertyInspector::ListRow::ListRow(const juce::String& name, const juce::String& tooltip) {
+    setName(name);
+    list.setName(name);
+    list.setTitle(name);
+    list.setTooltip(tooltip);
+    list.setJustificationType(juce::Justification::centredRight);
+    addAndMakeVisible(list);
+}
+void MotionPropertyInspector::ListRow::paint(juce::Graphics& g) {
+    g.setFont(motion::style::caption());
+    g.setColour(osci::Colours::textMuted());
+    g.drawText(getName(), getLocalBounds(), juce::Justification::centredLeft);
+}
+void MotionPropertyInspector::ListRow::resized() {
+    const motion::style::PropertyGrid grid(getWidth());
+    list.setBounds(getLocalBounds().withLeft(grid.column + motion::style::gap).withRight(grid.value + grid.column));
+}
+
+void MotionPropertyInspector::addParticleChoices() {
+    using motion::particles::Way;
+    using motion::ui::pictures::particlePicture;
+    wayTiles = std::make_unique<motion::ui::TileGrid>("Particles", std::vector<motion::ui::TileGrid::Choice> {
+        {"Burst", "All at once, from a point", particlePicture(Way::burst)},
+        {"Jet", "Steadily, from a point", particlePicture(Way::jet)},
+        {"Fall", "Steadily down, through an area", particlePicture(Way::fall)},
+        {"Drift", "Hanging about in an area", particlePicture(Way::drift)}}, 4, motion::ui::TileGrid::Look::pictures, true);
+    wayTiles->setCompact(46, 0, 0);
+    wayTiles->onClick = [this](std::size_t index) { processor.document.setParticleWay(target, static_cast<Way>(index)); };
+    outTiles = std::make_unique<motion::ui::TileGrid>("Come out", std::vector<motion::ui::TileGrid::Choice> {
+        {"Where each ends", "All at once, where each of those lands or goes out", particlePicture(Way::burst)},
+        {"All along its way", "Steadily, along the way each of those goes", particlePicture(Way::jet)}}, 2, motion::ui::TileGrid::Look::chips, true);
+    outTiles->onClick = [this](std::size_t index) { processor.document.setParticleWay(target, index == 0 ? Way::burst : Way::jet); };
+    lookList = std::make_unique<ListRow>("Drawn as", "What each one is drawn as");
+    lookList->list.addItemList({"Dot", "Glitter", "Snowflake", "Circle", "Ripple"}, 1);
+    lookList->list.onChange = [this] { processor.document.setParticleLook(target, static_cast<motion::particles::Look>(lookList->list.getSelectedItemIndex())); };
+    sourceList = std::make_unique<ListRow>("Come out of", "Other particles for these to come out of, where each of them lands or goes out, or all along its way");
+    sourceList->list.onChange = [this] {
+        const auto index = sourceList->list.getSelectedItemIndex();
+        if (index >= 0 && index < static_cast<int>(sources.size())) { processor.document.setParticleSource(target, sources[static_cast<std::size_t>(index)]); }
+    };
+    for (auto* child : std::initializer_list<juce::Component*> {wayTiles.get(), outTiles.get(), lookList.get(), sourceList.get()}) { content.addAndMakeVisible(child); }
+}
+
+bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& found, double time) {
+    using motion::particles::Look;
+    using motion::particles::Way;
+    const auto& project = processor.document.project();
+    const auto* clip = motion::findClip(project, target);
+    if (clip == nullptr) { return false; }
+    const auto& chosen = clip->particles;
+    const auto out = chosen.from != 0;
+    bool changed = false;
+    const auto show = [&changed](juce::Component& component, bool shown) {
+        if (component.isVisible() == shown) { return; }
+        component.setVisible(shown);
+        changed = true;
+    };
+    show(*wayTiles, !out);
+    show(*outTiles, out);
+    for (std::size_t index = 0; index < motion::particles::wayNames.size(); ++index) { wayTiles->setState(index, index == static_cast<std::size_t>(chosen.way)); }
+    outTiles->setState(0, chosen.way != Way::jet);
+    outTiles->setState(1, chosen.way == Way::jet);
+    wayTiles->setLocked(found.locked);
+    outTiles->setLocked(found.locked);
+    lookList->list.setSelectedItemIndex(static_cast<int>(chosen.look), juce::dontSendNotification);
+    lookList->list.setEnabled(!found.locked);
+    // Every other clip of particles here that doesn't come out of these.
+    std::vector<motion::Id> others {0};
+    juce::StringArray names {"Nothing"};
+    for (const auto& track : project.tracks) {
+        for (const auto& other : track.clips) {
+            const auto asset = other.id != target && other.composition == 0 ? motion::findAsset(project.assets, other.asset) : nullptr;
+            const auto* generator = asset != nullptr ? motion::generatorOf(*asset) : nullptr;
+            if (generator == nullptr || generator->category != motion::GeneratorCategory::particles) { continue; }
+            auto next = other.particles.from;
+            for (int deep = 0; next != 0 && next != target && deep < 16; ++deep) {
+                const auto* source = motion::findClip(project, next);
+                next = source != nullptr ? source->particles.from : 0;
+            }
+            if (next == target) { continue; }
+            others.push_back(other.id);
+            names.add(juce::String(other.name));
+        }
+    }
+    juce::StringArray listedNames;
+    for (int index = 0; index < sourceList->list.getNumItems(); ++index) { listedNames.add(sourceList->list.getItemText(index)); }
+    if (others != sources || names != listedNames) {
+        sources = others;
+        sourceList->list.clear(juce::dontSendNotification);
+        sourceList->list.addItemList(names, 1);
+    }
+    const auto from = std::find(sources.begin(), sources.end(), chosen.from);
+    sourceList->list.setSelectedItemIndex(from != sources.end() ? static_cast<int>(from - sources.begin()) : 0, juce::dontSendNotification);
+    sourceList->list.setEnabled(!found.locked && sources.size() > 1);
+    // Only what does something shows.
+    advancedAvailable = true;
+    const auto open = advanced.getToggleState();
+    show(*sourceList, open || out);
+    const auto still = chosen.look == Look::ripple, area = chosen.way == Way::fall || chosen.way == Way::drift;
+    const auto floored = baseValue(found, "particles.floor", time) > motion::generator_specs::noFloor;
+    for (auto& row : rows) {
+        if (row->section != "Particles") { continue; }
+        const auto& group = row->group;
+        auto shown = true;
+        if (group == "How many") {
+            shown = !(still && out);
+        } else if (group == "Area") {
+            shown = area;
+        } else if (group == "Throw") {
+            shown = chosen.way != Way::fall && !still;
+        } else if (group == "Weight") {
+            shown = !still;
+            const auto weight = baseValue(found, "particles.weight", time);
+            const juce::String feels = weight < 0 ? "floats up" : weight < 3 ? "hangs" : weight < 18 ? "like a feather" : weight < 41 ? "like a leaf" : weight < 80 ? "like a spark" : "like a stone";
+            if (row->note != feels) {
+                row->note = feels;
+                row->repaint();
+            }
+        } else if (group == "Lasts") {
+            shown = chosen.way != Way::fall;
+        } else if (group == "Tail") {
+            shown = chosen.look == Look::dot;
+        } else if (group == "Size") {
+            shown = chosen.look != Look::dot;
+        } else if (group == "Hollow") {
+            shown = open && !still && !area;
+        } else if (group == "Swirl") {
+            shown = open && !still;
+        } else if (group == "Floor") {
+            shown = open && !still && chosen.way != Way::fall;
+        } else if (group == "Bounce") {
+            shown = open && !still && floored && chosen.way != Way::fall;
+        } else if (group == "Ends as") {
+            shown = open;
+        }
+        show(*row, shown);
+    }
+    return changed;
+}
+
 void MotionPropertyInspector::layoutContent() {
     const auto width = viewport.getWidth() - (viewport.isVerticalScrollBarShown() ? 8 : 0);
     content.sections.clear();
@@ -842,6 +997,17 @@ void MotionPropertyInspector::layoutContent() {
                     openWith(shadingTiles.get());
                 }
             }
+            // What particles are drawn as, then its size and colour, under a rule.
+            const auto listed = [&](ListRow* list) {
+                if (list == nullptr || !list->isVisible()) { return; }
+                list->setBounds(motion::style::padding, y, inner, motion::style::controlHeight);
+                y += motion::style::controlHeight + motion::style::gap;
+            };
+            if (lookList != nullptr && row->group == "Size" && row->section == "Particles") {
+                content.sections.push_back({y, {}, {}});
+                y += sectionGap;
+                listed(lookList.get());
+            }
             // Before a tiled section's first advanced row, the fold that shows them.
             if (isAdvanced(*row) && (index == from || !isAdvanced(*rows[index - 1]) || row->section != rows[index - 1]->section)) {
                 advanced.setVisible(advancedAvailable);
@@ -849,6 +1015,7 @@ void MotionPropertyInspector::layoutContent() {
                     advanced.setBounds(motion::style::padding, y, advanced.idealWidth(), 20);
                     y += 20 + motion::style::gap;
                 }
+                if (row->section == "Particles") { listed(sourceList.get()); }
             }
             if (!row->isVisible()) { continue; }
             row->setBounds(motion::style::padding, y, inner, row->preferredHeight());
@@ -865,6 +1032,12 @@ void MotionPropertyInspector::layoutContent() {
     // What makes it opens the page under the panel's header, which already
     // names it (Sphere, Point light), so with no heading of its own.
     if (first > 0) { y = motion::style::padding; }
+    for (auto* tiles : {wayTiles.get(), outTiles.get()}) {
+        if (tiles == nullptr || !tiles->isVisible()) { continue; }
+        const auto height = tiles->heightFor(inner);
+        tiles->setBounds(motion::style::padding, y, inner, height);
+        y += height + motion::style::padding;
+    }
     if (lineTiles != nullptr) {
         const auto height = lineTiles->heightFor(inner);
         lineTiles->setBounds(motion::style::padding, y, inner, height);
@@ -930,6 +1103,17 @@ bool MotionPropertyInspector::scaleLinked() const {
 }
 
 motion::ui::PropertyEditing::Values MotionPropertyInspector::edited(const std::string& property, double value) const {
+    // The first change to the colour particles end in takes the rest of it
+    // from the one they start in.
+    if (property.starts_with("particles.ends.")) {
+        const auto own = motion::findPropertyTarget(editing.basis(), target);
+        motion::ui::PropertyEditing::Values values {{property, value}};
+        for (const auto* channel : {"hue", "saturation", "brightness"}) {
+            const auto other = std::string("particles.ends.") + channel;
+            if (own.has_value() && other != property && own->curve(other) == nullptr) { values.emplace_back(other, baseValue(*own, std::string("colour.") + channel, editing.editTime(*own))); }
+        }
+        return values;
+    }
     const auto found = scaleLinked() && property.starts_with("scale.") ? motion::findPropertyTarget(editing.basis(), target) : std::nullopt;
     if (!found.has_value()) { return {{property, value}}; }
     // From the values before the edit, so a drag keeps the proportions it started with.
@@ -970,9 +1154,9 @@ motion::Hsb MotionPropertyInspector::colourOf(const Row& row) {
     for (const auto& field : row.fields) {
         const auto id = std::string_view(field->spec.id);
         const auto value = field->editor.getValue();
-        if (id == "colour.hue") { colour.hue = value; }
-        if (id == "colour.saturation") { colour.saturation = value; }
-        if (id == "colour.brightness") { colour.brightness = value; }
+        if (id.ends_with(".hue")) { colour.hue = value; }
+        if (id.ends_with(".saturation")) { colour.saturation = value; }
+        if (id.ends_with(".brightness")) { colour.brightness = value; }
     }
     return colour;
 }
@@ -982,11 +1166,13 @@ void MotionPropertyInspector::openColourPicker(Row& row) {
     const auto shown = colourOf(row);
     auto picker = std::make_unique<osci::ColourPicker>(osci::ColourPicker::Rgb {1.0, 1.0, 1.0});
     picker->setHsb({shown.hue / 360.0, shown.saturation / 100.0, shown.brightness / 100.0});
-    picker->onBegin = [this] { editing.begin(target, "colour.hue"); };
+    const auto first = std::string(row.fields.front()->spec.id);
+    const auto owner = first.substr(0, first.rfind('.') + 1);
+    picker->onBegin = [this, owner] { editing.begin(target, owner + "hue"); };
     // The hue stays as near the one shown as it can, whole turns kept, so
     // a key at 370° picks up from there rather than jumping back a turn.
-    picker->onChangeHsb = [this, shownHue = shown.hue](osci::ColourPicker::Hsb hsb) {
-        editing.preview({{"colour.hue", motion::nearestHue(hsb[0] * 360.0, shownHue)}, {"colour.saturation", hsb[1] * 100.0}, {"colour.brightness", hsb[2] * 100.0}});
+    picker->onChangeHsb = [this, owner, shownHue = shown.hue](osci::ColourPicker::Hsb hsb) {
+        editing.preview({{owner + "hue", motion::nearestHue(hsb[0] * 360.0, shownHue)}, {owner + "saturation", hsb[1] * 100.0}, {owner + "brightness", hsb[2] * 100.0}});
     };
     picker->onEnd = [this] {
         editing.end("Change colour");

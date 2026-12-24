@@ -66,6 +66,8 @@
             file="tests/MotionWebcamTest.cpp"/>
       <FILE id="MotionTextLayout" name="MotionTextLayoutTest.cpp" compile="1"
             resource="0" file="tests/MotionTextLayoutTest.cpp"/>
+      <FILE id="MotionParticles" name="MotionParticlesTest.cpp" compile="1"
+            resource="0" file="tests/MotionParticlesTest.cpp"/>
       <FILE id="MotionTimedText" name="MotionTimedTextTest.cpp" compile="1"
             resource="0" file="tests/MotionTimedTextTest.cpp"/>
       <FILE id="MotionHiddenLines" name="MotionHiddenLinesTest.cpp" compile="1"

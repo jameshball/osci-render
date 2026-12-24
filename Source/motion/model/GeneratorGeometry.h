@@ -443,6 +443,12 @@ inline Geometry build(const GeneratorDefinition& definition, std::span<const dou
             break;
         }
         // Lights: pictures for the Scene, never drawn on the Scope.
+        case GeneratorKind::particles: {
+            // Its picture where it is chosen: a burst. A clip of them draws
+            // its own (see Particles.h).
+            for (int spoke = 0; spoke < 12; ++spoke) { geometry.paths.push_back({line(polar(.2, spoke * 30), polar(spoke % 2 == 0 ? .5 : .4, spoke * 30))}); }
+            break;
+        }
         case GeneratorKind::ambientLight:
         case GeneratorKind::pointLight: {
             // A disc with rays all round (a point light's in three dimensions,

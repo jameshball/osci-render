@@ -30,6 +30,8 @@ inline bool hasProperty(const GeneratorDefinition* generator, std::string_view i
     const auto onSurface = id == "reflects" || id == "solid" || isLinesProperty(id);
     if (onSurface && !surface) { return false; }
     if (category == GeneratorCategory::curve) { return !onSurface; }
+    // Each is thrown from the clip's place, turned its way: it has no other middle.
+    if (category == GeneratorCategory::particles) { return !onSurface && !id.starts_with("anchor."); }
     if (category != GeneratorCategory::light) { return true; }
     if (onSurface || id == "beam" || id == "lit" || id.starts_with("scale.") || id.starts_with("anchor.")) { return false; }
     const auto kind = generator->kind;

@@ -118,7 +118,9 @@ private:
         juce::String note; // beside a single value: what it amounts to (Beam's share)
         // A single value sits on one line: its name, then the value in the
         // grid's last column, beside its keys.
-        bool compact() const { return fields.size() == 1 && mode == nullptr && swatch == nullptr; }
+        bool compact() const { return (fields.size() == 1 || pair()) && mode == nullptr && swatch == nullptr; }
+        // Two that are one thing (how far and how wide), side by side.
+        bool pair() const { return fields.size() == 2 && group == "Throw"; }
         int preferredHeight() const { return compact() ? motion::style::controlHeight : 17 + motion::style::controlHeight; }
         void paint(juce::Graphics& g) override;
         void resized() override;
@@ -146,6 +148,19 @@ private:
     std::unique_ptr<motion::ui::TileGrid> presetTiles;
     // How lyrics change from line to line.
     std::unique_ptr<motion::ui::TileGrid> lineTiles;
+    // How particles come out; or, where they come out of others, where from.
+    std::unique_ptr<motion::ui::TileGrid> wayTiles, outTiles;
+    // A choice from a list, on a row like any other's.
+    struct ListRow : juce::Component {
+        ListRow(const juce::String& name, const juce::String& tooltip);
+        void paint(juce::Graphics& g) override;
+        void resized() override;
+        juce::ComboBox list;
+    };
+    std::unique_ptr<ListRow> lookList, sourceList;
+    std::vector<motion::Id> sources;
+    void addParticleChoices();
+    bool refreshParticles(const motion::PropertyTarget& found, double time);
     // How a camera shades: by brightness, or by hatching.
     std::unique_ptr<motion::ui::TileGrid> shadingTiles;
     // Fills `slot` with two chips for a property that is off (0) or on (100),

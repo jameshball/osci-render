@@ -167,5 +167,19 @@ void pruneReferences(CompositionType& composition, Dropped&& dropped = {}) {
             camera.target = 0;
         }
     }
+    // Particles that came out of a clip that's gone come out by themselves.
+    const auto orphaned = [&composition](const auto& clip) { return clip.particles.from != 0 && !hasVisualClip(composition, clip.particles.from); };
+    std::set<Id> orphans;
+    for (const auto& track : composition.tracks) {
+        for (const auto& clip : track.clips) {
+            if (orphaned(clip)) { orphans.insert(clip.id); }
+        }
+    }
+    if (orphans.empty()) { return; }
+    composition.tracks.changeEach([&](const auto& track) { return std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip) { return orphans.contains(clip.id); }); }, [&](auto& track) {
+        for (auto& clip : track.clips) {
+            if (orphans.contains(clip.id)) { clip.particles.from = 0; }
+        }
+    });
 }
 }

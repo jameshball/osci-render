@@ -17,6 +17,7 @@
 #include "RasterSettings.h"
 #include "TextSettings.h"
 #include "TimedText.h"
+#include "Particles.h"
 #include "ScopeProfile.h"
 #include "PreparedAudio.h"
 #include <atomic>
@@ -515,6 +516,13 @@ public:
     // Whether a source's clips take their length from it (audio, video, an
     // animation, Lua, a capture).
     static bool hasOwnLength(const Asset& asset);
+    // Gives a clip of particles these dials, and the colours that go with them.
+    static void startParticles(Clip& clip, const particles::Dials& dials);
+    // Another way for them to come out, from a good start for it; or what each
+    // is drawn as, or comes out of. A step each.
+    juce::Result setParticleWay(Id clip, particles::Way way);
+    juce::Result setParticleLook(Id clip, particles::Look look);
+    juce::Result setParticleSource(Id clip, Id from);
     // "Fern.lsystem" becomes "Fern 2.lsystem" when another source has the name.
     static juce::String uniqueAssetName(const Project& project, const juce::String& name) {
         const auto taken = [&project](const juce::String& candidate) {

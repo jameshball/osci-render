@@ -306,6 +306,18 @@ bool Document::hasOwnLength(const Asset& asset) {
     return asset.audio != nullptr || (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".lua") || asset.extension.equalsIgnoreCase(".blender-capture") || asset.extension.equalsIgnoreCase(texture::captureExtension) || osci::files::isVideo(asset.extension)));
 }
 
+void Document::startParticles(Clip& clip, const particles::Dials& dials) {
+    clip.particles.way = dials.way;
+    clip.particles.look = dials.look;
+    for (const auto& [property, value] : std::initializer_list<std::pair<const char*, double>> {
+             {"particles.many", dials.many}, {"particles.area.x", dials.area.x}, {"particles.area.y", dials.area.y}, {"particles.area.z", dials.area.z},
+             {"particles.far", dials.far}, {"particles.wide", dials.wide}, {"particles.weight", dials.weight}, {"particles.lasts", dials.lasts}, {"particles.tail", dials.tail}, {"particles.size", dials.size},
+             {"particles.hollow", dials.hollow}, {"particles.swirl", dials.swirl}, {"particles.floor", dials.floor.value_or(generator_specs::noFloor)}, {"particles.bounce", dials.bounce},
+             {"colour.hue", dials.colour.hue}, {"colour.saturation", dials.colour.saturation}, {"colour.brightness", dials.colour.brightness}}) { clip.properties[property] = Curve(value); }
+    // As the colour they start in, until they are given another.
+    for (const auto* channel : {"particles.ends.hue", "particles.ends.saturation", "particles.ends.brightness"}) { clip.properties.erase(channel); }
+}
+
 Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
     Clip clip;
     clip.id = id;
@@ -342,6 +354,14 @@ Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
     // reads as 3D in a camera looking straight at it.
     if (generator != nullptr) {
         for (const auto& spec : generator->parameters) { clip.properties[std::string(spec.id)] = Curve(spec.defaultValue); }
+        if (generator->category == GeneratorCategory::particles) {
+            clip.particles.seed = 1 + static_cast<int>(id % 997);
+            // They give off their own light.
+            clip.properties["solid"] = Curve(0);
+            clip.properties["lit"] = Curve(0);
+            startParticles(clip, particles::startOf(clip.particles.way));
+            return clip;
+        }
         if (generator->category == GeneratorCategory::solid) {
             clip.properties["rotation.x"] = Curve(25);
             clip.properties["rotation.y"] = Curve(-35);

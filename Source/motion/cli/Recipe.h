@@ -73,6 +73,8 @@ inline juce::File appFFmpeg() {
 //   {"name": "Song", "file": "song.wav"}                      (an audio file: a soundtrack track)
 //   {"name": "Words", "file": "song.lrc", "typography": {"align": "centre", "wrap": 24}}   (lyrics or subtitles: .lrc, .srt, .vtt, .ass;
 //    "lines": "cut", "type", "draw", "morph" or "fade" is how one gives way to the next)
+//   {"name": "Willow", "generator": "particles", "particles": {"way": "burst", "look": "dot", "from": "Another", "seed": 3}, "properties": {"particles.weight": 22}}
+//    ("way" is "burst", "jet", "fall" or "drift"; "look" "dot", "glitter", "snowflake", "circle" or "ripple"; "from" an object of particles before it)
 //   {"name": "Sketch", "file": "sketch.lua", "bake": {"duration": 4, "pointsPerFrame": 2048}}
 //   {"name": "Dragon 5", "file": "dragon.lsystem", "fractalDepth": 5, "track": "Dragon", "start": 4, "duration": 1}
 //   {"name": "Loop", "file": "loop.mp4", "raster": {"mode": "hilbert", "shading": "density", "threshold": 0.1, "invert": false,
@@ -396,7 +398,7 @@ private:
     }
 
     juce::Result addObject(const juce::var& object) {
-        const auto known = onlyHas(object, {"name", "generator", "file", "text", "typography", "preset", "start", "duration", "offset", "rate", "track", "blend", "lines", "group", "properties", "keys", "effects", "fractalDepth", "bake", "raster"});
+        const auto known = onlyHas(object, {"name", "generator", "file", "text", "typography", "preset", "start", "duration", "offset", "rate", "track", "blend", "lines", "particles", "group", "properties", "keys", "effects", "fractalDepth", "bake", "raster"});
         if (known.failed()) { return known; }
         auto asset = std::make_shared<Asset>();
         asset->id = next++;
@@ -498,6 +500,29 @@ private:
             clip.blend.kind = static_cast<BlendKind>(found - blendKindNames.begin());
             clip.blend.pieces = static_cast<int>(number(blend, "pieces", clip.blend.pieces));
             if (clip.blend.pieces < 1 || clip.blend.pieces > ClipBlend::mostPieces) { return juce::Result::fail("A morph has 1 to 200 pieces."); }
+        }
+        if (object.hasProperty("particles")) {
+            const auto& chosen = object["particles"];
+            const auto* kind = generatorOf(*asset);
+            if (kind == nullptr || kind->kind != GeneratorKind::particles) { return juce::Result::fail("Only the particles generator has \"particles\"."); }
+            const auto particlesKnown = onlyHas(chosen, {"way", "look", "from", "seed"});
+            if (particlesKnown.failed()) { return juce::Result::fail("particles: " + particlesKnown.getErrorMessage()); }
+            const auto way = std::find(particles::wayNames.begin(), particles::wayNames.end(), chosen.getProperty("way", "burst").toString().toStdString());
+            const auto look = std::find(particles::lookNames.begin(), particles::lookNames.end(), chosen.getProperty("look", "dot").toString().toStdString());
+            if (way == particles::wayNames.end()) { return juce::Result::fail("Particles burst, jet, fall or drift."); }
+            if (look == particles::lookNames.end()) { return juce::Result::fail("Particles are drawn as a dot, glitter, snowflake, circle or ripple."); }
+            const auto from = chosen.getProperty("from", {}).toString();
+            if (from.isNotEmpty()) {
+                for (const auto& track : project.tracks) {
+                    for (const auto& other : track.clips) {
+                        if (juce::String(other.name) == from) { clip.particles.from = other.id; }
+                    }
+                }
+                if (clip.particles.from == 0) { return juce::Result::fail("There is no object \"" + from + "\" before this one for particles to come out of."); }
+            }
+            Document::startParticles(clip, particles::startOf(static_cast<particles::Way>(way - particles::wayNames.begin()), clip.particles.from != 0));
+            clip.particles.look = static_cast<particles::Look>(look - particles::lookNames.begin());
+            clip.particles.seed = static_cast<int>(number(chosen, "seed", clip.particles.seed));
         }
         if (object.hasProperty("lines")) {
             const auto found = std::find(lineChangeNames.begin(), lineChangeNames.end(), object["lines"].toString().toStdString());

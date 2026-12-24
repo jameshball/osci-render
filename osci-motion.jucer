@@ -755,6 +755,14 @@
               compile="0" resource="0" file="Source/motion/render/BeamTransitionGuard.h"/>
         <FILE id="MotrenderCompositionPreparationWorkerh" name="CompositionPreparationWorker.h"
               compile="0" resource="0" file="Source/motion/render/CompositionPreparationWorker.h"/>
+        <FILE id="MotParticles" name="Particles.h" compile="0" resource="0"
+              file="Source/motion/model/Particles.h"/>
+        <FILE id="MotParticleCh" name="ParticleChoice.h" compile="0" resource="0"
+              file="Source/motion/model/ParticleChoice.h"/>
+        <FILE id="MotParticleHnd" name="ParticleHandles.h" compile="0" resource="0"
+              file="Source/motion/model/ParticleHandles.h"/>
+        <FILE id="MotParticleSrc" name="ParticleSource.h" compile="0" resource="0"
+              file="Source/motion/render/ParticleSource.h"/>
         <FILE id="MotLyricParts" name="LyricParts.h" compile="0" resource="0"
               file="Source/motion/render/LyricParts.h"/>
         <FILE id="MotCompositionRenderer" name="CompositionRenderer.h" compile="0"

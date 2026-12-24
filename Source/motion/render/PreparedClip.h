@@ -6,6 +6,7 @@
 #include "../model/ColourSpace.h"
 #include "../live/LiveSourceFrames.h"
 #include "ClipBlends.h"
+#include "ParticleSource.h"
 #include "PreparedEffects.h"
 #include "TimeCache.h"
 #include <algorithm>
@@ -339,6 +340,9 @@ struct PreparedClip : PreparedClipStage {
     // does), in main time.
     std::vector<BlendEdge> fades;
 
+    // Particles' frames, and how much of the beam each wants.
+    std::shared_ptr<const particles::Drawn> particles;
+
     // Where each letter of the lyrics it draws is, in the source's own space.
     std::shared_ptr<const std::vector<juce::Rectangle<float>>> letters;
 
@@ -435,6 +439,7 @@ struct PreparedClip : PreparedClipStage {
     double beam(double time) const {
         double value = 1;
         eachLayer(drawnAt(time), [&](const auto& layer, double at) { value *= TransformPose::beamAt(layer, at); });
+        if (particles != nullptr) { value *= particles->shares[std::min(source->frameIndex(localTime(time)), particles->shares.size() - 1)]; }
         return std::isfinite(value) ? value : 0.0;
     }
     // How opaque it is: its own Opacity times its groups' and its nested

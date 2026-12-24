@@ -340,6 +340,9 @@ juce::PopupMenu MotionEditor::addSourceMenu() {
         }
     }
     menu.addSubMenu("Generate", generate, true, icons::stroked(icons::glyph::shapes(), icons::ink()));
+    for (std::size_t index = 0; index < motion::generatorDefinitions.size(); ++index) {
+        if (motion::generatorDefinitions[index].category == motion::GeneratorCategory::particles) { menu.addItem(generatorItem(index)); }
+    }
     // Lights: what the Scope draws, lit by them.
     juce::PopupMenu lights;
     for (std::size_t index = 0; index < motion::generatorDefinitions.size(); ++index) {

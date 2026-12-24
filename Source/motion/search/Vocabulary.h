@@ -158,6 +158,7 @@ inline juce::StringArray generatorKeywords(const juce::String& name) {
         {"Hex grid", {"honeycomb", "hexagons"}},
         {"Box", {"cube", "block", "3d"}},
         {"Sphere", {"ball", "globe", "planet", "3d"}},
+        {"Particles", {"firework", "fireworks", "snow", "rain", "fountain", "sparks", "stars", "confetti", "dust", "embers", "smoke", "bubbles", "emitter", "explosion"}},
         {"Torus", {"donut", "ring", "3d"}},
         {"Cylinder", {"tube", "pipe", "can", "3d"}},
         {"Cone", {"pyramid", "3d"}},
