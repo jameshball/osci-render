@@ -26,7 +26,7 @@ struct EffectParameterDefinition {
 // Kaleidoscope, Duplicator and Delay draw what they are on more than once:
 // copies, each placed differently, or for Delay as it was a moment before
 // (new kinds go at the end, as baked frames are fingerprinted by them).
-enum class EffectKind { skew, swirl, bulge, ripple, vortex, colour, bitCrush, twist, polygon, spiralCrush, kaleidoscope, duplicator, delay };
+enum class EffectKind { skew, swirl, bulge, ripple, vortex, colour, bitCrush, twist, polygon, spiralCrush, kaleidoscope, duplicator, delay, glitch };
 
 inline bool makesCopies(EffectKind kind) { return kind == EffectKind::kaleidoscope || kind == EffectKind::duplicator || kind == EffectKind::delay; }
 
@@ -60,7 +60,11 @@ inline const std::vector<EffectDefinition>& effectCatalog() {
         // Copies of the whole object as it was moments before, each further
         // back by Spacing and fainter by Fade: a trail on the oscilloscope
         // itself, where Persistence only lingers on the screen.
-        { EffectKind::delay, "delay", "Delay", {{"strength", "Strength", 1, 0, 1}, {"copies", "Copies", 4, 2, 12, 0}, {"spacing", "Spacing", 0.1, 0.01, 1, 2, " s"}, {"fade", "Fade", 0.3, 0, 1}} }
+        { EffectKind::delay, "delay", "Delay", {{"strength", "Strength", 1, 0, 1}, {"copies", "Copies", 4, 2, 12, 0}, {"spacing", "Spacing", 0.1, 0.01, 1, 2, " s"}, {"fade", "Fade", 0.3, 0, 1}} },
+        // Bands across the picture torn sideways, each by its own amount and
+        // differently Rate times a second, its lines parted into red, green
+        // and blue. Torn is how many of the bands go.
+        { EffectKind::glitch, "glitch", "Glitch", {{"strength", "Strength", 1, 0, 1}, {"slide", "Slide", 0.35, 0, 1}, {"torn", "Torn", 0.6, 0, 1}, {"split", "Colour split", 0.8, 0, 1}, {"bands", "Bands", 10, 2, 64, 0}, {"rate", "Rate", 12, 0, 60, 0, "/s"}} }
     };
     return catalog;
 }

@@ -2220,14 +2220,46 @@ private:
             const auto repeated = prepared.apply(input, 0.4);
             expect(std::isfinite(output.x) && std::isfinite(output.y) && std::isfinite(output.z));
             expectEquals(output.x, repeated.x);
-            expectEquals(output.r, input.r);
-            expectEquals(output.g, input.g);
-            expectEquals(output.b, input.b);
+            // All but the glitch, which parts them.
+            if (definition.kind != motion::EffectKind::glitch) {
+                expectEquals(output.r, input.r);
+                expectEquals(output.g, input.g);
+                expectEquals(output.b, input.b);
+            }
             effect.properties["strength"] = motion::Curve(0);
             expectEquals(motion::PreparedEffect(effect).apply(input, 0.4).x, input.x);
             effect.enabled = false;
             effect.properties["strength"] = motion::Curve(1);
             expectEquals(motion::PreparedEffect(effect).apply(input, 0.4).x, input.x);
+        }
+        beginTest("A glitch tears bands sideways, parts the colours, and is the same each time a moment is drawn");
+        {
+            auto glitch = motion::makeEffect(191, *motion::effectDefinition("glitch"));
+            glitch.properties["rate"] = motion::Curve(10);
+            const auto at = [&](float y, double time, float r = 1, float g = 1, float b = 1) { return motion::PreparedEffect(glitch).apply(osci::Point(.1f, y, .3f, r, g, b), time); };
+            bool moved = false, changed = false, held = true, parted = false;
+            for (int step = -20; step <= 20; ++step) {
+                const auto y = static_cast<float>(step) / 20;
+                const auto now = at(y, .42), later = at(y, .48), next = at(y, .52);
+                expectEquals(now.y, y, "it only slides sideways");
+                expectEquals(now.z, .3f);
+                expect(std::abs(now.x - .1f) <= .35f + .16f * .8f + 1.0e-5f, "never further than Slide and the colours' split");
+                moved = moved || std::abs(now.x - .1f) > .1f;
+                held = held && now.x == later.x;
+                changed = changed || std::abs(now.x - next.x) > .05f;
+                parted = parted || std::abs(now.r - now.g) > .3f || std::abs(now.b - now.r) > .3f;
+                expectEquals(at(y, .42).x, now.x, "a moment drawn again is the same");
+            }
+            expect(moved && parted, "bands slide and their colours part");
+            expect(held && changed, "a tear holds until the next, ten a second");
+            const auto unknown = at(.2f, .42, -1, -1, -1);
+            expect(unknown.r == -1 && unknown.g == -1 && unknown.b == -1, "a point with no colour of its own keeps none");
+            glitch.properties["rate"] = motion::Curve(0);
+            expectEquals(at(.35f, .1).x, at(.35f, 7.3).x, "at a Rate of 0 it stays torn as it is");
+            glitch.properties["slide"] = motion::Curve(0);
+            glitch.properties["split"] = motion::Curve(0);
+            const auto still = at(.35f, .42, .2f, .5f, .9f);
+            expect(still.x == .1f && still.r == .2f && still.g == .5f && still.b == .9f, "with no Slide or Colour split nothing changes");
         }
         beginTest("Colour effects change signal RGB without changing geometry or illuminating blanking");
         auto colour = motion::makeEffect(190, *motion::effectDefinition("colour"));

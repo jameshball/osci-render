@@ -6,6 +6,7 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 namespace motion {
@@ -82,6 +83,39 @@ inline osci::Point duplicate(osci::Point input, const osci::Point& place, double
 }
 }
 
+namespace glitch {
+// A number from 0 to 1 that a band keeps until the tear changes: the same
+// each time a moment is drawn, forwards or back.
+inline double chance(std::int64_t band, std::int64_t tear, std::uint64_t salt) {
+    auto value = static_cast<std::uint64_t>(band) * 0x9e3779b97f4a7c15ULL ^ static_cast<std::uint64_t>(tear) * 0xc2b2ae3d27d4eb4fULL ^ salt * 0x165667b19e3779f9ULL;
+    value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
+    return static_cast<double>((value ^ (value >> 31)) >> 11) * 0x1.0p-53;
+}
+
+// `input` in its band of the picture (`bands` of them from -1 to 1, and on
+// beyond), slid sideways if this `tear` takes the band, and in one of the
+// three colours each band is striped with, set apart by `split`. Every third
+// line or so takes each colour, so the beam draws nothing more than it did.
+inline osci::Point tear(osci::Point input, double slide, double torn, double split, double bands, std::int64_t tear) {
+    const auto height = (static_cast<double>(input.y) + 1) * .5 * bands;
+    // Bands of uneven heights, different at each tear.
+    const auto uneven = height + .42 * std::sin(height * 1.9 + 6.2832 * chance(0, tear, 3));
+    const auto band = static_cast<std::int64_t>(std::floor(uneven));
+    const auto stripe = static_cast<int>(((static_cast<std::int64_t>(std::floor(height * 3)) % 3) + 3) % 3);
+    const auto taken = chance(band, tear, 1) < torn;
+    auto output = input;
+    output.x += static_cast<float>((taken ? (chance(band, tear, 2) * 2 - 1) * slide : 0.0) + (stripe - 1) * split * (taken ? .16 : .05));
+    // A point with no colour of its own takes its clip's later: left alone.
+    const auto light = std::max({input.r, input.g, input.b});
+    if (!(light > 0)) { return output; }
+    constexpr std::array<std::array<float, 3>, 3> parts {{{1, .06f, .22f}, {.08f, 1, .4f}, {.2f, .32f, 1}}};
+    const auto& part = parts[static_cast<std::size_t>(stripe)];
+    const auto mix = static_cast<float>(split);
+    return output.withColour(input.r + mix * (light * part[0] - input.r), input.g + mix * (light * part[1] - input.g), input.b + mix * (light * part[2] - input.b));
+}
+}
+
 struct PreparedEffect {
     using Kind = EffectKind;
     Kind kind = Kind::skew;
@@ -119,6 +153,8 @@ struct PreparedEffect {
         std::array<double, maximumParameters> values {};
         copies::Segment segment;
         osci::Point place;
+        // Which tear a glitch is on.
+        std::int64_t tear = 0;
     };
     Parameters parametersAt(double time) const {
         Parameters result;
@@ -135,6 +171,8 @@ struct PreparedEffect {
         result.active = result.values[0] > 0;
         if (kind == Kind::kaleidoscope) { result.segment = copies::segment(copy, std::round(result.values[1]), result.values[5]); }
         if (kind == Kind::duplicator) { result.place = copies::duplicatePlace(copy, std::round(result.values[1]), result.values[3]); }
+        // A little past each change, so a frame on one never shows the last.
+        if (kind == Kind::glitch) { result.tear = static_cast<std::int64_t>(std::floor(time * result.values[5] + 1.0e-6)); }
         return result;
     }
 
@@ -161,6 +199,7 @@ struct PreparedEffect {
             case Kind::spiralCrush: output = spiralCrush(input, values[1], values[2], values[3], values[4]); break;
             case Kind::kaleidoscope: output = copies::kaleidoscope(input, copy, parameters.segment, values[2], values[3], values[4]); break;
             case Kind::duplicator: output = copies::duplicate(input, parameters.place, values[2]); break;
+            case Kind::glitch: output = glitch::tear(input, values[1], values[2], values[3], std::round(values[4]), parameters.tear); break;
             // Its copies differ in time, not place (see lagAt).
             case Kind::delay: break;
         }

@@ -136,7 +136,8 @@ private:
             sample.g = key.getFloatGreen();
             sample.b = key.getFloatBlue();
             const auto coloured = motion::applyEffects(effects, sample, .5);
-            tint = juce::Colour::fromFloatRGBA(std::clamp(coloured.r, 0.0f, 1.0f), std::clamp(coloured.g, 0.0f, 1.0f), std::clamp(coloured.b, 0.0f, 1.0f), 1.0f);
+            // A glitch parts the colours by place, so one point's says nothing.
+            tint = definition.kind == motion::EffectKind::glitch ? key : juce::Colour::fromFloatRGBA(std::clamp(coloured.r, 0.0f, 1.0f), std::clamp(coloured.g, 0.0f, 1.0f), std::clamp(coloured.b, 0.0f, 1.0f), 1.0f);
             // What each tile runs through its effect: a grid by default; rows
             // of waves for ripples, which only move points in depth (shown
             // as a slant, like a plotted surface); rings for effects that
@@ -176,7 +177,7 @@ private:
                     }
                 }
             } else {
-                const int count = rows ? 6 : 5, steps = rows ? 48 : 24;
+                const int count = rows ? 6 : 5, steps = rows ? 48 : kind == Kind::glitch ? 120 : 24;
                 for (int line = 0; line < count; ++line) {
                     const auto across = -.6f + 1.2f * static_cast<float>(line) / (count - 1);
                     for (const bool vertical : {false, true}) {

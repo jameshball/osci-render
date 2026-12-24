@@ -93,6 +93,7 @@ private:
             if (!parameters.active) { continue; }
             add(static_cast<double>(effect.kind), static_cast<double>(effect.copy));
             for (std::size_t index = 0; index < effect.count; ++index) { add(parameters.values[index]); }
+            if (effect.kind == EffectKind::glitch) { add(static_cast<double>(parameters.tear)); }
         }
     }
     void addStage(const PreparedClipStage& stage, double time) {
