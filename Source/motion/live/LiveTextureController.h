@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Camera.h"
 #include "CaptureEnding.h"
 #include "LiveSourceFrames.h"
 #include "TextureSource.h"
@@ -8,6 +9,7 @@
 #include "../model/Document.h"
 #include <osci_texture_interop/osci_texture_interop.h>
 #include <functional>
+#include <map>
 
 namespace motion {
 
@@ -88,8 +90,8 @@ private:
     std::uint64_t packed = 0, lastStart = 0, lastPacked = 0;
 };
 
-// One shared picture: received on its own GL thread and fitted small at
-// once, then traced on a thread of its own, the newest frame only, so it
+// One live picture: received on its own thread (GL's, or the camera's) and
+// fitted small at once, then traced on a thread of its own, the newest frame only, so it
 // never falls behind.
 class LiveTextureInput final : private juce::Thread {
 public:
@@ -117,13 +119,22 @@ public:
         grabber = std::make_unique<osci::texture::OpenGLTextureFrameGrabber>(source);
         // Frames flow once it has started (it says so with its first).
         grabber->inputStarted = [](juce::String, int, int) {};
-        grabber->frameReady = [this](const std::vector<std::uint8_t>& rgba, int width, int height, bool bottomUp) { received(rgba, width, height, bottomUp); };
+        grabber->frameReady = [this](const std::vector<std::uint8_t>& rgba, int width, int height, bool bottomUp) {
+            received({rgba.data(), width, height, static_cast<std::size_t>(width) * 4, bottomUp}, false);
+        };
         grabber->inputStopped = [flag = stopped] { flag->store(true); };
         grabber->inputFailed = [flag = stopped](juce::String) { flag->store(true); };
         grabber->start();
     }
+    void connect(std::shared_ptr<camera::Shared> shared) {
+        disconnect();
+        lens = std::move(shared);
+        lens->add(this, [this](const camera::Picture& picture) { received({picture.pixels, picture.width, picture.height, picture.stride, false, true}, true); });
+    }
     void disconnect() {
         grabber = nullptr;
+        if (lens != nullptr) { lens->remove(this); }
+        lens = nullptr;
         const juce::SpinLock::ScopedLockType lock(latestLock);
         latest = nullptr;
     }
@@ -131,7 +142,9 @@ public:
     void letGo() { grabber = nullptr; }
     // Which sender it receives from: one instance of it, while it lasts.
     const juce::String& connectedTo() const { return sourceId; }
-    bool connected() const { return grabber != nullptr && !stopped->load(); }
+    bool connected() const { return (grabber != nullptr && !stopped->load()) || (lens != nullptr && lens->state() == camera::State::running); }
+    // The camera it draws, while one is on.
+    const std::shared_ptr<camera::Shared>& shared() const { return lens; }
     bool stoppedSending() const { return grabber != nullptr && stopped->load(); }
     std::uint64_t tracedFrames() const { return traced.load(); }
     std::shared_ptr<const PreparedSource> frame() const {
@@ -196,12 +209,12 @@ private:
         capture->duration = why == CaptureEnding::disconnected ? std::min(lastFrame, now() - captureStart) : now() - captureStart;
     }
 
-    // The GL thread (the first frame, the message thread): the picture
-    // fitted small, for the tracer to take.
-    void received(const std::vector<std::uint8_t>& rgba, int width, int height, bool bottomUp) {
+    // The GL thread (the first frame, the message thread) or the camera's:
+    // the picture fitted small, for the tracer to take.
+    void received(const texture::Frame& frame, bool webcam) {
         const juce::SpinLock::ScopedLockType fitting(fitLock);
         const auto size = dimension.load();
-        texture::fit(rgba.data(), width, height, bottomUp, size, scratch);
+        texture::fit(frame, webcam, size, scratch);
         {
             const juce::SpinLock::ScopedLockType lock(pendingLock);
             std::swap(pending, scratch);
@@ -272,6 +285,7 @@ private:
     }
 
     std::unique_ptr<osci::texture::OpenGLTextureFrameGrabber> grabber;
+    std::shared_ptr<camera::Shared> lens;
     std::shared_ptr<std::atomic<bool>> stopped = std::make_shared<std::atomic<bool>>(false);
     juce::String sourceId;
     std::atomic<bool> stopping {false};
@@ -288,9 +302,10 @@ private:
     double captureStart = 0;
 };
 
-// All methods and timer callbacks belong to the message thread. A source
-// connects whenever its app is sharing the picture, and again when it comes
-// back.
+// All methods and timer callbacks belong to the message thread. A shared
+// picture connects whenever its app is sharing it, and again when it comes
+// back. A webcam is only ever on because someone turned it on: never by
+// opening a project, and never once nothing draws it.
 class LiveTextureController final : private juce::Timer {
 public:
     LiveTextureController(Document& document, std::function<void(std::vector<LiveSourceFrames::Entry>)> publish)
@@ -306,14 +321,67 @@ public:
         return result;
     }
 
+    // A webcam as it is now.
+    struct Webcam {
+        juce::String name;
+        bool on = false;
+        // Whether the computer has it.
+        bool connected = false;
+        camera::State state = camera::State::starting;
+    };
+    std::optional<Webcam> webcam(Id id) {
+        const auto* asset = liveAsset(id);
+        const auto sender = asset != nullptr ? texture::decode(asset->data) : std::nullopt;
+        if (!sender.has_value() || sender->camera.isEmpty()) { return std::nullopt; }
+        const auto& known = cameras();
+        Webcam result {sender->name, false, std::any_of(known.begin(), known.end(), [&](const auto& device) { return device.id == sender->camera; })};
+        const auto* session = findSession(asset->liveIdentity);
+        if (session != nullptr && session->on) {
+            result.on = true;
+            if (session->input->shared() != nullptr) { result.state = session->input->shared()->state(); }
+        }
+        return result;
+    }
+    // The computer's cameras, looked for again at most once a second.
+    const std::vector<camera::Device>& cameras() {
+        const auto time = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+        if (time - camerasListed > 1) {
+            known = camera::System::current().devices();
+            camerasListed = time;
+        }
+        return known;
+    }
+    void turn(Id id, bool on) {
+        reconcile();
+        const auto* asset = liveAsset(id);
+        for (auto& session : sessions) {
+            if (asset != nullptr && session.identity == asset->liveIdentity && session.sender.camera.isNotEmpty()) { turn(session, on); }
+        }
+        poll();
+    }
+    // The webcams whose cameras are running: not one that is blocked,
+    // unplugged or another app's.
+    std::vector<Id> webcamsOn() const {
+        std::vector<Id> result;
+        for (const auto& asset : document.mainProject().assets) {
+            const auto* session = findSession(asset->liveIdentity);
+            if (session == nullptr || !session->on || session->input->shared() == nullptr) { continue; }
+            const auto state = session->input->shared()->state();
+            if (state == camera::State::running || state == camera::State::starting) { result.push_back(asset->id); }
+        }
+        return result;
+    }
+
     juce::String statusText(Id id) const {
         const auto* asset = liveAsset(id);
         if (asset == nullptr) { return "Source unavailable"; }
-        if (!available()) { return texture::technology() + " isn't available on this computer"; }
+        const auto isCamera = texture::isWebcam(asset->extension);
+        if (!isCamera && !available()) { return texture::technology() + " isn't available on this computer"; }
         const auto sender = texture::decode(asset->data);
         const auto* session = findSession(asset->liveIdentity);
         const auto dot = juce::String::fromUTF8(" \xc2\xb7 ");
         if (session != nullptr && session->input->capturing()) { return "Recording" + dot + juce::String(juce::roundToInt(session->input->captureSeconds())) + " s"; }
+        if (isCamera) { return session != nullptr && session->on ? juce::String() : juce::String("Off. Turn it on in Properties"); }
         if (session == nullptr && sessions.size() >= maximumInputs) { return "osci-motion receives at most 16 live pictures at once. Remove one to receive this one."; }
         if (session == nullptr || !session->input->connected()) {
             return "Waiting for " + (sender.has_value() ? sender->describe() : juce::String("the app")) + " to share its picture";
@@ -373,10 +441,54 @@ private:
         texture::Sender sender;
         RasterSettings settings;
         std::unique_ptr<LiveTextureInput> input;
+        // A webcam someone turned on.
+        bool on = false;
         std::uint64_t counted = 0;
         double countedAt = 0, rate = 0;
     };
     static constexpr std::size_t maximumInputs = 16;
+
+    void turn(Session& session, bool on) {
+        session.on = on;
+        if (!on) {
+            session.input->endCapture(CaptureEnding::disconnected);
+            session.input->disconnect();
+        } else {
+            session.input->connect(shared(session.sender.camera));
+        }
+    }
+    // The camera, open already if another source draws it.
+    std::shared_ptr<camera::Shared> shared(const juce::String& device) {
+        auto found = open[device].lock();
+        if (found == nullptr) {
+            found = std::make_shared<camera::Shared>(device);
+            open[device] = found;
+        }
+        return found;
+    }
+    // A webcam's session as its source now is: another camera chosen carries
+    // on if it was on; nothing drawing it turns it off; and one that went away
+    // is tried again once it is back.
+    void follow(Session& session, const Asset& asset, const texture::Sender& sender, bool look) {
+        if (session.sender != sender) {
+            session.sender = sender;
+            if (session.on) { turn(session, true); }
+        }
+        if (!session.on) { return; }
+        if (document.assetUses(asset.id) == 0) {
+            turn(session, false);
+            return;
+        }
+        const auto& lens = session.input->shared();
+        if (!look || lens == nullptr) { return; }
+        const auto state = lens->state();
+        if (state == camera::State::unplugged || state == camera::State::failed) {
+            const auto& devices = cameras();
+            if (std::any_of(devices.begin(), devices.end(), [&](const auto& device) { return device.id == sender.camera; })) { lens->reopen(); }
+        } else if (state == camera::State::busy || state == camera::State::refused) {
+            lens->reopen();
+        }
+    }
 
     const Asset* liveAsset(Id id) const {
         const auto asset = findAsset(document.mainProject().assets, id);
@@ -416,7 +528,7 @@ private:
             auto found = std::find_if(sessions.begin(), sessions.end(), [&](const auto& session) { return session.identity == asset->liveIdentity; });
             if (found == sessions.end()) {
                 if (sessions.size() >= maximumInputs) { continue; }
-                sessions.push_back({asset->liveIdentity, *sender, asset->rasterSettings, std::make_unique<LiveTextureInput>()});
+                sessions.push_back({.identity = asset->liveIdentity, .sender = *sender, .settings = asset->rasterSettings, .input = std::make_unique<LiveTextureInput>()});
                 found = std::prev(sessions.end());
                 found->input->setSettings(asset->rasterSettings);
             }
@@ -430,6 +542,16 @@ private:
                 found->rate = found->countedAt > 0 && found->input->connected() ? static_cast<double>(traced - found->counted) / (time - found->countedAt) : 0;
                 found->counted = traced;
                 found->countedAt = time;
+            }
+            if (sender->camera.isNotEmpty()) {
+                follow(*found, *asset, *sender, look);
+                found->input->limitCapture();
+                continue;
+            }
+            // Another app's picture chosen for it.
+            if (found->sender != *sender) {
+                found->sender = *sender;
+                found->input->disconnect();
             }
             // A sender gone (its app quit or restarted) doesn't always say so:
             // let go of it once it's no longer listed, keeping its last
@@ -463,6 +585,9 @@ private:
     Document& document;
     std::function<void(std::vector<LiveSourceFrames::Entry>)> publish;
     std::vector<Session> sessions;
+    std::map<juce::String, std::weak_ptr<camera::Shared>> open;
+    std::vector<camera::Device> known;
+    double camerasListed = -10;
     std::vector<LiveSourceFrames::Entry> previous;
     double lastLook = 0;
     bool reconciling = false;

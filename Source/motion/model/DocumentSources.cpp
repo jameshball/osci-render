@@ -9,6 +9,7 @@
 #include "ModulationGraph.h"
 #include "PropertySchema.h"
 #include "../import/SourceDecoding.h"
+#include "../live/TextureSource.h"
 #include <numbers>
 #include <set>
 
@@ -248,7 +249,7 @@ juce::Result Document::addTextureSource(const juce::MemoryBlock& sender, const j
     auto asset = std::make_shared<Asset>();
     asset->id = newId();
     asset->name = uniqueAssetName(mainProject(), name.trim().isEmpty() ? juce::String("Live picture") : name.trim());
-    asset->extension = ".texture";
+    asset->extension = texture::decode(sender).value_or(texture::Sender {}).camera.isNotEmpty() ? texture::webcamExtension : texture::extension;
     asset->data = sender;
     asset->rasterSettings = settings;
     const auto result = decodeAsset(*asset);
@@ -260,7 +261,7 @@ juce::Result Document::addTextureSource(const juce::MemoryBlock& sender, const j
 
 juce::Result Document::setTextureSettings(Id id, RasterSettings settings) {
     const auto found = findAsset(state.assets, id);
-    if (found == nullptr || found->liveIdentity == nullptr || !found->extension.equalsIgnoreCase(".texture")) { return juce::Result::fail("The live picture no longer exists."); }
+    if (found == nullptr || found->liveIdentity == nullptr || !texture::isSource(found->extension)) { return juce::Result::fail("The live picture no longer exists."); }
     const auto error = settings.validate();
     if (!error.empty()) { return juce::Result::fail(juce::String(error)); }
     auto replacement = std::make_shared<Asset>(*found);
@@ -268,6 +269,20 @@ juce::Result Document::setTextureSettings(Id id, RasterSettings settings) {
     tryEditCoalesced("Change live picture", "texture:" + juce::String(id), [id, replacement](Project& project) {
         for (auto& asset : project.assets) { if (asset->id == id) { asset = replacement; return true; } }
         return false;
+    });
+    return juce::Result::ok();
+}
+
+juce::Result Document::setTextureSender(Id id, const juce::MemoryBlock& sender) {
+    const auto found = findAsset(state.assets, id);
+    if (found == nullptr || found->liveIdentity == nullptr || !texture::isSource(found->extension)) { return juce::Result::fail("The live picture no longer exists."); }
+    const auto wanted = texture::decode(sender);
+    if (!wanted.has_value() || wanted->camera.isNotEmpty() != texture::isWebcam(found->extension)) { return juce::Result::fail("That can't be drawn here."); }
+    if (found->data == sender) { return juce::Result::ok(); }
+    auto replacement = std::make_shared<Asset>(*found);
+    replacement->data = sender;
+    edit(texture::isWebcam(found->extension) ? "Choose camera" : "Choose live picture", [id, replacement](Project& project) {
+        for (auto& asset : project.assets) { if (asset->id == id) { asset = replacement; break; } }
     });
     return juce::Result::ok();
 }
@@ -288,7 +303,7 @@ juce::Result Document::setBlenderSource(Id id, juce::String name, BlenderSourceS
 }
 
 bool Document::hasOwnLength(const Asset& asset) {
-    return asset.audio != nullptr || (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".lua") || asset.extension.equalsIgnoreCase(".blender-capture") || osci::files::isVideo(asset.extension)));
+    return asset.audio != nullptr || (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".lua") || asset.extension.equalsIgnoreCase(".blender-capture") || asset.extension.equalsIgnoreCase(texture::captureExtension) || osci::files::isVideo(asset.extension)));
 }
 
 Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
@@ -352,8 +367,9 @@ Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
             return clip;
         }
     }
-    // A source without its own colours starts in the phosphor green.
-    if (asset.source == nullptr || !asset.source->hasExplicitColour()) {
+    // A source without its own colours starts in the phosphor green. A live
+    // picture has its own, though nothing of it has arrived yet.
+    if (!texture::isSource(asset.extension) && (asset.source == nullptr || !asset.source->hasExplicitColour())) {
         const auto green = rgbToHsb({0.2, 1, 0.35});
         clip.properties["colour.hue"] = Curve(green.hue);
         clip.properties["colour.saturation"] = Curve(green.saturation);

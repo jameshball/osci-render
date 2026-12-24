@@ -368,8 +368,21 @@ juce::PopupMenu MotionEditor::addSourceMenu() {
     }
     menu.addSubMenu("Mirror", mirrors, true, icons::unit(motion::ui::pictures::mirrorBall().lines, icons::ink()));
     menu.addSeparator();
-    // What other apps send, drawn as it arrives, never prepared ahead: the
-    // pictures being shared now, and Blender.
+    // What arrives live, never prepared ahead: a camera, the pictures other
+    // apps are sharing now, and Blender.
+    if (motion::camera::System::current().available()) {
+        juce::PopupMenu webcams;
+        const auto& cameras = processor.textureInputs().cameras();
+        for (std::size_t index = 0; index < cameras.size(); ++index) {
+            webcams.addItem(item(AddMenuId::firstWebcam + static_cast<int>(index), cameras[index].name, icons::glyph::webcam(), [camera = cameras[index]](MotionEditor& editor) { editor.addTextureSource({camera.name, {}, camera.id}); }));
+        }
+        if (cameras.empty()) {
+            juce::PopupMenu::Item none("No camera is connected");
+            none.isEnabled = false;
+            webcams.addItem(std::move(none));
+        }
+        menu.addSubMenu("Webcam", webcams, true, icons::stroked(icons::glyph::webcam(), icons::ink()));
+    }
     if (motion::LiveTextureController::available()) {
         juce::PopupMenu pictures;
         const auto senders = motion::LiveTextureController::senders();
@@ -502,6 +515,10 @@ void MotionEditor::setUpProperties() {
         if (result.failed()) { statusBar.show(result.getErrorMessage()); }
     };
     liveSource.onDiscard = [this](motion::Id id) { cancelLiveCapture(id); };
+    liveSource.pictureOf = [this](motion::Id id) { return livePicture(id); };
+    liveSource.choicesOf = [this](motion::Id id) { return livePictureChoices(id); };
+    liveSource.onTurn = [this](motion::Id id, bool on) { processor.textureInputs().turn(id, on); };
+    liveSource.onAllow = [] { motion::camera::System::current().showPermissionSettings(); };
     // A new port listens again if the old one did.
     liveSource.onBlenderSettings = [this](motion::Id id, motion::BlenderSourceSettings settings) {
         const auto asset = motion::findAsset(processor.document.mainProject().assets, id);

@@ -4,16 +4,18 @@
 #include <optional>
 #include <vector>
 
-// A live picture another app shares (Syphon on macOS, Spout on Windows),
-// traced into beam strokes as it arrives. Like a Blender source it is never
-// prepared ahead: its clips draw whatever arrives now, and export needs a
-// capture of it.
+// A live picture: what another app shares (Syphon on macOS, Spout on
+// Windows), or a webcam's, traced into beam strokes as it arrives. Like a
+// Blender source it is never prepared ahead: its clips draw whatever arrives
+// now, and export needs a capture of it.
 namespace motion::texture {
 
 inline const juce::String extension = ".texture";
+inline const juce::String webcamExtension = ".webcam";
 inline const juce::String captureExtension = ".texture-capture";
 
-inline bool isSource(const juce::String& extensionOrName) { return extensionOrName.endsWithIgnoreCase(extension); }
+inline bool isWebcam(const juce::String& extensionOrName) { return extensionOrName.endsWithIgnoreCase(webcamExtension); }
+inline bool isSource(const juce::String& extensionOrName) { return extensionOrName.endsWithIgnoreCase(extension) || isWebcam(extensionOrName); }
 
 // What the sharing technology is called here.
 inline juce::String technology() {
@@ -26,9 +28,10 @@ inline juce::String technology() {
 #endif
 }
 
-// The app and the picture it shares, as the source remembers them.
+// The app and the picture it shares, as the source remembers them; or a
+// webcam, by its name and its id.
 struct Sender {
-    juce::String name, application;
+    juce::String name, application, camera;
     bool operator==(const Sender&) const = default;
     // As people see it: "Composition (Resolume Arena)".
     juce::String describe() const {
@@ -38,27 +41,47 @@ struct Sender {
 };
 
 inline juce::MemoryBlock encode(const Sender& sender) {
-    juce::XmlElement root("texture-source");
+    juce::XmlElement root(sender.camera.isNotEmpty() ? "webcam" : "texture-source");
     root.setAttribute("name", sender.name);
-    root.setAttribute("application", sender.application);
+    if (sender.camera.isNotEmpty()) {
+        root.setAttribute("id", sender.camera);
+    } else {
+        root.setAttribute("application", sender.application);
+    }
     const auto text = root.toString(juce::XmlElement::TextFormat().singleLine().withoutHeader());
     return {text.toRawUTF8(), text.getNumBytesAsUTF8()};
 }
 
 inline std::optional<Sender> decode(const juce::MemoryBlock& data) {
     const auto root = juce::parseXML(data.toString());
+    if (root != nullptr && root->hasTagName("webcam") && root->getStringAttribute("id").isNotEmpty()) {
+        return Sender {root->getStringAttribute("name"), {}, root->getStringAttribute("id")};
+    }
     if (root == nullptr || !root->hasTagName("texture-source")) { return std::nullopt; }
-    Sender sender {root->getStringAttribute("name"), root->getStringAttribute("application")};
+    Sender sender {root->getStringAttribute("name"), root->getStringAttribute("application"), {}};
     if (sender.name.isEmpty() && sender.application.isEmpty()) { return std::nullopt; }
     return sender;
 }
 
-// A frame of any size fitted into a square of `dimension`, as a video's
-// frames are: centred, its shape kept, the rest transparent black. Each
-// pixel averages the ones it covers. Rows run top first unless `bottomUp`.
-inline void fit(const std::uint8_t* rgba, int width, int height, bool bottomUp, int dimension, std::vector<std::uint8_t>& out) {
+// A picture as it comes: four bytes a pixel, rows `stride` bytes apart.
+struct Frame {
+    const std::uint8_t* pixels = nullptr;
+    int width = 0, height = 0;
+    std::size_t stride = 0;
+    bool bottomUp = false;
+    bool blueFirst = false;
+};
+
+// A frame of any size in a square of `dimension`, as a video's frames are:
+// centred, its shape kept, the rest transparent black. Each pixel averages the
+// ones it covers. Or as a webcam's are: filling the square, its longer sides
+// cut, and mirrored, so moving left moves left.
+inline void fit(const Frame& frame, bool webcam, int dimension, std::vector<std::uint8_t>& out) {
     out.assign(static_cast<std::size_t>(dimension) * static_cast<std::size_t>(dimension) * 4, 0);
-    if (rgba == nullptr || width <= 0 || height <= 0 || dimension <= 0) { return; }
+    if (frame.pixels == nullptr || frame.width <= 0 || frame.height <= 0 || dimension <= 0) { return; }
+    const auto least = std::min(frame.width, frame.height);
+    const auto width = webcam ? least : frame.width, height = webcam ? least : frame.height;
+    const auto across = (frame.width - width) / 2, down = (frame.height - height) / 2;
     const auto scale = static_cast<double>(dimension) / std::max(width, height);
     const auto fittedWidth = std::max(1, static_cast<int>(width * scale));
     const auto fittedHeight = std::max(1, static_cast<int>(height * scale));
@@ -71,15 +94,16 @@ inline void fit(const std::uint8_t* rgba, int width, int height, bool bottomUp, 
             const auto stepY = std::max(1, (toY - fromY) / 4), stepX = std::max(1, (toX - fromX) / 4);
             std::uint32_t sum[3] {}, count = 0;
             for (int sy = fromY; sy < toY; sy += stepY) {
-                const auto row = bottomUp ? height - 1 - sy : sy;
-                const auto* pixel = rgba + (static_cast<std::size_t>(row) * static_cast<std::size_t>(width) + static_cast<std::size_t>(fromX)) * 4;
+                const auto row = down + (frame.bottomUp ? height - 1 - sy : sy);
+                const auto* pixel = frame.pixels + static_cast<std::size_t>(row) * frame.stride + static_cast<std::size_t>(across + fromX) * 4;
                 for (int sx = fromX; sx < toX; sx += stepX, pixel += 4 * stepX) {
                     for (int channel = 0; channel < 3; ++channel) { sum[channel] += pixel[channel]; }
                     ++count;
                 }
             }
-            auto* target = out.data() + (static_cast<std::size_t>(top + y) * static_cast<std::size_t>(dimension) + static_cast<std::size_t>(left + x)) * 4;
-            for (int channel = 0; channel < 3; ++channel) { target[channel] = static_cast<std::uint8_t>(sum[channel] / std::max<std::uint32_t>(1, count)); }
+            const auto column = left + (webcam ? fittedWidth - 1 - x : x);
+            auto* target = out.data() + (static_cast<std::size_t>(top + y) * static_cast<std::size_t>(dimension) + static_cast<std::size_t>(column)) * 4;
+            for (int channel = 0; channel < 3; ++channel) { target[frame.blueFirst ? 2 - channel : channel] = static_cast<std::uint8_t>(sum[channel] / std::max<std::uint32_t>(1, count)); }
             // Shared pictures are opaque, whatever alpha their apps leave.
             target[3] = 255;
         }

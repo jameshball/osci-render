@@ -138,6 +138,17 @@ inline juce::Path live() {
     }
     return fitted(path);
 }
+// A webcam on its foot.
+inline juce::Path webcam() {
+    juce::Path path;
+    path.addEllipse(16.2f, 7.8f, 63.6f, 63.6f);
+    path.addEllipse(36.6f, 28.2f, 22.8f, 22.8f);
+    path.startNewSubPath(48, 71.4f);
+    path.lineTo(48, 86.4f);
+    path.startNewSubPath(28.8f, 86.4f);
+    path.lineTo(67.2f, 86.4f);
+    return fitted(path);
+}
 // A screen: a picture another app shares.
 inline juce::Path screen() {
     juce::Path path;

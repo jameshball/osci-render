@@ -74,7 +74,28 @@ public:
         overload.setMouseCursor(juce::MouseCursor::PointingHandCursor);
         overload.onClick = [this] { if (onOverload) { onOverload(overload); } };
         addChildComponent(overload);
+        webcam.setName("Webcam on");
+        webcam.setTooltip("osci-motion is using a camera. Click for its settings.");
+        webcam.getProperties().set(motion::style::captionButton, true);
+        webcam.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+        webcam.setColour(juce::TextButton::textColourOffId, osci::Colours::text());
+        webcam.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        webcam.onClick = [this] { if (onWebcam) { onWebcam(); } };
+        addChildComponent(webcam);
     }
+
+    // How many webcams are on: said for as long as one is, whatever is
+    // selected. A click calls `onWebcam`.
+    void setWebcamsOn(int count) {
+        if (count == webcamsOn) { return; }
+        webcamsOn = count;
+        webcam.setButtonText(count > 1 ? juce::String(count) + " webcams on" : juce::String("Webcam on"));
+        webcam.setTitle(webcam.getButtonText());
+        webcam.setVisible(count > 0);
+        resized();
+        repaint();
+    }
+    std::function<void()> onWebcam;
 
     // The overloaded mark, shown or not; a click on it calls `onOverload`
     // with it, to anchor what it opens.
@@ -238,6 +259,13 @@ public:
     // A problem is a pill as long as its words: a dot in its colour, the
     // message, and the dismiss button inside it. A notice is just text.
     void paint(juce::Graphics& g) override {
+        if (webcam.isVisible()) {
+            const auto centre = static_cast<float>(webcam.getBounds().getCentreY());
+            g.setColour(motion::style::accent());
+            g.fillEllipse(juce::Rectangle<float>(7, 7).withCentre({static_cast<float>(webcam.getX()) + 3.5f, centre}));
+            g.setColour(motion::style::hairline());
+            g.fillRect(juce::Rectangle<float>(1, 10).withCentre({static_cast<float>(webcam.getRight()) + 4.0f, centre}));
+        }
         // The overload mark's dot, in its colour.
         if (overload.isVisible()) {
             g.setColour(osci::Colours::danger().withAlpha(.85f));
@@ -255,6 +283,11 @@ public:
         auto area = getLocalBounds().reduced(motion::style::padding, 0);
         const auto statsWidth = juce::roundToInt(juce::TextLayout::getStringWidth(stats.getFont(), stats.getText())) + 8;
         stats.setBounds(area.removeFromRight(std::min(statsWidth, area.getWidth() / 2)));
+        if (webcam.isVisible()) {
+            const auto width = juce::roundToInt(juce::TextLayout::getStringWidth(motion::style::buttonFont(webcam), webcam.getButtonText())) + 24;
+            area.removeFromRight(8);
+            webcam.setBounds(area.removeFromRight(width).withSizeKeepingCentre(width, 20));
+        }
         if (overload.isVisible()) {
             const auto width = juce::roundToInt(juce::TextLayout::getStringWidth(motion::style::buttonFont(overload), overload.getButtonText())) + 22;
             overload.setBounds(area.removeFromRight(width).withSizeKeepingCentre(width, 20));
@@ -372,7 +405,8 @@ private:
 
     juce::Label message, stats;
     juce::String statsDetails;
-    juce::TextButton action, overload;
+    juce::TextButton action, overload, webcam;
+    int webcamsOn = 0;
     std::function<void()> onAction;
     juce::Rectangle<int> pill;
     osci::CloseButton dismiss {"Dismiss message"};

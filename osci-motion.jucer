@@ -848,6 +848,11 @@
               file="Source/motion/ui/EffectStack.h"/>
         <FILE id="MotuiFormControlsh" name="FormControls.h" compile="0" resource="0"
               file="Source/motion/ui/FormControls.h"/>
+        <FILE id="MotCameraH" name="Camera.h" compile="0" resource="0" file="Source/motion/live/Camera.h"/>
+        <FILE id="MotCameraMac" name="Camera_mac.mm" compile="1" resource="0"
+              file="Source/motion/live/Camera_mac.mm"/>
+        <FILE id="MotCameraOther" name="Camera_other.cpp" compile="1" resource="0"
+              file="Source/motion/live/Camera_other.cpp"/>
         <FILE id="MotGrabCursorC" name="GrabCursor.cpp" compile="1" resource="0"
               file="Source/motion/ui/GrabCursor.cpp"/>
         <FILE id="MotGrabCursorH" name="GrabCursor.h" compile="0" resource="0"
@@ -1063,10 +1068,11 @@
         <MODULEPATH id="osci_scripting" path="modules"/>
       </MODULEPATHS>
     </VS2022>
-    <XCODE_MAC targetFolder="Builds/osci-motion/MacOSX" extraLinkerFlags="-Wl,-weak_reference_mismatches,weak -framework IOSurface"
+    <XCODE_MAC targetFolder="Builds/osci-motion/MacOSX" extraLinkerFlags="-Wl,-weak_reference_mismatches,weak -framework IOSurface -framework AVFoundation -framework CoreMedia -framework CoreVideo"
                extraDefs="JUCE_SILENCE_XCODE_15_LINKER_WARNING=1" smallIcon="MotionSmallIcon"
                bigIcon="MotionIcon" applicationCategory="public.app-category.music"
-               microphonePermissionNeeded="1" hardenedRuntime="1" hardenedRuntimeOptions="com.apple.security.cs.allow-jit,com.apple.security.cs.allow-unsigned-executable-memory,com.apple.security.cs.disable-library-validation,com.apple.security.device.audio-input"
+               microphonePermissionNeeded="1" cameraPermissionNeeded="1" cameraPermissionText="osci-motion draws your webcam on the scope. It records only when you press Record."
+               hardenedRuntime="1" hardenedRuntimeOptions="com.apple.security.cs.allow-jit,com.apple.security.cs.allow-unsigned-executable-memory,com.apple.security.cs.disable-library-validation,com.apple.security.device.audio-input,com.apple.security.device.camera"
                iosDevelopmentTeamID="D86A3M3H2L" customPList="&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;&#10;&#10;&lt;!DOCTYPE plist PUBLIC &quot;-//Apple//DTD PLIST 1.0//EN&quot; &quot;http://www.apple.com/DTDs/PropertyList-1.0.dtd&quot;&gt;&#10;&lt;plist&gt;&#10;  &lt;dict&gt;&#10;    &lt;key&gt;NSAudioCaptureUsageDescription&lt;/key&gt;&#10;    &lt;string&gt;osci-motion needs permission to capture audio from other applications for visualization.&lt;/string&gt;&#10;    &lt;key&gt;NSBluetoothAlwaysUsageDescription&lt;/key&gt;&#10;    &lt;string&gt;osci-motion needs Bluetooth access to connect to Bluetooth MIDI devices.&lt;/string&gt;&#10;  &lt;/dict&gt;&#10;&lt;/plist&gt;&#10;"
                externalLibraries="luajit">
       <CONFIGURATIONS>

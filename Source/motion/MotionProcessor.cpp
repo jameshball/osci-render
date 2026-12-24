@@ -2,6 +2,7 @@
 #include "MotionEditor.h"
 #include "VisualiserState.h"
 #include "import/VideoSourcePreparer.h"
+#include "live/CameraForAutomation.h"
 
 MotionProcessor::MotionProcessor()
     : CommonAudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
@@ -29,6 +30,9 @@ MotionProcessor::MotionProcessor()
         blenderEntries = std::move(entries);
         publishLiveSources();
     });
+#if JUCEWRIGHT_ENABLE_AUTOMATION
+    motion::camera::AutomationCameras::useIfAsked();
+#endif
     textures = std::make_unique<motion::LiveTextureController>(document, [this](auto entries) {
         textureEntries = std::move(entries);
         publishLiveSources();

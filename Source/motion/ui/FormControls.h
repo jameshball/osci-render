@@ -214,7 +214,8 @@ public:
     int bestWidth() { return inset + dot + gap + juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(motion::style::buttonFont(*this), getButtonText()))) + inset; }
     void paintButton(juce::Graphics& g, bool highlighted, bool down) override {
         getLookAndFeel().drawButtonBackground(g, *this, findColour(buttonColourId), highlighted, down);
-        auto area = getLocalBounds().reduced(inset, 0);
+        // Its dot and word together in the middle, however wide it is.
+        auto area = getLocalBounds().withSizeKeepingCentre(std::min(getWidth(), bestWidth()), getHeight()).reduced(inset, 0);
         const auto alpha = isEnabled() ? 1.0f : .4f;
         g.setColour(motion::style::error().withMultipliedAlpha(alpha));
         g.fillEllipse(area.removeFromLeft(dot).withSizeKeepingCentre(dot, dot).toFloat());

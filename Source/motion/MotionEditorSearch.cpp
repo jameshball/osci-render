@@ -42,6 +42,9 @@ juce::String titleIn(const juce::String& path, const juce::String& text) {
     if (path == addSource + "Light" + separator + "Presets") {
         return "Add " + text + " light";
     }
+    if (path == addSource + "Webcam") {
+        return "Add " + text + (text.containsIgnoreCase("cam") ? "" : " webcam");
+    }
     if (path == addSource + motion::texture::technology()) {
         return "Add " + text;
     }
@@ -836,6 +839,8 @@ void MotionEditor::addMenuEntries(const juce::PopupMenu& menu, const juce::Strin
             entry.keywords.add(item.text);
         }
         entry.keywords.addArray(vocabulary::generatorKeywords(item.text));
+        // A camera's own name seldom says what it is.
+        if (where.endsWith(separator + "Webcam")) { entry.keywords.addArray(juce::StringArray {"webcam", "camera", "facecam", "selfie", "live video"}); }
         entry.relevance = vocabulary::relevanceFor(entry.title);
         entry.literal = entry.kind == Kind::place || where.contains("Examples");
         entry.family = familyIn(where, entry.title);
@@ -1350,12 +1355,12 @@ void MotionEditor::indexSettings() {
                  {"Threshold", "Image threshold", {"dark", "cutoff", "trace threshold", "blank"}},
                  {"Detail", "Image detail", {"resolution", "trace detail", "simplify"}},
                  {"Points per frame", "Image points per frame", {"points", "samples", "complex", "trace points"}},
+                 {"Smooth", "Smooth outlines", {"smooth lines", "pixel steps", "jagged", "staircase", "anti-alias"}},
                  {"Invert", "Invert image", {"dark artwork", "negative", "light background"}},
                  {"Video frame rate", "Video frame rate", {"video fps", "trace rate", "frames traced"}},
                  {"Shading", "Image shading", {"density", "brightness", "hilbert shading"}},
              }) {
             auto* field = shown ? findNamed(sourceSettings, name) : nullptr;
-                 {"Smooth", "Smooth outlines", {"smooth lines", "pixel steps", "jagged", "staircase", "anti-alias"}},
             const auto video = juce::String(name).startsWith("Video");
             Entry entry {.id = "source:" + juce::String(name), .title = title, .kind = Kind::setting, .path = shown ? section : video ? "Video clip" : "Image or video clip", .keywords = words, .run = [] {}};
             if (field != nullptr && field->isVisible()) {

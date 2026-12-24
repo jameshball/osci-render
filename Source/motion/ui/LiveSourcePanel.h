@@ -6,13 +6,93 @@
 #include "ScrubField.h"
 #include <functional>
 
+// What a live picture draws, as Output is in the top bar: a dot for how it is
+// arriving, its name, and a chevron to choose another. With nothing to choose
+// it is only words.
+class MotionLivePictureButton final : public juce::Button {
+public:
+    MotionLivePictureButton() : juce::Button("Live picture") {}
+    void show(juce::Colour dotColour, const juce::String& text, const juce::String& detail, bool quiet, bool chooses) {
+        if (dot == dotColour && getButtonText() == text && more == detail && dim == quiet && choosable == chooses) { return; }
+        dot = dotColour;
+        more = detail;
+        dim = quiet;
+        choosable = chooses;
+        setButtonText(text);
+        const auto whole = detail.isEmpty() ? text : text + motion::style::dot() + detail;
+        setTitle(whole);
+        setTooltip(chooses ? whole + "\n\nClick to choose another" : whole);
+        setInterceptsMouseClicks(chooses, chooses);
+        setWantsKeyboardFocus(chooses);
+        repaint();
+    }
+    void buttonStateChanged() override { fade.follow(*this); }
+    void paintButton(juce::Graphics& g, bool, bool down) override {
+        auto area = getLocalBounds();
+        if (choosable) {
+            const auto fill = motion::style::fieldFill(*this);
+            g.setColour(fill.interpolatedWith(osci::Colours::surfaceRaised(), .5f * fade.value()).brighter(down ? .05f : 0.0f));
+            g.fillRoundedRectangle(area.toFloat(), motion::style::radiusControl);
+            if (hasKeyboardFocus(true)) {
+                g.setColour(motion::style::accent().withAlpha(.8f));
+                g.drawRoundedRectangle(area.toFloat().reduced(.5f), motion::style::radiusControl, 1.0f);
+            }
+            auto chevron = area.removeFromRight(20).toFloat().withSizeKeepingCentre(8, 4);
+            juce::Path path;
+            path.startNewSubPath(chevron.getTopLeft());
+            path.lineTo(chevron.getCentreX(), chevron.getBottom());
+            path.lineTo(chevron.getTopRight());
+            g.setColour(osci::Colours::textMuted());
+            g.strokePath(path, juce::PathStrokeType(1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        area.removeFromLeft(8);
+        g.setColour(dot);
+        g.fillEllipse(area.removeFromLeft(6).toFloat().withSizeKeepingCentre(6, 6));
+        area.removeFromLeft(6);
+        g.setFont(motion::style::body());
+        const auto width = [&](const juce::String& text) { return static_cast<int>(std::ceil(juce::TextLayout::getStringWidth(g.getCurrentFont(), text))) + 2; };
+        const auto after = more.isEmpty() ? juce::String() : motion::style::dot() + more;
+        // Short of room, the name gives way: what's wrong is the news.
+        const auto nameWidth = std::min(width(getButtonText()), std::max(0, area.getWidth() - (after.isEmpty() ? 0 : width(after))));
+        g.setColour(dim ? osci::Colours::textMuted() : osci::Colours::text());
+        g.drawText(getButtonText(), area.removeFromLeft(nameWidth), juce::Justification::centredLeft, true);
+        g.setColour(osci::Colours::textMuted());
+        g.drawText(after, area, juce::Justification::centredLeft, true);
+    }
+
+private:
+    juce::Colour dot;
+    juce::String more;
+    bool dim = false, choosable = false;
+    motion::style::Fade fade {*this};
+};
+
 // A selected clip's live source, under its timing in Properties: how it is
 // arriving, and capture to a portable recording, which export needs. A
 // Blender source also has the port it listens on, what it shows when
-// Blender goes away, and a switch to listen. A shared picture's trace
-// follows, in the source settings below.
+// Blender goes away, and a switch to listen. A webcam or shared picture is a
+// line that says which and how it is, and under it what can be done; its
+// trace follows, in the source settings below.
 class MotionLiveSourcePanel final : public juce::Component, private juce::Timer {
 public:
+    // A webcam or shared picture as it is now.
+    struct Picture {
+        enum class Is { live, waiting, off, problem };
+        Is is = Is::off;
+        juce::String name, detail;
+        // Whether its line opens a menu of others.
+        bool chooses = true;
+        // Turned off or on (a webcam); recorded; or allowed, in the
+        // system's settings.
+        bool turnsOff = false, turnsOn = false, records = false, allows = false;
+    };
+    // Another it could draw.
+    struct Choice {
+        juce::String name;
+        bool chosen = false;
+        std::function<void()> choose;
+    };
+
     explicit MotionLiveSourcePanel(MotionProcessor& owner) : processor(owner) {
         setName("Live source inspector");
         motion::style::inspector::styleHeading(title, {});
@@ -70,6 +150,20 @@ public:
             refresh();
         };
         for (auto* button : std::initializer_list<juce::Component*> {&record, &keep, &discard}) { addChildComponent(button); }
+        picture.setName("Live picture");
+        picture.onClick = [this] { choosePicture(); };
+        addChildComponent(picture);
+        turn.setName("Turn webcam on or off");
+        turn.onClick = [this] {
+            const auto* asset = liveAsset();
+            if (asset != nullptr && shown.allows && onAllow) {
+                onAllow();
+            } else if (asset != nullptr && onTurn) {
+                onTurn(asset->id, shown.turnsOn);
+            }
+            refresh();
+        };
+        addChildComponent(turn);
     }
 
     // How the source is arriving, whether it listens or records, and why a
@@ -80,6 +174,12 @@ public:
     std::function<void(motion::Id)> onRecord, onDiscard;
     std::function<void(motion::Id, motion::BlenderSourceSettings)> onBlenderSettings;
     std::function<void()> onHeightChanged;
+    // A webcam's or shared picture's: how it is, what else it could draw,
+    // turning it on or off, and the system's settings for cameras.
+    std::function<Picture(motion::Id)> pictureOf;
+    std::function<std::vector<Choice>(motion::Id)> choicesOf;
+    std::function<void(motion::Id, bool)> onTurn;
+    std::function<void()> onAllow;
 
     void setSelection(motion::Id clip) {
         selected = clip;
@@ -88,7 +188,8 @@ public:
     int preferredHeight() const {
         const auto* asset = liveAsset();
         if (asset == nullptr) { return 0; }
-        const auto rows = blender(*asset) ? 4 : 1;
+        if (!blender(*asset)) { return motion::style::inspector::headingHeight + motion::style::gap + (hasActions() ? 2 : 1) * motion::style::inspector::row + 4; }
+        constexpr int rows = 4;
         return motion::style::inspector::headingHeight + statusHeight + rows * motion::style::inspector::row + 4;
     }
     void refresh() {
@@ -96,7 +197,7 @@ public:
         const auto* asset = liveAsset();
         if (asset != nullptr) {
             const auto isBlender = blender(*asset);
-            title.setText(isBlender ? juce::String("Blender") : motion::texture::technology(), juce::dontSendNotification);
+            title.setText(motion::texture::isWebcam(asset->extension) ? juce::String("Webcam") : isBlender ? juce::String("Blender") : motion::texture::technology(), juce::dontSendNotification);
             const auto recording = capturing && capturing(asset->id);
             const auto problem = recording && captureErrorOf ? captureErrorOf(asset->id) : juce::String();
             const auto text = problem.isNotEmpty() ? problem
@@ -108,6 +209,7 @@ public:
             const auto live = text.startsWith("Connected") || text.startsWith("Live") || text.startsWith("Recording");
             status.setColour(juce::Label::textColourId, problem.isNotEmpty() ? motion::style::error() : live ? osci::Colours::text() : osci::Colours::textMuted());
             if (recording != (recordingSince > 0)) { recordingSince = recording ? juce::Time::getMillisecondCounterHiRes() : 0.0; }
+            if (!isBlender) { refreshPicture(asset->id, recording); }
             port.setValue(asset->blenderSettings.port);
             policy.setSelected(asset->blenderSettings.freezeOnDisconnect ? 0 : 1);
             const auto isListening = isBlender && listening && listening(asset->id);
@@ -130,6 +232,15 @@ public:
         title.setBounds(area.removeFromTop(motion::style::inspector::headingHeight));
         const auto* asset = liveAsset();
         const auto isBlender = asset != nullptr && blender(*asset);
+        for (auto* component : std::initializer_list<juce::Component*> {&status, &captureCaption}) { component->setVisible(isBlender); }
+        picture.setVisible(asset != nullptr && !isBlender);
+        turn.setVisible(false);
+        discard.setColour(juce::TextButton::buttonColourId, isBlender ? juce::Colours::transparentBlack : osci::Colours::surfaceRaised());
+        if (asset != nullptr && !isBlender) {
+            for (auto* component : std::initializer_list<juce::Component*> {&portCaption, &port, &policyCaption, &policy, &listenCaption, &listen}) { component->setVisible(false); }
+            layoutPicture(area);
+            return;
+        }
         // The state, its dot before it.
         auto line = area.removeFromTop(statusHeight);
         dot = {line.getX() + 4, line.getCentreY()};
@@ -174,7 +285,8 @@ public:
         }
     }
     void paint(juce::Graphics& g) override {
-        if (liveAsset() == nullptr) { return; }
+        const auto* asset = liveAsset();
+        if (asset == nullptr || !blender(*asset)) { return; }
         // The state as a dot: green live, amber waiting, grey offline, red on
         // a problem; recording, the recorder's red dot, dimming every other
         // half second.
@@ -195,6 +307,55 @@ private:
     static constexpr int statusHeight = 22;
     static constexpr motion::PropertySpec portSpec {"blender.port", "Port", "Blender", "", 51600, 51699, 51677, 1, 0, ""};
     static bool blender(const motion::Asset& asset) { return !motion::texture::isSource(asset.extension); }
+    // Anything to press under a picture's line: a button that would do
+    // nothing isn't there.
+    bool hasActions() const { return recordingSince > 0 || shown.turnsOff || shown.turnsOn || shown.records || shown.allows; }
+    void refreshPicture(motion::Id id, bool recording) {
+        shown = pictureOf ? pictureOf(id) : Picture {};
+        if (recording) {
+            const auto phase = std::fmod((juce::Time::getMillisecondCounterHiRes() - recordingSince) / 1000.0, 1.0);
+            picture.show(motion::style::error().withAlpha(phase < .5 ? 1.0f : .35f), "Recording", elapsed(), false, false);
+            return;
+        }
+        const auto colour = shown.is == Picture::Is::live ? motion::style::accent() : shown.is == Picture::Is::waiting ? motion::style::marker()
+            : shown.is == Picture::Is::problem ? motion::style::error() : osci::Colours::textMuted().withAlpha(.5f);
+        picture.show(colour, shown.name, shown.detail, shown.is == Picture::Is::off, shown.chooses);
+        turn.setButtonText(shown.allows ? "Open System Settings" : shown.turnsOn ? "Turn on" : "Turn off");
+        turn.setTitle(turn.getButtonText());
+        record.setEnabled(true);
+        record.setTooltip("Records what arrives, as a new source export can draw");
+    }
+    // Its line across the full width (nothing here can be keyed), then one
+    // button, or two sharing it.
+    void layoutPicture(juce::Rectangle<int> area) {
+        area.removeFromTop(motion::style::gap);
+        picture.setBounds(area.removeFromTop(motion::style::inspector::row).reduced(0, 3));
+        const auto recording = recordingSince > 0;
+        record.setVisible(!recording && shown.records);
+        keep.setVisible(recording);
+        discard.setVisible(recording);
+        turn.setVisible(!recording && (shown.turnsOff || shown.turnsOn || shown.allows));
+        std::vector<juce::Component*> buttons;
+        for (auto* button : std::initializer_list<juce::Component*> {&turn, &record, &discard, &keep}) { if (button->isVisible()) { buttons.push_back(button); } }
+        if (buttons.empty()) { return; }
+        auto line = area.removeFromTop(motion::style::inspector::row).reduced(0, 2);
+        const auto count = static_cast<int>(buttons.size());
+        const auto width = (line.getWidth() - motion::style::gap * (count - 1)) / count;
+        for (auto* button : buttons) {
+            button->setBounds(line.removeFromLeft(width));
+            line.removeFromLeft(motion::style::gap);
+        }
+    }
+    void choosePicture() {
+        const auto* asset = liveAsset();
+        if (asset == nullptr || !choicesOf) { return; }
+        juce::PopupMenu menu;
+        const auto choices = choicesOf(asset->id);
+        for (const auto& choice : choices) { menu.addItem(choice.name, true, choice.chosen, choice.choose); }
+        if (choices.empty()) { menu.addItem(motion::texture::isWebcam(asset->extension) ? "No camera is connected" : "No app is sharing a picture", false, false, nullptr); }
+        menu.setLookAndFeel(&getLookAndFeel());
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&picture).withMinimumWidth(picture.getWidth()));
+    }
     void timerCallback() override { refresh(); }
     juce::String elapsed() const {
         const auto seconds = recordingSince > 0 ? static_cast<int>((juce::Time::getMillisecondCounterHiRes() - recordingSince) / 1000.0) : 0;
@@ -229,5 +390,7 @@ private:
     motion::ui::SegmentedControl policy {"Blender disconnect policy", {"Freeze", "Blank"}};
     motion::ui::Switch listen {"Listen for Blender"};
     MotionRecordButton record;
-    juce::TextButton keep, discard;
+    juce::TextButton keep, discard, turn;
+    MotionLivePictureButton picture;
+    Picture shown;
 };

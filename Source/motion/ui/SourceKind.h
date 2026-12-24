@@ -19,6 +19,7 @@ inline bool isModel(const Asset& asset) { return asset.extension.equalsIgnoreCas
 // What kind of source an asset is, as the library and Properties both name it.
 inline juce::String sourceKind(const Asset& asset) {
     const auto extension = asset.extension.toLowerCase();
+    if (texture::isWebcam(extension)) { return "Webcam"; }
     if (texture::isSource(extension)) { return texture::technology(); }
     if (asset.liveIdentity != nullptr) { return "Blender source"; }
     if (extension == ".blender-capture" || extension == texture::captureExtension) { return "Capture"; }

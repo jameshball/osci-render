@@ -28,7 +28,7 @@ public:
                 }
             }
             std::vector<std::uint8_t> fitted;
-            motion::texture::fit(frame.data(), 4, 2, true, 4, fitted);
+            motion::texture::fit({frame.data(), 4, 2, 16, true}, false, 4, fitted);
             const auto at = [&](int x, int y, int channel) { return fitted[static_cast<std::size_t>((y * 4 + x) * 4 + channel)]; };
             expectEquals(static_cast<int>(at(0, 0, 3)), 0, "above the picture stays transparent");
             expectEquals(static_cast<int>(at(0, 1, 3)), 255, "the picture is opaque");

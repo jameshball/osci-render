@@ -62,6 +62,8 @@
             resource="0" file="tests/MotionSvgSequenceTest.cpp"/>
       <FILE id="MotionLivePicture" name="MotionLivePictureTest.cpp" compile="1"
             resource="0" file="tests/MotionLivePictureTest.cpp"/>
+      <FILE id="MotionWebcam" name="MotionWebcamTest.cpp" compile="1" resource="0"
+            file="tests/MotionWebcamTest.cpp"/>
       <FILE id="MotionHiddenLines" name="MotionHiddenLinesTest.cpp" compile="1"
             resource="0" file="tests/MotionHiddenLinesTest.cpp"/>
       <FILE id="MotionGenerators" name="MotionGeneratorsTest.cpp" compile="1"

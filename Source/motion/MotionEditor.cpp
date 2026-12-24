@@ -139,6 +139,10 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     statusBar.onStatisticsClicked = [this] {
         goToForSearch(processor.document.project().beam.id, "the Scope's settings", [](MotionEditor& editor) { editor.revealForSearch(std::string(motion::beamPropertySpecs[motion::beamFrequencyIndex].id), "frequency"); });
     };
+    statusBar.onWebcam = [this] {
+        const auto on = processor.textureInputs().webcamsOn();
+        if (!on.empty()) { showLiveSettings(on.front()); }
+    };
     statusBar.onOverload = [this](juce::Component& mark) {
         const auto rate = processor.document.mainProject().sampleRate;
         // Up to the default from below it; past that, twice as fast.
@@ -700,6 +704,7 @@ void MotionEditor::timerCallback() {
                 details.add("Every frame baked: " + baked.joinIntoString(", "));
             }
         }
+        statusBar.setWebcamsOn(static_cast<int>(processor.textureInputs().webcamsOn().size()));
         statusBar.setOverloaded(overloadMark.update(overloading, prepared, juce::Time::getMillisecondCounterHiRes()));
         statusBar.setStatistics(line.joinIntoString(dot), details.joinIntoString("\n"));
     }

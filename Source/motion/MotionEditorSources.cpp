@@ -354,8 +354,11 @@ void MotionEditor::addTextureSource(const motion::texture::Sender& sender) {
     motion::RasterSettings settings;
     // As an image starts: a Hilbert curve shades as the scope can show.
     settings.shading = processor.document.project().scope.xyOnly ? motion::RasterSettings::Shading::density : motion::RasterSettings::Shading::colour;
+    // A webcam starts as a sketch, which draws a face in any light.
+    const auto webcam = sender.camera.isNotEmpty();
+    if (webcam) { settings.mode = motion::RasterSettings::Mode::sketch; }
     motion::Id id = 0;
-    const auto added = processor.document.addTextureSource(motion::texture::encode(sender), sender.name.isNotEmpty() ? sender.name : sender.application, settings, id);
+    const auto added = processor.document.addTextureSource(motion::texture::encode(sender), webcam ? juce::String("Webcam") : sender.name.isNotEmpty() ? sender.name : sender.application, settings, id);
     if (added.failed()) {
         statusBar.show(added.getErrorMessage());
         return;
@@ -364,7 +367,91 @@ void MotionEditor::addTextureSource(const motion::texture::Sender& sender) {
     assetLibrary.selectAsset(id);
     libraryTabs.setSelectedIndex(0);
     timeline.insertAsset(id, -1, -1);
+    if (webcam) { processor.textureInputs().turn(id, true); }
     statusBar.show(motion::findAsset(processor.document.mainProject().assets, id)->name + " added. Its settings are in Properties.", MotionStatusBar::Kind::notice);
+}
+
+MotionLiveSourcePanel::Picture MotionEditor::livePicture(motion::Id id) {
+    using Picture = MotionLiveSourcePanel::Picture;
+    using State = motion::camera::State;
+    auto& inputs = processor.textureInputs();
+    Picture picture;
+    const auto webcam = inputs.webcam(id);
+    if (!webcam.has_value()) {
+        const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
+        const auto sender = asset != nullptr ? motion::texture::decode(asset->data) : std::nullopt;
+        picture.name = sender.has_value() ? sender->describe() : juce::String();
+        picture.records = inputs.live(id);
+        picture.is = picture.records ? Picture::Is::live : Picture::Is::waiting;
+        if (!motion::LiveTextureController::available()) {
+            picture.is = Picture::Is::off;
+            picture.detail = "not on this computer";
+            picture.chooses = false;
+        } else if (!picture.records) {
+            picture.detail = "not shared now";
+        }
+        return picture;
+    }
+    picture.name = webcam->name;
+    if (!webcam->on) {
+        picture.turnsOn = webcam->connected;
+        if (!webcam->connected) { picture.detail = "not connected"; }
+        return picture;
+    }
+    picture.turnsOff = true;
+    picture.is = Picture::Is::waiting;
+    switch (webcam->state) {
+        case State::running:
+            picture.is = Picture::Is::live;
+            picture.records = true;
+            break;
+        case State::starting: picture.detail = "starting"; break;
+        case State::asking:
+            picture.name = "Waiting for you to allow the camera";
+            picture.chooses = false;
+            break;
+        case State::refused:
+#if JUCE_MAC
+            picture.name = "macOS is blocking the camera";
+#else
+            picture.name = "Windows is blocking the camera";
+#endif
+            picture.is = Picture::Is::problem;
+            picture.chooses = false;
+            picture.turnsOff = false;
+            picture.allows = true;
+            break;
+        case State::unplugged: picture.detail = "unplugged"; break;
+        case State::busy: picture.detail = "in use by another app"; break;
+        case State::asleep: picture.detail = "paused while the lid is closed"; break;
+        case State::failed:
+            picture.is = Picture::Is::problem;
+            picture.detail = "couldn't be opened";
+            break;
+    }
+    return picture;
+}
+
+std::vector<MotionLiveSourcePanel::Choice> MotionEditor::livePictureChoices(motion::Id id) {
+    std::vector<MotionLiveSourcePanel::Choice> choices;
+    const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
+    if (asset == nullptr) { return choices; }
+    const auto current = motion::texture::decode(asset->data);
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    const auto add = [&](const motion::texture::Sender& sender) {
+        choices.push_back({sender.describe(), current == sender, [owner, id, sender] {
+            if (owner == nullptr) { return; }
+            const auto chosen = owner->processor.document.setTextureSender(id, motion::texture::encode(sender));
+            if (chosen.failed()) { owner->statusBar.show(chosen.getErrorMessage()); }
+            owner->liveSource.refresh();
+        }});
+    };
+    if (motion::texture::isWebcam(asset->extension)) {
+        for (const auto& camera : processor.textureInputs().cameras()) { add({camera.name, {}, camera.id}); }
+    } else {
+        for (const auto& sender : motion::LiveTextureController::senders()) { add(sender); }
+    }
+    return choices;
 }
 
 bool MotionEditor::liveCapturing(motion::Id id) {

@@ -307,6 +307,8 @@ public:
     juce::Result addBlenderSource(juce::String name, BlenderSourceSettings settings, Id& id);
     // A picture another app shares, by its app and name (see live/TextureSource.h).
     juce::Result addTextureSource(const juce::MemoryBlock& sender, const juce::String& name, RasterSettings settings, Id& id);
+    // The same source drawing another app's picture, or another camera's.
+    juce::Result setTextureSender(Id id, const juce::MemoryBlock& sender);
     // How it's traced, as one undo step for a run of changes to it.
     juce::Result setTextureSettings(Id id, RasterSettings settings);
     juce::Result setBlenderSource(Id id, juce::String name, BlenderSourceSettings settings);

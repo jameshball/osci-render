@@ -162,6 +162,8 @@ private:
     // A picture another app shares (Syphon, Spout): added, with a clip at the
     // playhead; and how it's traced, beside the live picture.
     void addTextureSource(const motion::texture::Sender& sender);
+    MotionLiveSourcePanel::Picture livePicture(motion::Id id);
+    std::vector<MotionLiveSourcePanel::Choice> livePictureChoices(motion::Id id);
     // A live source's capture, Blender's or a shared picture's alike: begun,
     // or kept if one runs; cancelled; kept as a source of its own (and its
     // settings closed). One that ends by itself is kept as it ends.
@@ -684,7 +686,7 @@ private:
     // The add menu's items, and the first id of each list in it.
     struct AddMenuId {
         static constexpr int importFile = 1, blenderSource = 2, drawing = 3, newScript = 4, text = 5;
-        static constexpr int firstExample = 100, firstGenerator = 1000, firstLightPreset = 2000, firstMirror = 3000, firstTexture = 4000;
+        static constexpr int firstExample = 100, firstGenerator = 1000, firstLightPreset = 2000, firstMirror = 3000, firstTexture = 4000, firstWebcam = 5000;
     };
     juce::Label timeLabel;
     motion::TimeGrid positionEditGrid;
