@@ -343,10 +343,17 @@ public:
                                 return shown(path, {from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share, from[2] + (to[2] - from[2]) * share});
                             }
                             // Just inside the edge; further in from a smoothed
-                            // one, which strays from it by up to a pixel.
+                            // one, which strays from it by up to a pixel, or as
+                            // far as there is anything, where it is that thin.
                             if (path.smooth) {
                                 const auto x = a.x + ux * distance, y = a.y + uy * distance;
-                                return shown(path, colour(static_cast<int>(std::floor(x - uy * 1.25)), static_cast<int>(std::floor(y + ux * 1.25))));
+                                const auto within = [&](double inset) { return std::pair {static_cast<int>(std::floor(x - uy * inset)), static_cast<int>(std::floor(y + ux * inset))}; };
+                                for (const auto inset : {1.25, .75, .25, -.25, -.75}) {
+                                    const auto [column, row] = within(inset);
+                                    if (lit(column, row)) { return shown(path, colour(column, row)); }
+                                }
+                                const auto [column, row] = within(.25);
+                                return shown(path, colour(column, row));
                             }
                             const auto inset = path.contour ? 0.25 : 0.0;
                             distance = std::clamp(distance, inset, segment.length - inset);

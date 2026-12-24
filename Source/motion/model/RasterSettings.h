@@ -21,8 +21,9 @@ struct RasterSettings {
     // How much of the picture a sketch draws, 0 to 1.
     double lines = 0.5;
     bool invert = false;
-    // Outlines drawn as a pen would, rather than along the pixels' edges.
-    bool smooth = false;
+    // Outlines drawn as a pen would, rather than along the pixels' edges. A
+    // project that doesn't say was made before they could be.
+    bool smooth = true;
     int resolution = 256;
     double videoFrameRate = 30;
     std::size_t pointsPerFrame = 4096;

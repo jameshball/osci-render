@@ -46,6 +46,7 @@ std::size_t pathCount(const motion::RasterBeamBuilder::Result& result) {
 int main() {
     using Builder = motion::RasterBeamBuilder;
     motion::RasterSettings settings;
+    settings.smooth = false;
     settings.threshold = 0.1;
     settings.pointsPerFrame = 64;
     Image rectangle(8, 4);
@@ -229,6 +230,16 @@ int main() {
             return furthest;
         };
         check(strays(true) < strays(false) * .75, "Smooth takes the steps out of a curve");
+        // A line a pixel wide, and a lone pixel, are as bright as they were.
+        Image thin(64, 64);
+        for (int at = 8; at < 56; ++at) { thin.set(at, 20, {200, 100, 50, 255}); thin.set(at, at, {200, 100, 50, 255}); }
+        thin.set(50, 10, {200, 100, 50, 255});
+        outline.smooth = true;
+        const auto drawnThin = thin.build(outline);
+        verify(drawnThin, outline.pointsPerFrame);
+        int bright = 0, dim = 0;
+        for (const auto& p : drawnThin.points) { (std::abs(p.r * 255 - 200) < 1 ? bright : dim) += 1; }
+        check(bright > dim * 8, "thin lines keep their colour when smoothed");
         // More lines, more drawn.
         Image grain(128, 128);
         unsigned noise = 1;
