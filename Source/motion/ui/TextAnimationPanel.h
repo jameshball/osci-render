@@ -93,8 +93,7 @@ public:
         title.setBounds(area.removeFromTop(motion::style::inspector::headingHeight));
         // The kind, captioned inside like the fields below, ending with the
         // value columns.
-        const motion::style::PropertyGrid grid(area.getWidth());
-        kinds.setBounds(area.removeFromTop(motion::style::inspector::row).reduced(0, 3).withWidth(grid.value + grid.column));
+        kinds.setBounds(area.removeFromTop(motion::style::inspector::row).reduced(0, 3));
         kindCaption.setBounds(kinds.getBounds().withTrimmedLeft(6).withWidth(60));
         const auto* asset = textAsset();
         for (std::size_t index = 0; index < fields.size(); ++index) {
@@ -102,7 +101,7 @@ public:
             captions[index].setVisible(shown);
             fields[index].setVisible(shown);
         }
-        motion::style::inspector::layoutFields(area, captions, {&fields[0], &fields[1], &fields[2], &fields[3]});
+        motion::style::inspector::layoutFields(area, captions, {&fields[0], &fields[1], &fields[2], &fields[3]}, true);
     }
 
 private:

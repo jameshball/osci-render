@@ -22,12 +22,12 @@ public:
         note.setJustificationType(juce::Justification::centredRight);
         note.setBorderSize({});
         addAndMakeVisible(note);
-        mode.setTooltip("Outlines follow the picture's edges. Scanlines fill it with horizontal passes. Hilbert draws one curve, denser where brighter, which shows on any scope.");
+        mode.setTooltip("Sketch draws what stands out, as a pencil would: best for faces. Outlines follow the picture's edges. Scanlines fill it with horizontal passes. Hilbert draws one curve, denser where brighter, which shows on any scope.");
         mode.onChange = [this](int index) {
             auto next = current();
             auto& raster = next;
             const auto previous = raster.mode;
-            raster.mode = index == 1 ? motion::RasterSettings::Mode::scanlines : index == 2 ? motion::RasterSettings::Mode::hilbert : motion::RasterSettings::Mode::contours;
+            raster.mode = modes[static_cast<std::size_t>(index)];
             // Detail and points left as the last trace had them follow the
             // new one's; ones chosen stay.
             if (raster.resolution == defaultResolution(previous)) { raster.resolution = defaultResolution(raster.mode); }
@@ -36,11 +36,15 @@ public:
             apply(next);
         };
         addAndMakeVisible(mode);
-        const std::array<const char*, fieldCount> names {"Threshold", "Detail", "Points", "Invert", "Frame rate"};
+        const std::array<const char*, fieldCount> names {"Lines", "Threshold", "Detail", "Points", "Invert", "Frame rate"};
         for (std::size_t index = 0; index < fieldCount; ++index) {
             motion::style::inspector::styleCaption(captions[index], names[index]);
             addChildComponent(captions[index]);
         }
+        lines.setName("Sketch lines");
+        lines.setTitle("Sketch lines");
+        lines.setSpec(linesSpec);
+        lines.setTooltip("How much of the picture is drawn");
         threshold.setName("Image threshold");
         threshold.setTitle("Image threshold");
         threshold.setSpec(thresholdSpec);
@@ -50,7 +54,7 @@ public:
         frameRate.setSpec(frameRateSpec);
         frameRate.setTooltip("Frames traced each second of the video");
         // A drag previews its number; the source prepares once, on release.
-        for (auto* field : {&threshold, &frameRate}) {
+        for (auto* field : {&lines, &threshold, &frameRate}) {
             field->onCommit = [this](double) { applyFields(); };
             field->onEnd = [this] { applyFields(); };
             addChildComponent(field);
@@ -102,7 +106,8 @@ public:
             title.setText("Trace", juce::dontSendNotification);
             const auto uses = processor.document.assetUses(asset->id);
             note.setText(uses > 1 ? "Used by " + juce::String(static_cast<juce::int64>(uses)) + " clips" : juce::String(), juce::dontSendNotification);
-            mode.setSelected(raster.mode == motion::RasterSettings::Mode::scanlines ? 1 : raster.mode == motion::RasterSettings::Mode::hilbert ? 2 : 0);
+            mode.setSelected(static_cast<int>(std::find(modes.begin(), modes.end(), raster.mode) - modes.begin()));
+            lines.setValue(raster.lines * 100);
             threshold.setValue(std::clamp(raster.threshold * 100, 0.0, 100.0));
             frameRate.setValue(raster.videoFrameRate);
             fillChoices(detail, {64, 128, 256, 512}, raster.resolution, " px");
@@ -110,7 +115,7 @@ public:
             shading.setSelected(raster.shading == motion::RasterSettings::Shading::colour ? 1 : 0);
             invert.toggle.setToggleState(raster.invert, juce::dontSendNotification);
             const auto locked = isLocked();
-            for (auto* component : std::initializer_list<juce::Component*> {&mode, &threshold, &frameRate, &detail, &points, &shading, &invert}) { component->setEnabled(!locked); }
+            for (auto* component : std::initializer_list<juce::Component*> {&mode, &lines, &threshold, &frameRate, &detail, &points, &shading, &invert}) { component->setEnabled(!locked); }
         }
         lastHeight = preferredHeight();
         resized();
@@ -118,27 +123,29 @@ public:
     }
     void resized() override {
         auto area = getLocalBounds();
-        const motion::style::PropertyGrid grid(area.getWidth());
         auto heading = area.removeFromTop(motion::style::inspector::headingHeight);
         title.setBounds(heading);
         note.setBounds(heading);
         area.removeFromTop(motion::style::gap);
-        // The trace across the value columns, as Text animation's kind is,
-        // and how a Hilbert curve shades under it.
-        mode.setBounds(area.removeFromTop(motion::style::inspector::row).reduced(0, 3).withWidth(grid.value + grid.column));
+        // The full width, as nothing here can be keyed; how a Hilbert curve
+        // shades under the trace.
+        mode.setBounds(area.removeFromTop(motion::style::inspector::row).reduced(0, 3));
         shading.setVisible(hilbert());
-        if (hilbert()) { shading.setBounds(area.removeFromTop(motion::style::inspector::row).reduced(0, 3).withWidth(grid.value + grid.column)); }
+        if (hilbert()) { shading.setBounds(area.removeFromTop(motion::style::inspector::row).reduced(0, 3)); }
         const auto visible = visibleFields();
-        const std::array<juce::Component*, fieldCount> fields {&threshold, &detail, &points, &invert, &frameRate};
+        const std::array<juce::Component*, fieldCount> fields {&lines, &threshold, &detail, &points, &invert, &frameRate};
         for (std::size_t index = 0; index < fieldCount; ++index) {
             fields[index]->setVisible(visible[index]);
             captions[index].setVisible(visible[index]);
         }
-        motion::style::inspector::layoutFields(area, captions, fields);
+        motion::style::inspector::layoutFields(area, captions, fields, true);
     }
 
 private:
-    static constexpr std::size_t fieldCount = 5;
+    static constexpr std::size_t fieldCount = 6;
+    // As the control shows them, left to right.
+    static constexpr std::array modes {motion::RasterSettings::Mode::sketch, motion::RasterSettings::Mode::contours, motion::RasterSettings::Mode::scanlines, motion::RasterSettings::Mode::hilbert};
+    static constexpr motion::PropertySpec linesSpec {"source.lines", "Lines", "Image", "", 0, 100, 50, .5, 0, "%"};
     static constexpr motion::PropertySpec thresholdSpec {"source.threshold", "Threshold", "Image", "", 0, 100, 2, .1, 1, "%"};
     static constexpr motion::PropertySpec frameRateSpec {"source.frameRate", "Frame rate", "Video", "", 1, 120, 30, .5, 1, " fps"};
     static int defaultResolution(motion::RasterSettings::Mode mode) { return mode == motion::RasterSettings::Mode::scanlines ? 64 : motion::RasterSettings().resolution; }
@@ -152,9 +159,10 @@ public:
     static juce::String changeName(const motion::Asset& asset, const motion::RasterSettings& from, const motion::RasterSettings& to) {
         const juce::String kind = osci::files::isVideo(asset.extension) ? "video" : "image";
         using Mode = motion::RasterSettings::Mode;
-        if (from.mode != to.mode) { return "Trace " + kind + (to.mode == Mode::scanlines ? " as scanlines" : to.mode == Mode::hilbert ? " as a Hilbert curve" : " as outlines"); }
+        if (from.mode != to.mode) { return "Trace " + kind + (to.mode == Mode::scanlines ? " as scanlines" : to.mode == Mode::hilbert ? " as a Hilbert curve" : to.mode == Mode::sketch ? " as a sketch" : " as outlines"); }
         if (from.resolution != to.resolution) { return "Change " + kind + " detail"; }
         if (from.pointsPerFrame != to.pointsPerFrame) { return "Change points per frame"; }
+        if (from.lines != to.lines) { return "Change " + kind + " lines"; }
         if (from.threshold != to.threshold) { return "Change " + kind + " threshold"; }
         if (from.invert != to.invert) { return to.invert ? "Invert " + kind : "Stop inverting " + kind; }
         if (from.videoFrameRate != to.videoFrameRate) { return "Change video frame rate"; }
@@ -186,7 +194,10 @@ private:
     std::array<bool, fieldCount> visibleFields() const {
         const auto* asset = sourceAsset();
         if (asset == nullptr) { return {}; }
-        return {true, true, true, true, osci::files::isVideo(asset->extension)};
+        const auto video = osci::files::isVideo(asset->extension);
+        // A sketch works out what to leave out, and is always drawn in full.
+        if (current().mode == motion::RasterSettings::Mode::sketch) { return {true, false, true, false, false, video}; }
+        return {false, true, true, true, true, video};
     }
     bool hilbert() const {
         return sourceAsset() != nullptr && current().mode == motion::RasterSettings::Mode::hilbert;
@@ -220,6 +231,7 @@ private:
     void applyFields() {
         auto next = current();
         auto& raster = next;
+        raster.lines = lines.getValue() / 100.0;
         raster.threshold = threshold.getValue() / 100.0;
         raster.videoFrameRate = frameRate.getValue();
         if (detail.getSelectedId() > 0) { raster.resolution = detail.getSelectedId(); }
@@ -246,9 +258,9 @@ private:
     int lastHeight = 0;
     std::optional<Pending> pending;
     juce::Label title, note;
-    motion::ui::SegmentedControl mode {"Image trace mode", {"Outlines", "Scanlines", "Hilbert"}};
+    motion::ui::SegmentedControl mode {"Image trace mode", {"Sketch", "Outlines", "Scanlines", "Hilbert"}};
     std::array<juce::Label, fieldCount> captions;
-    motion::ui::ScrubField threshold, frameRate;
+    motion::ui::ScrubField lines, threshold, frameRate;
     juce::ComboBox detail, points;
     motion::ui::SegmentedControl shading {"Image shading", {"Density", "Brightness"}};
     SwitchField invert;

@@ -762,7 +762,8 @@ juce::XmlElement Document::save(const Project& project) {
             if (osci::files::isImage(asset->extension) || texture::isSource(asset->extension)) {
                 auto* raster = item->createNewChildElement("raster");
                 const auto mode = asset->rasterSettings.mode;
-                raster->setAttribute("mode", mode == RasterSettings::Mode::contours ? "contours" : mode == RasterSettings::Mode::scanlines ? "scanlines" : "hilbert");
+                raster->setAttribute("mode", RasterSettings::nameOf(mode));
+                if (mode == RasterSettings::Mode::sketch) { raster->setAttribute("lines", exactNumber(asset->rasterSettings.lines)); }
                 raster->setAttribute("shading", asset->rasterSettings.shading == RasterSettings::Shading::colour ? "colour" : "density");
                 raster->setAttribute("threshold", exactNumber(asset->rasterSettings.threshold));
                 raster->setAttribute("invert", asset->rasterSettings.invert);
@@ -945,12 +946,14 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
             const RasterSettings rasterDefaults;
             if (raster == nullptr) { notes.note("Image whose settings are missing, given the defaults", asset->name); }
             const auto mode = raster != nullptr ? raster->getStringAttribute("mode") : juce::String("contours");
-            if (mode != "contours" && mode != "scanlines" && mode != "hilbert") { notes.note("Image trace this version doesn't have, made outlines", asset->name); }
-            asset->rasterSettings.mode = mode == "scanlines" ? RasterSettings::Mode::scanlines : mode == "hilbert" ? RasterSettings::Mode::hilbert : RasterSettings::Mode::contours;
+            const auto known = RasterSettings::modeNamed(mode.toStdString());
+            if (!known.has_value()) { notes.note("Image trace this version doesn't have, made outlines", asset->name); }
+            asset->rasterSettings.mode = known.value_or(RasterSettings::Mode::contours);
             const auto shading = raster != nullptr ? raster->getStringAttribute("shading", "density") : juce::String("density");
             asset->rasterSettings.shading = shading == "colour" ? RasterSettings::Shading::colour : RasterSettings::Shading::density;
             if (raster != nullptr) {
                 asset->rasterSettings.threshold = raster->getDoubleAttribute("threshold", rasterDefaults.threshold);
+                asset->rasterSettings.lines = raster->getDoubleAttribute("lines", rasterDefaults.lines);
                 asset->rasterSettings.invert = raster->getBoolAttribute("invert");
                 asset->rasterSettings.resolution = raster->getIntAttribute("resolution", rasterDefaults.resolution);
                 if (videoSource) { asset->rasterSettings.videoFrameRate = raster->getDoubleAttribute("frameRate", 0); }

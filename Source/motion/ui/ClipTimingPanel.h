@@ -90,7 +90,7 @@ public:
         details.setBounds(heading.withTrimmedLeft(juce::roundToInt(juce::TextLayout::getStringWidth(title.getFont(), title.getText())) + 8));
         // Rows a gap below the heading, as Properties' sections have them.
         area.removeFromTop(motion::style::gap);
-        motion::style::inspector::layoutFields(area, captions, {&values[0], &values[1], &values[2], &values[3]});
+        motion::style::inspector::layoutFields(area, captions, {&values[0], &values[1], &values[2], &values[3]}, true);
         status.setBounds(area.removeFromTop(30));
     }
     // Three decimals, more only when the value needs them (no trailing zeros).

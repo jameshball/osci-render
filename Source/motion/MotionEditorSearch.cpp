@@ -1345,7 +1345,8 @@ void MotionEditor::indexSettings() {
         const auto shown = sourceSettings.isShowing();
         const auto section = selectedPath + separator + (shown ? findNamed(sourceSettings, "Video frame rate")->isVisible() ? "Video" : "Image" : "");
         for (const auto& [title, name, words] : std::initializer_list<std::tuple<const char*, const char*, juce::StringArray>> {
-                 {"Trace", "Image trace mode", {"outlines", "scanlines", "hilbert", "trace mode", "tracing", "vectorise", "vectorize"}},
+                 {"Trace", "Image trace mode", {"sketch", "outlines", "scanlines", "hilbert", "trace mode", "tracing", "vectorise", "vectorize"}},
+                 {"Lines", "Sketch lines", {"sketch detail", "how much", "strokes"}},
                  {"Threshold", "Image threshold", {"dark", "cutoff", "trace threshold", "blank"}},
                  {"Detail", "Image detail", {"resolution", "trace detail", "simplify"}},
                  {"Points per frame", "Image points per frame", {"points", "samples", "complex", "trace points"}},
@@ -1359,7 +1360,7 @@ void MotionEditor::indexSettings() {
             if (field != nullptr && field->isVisible()) {
                 entry.run = acting(revealIn(sourceSettings, name, false));
             } else if (shown && !video) {
-                entry.unavailable = [] { return juce::String("Choose Hilbert under Trace first"); };
+                entry.unavailable = [field = juce::String(name)] { return juce::String(field == "Image shading" ? "Choose Hilbert under Trace first" : field == "Sketch lines" ? "Choose Sketch under Trace first" : "Sketch works this out by itself; choose another Trace first"); };
             } else {
                 entry.unavailable = [video] { return juce::String(video ? "Select a video clip first" : "Select an image or video clip first"); };
             }
@@ -1370,7 +1371,7 @@ void MotionEditor::indexSettings() {
             addChoices(sourceSettings, "Image points per frame", "Points per frame", section);
             // Each trace, and each Hilbert shading, set where it is.
             for (const auto& [name, label, index, text] : std::initializer_list<std::tuple<const char*, const char*, int, const char*>> {
-                     {"Image trace mode", "Trace", 0, "Outlines"}, {"Image trace mode", "Trace", 1, "Scanlines"}, {"Image trace mode", "Trace", 2, "Hilbert"},
+                     {"Image trace mode", "Trace", 0, "Sketch"}, {"Image trace mode", "Trace", 1, "Outlines"}, {"Image trace mode", "Trace", 2, "Scanlines"}, {"Image trace mode", "Trace", 3, "Hilbert"},
                      {"Image shading", "Shading", 0, "Density"}, {"Image shading", "Shading", 1, "Brightness"}}) {
                 auto* control = dynamic_cast<motion::ui::SegmentedControl*>(findNamed(sourceSettings, name));
                 if (control == nullptr || !control->isVisible()) { continue; }

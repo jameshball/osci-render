@@ -19,7 +19,8 @@ namespace motion {
 // budget allows: one line wherever the picture is lit. By density, its cells
 // divided finer where the picture is brighter, drawn in each pixel's hue, so
 // it shows its shading by X and Y alone; or by colour, as fine all over, in
-// each pixel's colour, for a scope with brightness.
+// each pixel's colour, for a scope with brightness. Or a sketch: outlines, in
+// white, round what is darker than its surroundings (see sketched).
 class RasterBeamBuilder {
 public:
     struct Result {
@@ -42,7 +43,8 @@ public:
         if (!invalid.empty()) { return {{}, invalid}; }
         if (cancelled(cancel)) { return {{}, "Raster preparation cancelled."}; }
         try {
-            const auto colour = [&](int x, int y) {
+            const auto sketch = settings.mode == RasterSettings::Mode::sketch;
+            const auto pictured = [&](int x, int y) {
                 x = std::clamp(x, 0, width - 1);
                 y = std::clamp(y, 0, height - 1);
                 const auto* pixel = rgba + (static_cast<std::size_t>(y) * width + x) * 4;
@@ -54,17 +56,24 @@ public:
                 }
                 return rgb;
             };
+            // What a line is drawn in: the picture's own colour, or a sketch's white.
+            const auto colour = [&](int x, int y) { return sketch ? std::array<float, 3> {1, 1, 1} : pictured(x, y); };
             // How bright each pixel is, and whether it is bright enough to draw.
             std::vector<float> brightness(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
             std::vector<std::uint8_t> mask(brightness.size());
             for (int y = 0; y < height; ++y) {
                 if (cancelled(cancel)) { return {{}, "Raster preparation cancelled."}; }
                 for (int x = 0; x < width; ++x) {
-                    const auto rgb = colour(x, y);
+                    const auto rgb = pictured(x, y);
                     const auto index = static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x);
                     brightness[index] = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
                     mask[index] = brightness[index] > 0 && brightness[index] >= settings.threshold;
                 }
+            }
+            if (sketch) {
+                std::vector<float> covered(brightness.size());
+                for (std::size_t index = 0; index < covered.size(); ++index) { covered[index] = static_cast<float>(rgba[index * 4 + 3]) / 255.0f; }
+                mask = sketched(brightness, std::move(covered), width, height, settings.lines);
             }
             const auto lit = [&](int x, int y) {
                 return x >= 0 && y >= 0 && x < width && y < height && mask[static_cast<std::size_t>(y) * width + x] != 0;
@@ -251,6 +260,11 @@ public:
                             // before closing, retaining all actual corners.
                             if (direction == initialDirection && path.vertices.size() > 1) { path.vertices.erase(path.vertices.begin()); }
                             path.vertices.push_back(path.vertices.front());
+                            if (sketch) {
+                                // A speck of a pixel or two is noise.
+                                if (steps < 8) { continue; }
+                                path.vertices = rounded(path.vertices);
+                            }
                             addPath(std::move(path));
                         }
                     }
@@ -353,6 +367,134 @@ private:
     struct Vertex { double x, y; };
     // A path's corners; for a Hilbert curve, each corner's colour too.
     struct Path { std::vector<Vertex> vertices; std::vector<std::array<float, 3>> colours; bool contour = false; std::size_t dwell = 0; bool fullHue = false; };
+    // What a sketch marks: where the picture, a little softened, is darker than
+    // the wider softening of it. By ratio, so a dim room draws as a bright one
+    // does; more than a faint difference, so a plain wall stays empty; and no
+    // more than a share of the picture, so a busy one keeps its strongest marks.
+    // `covered` is how much of each pixel there is: a cut-out's edge is marked,
+    // but the empty bands round a picture that isn't square are no part of it.
+    static std::vector<std::uint8_t> sketched(const std::vector<float>& brightness, std::vector<float> covered, int width, int height, double lines) {
+        const auto scale = std::max(width, height) / 256.0;
+        const auto near = std::max(1, static_cast<int>(std::lround(scale))), far = std::max(2, static_cast<int>(std::lround(3 * scale)));
+        const auto softened = [&](int radius, int passes) {
+            auto light = brightness, cover = covered;
+            for (int pass = 0; pass < passes; ++pass) {
+                soften(light, width, height, radius);
+                soften(cover, width, height, radius);
+            }
+            for (std::size_t index = 0; index < light.size(); ++index) { light[index] = cover[index] > 1.0e-3f ? light[index] / cover[index] : 0.0f; }
+            return light;
+        };
+        const auto fine = softened(near, 1), wide = softened(far, 2);
+        constexpr float dimmest = .05f;
+        std::vector<float> darker(brightness.size(), -1.0f), ranked;
+        ranked.reserve(brightness.size());
+        for (std::size_t index = 0; index < darker.size(); ++index) {
+            if (!(covered[index] > .5f)) { continue; }
+            darker[index] = std::log((wide[index] + dimmest) / (fine[index] + dimmest));
+            ranked.push_back(darker[index]);
+        }
+        std::vector<std::uint8_t> marked(darker.size(), 0);
+        if (ranked.empty()) { return marked; }
+        // At half: a tenth of the picture, and a difference of a 28th.
+        const auto share = .02 + .16 * lines;
+        const auto faintest = static_cast<float>(.036 * std::pow(4.0, .5 - lines));
+        const auto kept = ranked.begin() + static_cast<std::ptrdiff_t>((1 - share) * static_cast<double>(ranked.size() - 1));
+        std::nth_element(ranked.begin(), kept, ranked.end());
+        const auto least = std::max(faintest, *kept);
+        for (std::size_t index = 0; index < marked.size(); ++index) { marked[index] = darker[index] > least; }
+        const auto there = [&](int x, int y) {
+            return x >= 0 && y >= 0 && x < width && y < height && covered[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] > .5f;
+        };
+        int left = width, right = -1, top = height, bottom = -1;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                if (!there(x, y)) { continue; }
+                left = std::min(left, x);
+                right = std::max(right, x);
+                top = std::min(top, y);
+                bottom = std::max(bottom, y);
+            }
+        }
+        // All of a rectangle is a picture; anything less has been cut out.
+        if (ranked.size() == static_cast<std::size_t>(right - left + 1) * static_cast<std::size_t>(bottom - top + 1)) { return marked; }
+        for (int y = top; y <= bottom; ++y) {
+            for (int x = left; x <= right; ++x) {
+                if (there(x, y) && !(there(x - near, y) && there(x + near, y) && there(x, y - near) && there(x, y + near)
+                        && there(x - near, y - near) && there(x + near, y - near) && there(x - near, y + near) && there(x + near, y + near))) {
+                    marked[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] = 1;
+                }
+            }
+        }
+        return marked;
+    }
+    // A closed outline along pixel edges as a pen would draw it: taken from the
+    // middle of one pixel's edge to the middle of the next, so a slope is a
+    // slope rather than steps, and each evened out between its neighbours.
+    static std::vector<Vertex> rounded(const std::vector<Vertex>& corners) {
+        std::vector<Vertex> middles;
+        for (std::size_t index = 1; index < corners.size(); ++index) {
+            const auto a = corners[index - 1], b = corners[index];
+            const auto length = static_cast<int>(std::lround(std::abs(b.x - a.x) + std::abs(b.y - a.y)));
+            for (int step = 0; step < length; ++step) {
+                const auto share = (step + .5) / length;
+                middles.push_back({a.x + (b.x - a.x) * share, a.y + (b.y - a.y) * share});
+            }
+        }
+        const auto count = middles.size();
+        std::vector<Vertex> even(count), kept;
+        // Enough for a slope of one in five to run straight.
+        for (int pass = 0; pass < 5; ++pass) {
+            for (std::size_t index = 0; index < count; ++index) {
+                const auto& before = middles[(index + count - 1) % count];
+                const auto& at = middles[index];
+                const auto& after = middles[(index + 1) % count];
+                even[index] = {(before.x + 2 * at.x + after.x) / 4, (before.y + 2 * at.y + after.y) / 4};
+            }
+            std::swap(middles, even);
+        }
+        std::swap(middles, even);
+        // As few corners as keep within a tenth of a pixel of it: the beam
+        // stops a moment at each, so more than it needs would show as beads.
+        constexpr std::size_t longest = 32;
+        for (std::size_t from = 0; from < count;) {
+            kept.push_back(even[from]);
+            auto to = from + 1;
+            while (to < count && to + 1 - from <= longest) {
+                const auto& a = even[from];
+                const auto& b = even[(to + 1) % count];
+                const auto length = std::hypot(b.x - a.x, b.y - a.y);
+                bool straight = length > 0;
+                for (auto index = from + 1; straight && index <= to; ++index) { straight = std::abs((b.x - a.x) * (even[index].y - a.y) - (b.y - a.y) * (even[index].x - a.x)) / length < .1; }
+                if (!straight) { break; }
+                ++to;
+            }
+            from = to;
+        }
+        if (kept.size() < 3) { return corners; }
+        kept.push_back(kept.front());
+        return kept;
+    }
+    // Each value the mean of those within `radius` of it, twice over (so the
+    // spread is round), across and then down.
+    static void soften(std::vector<float>& values, int width, int height, int radius) {
+        std::vector<float> line;
+        const auto along = [&](std::size_t start, std::size_t step, int count) {
+            line.resize(static_cast<std::size_t>(count));
+            const auto at = [&](int index) -> float& { return values[start + static_cast<std::size_t>(std::clamp(index, 0, count - 1)) * step]; };
+            for (int pass = 0; pass < 2; ++pass) {
+                double sum = 0;
+                for (int index = -radius; index <= radius; ++index) { sum += at(index); }
+                for (int index = 0; index < count; ++index) {
+                    line[static_cast<std::size_t>(index)] = static_cast<float>(sum / (2 * radius + 1));
+                    sum += static_cast<double>(at(index + radius + 1)) - at(index - radius);
+                }
+                for (int index = 0; index < count; ++index) { at(index) = line[static_cast<std::size_t>(index)]; }
+            }
+        };
+        for (int y = 0; y < height; ++y) { along(static_cast<std::size_t>(y) * static_cast<std::size_t>(width), 1, width); }
+        for (int x = 0; x < width; ++x) { along(static_cast<std::size_t>(x), static_cast<std::size_t>(width), height); }
+    }
     // The paths that draw a picture best in `budget` points: the longest
     // first, the rest left out, a share kept over to draw along them. One
     // path too long alone keeps every so many of its corners.

@@ -45,6 +45,11 @@ def combo_value(name):
     return next(node["value"] for node in nodes(tree) if node.get("componentName") == name and "value" in node)
 
 
+def visible(name):
+    tree = json.loads(command("snapshot", "--json", "--full"))
+    return any(node.get("componentName") == name and node.get("visible") for node in nodes(tree))
+
+
 png = session.artifact_dir / "Signal.png"
 image = Image.new("RGBA", (192, 128), (0, 0, 0, 0))
 draw = ImageDraw.Draw(image)
@@ -97,8 +102,15 @@ try:
     assert combo_value("Image shading") == "Density"
     command("wait", "--ms", 500)
     step("Hilbert by density screenshot", "screenshot", "--file", session.artifact_dir / "hilbert-density.png")
+    # A sketch asks only how much to draw, and at what detail.
+    step("choose Sketch", "set-value", "--name", "Image trace mode", "--exact", "Sketch")
+    wait_undo("Trace image as a sketch")
+    assert not visible("Image threshold") and not visible("Image points per frame") and not visible("Invert image")
+    assert visible("Sketch lines") and visible("Image detail")
+    command("wait", "--ms", 500)
+    step("sketch screenshot", "screenshot", "--file", session.artifact_dir / "sketch.png")
     # Each change undoes at once, back to the outlines it was added with.
-    for _ in range(7):
+    for _ in range(8):
         step("undo a change", "click", "--name", "Undo", "--exact")
     wait_undo("Import source")
     assert combo_value("Image trace mode") == "Outlines"

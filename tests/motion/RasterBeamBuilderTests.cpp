@@ -140,7 +140,7 @@ int main() {
     for (unsigned bits = 0; bits < 512; ++bits) {
         Image tiny(3, 3);
         for (int i = 0; i < 9; ++i) { if ((bits & (1u << i)) != 0) { tiny.set(i % 3, i / 3); } }
-        for (const auto mode : {motion::RasterSettings::Mode::contours, motion::RasterSettings::Mode::scanlines, motion::RasterSettings::Mode::hilbert}) {
+        for (const auto mode : {motion::RasterSettings::Mode::contours, motion::RasterSettings::Mode::scanlines, motion::RasterSettings::Mode::hilbert, motion::RasterSettings::Mode::sketch}) {
             settings.mode = mode;
             verify(tiny.build(settings), 128);
         }
@@ -154,6 +154,77 @@ int main() {
     auto maximumScan = maximum.build(settings);
     verify(maximumScan, 16384);
     check(pathCount(maximumScan) == 512, "maximum raster retains every scanline");
+    // A sketch marks what is darker than its surroundings: a dark ring on a
+    // light wall, the same in a bright room as in a dim one, and neither the
+    // wall itself, the picture's edges nor the empty bands round it.
+    {
+        const auto room = [](int width, int height, int top, int bottom, double light, bool ring) {
+            Image picture(width, height);
+            for (int y = 0; y < height; ++y) {
+                for (int x = 0; x < width; ++x) {
+                    if (y < top || y >= bottom) { picture.set(x, y, {0, 0, 0, 0}); continue; }
+                    const auto from = std::hypot(x - width * .5, y - height * .5);
+                    // The wall is brighter on one side, as a room is.
+                    const auto wall = light * (.8 + .4 * x / width);
+                    const auto v = static_cast<std::uint8_t>(std::clamp(ring && std::abs(from - 40) < 3 ? wall * .4 : wall, 0.0, 255.0));
+                    picture.set(x, y, {v, v, v, 255});
+                }
+            }
+            return picture;
+        };
+        motion::RasterSettings sketch;
+        sketch.mode = motion::RasterSettings::Mode::sketch;
+        const auto offRing = [](const Builder::Result& result) {
+            // The ring is 40 of the 256 pixels across; within a few of it.
+            int astray = 0, drawn = 0;
+            for (const auto& p : result.points) {
+                if (dark(p)) { continue; }
+                ++drawn;
+                astray += std::abs(std::hypot(p.x, p.y) * 128 - 40) > 6 ? 1 : 0;
+                check(p.r == 1 && p.g == 1 && p.b == 1, "a sketch is drawn in white");
+            }
+            check(drawn > 1000, "the ring is drawn");
+            return astray;
+        };
+        for (const auto light : {200.0, 40.0}) {
+            auto bright = room(256, 256, 0, 256, light, true);
+            const auto result = bright.build(sketch);
+            verify(result, sketch.pointsPerFrame);
+            check(offRing(result) == 0, "a sketch draws the ring and nothing else, in any light");
+            auto wide = room(256, 256, 56, 200, light, true);
+            check(offRing(wide.build(sketch)) == 0, "the bands round a picture aren't sketched");
+            auto wall = room(256, 256, 0, 256, light, false);
+            check(pathCount(wall.build(sketch)) == 0, "a plain wall is left empty");
+        }
+        // A flat cut-out has nothing darker in it, but it has an edge.
+        Image cutout(256, 256);
+        for (int y = 0; y < 256; ++y) { for (int x = 0; x < 256; ++x) { cutout.set(x, y, std::hypot(x - 128, y - 128) < 40 ? std::array<std::uint8_t, 4> {40, 225, 255, 255} : std::array<std::uint8_t, 4> {0, 0, 0, 0}); } }
+        check(offRing(cutout.build(sketch)) == 0, "a cut-out's edge is sketched");
+        // A square cut-out beside a slanted one: whole, its corners in place.
+        Image shapes(256, 256);
+        for (int y = 0; y < 256; ++y) {
+            for (int x = 0; x < 256; ++x) {
+                const auto square = x >= 20 && x < 100 && y >= 60 && y < 200, slant = x >= 150 && x < 230 && y >= 60 + (x - 150) && y < 200;
+                shapes.set(x, y, square || slant ? std::array<std::uint8_t, 4> {200, 200, 200, 255} : std::array<std::uint8_t, 4> {0, 0, 0, 0});
+            }
+        }
+        const auto outlined = shapes.build(sketch);
+        const auto reaches = [&](double x, double y) {
+            return std::any_of(outlined.points.begin(), outlined.points.end(), [&](const auto& p) { return !dark(p) && std::hypot(p.x * 128 + 128 - x, 128 - p.y * 128 - y) < 2; });
+        };
+        for (const auto& [x, y] : std::vector<std::pair<double, double>> {{20, 60}, {100, 60}, {100, 200}, {20, 200}, {60, 60}, {150, 60}, {190, 100}, {215, 125}, {150, 200}, {230, 200}}) { check(reaches(x, y), "a cut-out's corners and slopes are all drawn"); }
+        // More lines, more drawn.
+        Image grain(128, 128);
+        unsigned noise = 1;
+        for (int y = 0; y < 128; ++y) { for (int x = 0; x < 128; ++x) { noise = noise * 1103515245u + 12345u; const auto v = static_cast<std::uint8_t>(90 + (noise >> 16) % 80); grain.set(x, y, {v, v, v, 255}); } }
+        sketch.pointsPerFrame = 16384;
+        sketch.lines = .1;
+        const auto few = pathCount(grain.build(sketch));
+        sketch.lines = .9;
+        check(pathCount(grain.build(sketch)) > few * 2, "Lines draws more or less of the picture");
+        sketch.lines = 1.5;
+        check(!grain.build(sketch), "lines out of range rejected");
+    }
     // Hilbert: one curve, denser where brighter, in each pixel's hue at full
     // brightness, as fine as the budget allows.
     {
