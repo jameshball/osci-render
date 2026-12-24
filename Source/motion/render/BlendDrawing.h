@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CompositionRenderer.h"
+#include "HiddenLineScene.h"
 #include "HiddenLineShapes.h"
 #include <algorithm>
 #include <array>
@@ -21,7 +22,11 @@ namespace motion::hidden {
 // another is a tangle half way. Every corner either piece has is kept, so it
 // starts as exactly the first picture and ends as exactly the second.
 //
-// To draw, the first is rubbed out from its start as the second is drawn.
+// A solid's lines come and go as it turns, so there are no pieces to keep to:
+// it bends as a whole instead (see bend()).
+//
+// To draw, the first is rubbed out from its start as the second is drawn. To
+// fade, both are drawn as they are, one dimming as the other brightens.
 class BlendDrawer {
 public:
     explicit BlendDrawer(const PreparedComposition& composition) : composition(composition) {}
@@ -31,14 +36,18 @@ public:
     std::shared_ptr<const PreparedDrawing> draw(const PreparedBlend& blend, const Frame& frame, double time) const {
         const auto share = blend.share(time);
         const auto from = strokesOf(blend.from, &frame, time), to = strokesOf(blend.to, &frame, time);
-        std::vector<std::unique_ptr<osci::Shape>> shapes;
+        Lines lines;
+        lines.xyOnly = composition.scope.xyOnly;
         if (blend.kind == BlendKind::draw) {
-            addPart(shapes, from, share, 1);
-            addPart(shapes, to, 0, share);
+            addPart(lines, from, share, 1);
+            addPart(lines, to, 0, share);
+        } else if (blend.kind == BlendKind::fade) {
+            for (const auto& stroke : from) { addLine(lines, stroke.points, 1 - share); }
+            for (const auto& stroke : to) { addLine(lines, stroke.points, share); }
         } else {
-            morph(shapes, blend, from, to, share);
+            morph(lines, blend, from, to, time, share);
         }
-        return std::make_shared<const PreparedDrawing>(std::move(shapes), true);
+        return std::make_shared<const PreparedDrawing>(std::move(lines.shapes), true, lines.weights);
     }
 
 private:
@@ -52,7 +61,7 @@ private:
     struct Point {
         Vec3 at;
         std::array<float, 3> colour;
-        osci::Point drawn(float gain = 1) const {
+        osci::Point drawn(float gain) const {
             return osci::Point(static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z), colour[0] * gain, colour[1] * gain, colour[2] * gain);
         }
     };
@@ -174,19 +183,31 @@ private:
         return strokes;
     }
 
+    // What is drawn, and how much of the beam's time each part of it takes for
+    // its length (see litWeight): a line on its way out is drawn quickly, so
+    // the others get the time.
+    struct Lines {
+        bool xyOnly = false;
+        std::vector<std::unique_ptr<osci::Shape>> shapes;
+        std::vector<double> weights;
+    };
     // Shapes for a run of points, end to end.
-    static void addLine(std::vector<std::unique_ptr<osci::Shape>>& shapes, const std::vector<Point>& points, float gain = 1) {
+    static void addLine(Lines& lines, const std::vector<Point>& points, double gain = 1) {
+        if (gain < .01) { return; }
         for (std::size_t index = 1; index < points.size(); ++index) {
-            if ((points[index].at - points[index - 1].at).length() > touching * .1) { shapes.push_back(std::make_unique<ColouredLine>(points[index - 1].drawn(gain), points[index].drawn(gain))); }
+            if ((points[index].at - points[index - 1].at).length() > touching * .1) {
+                lines.shapes.push_back(std::make_unique<ColouredLine>(points[index - 1].drawn(static_cast<float>(gain)), points[index].drawn(static_cast<float>(gain))));
+                lines.weights.push_back(litWeight(gain, lines.xyOnly));
+            }
         }
     }
     // The part of all the strokes between two shares of their length.
-    static void addPart(std::vector<std::unique_ptr<osci::Shape>>& shapes, const std::vector<Stroke>& strokes, double low, double high) {
+    static void addPart(Lines& lines, const std::vector<Stroke>& strokes, double low, double high) {
         double total = 0, before = 0;
         for (const auto& stroke : strokes) { total += stroke.length(); }
         for (const auto& stroke : strokes) {
             const auto from = std::max(0.0, low * total - before), to = std::min(stroke.length(), high * total - before);
-            if (to > from) { addLine(shapes, cut(stroke, from, to).points); }
+            if (to > from) { addLine(lines, cut(stroke, from, to).points); }
             before += stroke.length();
         }
     }
@@ -357,11 +378,160 @@ private:
         return rest;
     }
 
-    void morph(std::vector<std::unique_ptr<osci::Shape>>& shapes, const PreparedBlend& blend, std::vector<Stroke> from, std::vector<Stroke> to, double share) const {
+    // How far lines near each of a set of places go: as the places do, blended
+    // smoothly between them.
+    struct Pull {
+        struct Place { Vec3 at, goes; };
+        std::vector<Place> places;
+        Vec3 at(const Vec3& point) const {
+            Vec3 sum;
+            double weights = 0;
+            for (const auto& place : places) {
+                const auto away = point - place.at;
+                const auto weight = std::exp(-away.dot(away) / (2 * reach * reach)) + 1.0e-9;
+                sum = sum + place.goes * weight;
+                weights += weight;
+            }
+            return sum / weights;
+        }
+        // 0 to 1: when a line there comes or goes, each in its own time but
+        // the same time all through the blend.
+        double turn(const Vec3& point) const {
+            std::size_t nearest = 0;
+            for (std::size_t index = 1; index < places.size(); ++index) {
+                const auto here = point - places[index].at, best = point - places[nearest].at;
+                if (here.dot(here) < best.dot(best)) { nearest = index; }
+            }
+            return std::fmod(static_cast<double>(nearest) * .6180339887, 1.0);
+        }
+        static constexpr double reach = .11;
+    };
+    // `strokes` moved `moved` of the way they are pulled, each with its own
+    // part of what `shown` of them are.
+    static void addPulled(Lines& lines, const std::vector<Stroke>& strokes, const Pull& pull, double moved, double shown) {
+        // How long each line takes to come or go, of the whole blend.
+        constexpr double taking = .75;
+        for (const auto& stroke : strokes) {
+            const auto risen = std::clamp((shown - pull.turn(stroke.at(stroke.length() / 2).at) * (1 - taking)) / taking, 0.0, 1.0);
+            const auto gain = risen * risen * (3 - 2 * risen);
+            if (gain < .01) { continue; }
+            const auto pulled = [&](Point point) {
+                point.at = point.at + pull.at(point.at) * moved;
+                return point;
+            };
+            std::vector<Point> points {pulled(stroke.points.front())};
+            for (std::size_t index = 1; index < stroke.points.size(); ++index) {
+                const auto &a = stroke.points[index - 1], &b = stroke.points[index];
+                addBent(points, a, b, points.back(), pulled(b), pulled, stroke.along[index] - stroke.along[index - 1]);
+            }
+            addLine(lines, points, gain);
+        }
+    }
+    // The line from `a` to `b` once pulled, from `start` to `end`: in as many
+    // parts as it bends.
+    template <typename Pulled>
+    static void addBent(std::vector<Point>& points, const Point& a, const Point& b, const Point& start, const Point& end, const Pulled& pulled, double length) {
+        if (length > .03) {
+            const auto half = between(a, b, .5), bent = pulled(half);
+            if (length > .3 || (bent.at - between(start, end, .5).at).length() > .003) {
+                const auto from = start;
+                addBent(points, a, half, from, bent, pulled, length / 2);
+                addBent(points, half, b, bent, end, pulled, length / 2);
+                return;
+            }
+        }
+        points.push_back(end);
+    }
+    // Both pictures whole, each bent towards the other: the first goes from as
+    // it is to about the second's shape as its lines go out, and the second
+    // comes from about the first's as its lines come up. Where each part goes is worked out
+    // from the clips' own lines, hidden ones too, which are the same ones all
+    // through however the clips turn. False when they aren't.
+    bool bend(Lines& lines, const PreparedBlend& blend, const std::vector<Stroke>& from, const std::vector<Stroke>& to, double time, double share) const {
+        const auto middle = (blend.start + blend.end) / 2;
+        const auto fromNow = strokesOf(blend.from, nullptr, time), toNow = strokesOf(blend.to, nullptr, time);
+        const auto fromThen = strokesOf(blend.from, nullptr, middle), toThen = strokesOf(blend.to, nullptr, middle);
+        if (fromNow.empty() || toNow.empty() || !alike(fromNow, fromThen) || !alike(toNow, toThen)) { return false; }
+        const auto placesOf = [](const std::vector<Stroke>& strokes, const std::vector<std::pair<std::size_t, double>>& marks) {
+            std::vector<Vec3> places;
+            for (const auto& [stroke, at] : marks) { places.push_back(strokes[stroke].at(at * strokes[stroke].length()).at); }
+            return places;
+        };
+        const auto fromMarks = marksOf(fromThen), toMarks = marksOf(toThen);
+        const auto goes = matched(placesOf(fromThen, fromMarks), placesOf(toThen, toMarks));
+        const auto starts = placesOf(fromNow, fromMarks), ends = placesOf(toNow, toMarks);
+        Pull out, in;
+        for (std::size_t index = 0; index < starts.size(); ++index) {
+            const auto way = ends[goes[index]] - starts[index];
+            out.places.push_back({starts[index], way});
+            in.places.push_back({ends[goes[index]], way * -1.0});
+        }
+        addPulled(lines, from, out, share, 1 - share);
+        addPulled(lines, to, in, 1 - share, share);
+        return true;
+    }
+    static bool alike(const std::vector<Stroke>& a, const std::vector<Stroke>& b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const Stroke& x, const Stroke& y) { return x.closed == y.closed; });
+    }
+    // Places spread evenly along all of a picture's lines: which stroke, and
+    // what share of its length along it.
+    static constexpr std::size_t marks = 220;
+    static std::vector<std::pair<std::size_t, double>> marksOf(const std::vector<Stroke>& strokes) {
+        double total = 0, before = 0;
+        for (const auto& stroke : strokes) { total += stroke.length(); }
+        std::vector<std::pair<std::size_t, double>> found;
+        std::size_t index = 0;
+        for (std::size_t mark = 0; mark < marks; ++mark) {
+            const auto at = (static_cast<double>(mark) + .5) / static_cast<double>(marks) * total;
+            while (index + 1 < strokes.size() && before + strokes[index].length() < at) { before += strokes[index++].length(); }
+            found.push_back({index, strokes[index].length() > 0 ? std::clamp((at - before) / strokes[index].length(), 0.0, 1.0) : 0.0});
+        }
+        return found;
+    }
+    // Which place of the second each of the first goes to, all together going
+    // about as little as they can: nearest first, then any two that would both
+    // do better the other way round swap. Each picture's middle counts as the
+    // same place, so one off to the side doesn't fold up.
+    static std::vector<std::size_t> matched(std::vector<Vec3> from, std::vector<Vec3> to) {
+        const auto centre = [](std::vector<Vec3>& places) {
+            Vec3 middle;
+            for (const auto& place : places) { middle = middle + place / static_cast<double>(places.size()); }
+            for (auto& place : places) { place = place - middle; }
+        };
+        centre(from);
+        centre(to);
+        const auto count = from.size();
+        const auto cost = [&](std::size_t a, std::size_t b) { const auto way = to[b] - from[a]; return way.dot(way); };
+        std::vector<std::size_t> goes(count, count);
+        std::vector<char> taken(count, 0);
+        for (std::size_t a = 0; a < count; ++a) {
+            std::size_t best = count;
+            for (std::size_t b = 0; b < count; ++b) {
+                if (taken[b] == 0 && (best == count || cost(a, b) < cost(a, best))) { best = b; }
+            }
+            goes[a] = best;
+            taken[best] = 1;
+        }
+        for (int round = 0; round < 40; ++round) {
+            bool swapped = false;
+            for (std::size_t a = 0; a < count; ++a) {
+                for (std::size_t b = a + 1; b < count; ++b) {
+                    if (cost(a, goes[b]) + cost(b, goes[a]) < cost(a, goes[a]) + cost(b, goes[b]) - 1.0e-9) {
+                        std::swap(goes[a], goes[b]);
+                        swapped = true;
+                    }
+                }
+            }
+            if (!swapped) { break; }
+        }
+        return goes;
+    }
+
+    void morph(Lines& lines, const PreparedBlend& blend, std::vector<Stroke> from, std::vector<Stroke> to, double time, double share) const {
         // With nothing to turn from, or into, what there is fades.
         const auto matched = !from.empty() && !to.empty();
         const auto fading = takeRest(from, matched ? mostPieces : 0), rising = takeRest(to, matched ? mostPieces : 0);
-        for (const auto& stroke : fading) { addLine(shapes, stroke.points, static_cast<float>(1 - share)); }
+        for (const auto& stroke : fading) { addLine(lines, stroke.points, 1 - share); }
         if (matched) {
             const auto count = std::clamp(std::max({static_cast<std::size_t>(std::max(1, blend.pieces)), from.size(), to.size()}), std::size_t {1}, mostPieces);
             // Planned as both are half way through, so pieces keep to the
@@ -371,10 +541,8 @@ private:
             auto fromThen = strokesOf(blend.from, nullptr, middle), toThen = strokesOf(blend.to, nullptr, middle);
             takeRest(fromThen, mostPieces);
             takeRest(toThen, mostPieces);
-            const auto alike = [](const std::vector<Stroke>& a, const std::vector<Stroke>& b) {
-                return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const Stroke& x, const Stroke& y) { return x.closed == y.closed; });
-            };
             const auto steady = alike(from, fromThen) && alike(to, toThen);
+            if (!steady && bend(lines, blend, from, to, time, share)) { return; }
             const auto plan = steady ? planFor(fromThen, toThen, count) : planFor(from, to, count);
             // In the order, and the way round, of whichever picture is
             // nearer, so lines that were or will be whole draw as one.
@@ -394,10 +562,10 @@ private:
                 std::vector<Point> points;
                 points.reserve(stops.size());
                 for (const auto stop : stops) { points.push_back(between(a.at(stop), b.at(stop), share)); }
-                addLine(shapes, points);
+                addLine(lines, points);
             }
         }
-        for (const auto& stroke : rising) { addLine(shapes, stroke.points, static_cast<float>(share)); }
+        for (const auto& stroke : rising) { addLine(lines, stroke.points, share); }
     }
 
     const PreparedComposition& composition;

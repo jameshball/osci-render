@@ -256,7 +256,7 @@ struct PreparedComposition {
             const auto turning = stageBlends(stages);
             const auto addClip = [&](PreparedClip&& made) {
                 for (const auto& blend : turning) {
-                    if (blend.how.kind == BlendKind::fade || made.light || made.delayed || made.liveIdentity != nullptr) {
+                    if (made.light || made.delayed || made.liveIdentity != nullptr) {
                         made.fades.push_back(blend.edge);
                         continue;
                     }

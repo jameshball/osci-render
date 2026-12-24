@@ -99,12 +99,27 @@ public:
         beginTest("A fade dims one clip as it brightens the other");
         {
             const motion::PreparedComposition prepared(blending(motion::BlendKind::fade));
-            expect(prepared.blends.empty());
-            const auto& first = prepared.clips[0];
-            const auto& second = prepared.clips[1];
-            expect(near(first.brightness(1), 1) && near(first.brightness(3), .5) && near(second.brightness(3), .5) && near(second.brightness(5), 1));
-            expect(first.visible(2.5) && !second.visible(2.0), "the second shows nothing as it starts");
-            expect(near(first.brightness(2.5) + second.brightness(2.5), 1));
+            expect(prepared.blends.size() == 1);
+            const auto first = pictureOf(prepared, 0, 3), second = pictureOf(prepared, 1, 3), middle = blendAt(prepared, 3);
+            expect(farthest(first, middle) < .006 && farthest(second, middle) < .006, "both are there half way, where they are");
+            expect(farthest(blendAt(prepared, 2.0001), first) < .006, "the second shows nothing as it starts");
+        }
+
+        beginTest("A solid turning into another bends into it, neither hiding the other nor jumping");
+        {
+            for (const auto kind : {motion::BlendKind::fade, motion::BlendKind::morph}) {
+                const motion::PreparedComposition prepared(turningSolids(kind));
+                expect(prepared.blends.size() == 1);
+                const auto starting = blendAt(prepared, 2.0001), ending = blendAt(prepared, 3.9999);
+                expect(starting.size() > 100 && ending.size() > 100);
+                expect(widest(starting) > .4 && widest(ending) < .3, "from the big one to the small one inside it");
+                const auto middle = blendAt(prepared, 3);
+                if (kind == motion::BlendKind::fade) {
+                    expect(within(middle, .3) > within(starting, .3) + 50, "the one inside shows half way, not only once the other has gone");
+                } else {
+                    expect(widest(middle) < widest(starting) - .05 && widest(middle) > widest(ending) + .02, "in between half way");
+                }
+            }
         }
 
         beginTest("Clips of a composition placed in another blend there");
@@ -181,6 +196,20 @@ private:
         project.tracks = {track};
         return project;
     }
+    // A turning ball becoming a small box inside it, both solid.
+    static motion::Project turningSolids(motion::BlendKind kind) {
+        auto project = blending(kind);
+        project.assets = {generator(1, "sphere"), generator(2, "box")};
+        for (auto& clip : project.tracks.change(0).clips) {
+            clip.properties["solid"] = motion::Curve(100.0);
+            motion::Curve turning(0.0);
+            turning.setKey({.time = 0, .value = 0});
+            turning.setKey({.time = 4, .value = 120});
+            clip.properties["rotation.y"] = turning;
+        }
+        for (const auto* axis : {"scale.x", "scale.y", "scale.z"}) { project.tracks.change(0).clips[1].properties[axis] = motion::Curve(.25); }
+        return project;
+    }
     // The two end to end, in a document.
     struct Made {
         juce::UndoManager undo;
@@ -224,6 +253,14 @@ private:
             addPoints(points, *blend.drawing, [](const osci::Point& point) { return motion::Vec3 {point.x, point.y, point.z}; });
         }
         return points;
+    }
+    static int within(const Points& points, double reach) {
+        return static_cast<int>(std::count_if(points.begin(), points.end(), [reach](const motion::Vec3& point) { return point.length() < reach; }));
+    }
+    static double widest(const Points& points) {
+        double most = 0;
+        for (const auto& point : points) { most = std::max(most, std::abs(point.x)); }
+        return most;
     }
     // How far any point of `from` is from the nearest of `to`.
     static double farthest(const Points& from, const Points& to) {
