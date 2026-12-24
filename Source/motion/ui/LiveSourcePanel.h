@@ -323,7 +323,7 @@ private:
         turn.setButtonText(shown.allows ? "Open System Settings" : shown.turnsOn ? "Turn on" : "Turn off");
         turn.setTitle(turn.getButtonText());
         record.setEnabled(true);
-        record.setTooltip("Records what arrives, as a new source export can draw");
+        record.setTooltip("Records a video, without sound, into this project, along with the timeline");
     }
     // Its line across the full width (nothing here can be keyed), then one
     // button, or two sharing it.

@@ -36,33 +36,20 @@ public:
             expectEquals(static_cast<int>(at(3, 1, 0)), 0, "its right half is black");
         }
 
-        beginTest("A capture plays at a steady rate, each frame what had arrived by then");
+        beginTest("A wide picture is recorded in its own shape");
         {
-            motion::TextureCapture capture;
-            capture.pointsPerFrame = 16;
-            capture.duration = .2;
-            capture.times = {0, .1};
-            capture.frames = {std::vector<motion::PointSample>(16, {1, 0, 0, 1, 1, 1}), std::vector<motion::PointSample>(16, {2, 0, 0, 1, 1, 1})};
-            const auto frames = capture.steady();
-            expect(static_cast<bool>(frames), frames.error);
-            if (!frames) { return; }
-            expectEquals(static_cast<int>(frames.source->frameCount()), 6);
-            expectEquals(frames.source->sample(.5 / 30, .5).x, 1.0f);
-            expectEquals(frames.source->sample(5.5 / 30, .5).x, 2.0f);
+            std::vector<std::uint8_t> frame(8 * 4 * 4, 200), out;
+            motion::texture::fitInto({frame.data(), 8, 4, 32}, false, 4, 2, out);
+            expectEquals(static_cast<int>(out.size()), 4 * 2 * 4);
+            expect(std::all_of(out.begin(), out.end(), [](std::uint8_t value) { return value == 200 || value == 255; }), "no bands round it");
         }
 
-        beginTest("A capture whose sender goes ends there and is kept, not stretched to when it's saved");
+        beginTest("A recording with nothing in it says so");
         {
-            motion::LiveTextureInput input;
-            input.beginCapture();
-            expect(input.capturing() && !input.captureEnded());
-            input.endCapture(motion::CaptureEnding::disconnected);
-            expect(input.captureEnded());
-            juce::Thread::sleep(300);
-            const auto kept = input.finishCapture();
-            expect(kept != nullptr && kept->ending == motion::CaptureEnding::disconnected);
-            if (kept != nullptr) { expect(kept->duration < .2, "it ends when the sender went, not at the save"); }
-            expect(!input.capturing());
+            motion::LiveRecording nothing(juce::File(), {});
+            expect(nothing.empty() && nothing.ending() == motion::CaptureEnding::none);
+            juce::MemoryBlock data;
+            expect(nothing.finish(data).failed() && data.isEmpty());
         }
     }
 };

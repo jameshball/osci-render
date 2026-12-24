@@ -30,6 +30,7 @@ MotionProcessor::MotionProcessor()
         blenderEntries = std::move(entries);
         publishLiveSources();
     });
+    motion::LiveRecording::sweep();
 #if JUCEWRIGHT_ENABLE_AUTOMATION
     motion::camera::AutomationCameras::useIfAsked();
 #endif

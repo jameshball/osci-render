@@ -2,9 +2,9 @@
 
 #include "Camera.h"
 #include "CaptureEnding.h"
+#include "LiveRecording.h"
 #include "LiveSourceFrames.h"
 #include "TextureSource.h"
-#include "../import/BakedSourceArchive.h"
 #include "../import/RasterBeamBuilder.h"
 #include "../model/Document.h"
 #include <osci_texture_interop/osci_texture_interop.h>
@@ -12,83 +12,6 @@
 #include <map>
 
 namespace motion {
-
-// What a capture of a shared picture holds: each traced frame and when it
-// arrived, from the start of the capture, and why it ended if by itself.
-struct TextureCapture {
-    static constexpr std::size_t maximumBytes = 192 * 1024 * 1024;
-    // What it is saved as, packed: room to spare in a baked source's archive,
-    // since each frame is packed on its own to measure it.
-    static constexpr std::uint64_t maximumPackedBytes = BakedSourceArchive::maximumCompressedBytes / 8 * 7;
-    static constexpr double frameRate = 30;
-    static constexpr std::size_t maximumUpdates = 8192;
-    double duration = 0;
-    std::size_t pointsPerFrame = 0;
-    std::vector<double> times;
-    std::vector<std::vector<PointSample>> frames; // Empty: nothing lit.
-    std::size_t bytes = 0;
-    CaptureEnding ending = CaptureEnding::none;
-
-    // The steady frames `seconds` of it make.
-    static std::uint64_t steadyFrames(double seconds) { return static_cast<std::uint64_t>(std::max(1.0, std::ceil(seconds * frameRate))); }
-    // Takes a frame that arrived `time` seconds in, and how small it packs
-    // (0 for a blank one), unless what it's saved as would then not fit.
-    // A frame shows from the first steady frame at or after it arrived until
-    // the next takes over, and the archive can't fold one repeat into the
-    // next (deflate looks back only 32 KiB), so each repeat costs it again.
-    bool add(double time, std::vector<PointSample>&& frame, std::size_t packedSize) {
-        const auto start = times.empty() ? std::uint64_t {0} : std::max(lastStart, static_cast<std::uint64_t>(std::ceil(time * frameRate)));
-        const auto settledThen = packed + lastPacked * (start - lastStart);
-        if (start >= mostFrames(settledThen, start, packedSize)) { return false; }
-        bytes += frame.size() * sizeof(PointSample);
-        times.push_back(time);
-        frames.push_back(std::move(frame));
-        packed = settledThen;
-        lastStart = start;
-        lastPacked = packedSize;
-        return true;
-    }
-    // Whether `seconds` of it fill all a saved capture can hold.
-    bool full(double seconds) const { return steadyFrames(seconds) >= mostFrames(packed, lastStart, lastPacked); }
-
-    // At a steady rate, each frame what had arrived by then. A capture that
-    // ran on past what it can hold (by a moment) keeps what fits.
-    PreparedPointFrames::Result steady() const {
-        const auto count = std::min(steadyFrames(duration), mostFrames(packed, lastStart, lastPacked));
-        const auto error = PreparedPointFrames::validate(frameRate, count, pointsPerFrame);
-        if (!error.empty()) { return {nullptr, error}; }
-        std::vector<PointSample> points;
-        points.reserve(static_cast<std::size_t>(count) * pointsPerFrame);
-        std::size_t source = 0;
-        for (std::uint64_t index = 0; index < count; ++index) {
-            const auto time = static_cast<double>(index) / frameRate;
-            while (source + 1 < times.size() && times[source + 1] <= time) { ++source; }
-            const auto* frame = source < frames.size() && frames[source].size() == pointsPerFrame ? &frames[source] : nullptr;
-            if (frame != nullptr) {
-                points.insert(points.end(), frame->begin(), frame->end());
-            } else {
-                points.resize(points.size() + pointsPerFrame);
-            }
-        }
-        return PreparedPointFrames::create(frameRate, count, pointsPerFrame, std::move(points));
-    }
-
-private:
-    // The most steady frames it can save, packed: `settled` bytes before
-    // frame `start`, then `each` for every frame from there.
-    std::uint64_t mostFrames(std::uint64_t settled, std::uint64_t start, std::uint64_t each) const {
-        auto most = std::min<std::uint64_t>(PreparedPointFrames::maximumFrames, PreparedPointFrames::maximumBytes / sizeof(PointSample) / std::max<std::size_t>(1, pointsPerFrame));
-        if (settled > maximumPackedBytes) {
-            most = std::min(most, start);
-        } else if (each > 0) {
-            most = std::min(most, start + (maximumPackedBytes - settled) / each);
-        }
-        return std::max<std::uint64_t>(1, most);
-    }
-    // Packed bytes of the steady frames before the newest arrival's first,
-    // which is `lastStart`, and how small that one packs.
-    std::uint64_t packed = 0, lastStart = 0, lastPacked = 0;
-};
 
 // One live picture: received on its own thread (GL's, or the camera's) and
 // fitted small at once, then traced on a thread of its own, the newest frame only, so it
@@ -152,66 +75,48 @@ public:
         return latest;
     }
 
-    void beginCapture() {
-        auto made = std::make_unique<TextureCapture>();
+    void beginCapture(const juce::File& encoder, LiveRecording::Place place) {
+        auto made = std::make_shared<LiveRecording>(encoder, place);
+        const juce::SpinLock::ScopedLockType lock(captureLock);
+        std::swap(recording, made);
+    }
+    // The recording, stopped now, for its caller to save or let go.
+    std::shared_ptr<LiveRecording> finishCapture() {
+        std::shared_ptr<LiveRecording> finished;
         {
-            const juce::SpinLock::ScopedLockType lock(settingsLock);
-            made->pointsPerFrame = settings.pointsPerFrame;
+            const juce::SpinLock::ScopedLockType lock(captureLock);
+            std::swap(finished, recording);
         }
-        made->times.reserve(TextureCapture::maximumUpdates);
-        made->frames.reserve(TextureCapture::maximumUpdates);
-        const juce::SpinLock::ScopedLockType lock(captureLock);
-        capture = std::move(made);
-        captureStart = now();
+        if (finished != nullptr) { finished->stop(); }
+        return finished;
     }
-    std::unique_ptr<TextureCapture> finishCapture() {
-        const juce::SpinLock::ScopedLockType lock(captureLock);
-        limitLocked();
-        if (capture != nullptr && capture->ending == CaptureEnding::none) { capture->duration = now() - captureStart; }
-        return std::move(capture);
+    // Stops recording at the last picture, keeping what came before.
+    void endCapture() {
+        const auto current = capture();
+        if (current != nullptr) { current->end(CaptureEnding::disconnected); }
     }
-    // Stops recording, keeping what came before: the sender gone (at its last
-    // frame), or no room left (now).
-    void endCapture(CaptureEnding why) {
-        const juce::SpinLock::ScopedLockType lock(captureLock);
-        endLocked(why);
-    }
-    // Stops recording once it holds all it can be saved with: frames that
-    // arrive slowly, or a still picture, still fill it as time passes.
-    void limitCapture() {
-        const juce::SpinLock::ScopedLockType lock(captureLock);
-        limitLocked();
-    }
-    bool capturing() const {
-        const juce::SpinLock::ScopedLockType lock(captureLock);
-        return capture != nullptr;
-    }
-    // A capture still waiting to be saved, which ended by itself.
+    bool capturing() const { return capture() != nullptr; }
+    // A recording still waiting to be saved, which ended by itself.
     bool captureEnded() const {
-        const juce::SpinLock::ScopedLockType lock(captureLock);
-        return capture != nullptr && capture->ending != CaptureEnding::none;
+        const auto current = capture();
+        return current != nullptr && current->ending() != CaptureEnding::none;
     }
     double captureSeconds() const {
-        const juce::SpinLock::ScopedLockType lock(captureLock);
-        return capture != nullptr ? now() - captureStart : 0;
+        const auto current = capture();
+        return current != nullptr ? current->seconds() : 0;
     }
 
 private:
-    static double now() { return juce::Time::getMillisecondCounterHiRes() / 1000.0; }
-    // Ends a capture that holds all it can be saved with, now.
-    void limitLocked() {
-        if (capture != nullptr && capture->ending == CaptureEnding::none && capture->full(now() - captureStart)) { endLocked(CaptureEnding::size); }
-    }
-    void endLocked(CaptureEnding why) {
-        if (capture == nullptr || capture->ending != CaptureEnding::none) { return; }
-        capture->ending = why;
-        const auto lastFrame = capture->times.empty() ? now() - captureStart : capture->times.back() + 1 / TextureCapture::frameRate;
-        capture->duration = why == CaptureEnding::disconnected ? std::min(lastFrame, now() - captureStart) : now() - captureStart;
+    std::shared_ptr<LiveRecording> capture() const {
+        const juce::SpinLock::ScopedLockType lock(captureLock);
+        return recording;
     }
 
     // The GL thread (the first frame, the message thread) or the camera's:
     // the picture fitted small, for the tracer to take.
     void received(const texture::Frame& frame, bool webcam) {
+        const auto current = capture();
+        if (current != nullptr) { current->take(frame, webcam); }
         const juce::SpinLock::ScopedLockType fitting(fitLock);
         const auto size = dimension.load();
         texture::fit(frame, webcam, size, scratch);
@@ -244,10 +149,8 @@ private:
             if (size != chosen.resolution) { continue; }
             auto beam = RasterBeamBuilder::build(picture.data(), picture.size(), size, size, chosen, &stopping);
             std::shared_ptr<const PreparedSource> source;
-            std::vector<PointSample> kept;
             if (beam) {
-                kept = beam.points;
-                auto points = PreparedPointFrames::create(TextureCapture::frameRate, 1, chosen.pointsPerFrame, std::move(beam.points));
+                auto points = PreparedPointFrames::create(LiveRecording::frameRate, 1, chosen.pointsPerFrame, std::move(beam.points));
                 if (points) { source = std::make_shared<const PreparedSource>(points.source); }
             }
             {
@@ -255,33 +158,7 @@ private:
                 latest = source;
             }
             traced.fetch_add(1);
-            // Measured outside the lock, so the message thread never waits on
-            // it. A frame that arrives as a capture begins is costed at its raw
-            // size, never less than it packs.
-            const auto packed = kept.empty() ? std::size_t {0} : capturing() ? packedSize(kept) : kept.size() * sizeof(PointSample);
-            const juce::SpinLock::ScopedLockType lock(captureLock);
-            if (capture == nullptr || capture->ending != CaptureEnding::none) { continue; }
-            const auto bytes = kept.size() * sizeof(PointSample);
-            if (capture->bytes + bytes > TextureCapture::maximumBytes || capture->times.size() >= TextureCapture::maximumUpdates) {
-                endLocked(capture->bytes + bytes > TextureCapture::maximumBytes ? CaptureEnding::size : CaptureEnding::updates);
-                continue;
-            }
-            // A frame of another size is saved blank.
-            const auto blank = kept.size() != capture->pointsPerFrame;
-            if (!capture->add(now() - captureStart, std::move(kept), blank ? 0 : packed)) {
-                endLocked(CaptureEnding::size);
-                continue;
-            }
-            limitLocked();
         }
-    }
-    // How small a frame packs on its own, as its saved capture is packed.
-    std::size_t packedSize(const std::vector<PointSample>& frame) {
-        const auto size = frame.size() * sizeof(PointSample);
-        packing.resize(compressBound(static_cast<uLong>(size)));
-        auto packedBytes = static_cast<uLongf>(packing.size());
-        const auto status = compress2(packing.data(), &packedBytes, reinterpret_cast<const Bytef*>(frame.data()), static_cast<uLong>(size), 6);
-        return status == Z_OK ? static_cast<std::size_t>(packedBytes) : size;
     }
 
     std::unique_ptr<osci::texture::OpenGLTextureFrameGrabber> grabber;
@@ -292,14 +169,13 @@ private:
     std::atomic<int> dimension {RasterSettings().resolution};
     mutable juce::SpinLock settingsLock, fitLock, pendingLock, latestLock, captureLock;
     RasterSettings settings;
-    std::vector<std::uint8_t> scratch, pending, packing;
+    std::vector<std::uint8_t> scratch, pending;
     int pendingSize = 0;
     bool hasPending = false;
     juce::WaitableEvent wake;
     std::shared_ptr<const PreparedSource> latest;
     std::atomic<std::uint64_t> traced {0};
-    std::unique_ptr<TextureCapture> capture;
-    double captureStart = 0;
+    std::shared_ptr<LiveRecording> recording;
 };
 
 // All methods and timer callbacks belong to the message thread. A shared
@@ -397,16 +273,16 @@ public:
         return session != nullptr ? session->input->frame() : nullptr;
     }
 
-    juce::Result beginCapture(Id id) {
+    juce::Result beginCapture(Id id, const juce::File& encoder, LiveRecording::Place place) {
         for (const auto& session : sessions) {
             if (session.input->capturing()) { return juce::Result::fail("Finish or cancel the current capture first."); }
         }
         const auto* session = sessionFor(id);
         if (session == nullptr || !session->input->connected()) { return juce::Result::fail("The picture isn't arriving yet, so there's nothing to record."); }
-        session->input->beginCapture();
+        session->input->beginCapture(encoder, place);
         return juce::Result::ok();
     }
-    std::unique_ptr<TextureCapture> finishCapture(Id id) {
+    std::shared_ptr<LiveRecording> finishCapture(Id id) {
         const auto* session = sessionFor(id);
         return session != nullptr ? session->input->finishCapture() : nullptr;
     }
@@ -451,7 +327,7 @@ private:
     void turn(Session& session, bool on) {
         session.on = on;
         if (!on) {
-            session.input->endCapture(CaptureEnding::disconnected);
+            session.input->endCapture();
             session.input->disconnect();
         } else {
             session.input->connect(shared(session.sender.camera));
@@ -545,7 +421,7 @@ private:
             }
             if (sender->camera.isNotEmpty()) {
                 follow(*found, *asset, *sender, look);
-                found->input->limitCapture();
+                if (!found->input->connected()) { found->input->endCapture(); }
                 continue;
             }
             // Another app's picture chosen for it.
@@ -564,8 +440,7 @@ private:
                 if (!listed) { found->input->letGo(); }
             }
             // Its sender gone (stopped, or let go above): a capture ends there.
-            if (!found->input->connected()) { found->input->endCapture(CaptureEnding::disconnected); }
-            found->input->limitCapture();
+            if (!found->input->connected()) { found->input->endCapture(); }
             if (!look || found->input->connected() || !available()) { continue; }
             if (!sharing.has_value()) { sharing = osci::texture::listOpenGLSources(); }
             const auto match = std::find_if(sharing->begin(), sharing->end(), [&](const auto& source) {

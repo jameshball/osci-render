@@ -465,12 +465,52 @@ juce::Result MotionEditor::recordLiveCapture(motion::Id id) {
     }
     const auto source = motion::findAsset(processor.document.mainProject().assets, id);
     if (source == nullptr || source->liveIdentity == nullptr) { return juce::Result::fail("The source changed. Reopen its settings."); }
-    return motion::texture::isSource(source->extension) ? processor.textureInputs().beginCapture(id) : processor.blenderInputs().beginCapture(id);
+    return motion::texture::isSource(source->extension) ? recordLivePicture(id) : processor.blenderInputs().beginCapture(id);
+}
+
+// A webcam or shared picture, recorded along with the timeline: played from
+// the playhead if it wasn't playing, and placed so the video starts where its
+// clip does, for the two to line up.
+juce::Result MotionEditor::recordLivePicture(motion::Id id) {
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    if (!ffmpegReady([owner, id] {
+            if (owner == nullptr) { return; }
+            const auto begun = owner->recordLivePicture(id);
+            if (begun.failed()) { owner->statusBar.show(begun.getErrorMessage()); }
+        })) { return juce::Result::ok(); }
+    const auto& project = processor.document.project();
+    const auto time = processor.position.load();
+    // Its clip at the playhead, or else the next one.
+    std::optional<motion::ClipTiming> place;
+    for (const auto& track : project.tracks) {
+        for (const auto& clip : track.clips) {
+            if (clip.asset != id) { continue; }
+            const auto timing = clip.timing(project.tempo());
+            if (timing.end() <= time) { continue; }
+            if (!place.has_value() || timing.start < place->start) { place = timing; }
+        }
+    }
+    motion::LiveRecording::Place where;
+    if (place.has_value() && processor.playbackSpeed.load() == 1) {
+        where.blank = std::max(0.0, time - place->start);
+        where.skip = std::max(0.0, place->start - time);
+    }
+    const auto begun = processor.textureInputs().beginCapture(id, processor.getFFmpegFile(), where);
+    if (begun.wasOk() && !processor.playing.load()) {
+        togglePlayback();
+        recordingPlays = true;
+    }
+    return begun;
+}
+
+void MotionEditor::stopPlayingWithRecording() {
+    if (std::exchange(recordingPlays, false) && processor.playing.load()) { togglePlayback(); }
 }
 
 void MotionEditor::cancelLiveCapture(motion::Id id) {
     processor.blenderInputs().cancelCapture(id);
     processor.textureInputs().cancelCapture(id);
+    stopPlayingWithRecording();
 }
 
 juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
@@ -483,17 +523,16 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
     auto ending = motion::CaptureEnding::none;
     if (motion::texture::isSource(source->extension)) {
         auto recording = processor.textureInputs().finishCapture(id);
-        if (recording == nullptr) { return juce::Result::fail("There is no capture to keep."); }
-        if (recording->frames.empty()) { return juce::Result::fail("Nothing arrived while recording."); }
-        ending = recording->ending;
-        extension = motion::texture::captureExtension;
-        make = [capture = std::shared_ptr<const motion::TextureCapture>(std::move(recording))](motion::Asset& asset, const std::atomic<bool>&) {
-            const auto frames = capture->steady();
-            if (!frames) { return juce::Result::fail(juce::String(frames.error)); }
-            auto archive = motion::BakedSourceArchive::encode(*frames.source);
-            if (!archive) { return juce::Result::fail(archive.error); }
-            asset.data = std::move(archive.data);
-            return juce::Result::ok();
+        stopPlayingWithRecording();
+        if (recording == nullptr) { return juce::Result::fail("There is no recording to keep."); }
+        if (recording->empty()) { return juce::Result::fail("Nothing arrived while recording."); }
+        ending = recording->ending();
+        // A video like any other from here on, traced as the live picture is.
+        extension = ".mp4";
+        make = [recording, settings = source->rasterSettings](motion::Asset& asset, const std::atomic<bool>&) {
+            asset.rasterSettings = settings;
+            asset.rasterSettings.videoFrameRate = motion::LiveRecording::frameRate;
+            return recording->finish(asset.data);
         };
     } else {
         auto recording = processor.blenderInputs().finishCapture(id);
@@ -513,7 +552,7 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
     const auto generation = processor.document.generation();
     auto task = std::make_shared<ImportState>();
     task->capture = true;
-    task->name = source->name + " capture";
+    task->name = source->name + (motion::texture::isSource(source->extension) ? " recording" : " capture");
     task->generation = generation;
     pendingImports.push_back(task);
     const juce::Component::SafePointer<MotionEditor> owner(this);

@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../Source/motion/live/LiveRecording.h"
 #include "../Source/motion/import/SourceDecoding.h"
 #include "../Source/motion/import/VideoLines.h"
 #include "../Source/motion/model/Document.h"
@@ -209,3 +210,89 @@ public:
     }
 };
 static MotionVideoLinesTest motionVideoLinesTest;
+
+// A live picture recorded as it arrives: a white bar crossing a dark room, so
+// where it is says when it was.
+class MotionLiveRecordingTest : public juce::UnitTest {
+public:
+    MotionLiveRecordingTest() : juce::UnitTest("Motion live recording", "MotionVideo") {}
+
+    void runTest() override {
+        const auto path = juce::SystemStats::getEnvironmentVariable("MOTION_VIDEO_DECODER", "");
+        if (path.isEmpty()) {
+            logMessage("Live recording not run: set MOTION_VIDEO_DECODER.");
+            return;
+        }
+        const juce::File ffmpeg(path);
+        // Seconds of the recording, and the timeline's when it began.
+        for (const auto& [name, place] : std::vector<std::pair<const char*, motion::LiveRecording::Place>> {
+                 {"A recording begun part way through its clip starts black, so it lines up", {.5, 0}}, {"One begun before its clip leaves out what came first", {0, .5}}}) {
+            beginTest(name);
+            motion::LiveRecording recording(ffmpeg, place);
+            const auto began = juce::Time::getMillisecondCounterHiRes();
+            const auto elapsed = [&] { return (juce::Time::getMillisecondCounterHiRes() - began) / 1000; };
+            while (elapsed() < 1.6) {
+                send(recording, acrossAt(elapsed()));
+                juce::Thread::sleep(8);
+            }
+            recording.stop();
+            juce::MemoryBlock video;
+            const auto finished = recording.finish(video);
+            expect(finished.wasOk(), finished.getErrorMessage());
+            if (finished.failed()) { continue; }
+            motion::RasterSettings settings;
+            settings.threshold = .5;
+            settings.resolution = 256;
+            const auto frames = motion::VideoSourcePreparer::prepare(video, ffmpeg, settings);
+            expect(static_cast<bool>(frames), frames.error);
+            if (!frames) { continue; }
+            const auto shift = place.skip - place.blank;
+            expectWithinAbsoluteError(frames.source->duration(), 1.6 - shift, .12);
+            if (place.blank > 0) { expect(!barAt(*frames.source, .2).has_value(), "nothing yet"); }
+            for (const auto time : {.7, .9, 1.05}) {
+                const auto bar = barAt(*frames.source, time);
+                expect(bar.has_value());
+                // Mirrored, and a frame or two late at the most.
+                if (bar.has_value()) { expectWithinAbsoluteError(-*bar, (acrossAt(time + shift) - .5) * 2 * 4 / 3, .11); }
+            }
+        }
+
+        beginTest("One let go leaves nothing behind");
+        {
+            const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("osci-motion recordings");
+            const auto before = folder.getNumberOfChildFiles(juce::File::findFiles);
+            {
+                motion::LiveRecording recording(ffmpeg, {});
+                for (int frame = 0; frame < 30; ++frame) {
+                    send(recording, .5);
+                    juce::Thread::sleep(10);
+                }
+            }
+            expectEquals(folder.getNumberOfChildFiles(juce::File::findFiles), before);
+        }
+    }
+
+private:
+    static double acrossAt(double seconds) { return .3 + .25 * seconds; }
+    static void send(motion::LiveRecording& recording, double across) {
+        constexpr int width = 320, height = 240;
+        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width * height * 4), 20);
+        for (int y = 40; y < 200; ++y) {
+            for (int x = 0; x < width; ++x) { if (std::abs(x + .5 - across * width) < 8) { std::fill_n(pixels.data() + (y * width + x) * 4, 3, std::uint8_t {250}); } }
+        }
+        recording.take({pixels.data(), width, height, static_cast<std::size_t>(width) * 4, false, true}, true);
+    }
+    // The middle of the bar, -1 to 1, or nothing if there isn't one.
+    static std::optional<double> barAt(const motion::PreparedPointFrames& frames, double seconds) {
+        const auto* points = frames.frame(frames.frameIndex(seconds));
+        double least = 2, most = -2;
+        for (std::size_t index = 0; points != nullptr && index < frames.pointsPerFrame(); ++index) {
+            if (points[index].r <= 0) { continue; }
+            least = std::min(least, static_cast<double>(points[index].x));
+            most = std::max(most, static_cast<double>(points[index].x));
+        }
+        return most < least ? std::nullopt : std::optional((least + most) / 2);
+    }
+};
+
+static MotionLiveRecordingTest motionLiveRecordingTest;

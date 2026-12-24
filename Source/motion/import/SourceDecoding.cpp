@@ -642,8 +642,8 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         const auto invalid = asset.rasterSettings.validate();
         if (!invalid.empty()) { return juce::Result::fail(invalid); }
         const auto& settings = asset.rasterSettings;
+        const auto decoder = videoDecoder != juce::File() ? videoDecoder : VideoSourcePreparer::usualDecoder();
         if (asset.bakedData.getSize() == 0) {
-            const auto decoder = videoDecoder != juce::File() ? videoDecoder : VideoSourcePreparer::usualDecoder();
             asset.source.reset();
             const auto streamed = streamVideo(asset, videoBakeKey(asset), decoder, cancel, progress);
             if (streamed.failed() || asset.source != nullptr) { return streamed; }
@@ -651,7 +651,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         // Traced now, a video too long for its points per frame keeps the
         // fewer it was drawn with, so its settings and cache say what it is.
         if (asset.bakedData.getSize() == 0) {
-            auto traced = asset.isLinked() ? VideoSourcePreparer::prepare(asset.linked, videoDecoder, settings, cancel, progress) : VideoSourcePreparer::prepare(asset.data, videoDecoder, settings, cancel, progress);
+            auto traced = asset.isLinked() ? VideoSourcePreparer::prepare(asset.linked, decoder, settings, cancel, progress) : VideoSourcePreparer::prepare(asset.data, decoder, settings, cancel, progress);
             if (traced) { asset.rasterSettings.pointsPerFrame = traced.source->pointsPerFrame(); }
             return prepareBaked(asset, videoBakeKey(asset), [&] { return std::move(traced); },
                 [&settings](const PreparedPointFrames& frames) { return frames.frameRate() == settings.videoFrameRate && frames.pointsPerFrame() == settings.pointsPerFrame; }, cancel, progress);

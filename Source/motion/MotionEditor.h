@@ -163,6 +163,10 @@ private:
     // playhead; and how it's traced, beside the live picture.
     void addTextureSource(const motion::texture::Sender& sender);
     MotionLiveSourcePanel::Picture livePicture(motion::Id id);
+    juce::Result recordLivePicture(motion::Id id);
+    void stopPlayingWithRecording();
+    // Record started the timeline, so stopping it stops that too.
+    bool recordingPlays = false;
     std::vector<MotionLiveSourcePanel::Choice> livePictureChoices(motion::Id id);
     // A live source's capture, Blender's or a shared picture's alike: begun,
     // or kept if one runs; cancelled; kept as a source of its own (and its

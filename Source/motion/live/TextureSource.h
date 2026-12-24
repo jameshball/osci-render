@@ -72,20 +72,20 @@ struct Frame {
     bool blueFirst = false;
 };
 
-// A frame of any size in a square of `dimension`, as a video's frames are:
-// centred, its shape kept, the rest transparent black. Each pixel averages the
-// ones it covers. Or as a webcam's are: filling the square, its longer sides
+// A frame of any size in one `outWidth` by `outHeight`, as a video's frames
+// are: centred, its shape kept, the rest transparent black. Each pixel averages
+// the ones it covers. Or as a webcam's are: filling a square, its longer sides
 // cut, and mirrored, so moving left moves left.
-inline void fit(const Frame& frame, bool webcam, int dimension, std::vector<std::uint8_t>& out) {
-    out.assign(static_cast<std::size_t>(dimension) * static_cast<std::size_t>(dimension) * 4, 0);
-    if (frame.pixels == nullptr || frame.width <= 0 || frame.height <= 0 || dimension <= 0) { return; }
+inline void fitInto(const Frame& frame, bool webcam, int outWidth, int outHeight, std::vector<std::uint8_t>& out) {
+    out.assign(static_cast<std::size_t>(std::max(0, outWidth)) * static_cast<std::size_t>(std::max(0, outHeight)) * 4, 0);
+    if (frame.pixels == nullptr || frame.width <= 0 || frame.height <= 0 || out.empty()) { return; }
     const auto least = std::min(frame.width, frame.height);
     const auto width = webcam ? least : frame.width, height = webcam ? least : frame.height;
     const auto across = (frame.width - width) / 2, down = (frame.height - height) / 2;
-    const auto scale = static_cast<double>(dimension) / std::max(width, height);
+    const auto scale = std::min(static_cast<double>(outWidth) / width, static_cast<double>(outHeight) / height);
     const auto fittedWidth = std::max(1, static_cast<int>(width * scale));
     const auto fittedHeight = std::max(1, static_cast<int>(height * scale));
-    const auto left = (dimension - fittedWidth) / 2, top = (dimension - fittedHeight) / 2;
+    const auto left = (outWidth - fittedWidth) / 2, top = (outHeight - fittedHeight) / 2;
     for (int y = 0; y < fittedHeight; ++y) {
         const auto fromY = y * height / fittedHeight, toY = std::max(fromY + 1, (y + 1) * height / fittedHeight);
         for (int x = 0; x < fittedWidth; ++x) {
@@ -102,11 +102,13 @@ inline void fit(const Frame& frame, bool webcam, int dimension, std::vector<std:
                 }
             }
             const auto column = left + (webcam ? fittedWidth - 1 - x : x);
-            auto* target = out.data() + (static_cast<std::size_t>(top + y) * static_cast<std::size_t>(dimension) + static_cast<std::size_t>(column)) * 4;
+            auto* target = out.data() + (static_cast<std::size_t>(top + y) * static_cast<std::size_t>(outWidth) + static_cast<std::size_t>(column)) * 4;
             for (int channel = 0; channel < 3; ++channel) { target[frame.blueFirst ? 2 - channel : channel] = static_cast<std::uint8_t>(sum[channel] / std::max<std::uint32_t>(1, count)); }
             // Shared pictures are opaque, whatever alpha their apps leave.
             target[3] = 255;
         }
     }
 }
+// In a square of `dimension`, as a trace takes it.
+inline void fit(const Frame& frame, bool webcam, int dimension, std::vector<std::uint8_t>& out) { fitInto(frame, webcam, dimension, dimension, out); }
 }

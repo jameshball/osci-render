@@ -130,6 +130,29 @@ try:
         raise RuntimeError(f"It should say it's recording, not {line()!r}")
     save("recording")
     step("discard", "click", "--name", "Discard capture", "--exact")
+    # Kept, it is a video like any other, drawn in the webcam's place.
+    step("record again", "click", "--name", "Record capture", "--exact")
+    time.sleep(3)
+    step("stop and keep", "click", "--name", "Stop and keep", "--exact")
+    session.wait_for_undo("Capture live source", 60)
+    step("use it", "click", "--name", "Use in its clips", "--exact")
+    session.wait_for_undo("Use Webcam recording", 5)
+    expect("The camera goes off once nothing draws it", lambda: not shown("Webcam on"))
+    # It began part way through the clip, so it is black until then.
+    step("back to the start", "click", "--name", "Go to start", "--exact")
+    time.sleep(1.5)
+    if lit(save("before")) > 100:
+        raise RuntimeError("The recording should line up with when it was made")
+    step("to four seconds", "click-xy", 467, 635)
+    time.sleep(1.5)
+    if lit(save("recorded")) < 1500:
+        raise RuntimeError("The recording isn't drawn")
+    if not shown("Video frame rate"):
+        raise RuntimeError("A recording is traced as a video is")
+    step("undo using it", "click", "--name", "Undo", "--exact")
+    expect("The webcam's clip is back, its camera off", lambda: line().startswith("Desk Camera") and not shown("Webcam on"))
+    step("turn it on again", "click", "--component-name", "Turn webcam on or off")
+    expect("On once more", lambda: shown("Webcam on"))
     step("choose another camera", "click", "--component-name", "Live picture")
     time.sleep(.4)
     save("choosing")
@@ -140,6 +163,9 @@ try:
     step("undo", "click", "--name", "Undo", "--exact")
     expect("Back to the desk camera, still on", lambda: line().startswith("Desk Camera") and shown("Webcam on"))
     print("Motion webcam smoke passed")
+except Exception:
+    save("failed")
+    raise
 finally:
     if not keep:
         session.stop_app()
