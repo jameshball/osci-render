@@ -825,11 +825,11 @@ public:
             motion::Document exported(exportUndo);
             expect(exported.load(xml).wasOk());
             expect(exported.project().exportSettings == motion::ExportSettings {});
-            const motion::ExportSettings wide {1920, 1080, 3, 0, false};
+            const motion::ExportSettings wide {1920, 1080, 3, 0, false, true};
             exported.edit("Export", [wide](motion::Project& project) { project.exportSettings = wide; });
             motion::Project reopened;
             expect(motion::Document::prepareLoad(exported.save(), reopened).wasOk());
-            expect(reopened.exportSettings == wide, "the frame, codec, quality and soundtrack come back");
+            expect(reopened.exportSettings == wide, "the frame, codec, quality, soundtrack and transparency come back");
             auto broken = std::make_unique<juce::XmlElement>(exported.save());
             broken->getChildByName("export")->setAttribute("codec", 99);
             expect(opensLeavingOut(exported, *broken));

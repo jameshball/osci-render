@@ -726,6 +726,7 @@ juce::XmlElement Document::save(const Project& project) {
     exporting->setAttribute("codec", project.exportSettings.codec);
     exporting->setAttribute("crf", project.exportSettings.crf);
     exporting->setAttribute("soundtrack", project.exportSettings.soundtrack);
+    if (project.exportSettings.transparent) { exporting->setAttribute("transparent", true); }
     auto* beam = xml.createNewChildElement("scopeBeam");
     saveProperties(*beam, project.beam.properties);
     for (const auto& asset : project.assets) {
@@ -845,6 +846,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
         settings.codec = exporting->getIntAttribute("codec", settings.codec);
         settings.crf = exporting->getIntAttribute("crf", settings.crf);
         settings.soundtrack = exporting->getBoolAttribute("soundtrack", settings.soundtrack);
+        settings.transparent = exporting->getBoolAttribute("transparent", settings.transparent);
         // A size the renderer can't draw is moved to the nearest it can.
         const auto drawn = VisualiserGeometry::sanitiseRenderSize(settings.width, settings.height);
         if (drawn.width != settings.width || drawn.height != settings.height) {

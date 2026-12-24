@@ -108,6 +108,7 @@ VideoEncodingConfiguration MotionEditor::exportConfiguration(const motion::Proje
     auto config = recordingSettings.createVideoEncodingConfiguration();
     const auto& settings = project.exportSettings;
     config.renderSize = {settings.width, settings.height};
+    config.preserveAlpha = settings.transparent;
     config.codec = config.preserveAlpha ? VideoCodec::ProRes4444 : static_cast<VideoCodec>(settings.codec);
     config.crf = settings.crf;
     config.includeAudio = settings.soundtrack;
@@ -180,7 +181,7 @@ void MotionEditor::exportVideo(bool leaveOutLive) {
     const auto beamLastTime = videoBeamGeneration == processor.document.generation();
     const auto initialAudio = beamLastTime ? std::optional<MotionProcessor::OutputMode>(MotionProcessor::OutputMode::xy)
         : config.includeAudio && hasSound ? std::optional<MotionProcessor::OutputMode>(MotionProcessor::OutputMode::soundtrack) : std::nullopt;
-    auto settings = std::make_unique<MotionVideoExportSettings>(config, initialAudio, hasSound, exportName(), exportRangeOf(project, processor.document.editingComposition() != 0));
+    auto settings = std::make_unique<MotionVideoExportSettings>(config, static_cast<VideoCodec>(project.exportSettings.codec), initialAudio, hasSound, exportName(), exportRangeOf(project, processor.document.editingComposition() != 0));
     auto* settingsPointer = settings.get();
     settingsPointer->onCustomCanvas = [owner, settingsPointer](juce::Component& anchor, VisualiserRenderSize shown) {
         if (owner == nullptr) { return; }
@@ -206,6 +207,7 @@ void MotionEditor::exportVideo(bool leaveOutLive) {
                 auto chosen = owner->processor.document.mainProject().exportSettings;
                 chosen.width = config.renderSize.width;
                 chosen.height = config.renderSize.height;
+                chosen.transparent = config.preserveAlpha;
                 if (!config.preserveAlpha) { chosen.codec = static_cast<int>(config.codec); }
                 chosen.crf = config.crf;
                 // The beam is this session's choice: Sound or none stays the project's.
@@ -254,6 +256,7 @@ void MotionEditor::startVideoExport(std::shared_ptr<ExportState> state, motion::
     config.audioCodecArgs = videoAudioArgs(VideoEncodingConstants::getVideoCodecInfo(config.codec).proRes || config.preserveAlpha, state->videoBeam);
     recording.videoCodec = config.codec;
     recording.compressionPreset = config.compressionPreset;
+    if (beamSnapshot != nullptr) { beamSnapshot->params.transparentBackground->setBoolValue(config.preserveAlpha); }
     const juce::Component::SafePointer<MotionEditor> owner(this);
     juce::MessageManager::callAsync([owner, state, project, beamSnapshot, renderMode, config, destination, finished] {
         if (owner == nullptr) { return; }

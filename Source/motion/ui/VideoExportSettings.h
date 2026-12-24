@@ -76,11 +76,12 @@ private:
 class MotionVideoExportSettings final : public motion::ui::Sheet {
 public:
     using Mode = motion::OutputMode;
-    // `initialAudio`: nothing for a silent video.
-    MotionVideoExportSettings(VideoEncodingConfiguration initial, std::optional<Mode> initialAudio, bool hasSound, const juce::String& composition, const MotionExportRange::Options& range)
-        : Sheet("Export video", composition, "Export..."), config(std::move(initial)), span(range, true) {
+    // `initialAudio`: nothing for a silent video. `black`: the codec used
+    // unless the background is transparent.
+    MotionVideoExportSettings(VideoEncodingConfiguration initial, VideoCodec black, std::optional<Mode> initialAudio, bool hasSound, const juce::String& composition, const MotionExportRange::Options& range)
+        : Sheet("Export video", composition, "Export..."), config(std::move(initial)), blackCodec(black), span(range, true) {
         nameAction("Choose file and export...");
-        for (auto* component : std::initializer_list<juce::Component*> { &canvasLabel, &canvas, &codecLabel, &qualityLabel, &audioLabel, &codec, &quality, &audio, &note }) {
+        for (auto* component : std::initializer_list<juce::Component*> { &canvasLabel, &canvas, &backgroundLabel, &codecLabel, &qualityLabel, &audioLabel, &background, &codec, &quality, &audio }) {
             addAndMakeVisible(component);
         }
         span.addTo(*this);
@@ -92,10 +93,16 @@ public:
         for (const auto& item : VideoEncodingConstants::videoCodecs) {
             codec.addItem(item.displayName, static_cast<int>(item.codec) + 1);
         }
-        if (config.preserveAlpha) { config.codec = VideoCodec::ProRes4444; }
-        codec.setSelectedId(static_cast<int>(config.codec) + 1, juce::dontSendNotification);
-        codec.setEnabled(!config.preserveAlpha);
-        codec.onChange = [this] { updateQuality(); };
+        background.setSelected(config.preserveAlpha ? 1 : 0);
+        background.setTooltip("Transparent leaves nothing behind the picture, to lay it over other video. It exports as ProRes 4444");
+        background.onChange = [this](int chosen) {
+            config.preserveAlpha = chosen == 1;
+            updateCodec();
+        };
+        codec.onChange = [this] {
+            blackCodec = static_cast<VideoCodec>(codec.getSelectedId() - 1);
+            updateQuality();
+        };
         quality.setName("Video quality");
         quality.setSpec(qualitySpec);
         quality.setValue(std::clamp(100.0 - (config.crf - 1) * 2.0, 1.0, 100.0));
@@ -109,8 +116,7 @@ public:
         audio.addItem(motion::ui::output::exportName(Mode::xy), idOf(Mode::xy));
         const auto shown = initialAudio == Mode::soundtrack && !hasSound ? std::nullopt : initialAudio;
         audio.setSelectedId(shown.has_value() ? idOf(*shown) : noAudio, juce::dontSendNotification);
-        for (auto* label : { &canvasLabel, &codecLabel, &qualityLabel, &audioLabel, &note }) { styleCaption(*label); }
-        note.setText(config.preserveAlpha ? "Transparent background: ProRes 4444 with alpha." : juce::String(), juce::dontSendNotification);
+        for (auto* label : { &canvasLabel, &backgroundLabel, &codecLabel, &qualityLabel, &audioLabel }) { styleCaption(*label); }
         primary.onClick = [this] {
             config.codec = static_cast<VideoCodec>(codec.getSelectedId() - 1);
             config.crf = juce::roundToInt(51.0 - quality.getValue() * 0.5);
@@ -120,9 +126,8 @@ public:
             config.includeAudio = chosenAudio.has_value();
             if (onExport) { onExport(config, chosenAudio, span.chosen()); }
         };
-        updateQuality();
-        const auto rows = 4 + span.rows();
-        setSize(widthFor(), heightFor(rows, config.preserveAlpha ? 28 : 0));
+        updateCodec();
+        setSize(widthFor(), heightFor(5 + span.rows()));
     }
     std::function<void(VideoEncodingConfiguration, std::optional<Mode>, MotionExportRange::Span)> onExport;
     // Custom... opens the canvas popover from the field, at the size shown.
@@ -137,25 +142,32 @@ protected:
     void layoutBody(juce::Rectangle<int> area) override {
         formRow(area, canvasLabel, canvas);
         span.layout(area);
+        formRow(area, backgroundLabel, background);
         formRow(area, codecLabel, codec);
         formRow(area, qualityLabel, quality, number);
         formRow(area, audioLabel, audio);
-        note.setBounds(area);
     }
 
 private:
     static constexpr motion::PropertySpec qualitySpec {"quality", "Quality", "", "", 1, 100, 80, 1, 0, "%"};
     static constexpr int noAudio = 100;
     static int idOf(Mode mode) { return static_cast<int>(mode) + 1; }
+    // Only ProRes 4444 keeps what is see-through; black again, the codec chosen before.
+    void updateCodec() {
+        codec.setSelectedId(static_cast<int>(config.preserveAlpha ? VideoCodec::ProRes4444 : blackCodec) + 1, juce::dontSendNotification);
+        codec.setEnabled(!config.preserveAlpha);
+        updateQuality();
+    }
     void updateQuality() {
         const auto chosen = static_cast<VideoCodec>(codec.getSelectedId() - 1);
         quality.setEnabled(!VideoEncodingConstants::getVideoCodecInfo(chosen).proRes);
     }
     VideoEncodingConfiguration config;
+    VideoCodec blackCodec;
     MotionExportRange span;
     MotionCanvasField canvas;
-    juce::Label note;
-    juce::Label canvasLabel { "Export canvas caption", "Canvas" }, codecLabel { "Video codec caption", "Codec" }, qualityLabel { "Video quality caption", "Quality" }, audioLabel { "Audio caption", "Audio" };
+    motion::ui::SegmentedControl background {"Video background", {"Black", "Transparent"}};
+    juce::Label canvasLabel { "Export canvas caption", "Canvas" }, backgroundLabel { "Video background caption", "Background" }, codecLabel { "Video codec caption", "Codec" }, qualityLabel { "Video quality caption", "Quality" }, audioLabel { "Audio caption", "Audio" };
     juce::ComboBox codec, audio;
     motion::ui::ScrubField quality;
 };

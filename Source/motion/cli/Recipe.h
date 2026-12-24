@@ -146,10 +146,10 @@ private:
         // The rate the beam is drawn at (192 kHz unless said).
         project.sampleRate = number(recipe, "sampleRate", Project::defaultSampleRate);
         if (!Project::validSampleRate(project.sampleRate)) { return juce::Result::fail("A sample rate is 22050 to 768000 Hz."); }
-        // How it exports: {"width", "height", "codec", "crf", "soundtrack"}.
+        // How it exports: {"width", "height", "codec", "crf", "soundtrack", "transparent"}.
         const auto& exporting = recipe["export"];
         if (exporting.isObject()) {
-            const auto exportKnown = onlyHas(exporting, {"width", "height", "codec", "crf", "soundtrack"});
+            const auto exportKnown = onlyHas(exporting, {"width", "height", "codec", "crf", "soundtrack", "transparent"});
             if (exportKnown.failed()) { return juce::Result::fail("export: " + exportKnown.getErrorMessage()); }
             auto& settings = project.exportSettings;
             settings.width = static_cast<int>(number(exporting, "width", settings.width));
@@ -157,6 +157,7 @@ private:
             settings.codec = static_cast<int>(number(exporting, "codec", settings.codec));
             settings.crf = static_cast<int>(number(exporting, "crf", settings.crf));
             settings.soundtrack = exporting.hasProperty("soundtrack") ? static_cast<bool>(exporting["soundtrack"]) : settings.soundtrack;
+            settings.transparent = static_cast<bool>(exporting["transparent"]);
             if (!settings.valid()) { return juce::Result::fail("Export settings are a frame of 64 to 8192 px, a codec 0-4 and a CRF of 0-51."); }
         }
         // Names for parts of expressions, used by any expression after.

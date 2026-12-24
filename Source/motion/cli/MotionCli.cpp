@@ -122,11 +122,14 @@ void writePreviews(const juce::File& video, const std::vector<double>& times, co
 
 // A video of the project as Export makes it, rendered by the app.
 // The kind of file a project's video goes in, as its codec has it (ProRes
-// in a .mov), with the dot.
+// in a .mov, as a transparent one always is), with the dot.
 juce::String videoExtension(const juce::File& project) {
     int codec = 0;
+    bool transparent = false;
     if (Recipe::isRecipe(project)) {
-        codec = static_cast<int>(juce::JSON::parse(project.loadFileAsString()).getProperty("export", {}).getProperty("codec", 0));
+        const auto exporting = juce::JSON::parse(project.loadFileAsString()).getProperty("export", {});
+        codec = static_cast<int>(exporting.getProperty("codec", 0));
+        transparent = static_cast<bool>(exporting.getProperty("transparent", false));
     } else {
         juce::MemoryBlock bytes;
         std::unique_ptr<juce::XmlElement> xml;
@@ -134,7 +137,9 @@ juce::String videoExtension(const juce::File& project) {
         const auto* document = xml != nullptr ? xml->getChildByName("composition") : nullptr;
         const auto* exporting = document != nullptr ? document->getChildByName("export") : nullptr;
         codec = exporting != nullptr ? exporting->getIntAttribute("codec", 0) : 0;
+        transparent = exporting != nullptr && exporting->getBoolAttribute("transparent");
     }
+    if (transparent) { return ".mov"; }
     const auto known = codec >= 0 && codec < static_cast<int>(VideoEncodingConstants::videoCodecs.size());
     return "." + juce::String(VideoEncodingConstants::getVideoCodecInfo(static_cast<VideoCodec>(known ? codec : 0)).defaultFileExtension);
 }

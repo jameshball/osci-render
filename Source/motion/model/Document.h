@@ -206,6 +206,9 @@ struct ExportSettings {
     int codec = 0;
     int crf = 16;
     bool soundtrack = true;
+    // Nothing behind the picture, to lay over other video: always ProRes 4444,
+    // whatever the codec, which is kept for when it is black again.
+    bool transparent = false;
     static constexpr int codecs = 5;
     bool operator==(const ExportSettings&) const = default;
     static bool drawable(int size) { return VisualiserGeometry::sanitiseCanvasDimension(size) == size; }
