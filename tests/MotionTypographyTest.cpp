@@ -12,7 +12,7 @@ public:
         const auto root = repositoryRoot().getChildFile("Source/motion");
         expect(root.isDirectory(), root.getFullPathName());
         // Fonts are defined by MotionStyle; text sources render the user's own font.
-        const juce::StringArray allowed {"MotionStyle.h", "TextSettings.h"};
+        const juce::StringArray allowed {"MotionStyle.h", "TextSettings.h", "TextLayout.h"};
         const juce::StringArray forbidden {"FontOptions(", "juce::Font(", "Font::bold", "boldened(", "italicised(", "withPointHeight("};
         int scanned = 0;
         for (const auto& entry : juce::RangedDirectoryIterator(root, true, "*.h;*.cpp")) {

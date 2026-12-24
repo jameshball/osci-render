@@ -40,6 +40,8 @@ struct Asset {
     BakeSettings bakeSettings;
     RasterSettings rasterSettings;
     TextSettings textSettings;
+    // Letters of its text no font here can draw as lines, found when decoded.
+    juce::String missingLetters;
     int fractalDepth = 3;
     // A 3D object at its file's own size and place, rather than fitted to
     // the screen; and how much fitting scaled it (found when decoded).

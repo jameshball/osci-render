@@ -2,6 +2,7 @@
 #include "import/SceneReader.h"
 #include "model/SourceParts.h"
 #include "import/SourceDecoding.h"
+#include "import/TextLayout.h"
 #include "live/BlenderCaptureArchive.h"
 #include "import/BakedSourceArchive.h"
 #include "ui/DrawingEditor.h"
@@ -809,6 +810,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                 });
                 owner->assetLibrary.refresh();
                 owner->assetLibrary.selectAsset(asset->id);
+                owner->sayMissingLetters(*asset);
                 if (osci::files::isVideo(asset->extension) && asset->rasterSettings.pointsPerFrame < wanted) {
                     owner->statusBar.show("Drawn with " + juce::String(static_cast<juce::int64>(asset->rasterSettings.pointsPerFrame)) + " points per frame, so all of the video fits", MotionStatusBar::Kind::notice);
                 }
@@ -846,6 +848,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             owner->assetLibrary.selectAsset(asset->id);
             owner->select(clip.id);
             if (asset->audio != nullptr) { owner->offerTempoFrom(clip.id, asset->audio); }
+            owner->sayMissingLetters(*asset);
             // A picture is added as it comes; how it's traced is changed
             // where its clip's other settings are.
             if (MotionSourceSettingsPanel::holds(*asset)) {
@@ -855,6 +858,14 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             }
         });
     });
+}
+
+// Letters no font here can draw as lines, said once each time they change: a
+// text never loses some without a word.
+void MotionEditor::sayMissingLetters(const motion::Asset& asset) {
+    if (asset.missingLetters == saidMissing) { return; }
+    saidMissing = asset.missingLetters;
+    if (saidMissing.isNotEmpty()) { statusBar.show(motion::textlayout::missingMessage(saidMissing), MotionStatusBar::Kind::warning); }
 }
 
 void MotionEditor::applySourceSettings(motion::Id id, motion::RasterSettings settings) {
@@ -1340,6 +1351,7 @@ void MotionEditor::updateNewText() {
     asset->textSettings = editor->currentSettings();
     asset->textSettings.animation = motion::TextSettings::Animation::none;
     if (motion::decodeAsset(*asset).failed()) {
+        sayMissingLetters(*asset);
         return;
     }
     // Undone while typing: it starts again.
@@ -1371,6 +1383,7 @@ void MotionEditor::updateNewText() {
         assetLibrary.refresh();
         assetLibrary.selectAsset(asset->id);
         select(clip.id);
+        sayMissingLetters(*asset);
         // Selecting it shows its Properties; the typing carries on here.
         editor = sceneEditorAs<MotionTextSourceEditor>();
         if (editor != nullptr) {
@@ -1378,6 +1391,7 @@ void MotionEditor::updateNewText() {
         }
         return;
     }
+    sayMissingLetters(*asset);
     // The words, and the names that follow them.
     document.editCoalesced("Add text", held, [&](motion::Project& project) {
         for (auto& each : project.assets) {

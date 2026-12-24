@@ -164,6 +164,8 @@ private:
     void addTextureSource(const motion::texture::Sender& sender);
     MotionLiveSourcePanel::Picture livePicture(motion::Id id);
     juce::Result recordLivePicture(motion::Id id);
+    void sayMissingLetters(const motion::Asset& asset);
+    juce::String saidMissing;
     void stopPlayingWithRecording();
     // Record started the timeline, so stopping it stops that too.
     bool recordingPlays = false;

@@ -1,4 +1,5 @@
 #include "SourceDecoding.h"
+#include "TextLayout.h"
 #include "../model/GeneratorDrawing.h"
 #include "BakedSourceArchive.h"
 #include "LuaBaker.h"
@@ -799,24 +800,16 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         }
         const auto error = asset.textSettings.validate();
         if (error.isNotEmpty()) { return juce::Result::fail(error); }
-        const auto font = asset.textSettings.font(30);
         // Motion titles retain their natural proportions and explicit line breaks.
         // The synth's fitted two-line text box is unsuitable for composition work.
-        juce::GlyphArrangement glyphs;
+        constexpr float height = 30;
         juce::StringArray lines;
         lines.addLines(content);
-        float baseline = 0.0f;
-        for (const auto& line : lines) {
-            if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }
-            juce::GlyphArrangement row;
-            row.addLineOfText(font, line, 0.0f, baseline);
-            const auto width = row.getBoundingBox(0, row.getNumGlyphs(), true).getWidth();
-            const auto offset = asset.textSettings.alignment == 1 ? -0.5f * width : asset.textSettings.alignment == 2 ? -width : 0.0f;
-            row.moveRangeOfGlyphs(0, row.getNumGlyphs(), offset, 0.0f);
-            glyphs.addGlyphArrangement(row);
-            baseline += font.getHeight() * static_cast<float>(asset.textSettings.lineSpacing);
-        }
-        if (asset.textSettings.animated()) { return prepareAnimatedText(asset, glyphs, font.getHeight(), cancel, progress); }
+        asset.missingLetters.clear();
+        const auto glyphs = textlayout::rows(asset.textSettings, lines, height, &asset.missingLetters);
+        if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }
+        if (glyphs.getNumGlyphs() == 0 && asset.missingLetters.isNotEmpty()) { return juce::Result::fail(textlayout::missingMessage(asset.missingLetters)); }
+        if (asset.textSettings.animated()) { return prepareAnimatedText(asset, glyphs, asset.textSettings.font(height).getHeight(), cancel, progress); }
         juce::Path path;
         glyphs.createPath(path);
         SvgParser::pathToShapes(path, shapes, true);
