@@ -602,6 +602,12 @@
               resource="0" file="Source/motion/import/RasterDecoder.h"/>
         <FILE id="MotimportRasterSourcePreparerh" name="RasterSourcePreparer.h"
               compile="0" resource="0" file="Source/motion/import/RasterSourcePreparer.h"/>
+        <FILE id="MotimportTextLayouth" name="TextLayout.h" compile="0" resource="0"
+              file="Source/motion/import/TextLayout.h"/>
+        <FILE id="MotimportTimedTextFilesh" name="TimedTextFiles.h" compile="0"
+              resource="0" file="Source/motion/import/TimedTextFiles.h"/>
+        <FILE id="MotimportTimedTextFilescpp" name="TimedTextFiles.cpp" compile="1"
+              resource="0" file="Source/motion/import/TimedTextFiles.cpp"/>
         <FILE id="MotimportSourceDecodingcpp" name="SourceDecoding.cpp" compile="1"
               resource="0" file="Source/motion/import/SourceDecoding.cpp"/>
         <FILE id="MotimportSourceDecodingh" name="SourceDecoding.h" compile="0"
