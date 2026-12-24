@@ -74,7 +74,8 @@ inline juce::File appFFmpeg() {
 //   {"name": "Dragon 5", "file": "dragon.lsystem", "fractalDepth": 5, "track": "Dragon", "start": 4, "duration": 1}
 //   {"name": "Loop", "file": "loop.mp4", "raster": {"mode": "hilbert", "shading": "density", "threshold": 0.1, "invert": false,
 //    "resolution": 256, "pointsPerFrame": 4096, "frameRate": 30}}   (an image or a video, traced as Import does)
-//   (objects naming the same "track" share it, one after another; "offset" starts one that far into its
+//   (objects naming the same "track" share it, one after another, and blend where they overlap: "blend" is "morph",
+//   "fade", "draw" or {"kind": "morph", "pieces": 24}; "offset" starts one that far into its
 //   source, "rate" plays it faster or slower)
 //   "effects": [{"type": "vortex", "properties": {"strength": 1}, "keys": {"strength": [[0, 1], [2, 0]]}}]
 // "effects" on the recipe itself apply to everything. Several cameras, cut
@@ -391,7 +392,7 @@ private:
     }
 
     juce::Result addObject(const juce::var& object) {
-        const auto known = onlyHas(object, {"name", "generator", "file", "text", "typography", "preset", "start", "duration", "offset", "rate", "track", "group", "properties", "keys", "effects", "fractalDepth", "bake", "raster"});
+        const auto known = onlyHas(object, {"name", "generator", "file", "text", "typography", "preset", "start", "duration", "offset", "rate", "track", "blend", "group", "properties", "keys", "effects", "fractalDepth", "bake", "raster"});
         if (known.failed()) { return known; }
         auto asset = std::make_shared<Asset>();
         asset->id = next++;
@@ -470,6 +471,21 @@ private:
         clip.rate = number(object, "rate", clip.rate);
         if (!std::isfinite(clip.offset) || clip.offset < 0) { return juce::Result::fail("A clip's offset is 0 or more seconds."); }
         if (!std::isfinite(clip.rate) || clip.rate <= 0) { return juce::Result::fail("A clip's rate is more than 0."); }
+        // How it comes in where it overlaps the clip before it on its track:
+        // "morph", "fade" or "draw", or {"kind": "morph", "pieces": 24}.
+        if (object.hasProperty("blend")) {
+            const auto& blend = object["blend"];
+            if (blend.isObject()) {
+                const auto blendKnown = onlyHas(blend, {"kind", "pieces"});
+                if (blendKnown.failed()) { return juce::Result::fail("blend: " + blendKnown.getErrorMessage()); }
+            }
+            const auto kind = (blend.isObject() ? blend.getProperty("kind", blendKindNames[0]) : blend).toString().toStdString();
+            const auto found = std::find(blendKindNames.begin(), blendKindNames.end(), kind);
+            if (found == blendKindNames.end()) { return juce::Result::fail("A blend is morph, fade or draw."); }
+            clip.blend.kind = static_cast<BlendKind>(found - blendKindNames.begin());
+            clip.blend.pieces = static_cast<int>(number(blend, "pieces", clip.blend.pieces));
+            if (clip.blend.pieces < 1 || clip.blend.pieces > ClipBlend::mostPieces) { return juce::Result::fail("A morph has 1 to 200 pieces."); }
+        }
         const auto set = setProperties(clip.properties, object, clip.duration);
         if (set.failed()) { return set; }
         if (object.hasProperty("effects")) {
@@ -487,7 +503,7 @@ private:
         const auto shared = trackName.isEmpty() ? project.tracks.end() : std::find_if(project.tracks.begin(), project.tracks.end(), [&](const Track& candidate) { return candidate.name == trackName.toStdString(); });
         if (shared != project.tracks.end()) {
             auto& track = itemAt(project.tracks, static_cast<std::size_t>(std::distance(project.tracks.begin(), shared)));
-            if (track.kind != (asset->audio != nullptr ? TrackKind::audio : TrackKind::visual) || !track.insert(clip, project.tempo())) { return juce::Result::fail("It doesn't fit on the track \"" + trackName + "\" (another clip is there, or it's another kind)."); }
+            if (track.kind != (asset->audio != nullptr ? TrackKind::audio : TrackKind::visual) || !track.insertBlending(clip, project.tempo())) { return juce::Result::fail("It doesn't fit on the track \"" + trackName + "\" (it covers another clip, or it's another kind)."); }
             if (object.hasProperty("group") && track.group != group) { return juce::Result::fail("Clips on the track \"" + trackName + "\" are in one group."); }
         } else {
             Track track;

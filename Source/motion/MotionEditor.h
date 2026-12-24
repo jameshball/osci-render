@@ -16,6 +16,7 @@
 #include "ui/CurveList.h"
 #include "ui/SceneToolbar.h"
 #include "ui/CameraPanel.h"
+#include "ui/BlendPanel.h"
 #include "ui/ClipTimingPanel.h"
 #include "ui/EffectLibrary.h"
 #include "ui/EffectStack.h"
@@ -594,6 +595,7 @@ private:
     // A 3D object's size, from Properties: fitted or its file's own.
     void setModelOriginalSize(motion::Id asset, bool original);
     MotionCompositionPanel compositionSettings { processor };
+    MotionBlendPanel blendPanel { processor };
     // With nothing selected, Properties ends with the composition's effects
     // and then the project's description.
     osci::SectionStack compositionTrail;

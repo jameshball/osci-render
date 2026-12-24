@@ -314,6 +314,14 @@ public:
     // on a locked track, none before the start); nudges in a row are one
     // undo step.
     juce::Result nudgeClips(const std::vector<Id>& clips, double seconds);
+    // Blends clips where they meet end to end, both of each pair listed,
+    // about `seconds` long with half either side of the join. `blended` are
+    // the clips blended into.
+    juce::Result blendClips(const std::vector<Id>& clips, double seconds, std::vector<Id>& blended);
+    // Clips that blend made to meet halfway through it; `clip` is the second.
+    juce::Result removeBlend(Id clip);
+    // How `clip` comes in where it overlaps the one before it.
+    juce::Result setClipBlend(Id clip, ClipBlend blend);
     juce::Result duplicateClip(Id sourceId, Id& duplicateId);
     juce::Result makeSourceUnique(Id clipId, const std::shared_ptr<const Asset>& expected, Asset copy, Id& madeId);
     std::size_t compositionReferenceCount(Id definition) const;

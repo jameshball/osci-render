@@ -92,13 +92,13 @@ juce::Result Document::pasteClips(const std::vector<CopiedClip>& clips, double t
         renumber(clip, highest, owners);
         renumber(clip.effects, highest, owners);
         const auto original = std::find_if(candidate.tracks.begin(), candidate.tracks.end(), [&](const auto& track) { return track.id == copied.track; });
-        const bool fits = original != candidate.tracks.end() && !original->locked && original->kind == copied.kind && original->canPlace(clip, 0, state.tempo());
+        const bool fits = original != candidate.tracks.end() && !original->locked && original->kind == copied.kind && original->canBlend(clip, state.tempo(), &pastedIds);
         if (fits) {
-            candidate.tracks.change(original).insert(clip, state.tempo());
+            candidate.tracks.change(original).insertBlending(clip, state.tempo(), &pastedIds);
         } else {
             auto existing = overflowTracks.find(copied.track);
             auto overflow = existing != overflowTracks.end() ? std::find_if(candidate.tracks.begin(), candidate.tracks.end(), [&](const auto& track) { return track.id == existing->second; }) : candidate.tracks.end();
-            if (overflow == candidate.tracks.end() || !overflow->canPlace(clip, 0, state.tempo())) {
+            if (overflow == candidate.tracks.end() || !overflow->canBlend(clip, state.tempo(), &pastedIds)) {
                 Track track;
                 track.id = ++highest;
                 track.kind = copied.kind;
@@ -108,7 +108,7 @@ juce::Result Document::pasteClips(const std::vector<CopiedClip>& clips, double t
                 overflow = candidate.tracks.insert(position, std::move(track));
                 overflowTracks[copied.track] = overflow->id;
             }
-            candidate.tracks.change(overflow).insert(clip, state.tempo());
+            candidate.tracks.change(overflow).insertBlending(clip, state.tempo(), &pastedIds);
         }
         candidate.duration = std::max(candidate.duration, clip.timing(state.tempo()).end());
         pastedIds.push_back(clip.id);
@@ -191,7 +191,7 @@ juce::Result Document::duplicateClips(const std::vector<Id>& sourceIds, std::vec
         }
         renumber(copy, highest, owners);
         renumber(copy.effects, highest, owners);
-        if (!candidate.tracks.change(index).insert(copy, state.tempo())) {
+        if (!candidate.tracks.change(index).insertBlending(copy, state.tempo(), &ids)) {
             return juce::Result::fail("There is not enough free space after the selection. Move the following clips first.");
         }
         candidate.duration = std::max(candidate.duration, copy.timing(state.tempo()).end());
@@ -308,6 +308,20 @@ juce::Result Document::removeClips(const std::vector<Id>& clipIds, bool ripple) 
         }
         std::erase_if(track.clips, [&](const auto& clip) { return requested.contains(clip.id); });
         if (!ripple) { continue; }
+        // Of clips that blended with a deleted one, the time they shared stays;
+        // what two deleted ones shared closes once.
+        std::sort(removed.begin(), removed.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
+        for (std::size_t each = 0; each < removed.size(); ++each) {
+            auto from = removed[each].start, to = removed[each].end();
+            if (each > 0) { from = std::max(from, removed[each - 1].end()); }
+            for (const auto& clip : track.clips) {
+                const auto timing = clip.timing(candidate.tempo());
+                if (timing.start < removed[each].start) { from = std::max(from, timing.end()); }
+                if (timing.end() > removed[each].end() && timing.start > removed[each].start) { to = std::min(to, timing.start); }
+            }
+            removed[each].setStart(from);
+            removed[each].setEnd(std::max(from, to));
+        }
         // Close only the selected occupied intervals on each affected track.
         // Gaps, other tracks, source clocks, keys and composition cues retain
         // their own timing. Use resolved seconds for mixed musical/media clips.
@@ -340,7 +354,7 @@ juce::Result Document::removeClips(const std::vector<Id>& clipIds, bool ripple) 
                     }
                 }
             }
-            if (!track.insert(std::move(clip), candidate.tempo())) { return juce::Result::fail("Ripple delete would overlap remaining clips."); }
+            if (!track.insertBlending(std::move(clip), candidate.tempo())) { return juce::Result::fail("Ripple delete would overlap remaining clips."); }
         }
     }
     if (found != requested.size()) { return juce::Result::fail("A selected clip no longer exists."); }
@@ -854,6 +868,14 @@ juce::Result Document::nudgeClips(const std::vector<Id>& clips, double seconds) 
     return applyClipTimings(timings, clipStep("Nudge", state, moved), "timeline.nudge.clips");
 }
 
+// A clip can blend with the one either side of it, no more.
+static const char* const tooMuchOverlap = "Clips can only overlap the one before or after them, to blend. This would cover one, or three at once.";
+static bool blendsWith(const Track& track, const Clip& changed, const Tempo& tempo) {
+    auto edited = track;
+    std::erase_if(edited.clips, [&changed](const Clip& clip) { return clip.id == changed.id; });
+    return edited.canBlend(changed, tempo);
+}
+
 juce::Result Document::applyClipTimings(const std::vector<std::pair<Id, ClipTiming>>& timings, const juce::String& label, const juce::String& control) {
     const auto& state = project();
     const auto tempo = state.tempo();
@@ -874,10 +896,8 @@ juce::Result Document::applyClipTimings(const std::vector<std::pair<Id, ClipTimi
         touched.insert(static_cast<std::size_t>(track - tracks.begin()));
         tracks.change(track).clips[static_cast<std::size_t>(position)] = std::move(next);
     }
-    for (const auto& track : tracks) {
-        for (const auto& clip : track.clips) {
-            if (!track.canPlace(clip, clip.id, tempo)) { return juce::Result::fail("The requested timing overlaps another clip on the same track."); }
-        }
+    for (const auto index : touched) {
+        if (!tracks[index].onlyBlends(tempo)) { return juce::Result::fail(tooMuchOverlap); }
     }
     if (!changed) { return juce::Result::ok(); }
     auto apply = [tracks = std::move(tracks), touched = std::move(touched)](Project& project) mutable {
@@ -908,8 +928,8 @@ juce::Result Document::setClipTiming(Id clipId, ClipTiming resolvedSeconds) {
             if (original.id != clipId) { continue; }
             if (track.locked) { return juce::Result::fail("Unlock the track before changing clip timing."); }
             auto changed = original;
-            if (!changed.setTiming(resolvedSeconds, state.tempo()) || !track.canPlace(changed, clipId, state.tempo())) {
-                return juce::Result::fail("The requested timing is invalid or overlaps another clip on this track.");
+            if (!changed.setTiming(resolvedSeconds, state.tempo()) || !blendsWith(track, changed, state.tempo())) {
+                return juce::Result::fail(tooMuchOverlap);
             }
             if (changed.sameTiming(original)) {
                 return juce::Result::ok();
@@ -924,5 +944,78 @@ juce::Result Document::setClipTiming(Id clipId, ClipTiming resolvedSeconds) {
         }
     }
     return juce::Result::fail("The selected clip no longer exists.");
+}
+
+juce::Result Document::blendClips(const std::vector<Id>& clips, double seconds, std::vector<Id>& blended) {
+    blended.clear();
+    const auto& state = project();
+    const auto tempo = state.tempo();
+    const auto listed = [&clips](Id id) { return std::find(clips.begin(), clips.end(), id) != clips.end(); };
+    std::vector<std::pair<Id, ClipTiming>> timings;
+    bool locked = false;
+    for (const auto& track : state.tracks) {
+        // The track as it is with each join blended so far.
+        auto made = track;
+        for (std::size_t index = 1; index < track.clips.size(); ++index) {
+            const auto& before = track.clips[index - 1];
+            const auto& after = track.clips[index];
+            if (!(listed(before.id) && listed(after.id)) || std::abs(after.timing(tempo).start - before.timing(tempo).end()) > Track::shortestBlend) { continue; }
+            if (track.locked) { locked = true; continue; }
+            auto first = made.clips[index - 1].timing(tempo), second = made.clips[index].timing(tempo);
+            // Half either side of the join, leaving each some time of its own.
+            const auto half = std::min({seconds, first.duration() * .5, second.duration() * .5}) / 2;
+            const auto join = first.end();
+            const auto start = std::max(0.0, join - half);
+            second.offset = second.localTime(start);
+            second.setStart(start);
+            first.setEnd(join + half);
+            auto trial = made;
+            if (!trial.clips[index - 1].setTiming(first, tempo) || !trial.clips[index].setTiming(second, tempo) || !trial.onlyBlends(tempo)) { continue; }
+            made = std::move(trial);
+            blended.push_back(after.id);
+        }
+        if (made.clips.size() != track.clips.size()) { continue; }
+        for (std::size_t index = 0; index < track.clips.size(); ++index) {
+            if (!made.clips[index].sameTiming(track.clips[index])) { timings.emplace_back(track.clips[index].id, made.clips[index].timing(tempo)); }
+        }
+    }
+    if (blended.empty()) { return juce::Result::fail(locked ? "Unlock the track to blend its clips." : "Select clips that meet end to end on a track to blend them."); }
+    return applyClipTimings(timings, blended.size() == 1 ? "Blend clips" : "Blend " + juce::String(static_cast<int>(blended.size())) + " joins", {});
+}
+
+juce::Result Document::removeBlend(Id clip) {
+    const auto& state = project();
+    const auto tempo = state.tempo();
+    const auto* track = findClipTrack(state, clip);
+    if (track == nullptr) { return juce::Result::fail("The clip no longer exists."); }
+    if (track->locked) { return juce::Result::fail("Unlock the track to change its blends."); }
+    for (const auto& overlap : track->overlaps(tempo)) {
+        if (overlap.to != clip) { continue; }
+        auto first = findClip(state, overlap.from)->timing(tempo), second = findClip(state, clip)->timing(tempo);
+        // They meet halfway through it.
+        const auto middle = (overlap.start + overlap.end) / 2;
+        first.setEnd(middle);
+        second.offset = second.localTime(middle);
+        second.setStart(middle);
+        return applyClipTimings({{overlap.from, first}, {clip, second}}, "Remove blend", {});
+    }
+    return juce::Result::fail("The clip doesn't blend with the one before it.");
+}
+
+juce::Result Document::setClipBlend(Id clip, ClipBlend blend) {
+    blend.pieces = std::clamp(blend.pieces, 1, ClipBlend::mostPieces);
+    const auto* track = findClipTrack(project(), clip);
+    const auto* found = findClip(project(), clip);
+    if (track == nullptr || found == nullptr) { return juce::Result::fail("The clip no longer exists."); }
+    if (track->locked) { return juce::Result::fail("Unlock the track to change its blends."); }
+    if (found->blend == blend) { return juce::Result::ok(); }
+    const auto kind = found->blend.kind != blend.kind;
+    const auto apply = [clip, blend](Project& project) { changeClip(project, clip)->blend = blend; };
+    if (kind) {
+        edit("Change blend", apply);
+    } else {
+        editCoalesced("Change blend pieces", "blend.pieces." + juce::String(clip), apply);
+    }
+    return juce::Result::ok();
 }
 }

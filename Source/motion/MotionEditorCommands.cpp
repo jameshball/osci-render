@@ -141,6 +141,8 @@ void MotionEditor::registerCommands() {
         if (result.failed()) { statusBar.show("Couldn't duplicate: " + result.getErrorMessage()); return; }
         timeline.selectClips(duplicates);
     });
+    addCommand(clipMenu, "Blend clips", juce::KeyPress(), {}, [this] { timeline.blendSelection(); });
+    menus.setMenuItemEnabled(clipMenu, "Blend clips", [this] { return timeline.canBlendSelection(); });
     addCommand(clipMenu, "Group tracks", juce::KeyPress('g', command, 0), "Cmd+G", [this] { timeline.groupSelectedTracks(); });
     addCommand(clipMenu, "Ungroup", juce::KeyPress('g', command | juce::ModifierKeys::shiftModifier, 0), "Cmd+Shift+G", [this] { timeline.ungroupSelected(); });
     // After Effects' Pre-compose keys; Final Cut's and CapCut's Alt+G works too.

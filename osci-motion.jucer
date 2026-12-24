@@ -755,6 +755,10 @@
               resource="0" file="Source/motion/render/HiddenLines.cpp"/>
         <FILE id="MotrenderHiddenLineBakerh" name="HiddenLineBaker.h" compile="0"
               resource="0" file="Source/motion/render/HiddenLineBaker.h"/>
+        <FILE id="MotrenderBlendDrawingh" name="BlendDrawing.h" compile="0"
+              resource="0" file="Source/motion/render/BlendDrawing.h"/>
+        <FILE id="MotrenderClipBlendsh" name="ClipBlends.h" compile="0" resource="0"
+              file="Source/motion/render/ClipBlends.h"/>
         <FILE id="MotrenderHiddenLineShapesh" name="HiddenLineShapes.h" compile="0"
               resource="0" file="Source/motion/render/HiddenLineShapes.h"/>
         <FILE id="MotrenderHiddenLineTourh" name="HiddenLineTour.h" compile="0"
@@ -802,6 +806,8 @@
         <FILE id="MotuiChiph" name="Chip.h" compile="0" resource="0" file="Source/motion/ui/Chip.h"/>
         <FILE id="MotClipTiming" name="ClipTimingPanel.h" compile="0" resource="0"
               file="Source/motion/ui/ClipTimingPanel.h"/>
+        <FILE id="MotuiBlendPanelh" name="BlendPanel.h" compile="0" resource="0"
+              file="Source/motion/ui/BlendPanel.h"/>
         <FILE id="MotuiCompositionGizmoh" name="CompositionGizmo.h" compile="0"
               resource="0" file="Source/motion/ui/CompositionGizmo.h"/>
         <FILE id="MotuiCompositionPanelh" name="CompositionPanel.h" compile="0"

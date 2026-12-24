@@ -289,6 +289,8 @@ private:
     std::unique_ptr<motion::ScenePreview> scenePreview;
     mutable std::shared_ptr<const motion::ScenePreview::Shown> lighting;
     mutable std::optional<std::tuple<std::uint64_t, double, double, double, double, double, double, double, int, int>> lightingAsked;
+    // Whether a clip is part way through turning into another.
+    bool blending(double time) const;
     // Whether what is shown looks any different lit, asking for its lighting if so.
     bool askForLighting(double time) const;
     double clipTime(const motion::PreparedClip& clip, double time) const;

@@ -72,6 +72,8 @@
             resource="0" file="tests/MotionReflectionTest.cpp"/>
       <FILE id="MotionSceneImport" name="MotionSceneImportTest.cpp" compile="1"
             resource="0" file="tests/MotionSceneImportTest.cpp"/>
+      <FILE id="MotionBlend" name="MotionBlendTest.cpp" compile="1" resource="0"
+            file="tests/MotionBlendTest.cpp"/>
       <FILE id="MotionLineStyle" name="MotionLineStyleTest.cpp" compile="1"
             resource="0" file="tests/MotionLineStyleTest.cpp"/>
       <FILE id="MotionEffectMove" name="MotionEffectMoveTest.cpp" compile="1"

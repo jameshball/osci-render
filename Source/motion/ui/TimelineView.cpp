@@ -660,6 +660,7 @@ void MotionTimelineView::paint(juce::Graphics& g) {
     }
     g.restoreState();
     paintBeamLabel(g);
+    paintJoin(g);
     if (blocked.has_value()) {
         juce::Graphics::ScopedSaveState ghost(g);
         g.reduceClipRegion(namesWidth, rulerHeight, getWidth() - namesWidth, getHeight() - rulerHeight);
@@ -669,7 +670,7 @@ void MotionTimelineView::paint(juce::Graphics& g) {
         g.setColour(motion::style::error());
         g.drawRoundedRectangle(area, motion::style::radiusControl, 1.2f);
         g.setFont(motion::style::caption());
-        g.drawText("Overlaps", area.reduced(8, 0), juce::Justification::centredLeft, true);
+        g.drawText("Would cover a clip", area.reduced(8, 0), juce::Justification::centredLeft, true);
     }
     // While an effect is dragged, every clip shown that can take it is outlined.
     if (effectDragActive) {
@@ -783,6 +784,11 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
     grabKeyboardFocus();
     ensureTrackRows();
     cancelClipGesture();
+    if (joinShown && restingJoin.has_value() && event.mods.isLeftButtonDown() && joinButton(*restingJoin).contains(event.getPosition())) {
+        blendJoin(*restingJoin);
+        return;
+    }
+    hoverJoin(std::nullopt);
     // The middle button grabs the view anywhere, as it moves the Scene's.
     if (event.mods.isMiddleButtonDown()) {
         gesture = Pan {event.getPosition(), scrollTime, scrollY};
@@ -864,6 +870,12 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
         repaint();
         return;
     }
+    const auto blend = blendAt(event.getPosition());
+    if (event.mods.isPopupMenu() && blend.has_value()) {
+        selectBlend(blend->overlap.to);
+        showBlendMenu(blend->overlap.to);
+        return;
+    }
     if (event.mods.isPopupMenu()) {
         int row = 0;
         const auto* clip = clipAt(event.getPosition(), row);
@@ -893,6 +905,10 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
     if (event.y < rulerHeight && event.x >= namesWidth) {
         gesture = Scrub {};
         seek(event.x, event.mods);
+        return;
+    }
+    if (blend.has_value() && !event.mods.isShiftDown() && !event.mods.isCommandDown() && (tool == Tool::move || tool == Tool::ripple)) {
+        blendDown(*blend, event);
         return;
     }
     if (beamDown(event)) { return; }
@@ -1036,6 +1052,32 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
         setTooltip("Double-click for the default height; Alt+wheel resizes every track");
         return;
     }
+    const auto join = joinAt(event.getPosition());
+    // Its button stays while the pointer is on it.
+    if (!(joinShown && restingJoin.has_value() && joinButton(*restingJoin).contains(event.getPosition()))) { hoverJoin(join); }
+    if (joinShown && restingJoin.has_value() && joinButton(*restingJoin).contains(event.getPosition())) {
+        setHover(0, 0, event.x);
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        setTooltip("Blend these clips");
+        return;
+    }
+    const auto blend = tool == Tool::move || tool == Tool::ripple ? blendAt(event.getPosition()) : std::nullopt;
+    const auto over = blend.has_value() ? blend->overlap.to : motion::Id(0);
+    if (over != hoveredBlend) {
+        for (const auto id : {hoveredBlend, over}) {
+            const auto spot = blendInto(id);
+            if (spot.has_value()) { repaint(spot->bounds.expanded(2)); }
+        }
+        hoveredBlend = over;
+    }
+    if (blend.has_value()) {
+        setHover(0, 0, event.x);
+        const auto locked = processor.document.project().tracks[static_cast<std::size_t>(blend->row)].locked;
+        setMouseCursor(!locked && blendEdgeAt(*blend, event.x) != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
+        const auto grid = processor.document.project().timeGrid();
+        setTooltip(blendName(blend->overlap) + "\n" + grid.durationLabel(blend->overlap.start, blend->overlap.end) + ". Drag either edge to change how long it takes");
+        return;
+    }
     // A share's edge belongs to the clip (or group row) under the pointer.
     const auto beamTarget = beamEdgeAt(event.getPosition());
     if (beamTarget.has_value()) {
@@ -1083,6 +1125,8 @@ void MotionTimelineView::mouseExit(const juce::MouseEvent&) {
     if (hoveredBar != 0) { hoveredBar = 0; repaint(); }
     if (hoveredEdge >= 0) { hoveredEdge = -1; repaint(); }
     setHover(0, 0, beamPointer);
+    hoverJoin(std::nullopt);
+    if (hoveredBlend != 0) { hoveredBlend = 0; repaint(); }
     if (addHover) { addHover = false; repaint(addCameraBounds()); }
 }
 
@@ -1312,6 +1356,12 @@ bool MotionTimelineView::keyPressed(const juce::KeyPress& key) {
         deleteSelectedKeys();
         return true;
     }
+    if ((key.getKeyCode() == juce::KeyPress::deleteKey || key.getKeyCode() == juce::KeyPress::backspaceKey) && selectedBlend().has_value()) {
+        const auto clip = chosenBlend;
+        selectClip(0);
+        report(processor.document.removeBlend(clip));
+        return true;
+    }
     const auto arrow = key.getKeyCode() == juce::KeyPress::leftKey ? -1 : key.getKeyCode() == juce::KeyPress::rightKey ? 1 : 0;
     if (arrow != 0 && key.getModifiers().isAltDown() && !key.getModifiers().isCommandDown()) {
         const auto frames = arrow * (key.getModifiers().isShiftDown() ? 10 : 1);
@@ -1424,6 +1474,7 @@ bool MotionTimelineView::endDocumentDrag(bool commit) {
 
 void MotionTimelineView::notifySelection(motion::Id id) {
     selected = id;
+    chosenBlend = 0;
     const juce::ScopedValueSetter<bool> notification(notifyingSelection, true);
     if (onSelection) { onSelection(id); }
     repaint();

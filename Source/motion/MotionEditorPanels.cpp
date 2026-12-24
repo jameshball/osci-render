@@ -640,6 +640,8 @@ void MotionEditor::setUpTimeline() {
     };
     timeline.onEnterComposition = [this](motion::Id id) { enterComposition(id); };
     timeline.onSelection = [this](motion::Id id) { select(id); };
+    timeline.onBlendSelected = [this] { refreshInspector(); };
+    blendPanel.onError = [this](const juce::String& message) { statusBar.show(message, MotionStatusBar::Kind::warning); };
     timeline.onAddCamera = [this](double time) { addCamera(time); };
     timeline.onUpdateScene = [this](motion::Id id) { updateScene(id); };
     timeline.onReplaceSceneFile = [this](motion::Id id) { replaceSceneFile(id); };

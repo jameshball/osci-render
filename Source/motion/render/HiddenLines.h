@@ -350,6 +350,10 @@ struct OtherEye {
 // pixels at a time: each part draws its own colour times the light reaching
 // it, and parts no light reaches are dropped as hidden ones are.
 //
+// While clips blend (see PreparedBlend), each side is worked out as if the
+// other weren't there, and what is part way between them drawn in place of
+// both (see BlendDrawer).
+//
 // Seen from `other`, when given, rather than the camera. None when `cancel`
 // is set partway.
 std::unique_ptr<Frame> cull(const PreparedComposition& composition, double time, Workspace& workspace, const std::atomic<bool>* cancel = nullptr, const OtherEye* other = nullptr);

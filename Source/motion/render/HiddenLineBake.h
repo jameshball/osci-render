@@ -28,6 +28,8 @@ struct Frame {
         // For a point source: the fraction of its path that shows, so its
         // share of the beam is measured as it always is, scaled by it.
         double shown = 1;
+        // For a blend: its share of the beam.
+        double share = 1;
     };
     std::vector<Entry> drawings;
     // What each reflecting clip shows of the scene: its drawing's points are
@@ -36,6 +38,10 @@ struct Frame {
     std::vector<Entry> reflections;
     // The camera's hatching on each surface it shades, likewise in the scene.
     std::vector<Entry> hatching;
+    // Clips part way through turning into others, likewise in the scene, each
+    // drawn as part of the first clip of it; the clips themselves are listed
+    // in `drawings` as wholly hidden.
+    std::vector<Entry> blends;
 
     // Drawings are listed in clip order, so found by halving.
     const Entry* entry(std::size_t clip) const {
@@ -76,8 +82,9 @@ public:
     // How it bakes: a bake takes frames over only from one baked the same way.
     struct Settings {
         // What it bakes: lines a camera hides, light from lights, reflections,
-        // surfaces drawn other than by their edges, hatching, or any of them.
-        bool hides = true, lights = false, reflects = false, restyles = false, hatches = false;
+        // surfaces drawn other than by their edges, hatching, clips turning
+        // into others, or any of them.
+        bool hides = true, lights = false, reflects = false, restyles = false, hatches = false, blends = false;
         // The beam's cycles a second, which size the hatching drawn in one.
         double beamRate = 60;
         // How the Scope draws, which shapes how lines are cut.

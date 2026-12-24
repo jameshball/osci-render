@@ -546,8 +546,14 @@ static juce::Result retimed(const Project& state, double initialBpm, std::shared
     // position, like beat-anchored clips. Seconds projects keep seconds.
     if (state.timeDisplay == TimeDisplay::beats) { keepBeats(next, before, after, main); }
     for (std::size_t index = 0; index < next.tracks.size(); ++index) {
+        const auto blends = state.tracks[index].overlaps(before);
         const auto end = next.tracks.change(index).sortClips(after);
-        if (!end.has_value()) {
+        // Clips that blended still may; others must not start to.
+        const auto made = next.tracks[index].overlaps(after);
+        const auto began = std::any_of(made.begin(), made.end(), [&blends](const auto& overlap) {
+            return std::none_of(blends.begin(), blends.end(), [&overlap](const auto& blend) { return blend.from == overlap.from && blend.to == overlap.to; });
+        });
+        if (!end.has_value() || began) {
             return juce::Result::fail("That tempo would overlap clips on " + juce::String(next.tracks[index].name) + ". Move them apart or onto separate tracks first.");
         }
         next.duration = std::max(next.duration, *end);

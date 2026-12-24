@@ -4,6 +4,7 @@
 #include "../model/CompositionExpansion.h"
 #include "../model/PropertySpecs.h"
 #include "../model/Modulation.h"
+#include "ClipBlends.h"
 #include <atomic>
 
 namespace motion {
@@ -36,7 +37,9 @@ public:
             }
             if (found == nullptr || (*found)->audio == nullptr) { return; }
             const auto& asset = *found;
-            ClipSource source {leaf.clipClock, asset->audio, {}};
+            ClipSource source {leaf.clipClock, asset->audio, {}, {}};
+            // Overlapping clips crossfade, at every placement holding it.
+            for (const auto& blend : stageBlends(stages)) { source.fades.push_back(blend.edge); }
             for (const auto& stage : stages) {
                 const auto gain = stage.clip->properties.find(gainSpec.id);
                 const auto pan = stage.clip->properties.find(panSpec.id);
@@ -76,6 +79,11 @@ public:
                 leftGain *= gain * (pan > 0 ? 1.0 - pan : 1.0);
                 rightGain *= gain * (pan < 0 ? 1.0 + pan : 1.0);
             }
+            for (const auto& fade : clip.fades) {
+                const auto gain = fade.loudness(projectTime);
+                leftGain *= gain;
+                rightGain *= gain;
+            }
             const auto value = clip.audio->sample(local);
             left += value.left * leftGain;
             right += value.right * rightGain;
@@ -96,6 +104,7 @@ private:
         ClipTiming clock;
         std::shared_ptr<const PreparedAudio> audio;
         std::vector<MixStage> mix;
+        std::vector<BlendEdge> fades;
     };
     std::vector<ClipSource> clips;
 };

@@ -134,6 +134,13 @@ public:
     std::vector<motion::Document::CopiedClip> copiedClips() const;
     void deleteSelection();
     const std::set<motion::Id>& selectedClipIds() const { return selectedClips; }
+    // The blend chosen on the timeline: two clips that overlap on a track,
+    // and when they do. None once an edit has parted them.
+    std::optional<motion::Track::Overlap> selectedBlend() const;
+    std::function<void()> onBlendSelected;
+    // Blends the selected clips wherever they meet end to end.
+    void blendSelection();
+    bool canBlendSelection() const;
     // Where a dropped file lands: the snapped time under the pointer and the
     // track there (0 for empty space); nothing outside the track area.
     std::optional<std::pair<double, motion::Id>> dropTarget(juce::Point<int> point) const;
@@ -364,7 +371,8 @@ private:
         }
         return ticks;
     }
-    void paintClip(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int index, float opacity) const;
+    // `own`: the part of it no blend covers, where its name goes.
+    void paintClip(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int index, float opacity, juce::Range<float> own) const;
     // The beam's shares, sampled every few pixels on a grid fixed in time: a
     // power of two seconds apart, so scrolling, and zooming within an octave,
     // keep what was measured. A column is measured only once something reads it.
@@ -675,6 +683,44 @@ private:
     void selectClip(motion::Id id);
 
     const motion::Clip* clipAt(juce::Point<int> position, int& row) const;
+    // Two clips that overlap, where they do, and the row they are on.
+    struct BlendSpot {
+        motion::Track::Overlap overlap;
+        int row = 0;
+        juce::Rectangle<int> bounds;
+    };
+    std::optional<BlendSpot> blendAt(juce::Point<int> position) const;
+    std::optional<BlendSpot> blendInto(motion::Id clip) const;
+    juce::Rectangle<int> blendBounds(const motion::Track::Overlap& overlap, int row) const;
+    // Which end of a blend is under the pointer: -1 its start, 1 its end.
+    static int blendEdgeAt(const BlendSpot& blend, int x);
+    void blendDown(const BlendSpot& blend, const juce::MouseEvent& event);
+    void selectBlend(motion::Id clip);
+    void showBlendMenu(motion::Id clip);
+    void paintBlend(juce::Graphics& g, const BlendSpot& blend, juce::Colour base, float opacity) const;
+    juce::String blendName(const motion::Track::Overlap& overlap) const;
+    // Where two clips meet end to end, near the pointer: rested on, a button
+    // to blend them.
+    struct Join {
+        motion::Id from = 0, to = 0;
+        int row = 0, x = 0;
+        bool operator==(const Join&) const = default;
+    };
+    std::optional<Join> joinAt(juce::Point<int> position) const;
+    juce::Rectangle<int> joinButton(const Join& join) const;
+    void hoverJoin(std::optional<Join> join);
+    void paintJoin(juce::Graphics& g) const;
+    void blendJoin(const Join& join);
+    // The second clip of the blend chosen, and of the one under the pointer.
+    motion::Id chosenBlend = 0, hoveredBlend = 0;
+    std::optional<Join> restingJoin;
+    bool joinShown = false;
+    juce::TimedCallback joinRest {[this] {
+        joinRest.stopTimer();
+        joinShown = restingJoin.has_value();
+        if (joinShown) { repaint(joinButton(*restingJoin).expanded(2)); }
+    }};
+    static constexpr int joinRestMilliseconds = 180;
     static int boundedPixel(double value);
     // ChangeBroadcaster delivery is deferred. Undo/delete may replace the
     // document before the next paint or pointer event, so cached indices must

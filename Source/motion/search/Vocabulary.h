@@ -35,6 +35,7 @@ inline juce::String reasonFor(const juce::String& title, const juce::String& pat
         {{"Paste"}, "Copy something first"},
         {{"Split at playhead"}, "Select a clip under the playhead"},
         {{"Duplicate"}, "Select clips first"},
+        {{"Blend clips"}, "Select clips that meet end to end"},
         {{"Group tracks"}, "Select tracks or clips first"},
         {{"Move start to playhead", "Move end to playhead", "Trim start to playhead", "Trim end to playhead", "Show key lanes"}, "Select a clip first"},
         {{"Detect tempo from audio"}, "Add a soundtrack first"},
@@ -83,6 +84,7 @@ inline juce::String reasonForSubmenu(const juce::String& name) {
 inline juce::StringArray menuKeywords(const juce::String& title) {
     static const detail::Table words {
         {"Split at playhead", {"razor", "cut clip", "add edit"}},
+        {"Blend clips", {"crossfade", "cross fade", "transition", "dissolve", "morph", "overlap", "join"}},
         {"Make composition", {"precompose", "nest", "group clips"}},
         {"Show key lanes", {"keyframes", "animation lanes"}},
         {"Audio settings...", {"device", "sound card", "buffer", "latency", "midi", "preferences"}},

@@ -28,6 +28,20 @@ enum class ClipTimeBase { seconds, beats };
 
 struct LuaClipBake;
 
+// How a clip comes in where it overlaps the one before it on its track: that
+// one turns into it, fades out as it fades in, or is rubbed out as it is
+// drawn. Audio always crossfades.
+enum class BlendKind { morph, fade, draw };
+inline constexpr std::array<const char*, 3> blendKindNames {"morph", "fade", "draw"};
+struct ClipBlend {
+    static constexpr int mostPieces = 200;
+    BlendKind kind = BlendKind::morph;
+    // How many pieces a morph breaks lines into, each of which goes to one
+    // near it; 1 bends each line whole.
+    int pieces = 24;
+    bool operator==(const ClipBlend&) const = default;
+};
+
 struct Clip {
     Id id = 0;
     Id asset = 0;
@@ -48,6 +62,8 @@ struct Clip {
     // Lua clips with sliders keep their own baked frames (runtime cache, also
     // saved with the project).
     std::shared_ptr<const LuaClipBake> luaBake;
+    // How it comes in where it overlaps the clip before it.
+    ClipBlend blend;
 
     // Canonical fields above use beats for musical clips, seconds otherwise.
     // Resolved content remains seconds so visual curves and their tangents are
@@ -217,8 +233,8 @@ struct Track {
     // Label colour index for the timeline (0: automatic, by clip kind).
     int label = 0;
 
-    // Overlap requires an explicit transition (added by the transition model).
-    // Ordinary placement is non-destructive: rejection leaves existing clips intact.
+    // Whether a clip fits without touching another. Ordinary placement is
+    // non-destructive: rejection leaves existing clips intact.
     bool canPlace(const Clip& candidate, Id replacing, const Tempo& tempo) const {
         if (!candidate.valid() || !tempo.valid()) {
             return false;
@@ -235,29 +251,95 @@ struct Track {
         return true;
     }
 
-    bool insert(Clip clip, const Tempo& tempo) {
-        if (!canPlace(clip, 0, tempo)) {
-            return false;
+    // Whether every clip that overlaps another only blends with it: it starts
+    // after the one before it and ends no sooner, and no three play at once.
+    bool onlyBlends(const Tempo& tempo) const {
+        std::vector<ClipTiming> timings;
+        timings.reserve(clips.size());
+        for (const auto& clip : clips) {
+            timings.push_back(clip.timing(tempo));
+            if (!clip.valid() || !timings.back().valid()) { return false; }
         }
-        const auto position = std::lower_bound(clips.begin(), clips.end(), clip.timing(tempo).start,
-            [&tempo](const Clip& existing, double time) { return existing.timing(tempo).start < time; });
-        clips.insert(position, std::move(clip));
+        std::sort(timings.begin(), timings.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
+        for (std::size_t index = 1; index < timings.size(); ++index) {
+            const auto& before = timings[index - 1];
+            const auto& after = timings[index];
+            if (after.start < before.end() && !(before.start < after.start && before.end() <= after.end())) { return false; }
+            if (index > 1 && after.start < timings[index - 2].end()) { return false; }
+        }
         return true;
     }
 
+    // The clips that overlap, each with the one it blends into, when the
+    // track only blends: in the order they play.
+    struct Overlap {
+        Id from, to;
+        double start, end;
+    };
+    std::vector<Overlap> overlaps(const Tempo& tempo) const {
+        std::vector<std::pair<ClipTiming, Id>> timings;
+        timings.reserve(clips.size());
+        for (const auto& clip : clips) { timings.emplace_back(clip.timing(tempo), clip.id); }
+        std::sort(timings.begin(), timings.end(), [](const auto& a, const auto& b) { return a.first.start < b.first.start; });
+        std::vector<Overlap> found;
+        for (std::size_t index = 1; index < timings.size(); ++index) {
+            const auto& [before, from] = timings[index - 1];
+            const auto& [after, to] = timings[index];
+            if (before.end() - after.start > shortestBlend) { found.push_back({from, to, after.start, before.end()}); }
+        }
+        return found;
+    }
+    // Less than this is arithmetic, not a blend.
+    static constexpr double shortestBlend = 1.0e-3;
+
+    // Whether a clip not on the track fits where it would at most blend with
+    // the clips either side: any of them, or only those listed in `with`.
+    bool canBlend(const Clip& candidate, const Tempo& tempo, const std::vector<Id>* with = nullptr) const {
+        if (canPlace(candidate, 0, tempo)) { return true; }
+        const auto refused = [&](const Clip& clip) {
+            if (clip.id == candidate.id) { return true; }
+            if (with == nullptr || std::find(with->begin(), with->end(), clip.id) != with->end()) { return false; }
+            const auto proposed = candidate.timing(tempo), existing = clip.timing(tempo);
+            return proposed.start < existing.end() && existing.start < proposed.end();
+        };
+        if (!candidate.valid() || !tempo.valid() || std::any_of(clips.begin(), clips.end(), refused)) { return false; }
+        Track blended;
+        blended.clips = clips;
+        blended.clips.push_back(candidate);
+        return blended.onlyBlends(tempo);
+    }
+
+    bool insert(Clip clip, const Tempo& tempo) {
+        if (!canPlace(clip, 0, tempo)) { return false; }
+        place(std::move(clip), tempo);
+        return true;
+    }
+    // As insert, but it may overlap the clips either side of it, to blend.
+    bool insertBlending(Clip clip, const Tempo& tempo, const std::vector<Id>* with = nullptr) {
+        if (!canBlend(clip, tempo, with)) { return false; }
+        place(std::move(clip), tempo);
+        return true;
+    }
+    void place(Clip clip, const Tempo& tempo) {
+        const auto position = std::lower_bound(clips.begin(), clips.end(), clip.timing(tempo).start,
+            [&tempo](const Clip& existing, double time) { return existing.timing(tempo).start < time; });
+        clips.insert(position, std::move(clip));
+    }
+
     // Puts the clips in start order at `tempo`. Returns where the last ends,
-    // or nothing when a clip is invalid or two overlap.
+    // or nothing when a clip is invalid or two overlap other than to blend.
     std::optional<double> sortClips(const Tempo& tempo) {
         std::sort(clips.begin(), clips.end(), [&tempo](const auto& left, const auto& right) { return left.timing(tempo).start < right.timing(tempo).start; });
         double end = 0;
         for (const auto& clip : clips) {
             const auto timing = clip.timing(tempo);
-            if (!clip.valid() || !timing.valid() || timing.start < end) { return std::nullopt; }
-            end = timing.end();
+            if (!clip.valid() || !timing.valid()) { return std::nullopt; }
+            end = std::max(end, timing.end());
         }
-        return end;
+        return onlyBlends(tempo) ? std::optional(end) : std::nullopt;
     }
 
+    // The clip at a time; where two blend, the first.
     const Clip* at(double projectTime, const Tempo& tempo) const {
         // Tempo can change the ordering of mixed beat/seconds clips.
         for (const auto& clip : clips) {
@@ -287,6 +369,9 @@ inline bool rippleTrim(Track& track, Id clipId, bool leadingEdge, double deltaSe
         return false;
     }
     const auto selected = static_cast<std::size_t>(found - candidate.clips.begin());
+    // Clips that blend go on blending, for as long.
+    const auto blends = candidate.overlaps(tempo);
+    const auto blending = [&blends](Id to) { return std::any_of(blends.begin(), blends.end(), [to](const auto& blend) { return blend.to == to; }); };
     const auto original = found->timing(tempo);
     auto edited = original;
     if (leadingEdge) {
@@ -310,7 +395,7 @@ inline bool rippleTrim(Track& track, Id clipId, bool leadingEdge, double deltaSe
         auto& clip = candidate.clips[index];
         const auto previous = candidate.clips[index - 1].timing(tempo);
         auto timing = clip.timing(tempo);
-        if (timing.start >= previous.end()) {
+        if (timing.start >= previous.end() || blending(clip.id)) {
             continue;
         }
         if (previous.end() - timing.start > timeTolerance(timing.start, previous.end(), displacement)) {
@@ -325,6 +410,7 @@ inline bool rippleTrim(Track& track, Id clipId, bool leadingEdge, double deltaSe
             return false;
         }
     }
+    if (!candidate.onlyBlends(tempo)) { return false; }
     track = std::move(candidate);
     return true;
 }
@@ -361,7 +447,7 @@ inline bool moveClips(SharedList<Track>& tracks, const std::vector<Id>& ids, dou
         if (std::any_of(updated[row].clips.begin(), updated[row].clips.end(), moved)) { std::erase_if(updated.change(row).clips, moved); }
     }
     for (auto& placement : moving) {
-        if (!updated.change(placement.row).insert(std::move(placement.clip), tempo)) { return false; }
+        if (!updated.change(placement.row).insertBlending(std::move(placement.clip), tempo)) { return false; }
     }
     tracks = std::move(updated);
     return true;

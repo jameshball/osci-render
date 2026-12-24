@@ -1,0 +1,91 @@
+{
+  "name": "Blends",
+  "duration": 8,
+  "fps": 60,
+  "bpm": 120,
+  "sampleRate": 192000,
+  "objects": [
+    {
+      "name": "Flower",
+      "generator": "rose",
+      "track": "Shapes",
+      "start": 0,
+      "duration": 3
+    },
+    {
+      "name": "Star",
+      "generator": "star",
+      "track": "Shapes",
+      "start": 2,
+      "duration": 3,
+      "blend": "morph"
+    },
+    {
+      "name": "Knot",
+      "generator": "lissajous",
+      "track": "Shapes",
+      "start": 4,
+      "duration": 4,
+      "blend": {
+        "kind": "morph",
+        "pieces": 1
+      }
+    },
+    {
+      "name": "Ring",
+      "generator": "torus",
+      "track": "Solids",
+      "start": 0,
+      "duration": 4,
+      "properties": {
+        "rotation.x": 50,
+        "scale.x": 0.5,
+        "scale.y": 0.5,
+        "scale.z": 0.5
+      }
+    },
+    {
+      "name": "Box",
+      "generator": "box",
+      "track": "Solids",
+      "start": 2.5,
+      "duration": 3,
+      "blend": "morph",
+      "properties": {
+        "rotation.x": 25,
+        "rotation.y": 35,
+        "scale.x": 0.4,
+        "scale.y": 0.4,
+        "scale.z": 0.4
+      }
+    },
+    {
+      "name": "Ball",
+      "generator": "sphere",
+      "track": "Solids",
+      "start": 4.5,
+      "duration": 3.5,
+      "blend": "draw",
+      "properties": {
+        "scale.x": 0.4,
+        "scale.y": 0.4,
+        "scale.z": 0.4
+      }
+    },
+    {
+      "name": "Hello",
+      "text": "HELLO",
+      "track": "Words",
+      "start": 0,
+      "duration": 5
+    },
+    {
+      "name": "World",
+      "text": "WORLD",
+      "track": "Words",
+      "start": 4,
+      "duration": 4,
+      "blend": "fade"
+    }
+  ]
+}

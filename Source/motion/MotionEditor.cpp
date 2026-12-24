@@ -1126,6 +1126,17 @@ void MotionEditor::refreshInspector() {
     } else if (editable && (target->kind == motion::TargetKind::clip || target->kind == motion::TargetKind::group)) {
         owner = selection;
     }
+    // A blend chosen on the timeline: how one clip becomes the next.
+    const auto blend = selection == 0 ? timeline.selectedBlend() : std::nullopt;
+    const auto* blendTrack = blend.has_value() ? motion::findClipTrack(project, blend->to) : nullptr;
+    const auto pictures = blendTrack != nullptr && blendTrack->kind == motion::TrackKind::visual;
+    blendPanel.setClip(pictures ? blend->to : 0);
+    if (blendTrack != nullptr) {
+        heading = std::pair<juce::String, juce::String>(juce::String(motion::findClip(project, blend->from)->name) + " into " + juce::String(motion::findClip(project, blend->to)->name), pictures ? "Blend" : "Crossfade");
+        owner.reset();
+        propertyInspector.setLead(pictures ? &blendPanel : nullptr, [this] { return blendPanel.preferredHeight(); });
+        propertyInspector.setTrail(nullptr, {});
+    }
     propertyInspector.setHeading(heading);
     propertyInspector.setTarget(editable ? selection : 0);
     effectStack.setOwner(owner, selection);

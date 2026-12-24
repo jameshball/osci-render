@@ -208,10 +208,23 @@ void MotionTimelineView::paintRow(juce::Graphics& g, int visible) {
     juce::Graphics::ScopedSaveState scope(g);
     g.reduceClipRegion(namesWidth, y, getWidth() - namesWidth, height);
     const auto opacity = !motion::trackIsAudible(project, tracks[static_cast<std::size_t>(index)]) ? 0.38f : 1.0f;
-    for (const auto& clip : tracks[static_cast<std::size_t>(index)].clips) {
+    const auto& track = tracks[static_cast<std::size_t>(index)];
+    const auto overlaps = track.overlaps(project.tempo());
+    for (const auto& clip : track.clips) {
         // Only clips in the repainted region: during playback, the playhead's strip.
         if (!g.clipRegionIntersects(clipBounds(clip, index))) { continue; }
-        paintClip(g, clip, tracks[static_cast<std::size_t>(index)], index, opacity);
+        auto own = juce::Range<float>(-1.0e7f, 1.0e7f);
+        for (const auto& overlap : overlaps) {
+            if (overlap.to == clip.id) { own.setStart(static_cast<float>(timeX(overlap.end))); }
+            if (overlap.from == clip.id) { own.setEnd(static_cast<float>(timeX(overlap.start))); }
+        }
+        paintClip(g, clip, track, index, opacity, own);
+    }
+    for (const auto& overlap : overlaps) {
+        const auto bounds = blendBounds(overlap, index);
+        if (!g.clipRegionIntersects(bounds)) { continue; }
+        const auto* into = motion::findClip(project, overlap.to);
+        if (into != nullptr) { paintBlend(g, {overlap, index, bounds}, clipColour(*into, track), opacity); }
     }
 }
 

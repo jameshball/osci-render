@@ -273,6 +273,8 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
             item->setAttribute("rate", exactNumber(clip.rate));
             if (clip.spatialPath) { item->setAttribute("spatialPath", true); }
             if (clip.quaternionRotation) { item->setAttribute("quaternionRotation", true); }
+            if (clip.blend.kind != ClipBlend {}.kind) { item->setAttribute("blend", blendKindNames[static_cast<std::size_t>(clip.blend.kind)]); }
+            if (clip.blend.pieces != ClipBlend {}.pieces) { item->setAttribute("blendPieces", clip.blend.pieces); }
             saveEffects(*item, clip.effects);
             saveProperties(*item, clip.properties);
             if (clip.luaBake != nullptr && clip.luaBake->archive.getSize() > 0) {
@@ -496,6 +498,15 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
             clip.rate = item->getDoubleAttribute("rate", 1);
             clip.spatialPath = item->getBoolAttribute("spatialPath", false);
             clip.quaternionRotation = item->getBoolAttribute("quaternionRotation", false);
+            if (item->hasAttribute("blend")) {
+                const auto kind = std::find(blendKindNames.begin(), blendKindNames.end(), item->getStringAttribute("blend").toStdString());
+                if (kind != blendKindNames.end()) {
+                    clip.blend.kind = static_cast<BlendKind>(kind - blendKindNames.begin());
+                } else {
+                    notes.note("Blend this version doesn't have, made a morph", clipName);
+                }
+            }
+            clip.blend.pieces = std::clamp(item->getIntAttribute("blendPieces", ClipBlend {}.pieces), 1, ClipBlend::mostPieces);
             const auto found = findAsset(assets, clip.asset);
             if (clip.composition != 0) {
                 if (clip.asset != 0 || !compositionIds.contains(clip.composition) || track.kind != TrackKind::visual) {
@@ -575,7 +586,7 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
                 notes.note("Clip timed past 24 hours or over 1000 times as fast", clipName);
                 continue;
             }
-            if (!track.insert(std::move(clip), project.tempo())) {
+            if (!track.insertBlending(std::move(clip), project.tempo())) {
                 notes.note("Clip that overlaps another on its track, or has no length", clipName);
             }
         }

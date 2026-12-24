@@ -1,4 +1,5 @@
 #include "HiddenLines.h"
+#include "BlendDrawing.h"
 
 namespace motion::hidden {
 namespace {
@@ -7,11 +8,13 @@ namespace {
 // their shadows, the surfaces drawn other than by their edges, what hides
 // and where surfaces cut through each other, the camera's hatching, each
 // clip's lines and the crossings kept where they show, the light on what is
-// kept, the frame made of it, and what mirrors show. One per frame.
+// kept, the frame made of it, and what mirrors show. One per frame, or while
+// clips blend one for each side of the blend.
 class Culler {
 public:
-    Culler(const PreparedComposition& composition, double time, Workspace& workspace, const std::atomic<bool>* cancel, const OtherEye* other)
-        : composition(composition), time(time), workspace(workspace), cancel(cancel), other(other), depth(workspace.depth), world(workspace.world), lights(workspace.lights), runs(workspace.runs), hiddenRuns(workspace.hiddenRuns), reach(composition.hiddenLineReach) {}
+    // `without`: clips left out as if they were not there, by index.
+    Culler(const PreparedComposition& composition, double time, Workspace& workspace, const std::atomic<bool>* cancel, const OtherEye* other, const std::vector<char>* without = nullptr)
+        : composition(composition), time(time), workspace(workspace), cancel(cancel), other(other), without(without), depth(workspace.depth), world(workspace.world), lights(workspace.lights), runs(workspace.runs), hiddenRuns(workspace.hiddenRuns), reach(composition.hiddenLineReach) {}
 
     // The frame, or none when `cancel` is set partway.
     std::unique_ptr<Frame> run() {
@@ -84,6 +87,7 @@ private:
     // is seen through.
     void gather() {
         for (std::size_t index = 0; index < composition.clips.size(); ++index) {
+            if (without != nullptr && (*without)[index] != 0) { continue; }
             const auto& clip = composition.clips[index];
             if (!clip.active(time) || !clip.visible(time) || clip.liveIdentity != nullptr || clip.source == nullptr) { continue; }
             const auto sourceFrame = clip.source->frameIndex(clip.localTime(time));
@@ -1226,6 +1230,7 @@ private:
     Workspace& workspace;
     const std::atomic<bool>* const cancel;
     const OtherEye* const other;
+    const std::vector<char>* const without;
     DepthBuffer& depth;
     std::vector<std::vector<std::optional<Vec3>>>& world;
     std::vector<LightView>& lights;
@@ -1280,7 +1285,90 @@ private:
 };
 }
 
+// A drawing, as bright as `gain` of it.
+static std::shared_ptr<const PreparedDrawing> dimmed(const PreparedDrawing& drawing, float gain) {
+    std::vector<std::unique_ptr<osci::Shape>> shapes;
+    std::vector<double> weights;
+    for (std::size_t index = 0; index < drawing.shapeCount(); ++index) {
+        auto* shape = drawing.shape(index);
+        if (shape == nullptr) { continue; }
+        shapes.push_back(std::make_unique<DimmedShape>(shape->clone(), gain));
+        weights.push_back(litWeight(gain));
+    }
+    return std::make_shared<const PreparedDrawing>(std::move(shapes), true, weights);
+}
+
 std::unique_ptr<Frame> cull(const PreparedComposition& composition, double time, Workspace& workspace, const std::atomic<bool>* cancel, const OtherEye* other) {
-    return Culler(composition, time, workspace, cancel, other).run();
+    std::vector<const PreparedBlend*> blending;
+    for (const auto& blend : composition.blends) {
+        if (blend.active(time)) { blending.push_back(&blend); }
+    }
+    if (blending.empty()) { return Culler(composition, time, workspace, cancel, other).run(); }
+    // Each side of a blend as it is without the other, so neither hides what
+    // the other is made of. Everything else is as the nearer side has it.
+    std::vector<char> leaving(composition.clips.size(), 0), coming(composition.clips.size(), 0);
+    for (const auto* blend : blending) {
+        for (const auto index : blend->from) { leaving[index] = 1; }
+        for (const auto index : blend->to) { coming[index] = 1; }
+    }
+    // One both leaving and coming (in blends one inside the other) stays.
+    for (std::size_t index = 0; index < leaving.size(); ++index) {
+        if (leaving[index] != 0 && coming[index] != 0) { leaving[index] = coming[index] = 0; }
+    }
+    auto first = Culler(composition, time, workspace, cancel, other, &coming).run();
+    if (first == nullptr) { return nullptr; }
+    auto second = Culler(composition, time, workspace, cancel, other, &leaving).run();
+    if (second == nullptr) { return nullptr; }
+    const auto later = blending.front()->share(time) > .5;
+    auto frame = std::make_unique<Frame>();
+    const auto merge = [&](std::vector<Frame::Entry> Frame::* list) {
+        auto& into = (*frame).*list;
+        for (auto& entry : (*first).*list) {
+            if (leaving[entry.clip] != 0 || !later) { into.push_back(std::move(entry)); }
+        }
+        for (auto& entry : (*second).*list) {
+            if (coming[entry.clip] != 0 || (later && leaving[entry.clip] == 0)) { into.push_back(std::move(entry)); }
+        }
+        std::stable_sort(into.begin(), into.end(), [](const auto& a, const auto& b) { return a.clip < b.clip; });
+    };
+    merge(&Frame::drawings);
+    merge(&Frame::reflections);
+    merge(&Frame::hatching);
+    const auto nothing = std::make_shared<const PreparedDrawing>(std::vector<std::unique_ptr<osci::Shape>> {});
+    for (const auto* blend : blending) {
+        if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) { return nullptr; }
+        const auto share = blend->share(time);
+        auto drawing = BlendDrawer(composition).draw(*blend, *frame, time);
+        // As much of the beam as each side takes, turning from one to the other.
+        const auto beamOf = [&](const std::vector<std::size_t>& clips) {
+            double most = 0;
+            for (const auto index : clips) {
+                const auto& clip = composition.clips[index];
+                if (clip.active(time) && clip.visible(time)) { most = std::max(most, clip.beam(time) * (composition.scope.xyOnly ? clip.opacity(time) : 1.0)); }
+            }
+            return most;
+        };
+        const auto beam = beamOf(blend->from) * (1 - share) + beamOf(blend->to) * share;
+        const auto within = [blend](std::size_t clip) {
+            return std::find(blend->from.begin(), blend->from.end(), clip) != blend->from.end() || std::find(blend->to.begin(), blend->to.end(), clip) != blend->to.end();
+        };
+        // The blend draws in place of all it is made of: what blended inside
+        // it, and each clip's own lines. What its mirrors show, and the
+        // camera's hatching on it, fade with the side they are on.
+        std::erase_if(frame->blends, [&](const auto& entry) { return within(entry.clip); });
+        std::erase_if(frame->drawings, [&](const auto& entry) { return within(entry.clip); });
+        for (const auto* side : {&blend->from, &blend->to}) {
+            for (const auto index : *side) { frame->drawings.push_back({index, nothing, 0}); }
+            const auto gain = static_cast<float>(side == &blend->from ? 1 - share : share);
+            for (auto* list : {&frame->reflections, &frame->hatching}) {
+                for (auto& entry : *list) {
+                    if (std::find(side->begin(), side->end(), entry.clip) != side->end() && entry.drawing != nullptr) { entry.drawing = dimmed(*entry.drawing, gain); }
+                }
+            }
+        }
+        std::sort(frame->drawings.begin(), frame->drawings.end(), [](const auto& a, const auto& b) { return a.clip < b.clip; });
+        if (!drawing->empty()) { frame->blends.push_back({blend->from.front(), std::move(drawing), 1, beam}); }
+    }
+    return frame;
 }
 }

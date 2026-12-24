@@ -194,6 +194,7 @@ struct PreparedComposition {
             if (index == 0) { return project; }
             return *definitions.at(stages[index - 1].clip->composition);
         };
+        std::map<std::vector<Id>, PreparedBlend> blendsByKey;
         const auto expanded = expandComposition(project, [&](const auto&, const auto& stages) {
             if (preparationError.isNotEmpty()) { return; }
             const auto& leaf = stages.back();
@@ -243,12 +244,32 @@ struct PreparedComposition {
                 light.specs = generator->parameters;
                 light.parameters = std::move(parameters);
                 item.source.reset();
+                for (const auto& blend : stageBlends(stages)) { item.fades.push_back(blend.edge); }
                 light.clip = std::move(item);
                 lights.push_back(std::move(light));
                 return;
             }
             item.light = generator != nullptr && generator->category == GeneratorCategory::light;
             item.rootEffects = carried;
+            // What it turns into or out of. A live source and a light only
+            // fade: what they are is not known ahead.
+            const auto turning = stageBlends(stages);
+            const auto addClip = [&](PreparedClip&& made) {
+                for (const auto& blend : turning) {
+                    if (blend.how.kind == BlendKind::fade || made.light || made.delayed || made.liveIdentity != nullptr) {
+                        made.fades.push_back(blend.edge);
+                        continue;
+                    }
+                    auto& joined = blendsByKey[blend.key];
+                    joined.start = blend.edge.start;
+                    joined.end = blend.edge.end;
+                    joined.kind = blend.how.kind;
+                    joined.pieces = blend.how.pieces;
+                    joined.depth = blend.key.size();
+                    (blend.edge.in ? joined.to : joined.from).push_back(clips.size());
+                }
+                clips.push_back(std::move(made));
+            };
             // One clip for each copy the effects on it make together, the
             // first (copy 0 of each) first: a clip with none is one.
             std::vector<int> counts;
@@ -261,7 +282,7 @@ struct PreparedComposition {
                 total *= count;
             }
             if (total <= 1) {
-                clips.push_back(std::move(item));
+                addClip(std::move(item));
                 return;
             }
             for (int copy = 0; copy < total; ++copy) {
@@ -276,27 +297,34 @@ struct PreparedComposition {
                     ++which;
                     made.delayed = made.delayed || (effect.kind == EffectKind::delay && effect.copy > 0);
                 });
-                clips.push_back(std::move(made));
+                addClip(std::move(made));
             }
         }, cancel);
+        for (auto& [key, blend] : blendsByKey) {
+            if (!blend.from.empty() && !blend.to.empty()) { blends.push_back(std::move(blend)); }
+        }
+        // What is inside a clip blends before the clip does.
+        std::stable_sort(blends.begin(), blends.end(), [](const auto& a, const auto& b) { return a.depth > b.depth; });
         if (!expanded) { preparationError = expanded.error; }
         if (preparationError.isNotEmpty()) {
             clips.clear();
             lights.clear();
+            blends.clear();
         }
         // Frames in which something solid hides lines, that lights light, in
         // which something reflects, a surface draws itself other than by its
-        // edges, or a camera hatches, are baked off the render thread.
+        // edges, a camera hatches, or a clip turns into another, are baked off
+        // the render thread.
         const auto hides = std::any_of(clips.begin(), clips.end(), [](const auto& clip) { return !clip.light && clip.mayBeSolid(); });
         const auto reflective = std::any_of(clips.begin(), clips.end(), [](const auto& clip) { return !clip.light && clip.mayReflect(); });
         const auto restyled = std::any_of(clips.begin(), clips.end(), [](const auto& clip) { return !clip.light && clip.mayRestyle(); });
         const auto hatches = std::any_of(cameras.begin(), cameras.end(), [](const auto& camera) { return camera.mayHatch(); });
-        if (purpose == CompositionPurpose::signal && preparationError.isEmpty() && (hides || !lights.empty() || reflective || restyled || hatches)) {
+        if (purpose == CompositionPurpose::signal && preparationError.isEmpty() && (hides || !lights.empty() || reflective || restyled || hatches || !blends.empty())) {
             hiddenLines = std::make_shared<hidden::Bake>(std::make_shared<const Project>(project), project.frameRate, project.duration, reach, sampleRate);
             // The beam's rate sizes hatching, and what simplifying leaves for
             // it to draw: without them, any rate bakes the same.
             const auto simplifies = std::any_of(clips.begin(), clips.end(), [](const auto& clip) { return !clip.light && clip.maySimplify(); });
-            hiddenLines->settings = {.hides = hides, .lights = !lights.empty(), .reflects = reflective, .restyles = restyled, .hatches = hatches, .beamRate = hatches || simplifies ? beamRate : 0.0, .scope = project.scope};
+            hiddenLines->settings = {.hides = hides, .lights = !lights.empty(), .reflects = reflective, .restyles = restyled, .hatches = hatches, .blends = !blends.empty(), .beamRate = hatches || simplifies ? beamRate : 0.0, .scope = project.scope};
             hiddenLines->loudness = loudness;
         }
     }
@@ -487,6 +515,9 @@ public:
     juce::String preparationError;
     PreparedSoundtrack soundtrack;
     std::vector<PreparedClip> clips;
+    // Clips that turn into others where they overlap (those that only fade
+    // say so themselves), what is inside others first.
+    std::vector<PreparedBlend> blends;
     std::vector<PreparedLight> lights;
     std::vector<PreparedCamera> cameras;
     // What the Scope shows (wider than the frame on a wide canvas), which

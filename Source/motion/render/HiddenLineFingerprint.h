@@ -21,7 +21,11 @@ public:
         const auto* camera = composition.activeCamera(time);
         // Hatching, as reflections do, bakes the colours it is drawn in.
         const auto hatching = camera != nullptr ? camera->hatching(time) : 0.0;
-        colours = composition.reflects(time) || hatching > 0;
+        const auto blending = std::any_of(composition.blends.begin(), composition.blends.end(), [time](const PreparedBlend& blend) { return blend.active(time); });
+        colours = composition.reflects(time) || hatching > 0 || blending;
+        for (const auto& blend : composition.blends) {
+            if (blend.active(time)) { add(static_cast<double>(blend.kind), static_cast<double>(blend.pieces), blend.start, blend.end, blend.share(time)); }
+        }
         add(camera != nullptr ? static_cast<double>(camera - composition.cameras.data()) : -1.0);
         if (camera != nullptr) {
             add(hatching, hatching > 0 ? static_cast<double>(camera->hatchDetail(time)) : 0.0);
@@ -57,7 +61,7 @@ public:
             add(drawing != nullptr ? static_cast<double>(drawing->serial()) : -2.0 - static_cast<double>(frame), points != nullptr ? static_cast<double>(points->serial()) : 0.0);
             // A copy Delay makes is posed as the clip was a moment before.
             const auto drawn = clip.drawnAt(time);
-            add(clip.echoBrightness(time));
+            add(clip.brightness(time));
             addStage(clip, drawn);
             for (const auto& ancestor : clip.ancestors) { addStage(ancestor, drawn); }
             addEffects(clip.rootEffects, drawn);

@@ -1,0 +1,78 @@
+#pragma once
+
+#include "../model/CompositionExpansion.h"
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <map>
+#include <numbers>
+#include <optional>
+#include <vector>
+
+// Clips that overlap on a track, as they blend: found while a composition is
+// prepared, wherever in it they are.
+namespace motion {
+// How far through a blend its picture is, 0 to 1: it eases in and out.
+inline double easeBlend(double progress) {
+    const auto p = std::clamp(progress, 0.0, 1.0);
+    return p * p * (3 - 2 * p);
+}
+
+// A clip coming in, or going out, where it blends with another: in main time.
+struct BlendEdge {
+    double start = 0, end = 0;
+    bool in = false;
+    double share(double time) const {
+        const auto progress = end > start ? (time - start) / (end - start) : 1.0;
+        return easeBlend(in ? progress : 1 - progress);
+    }
+    // For sound: as loud together as each is alone.
+    double loudness(double time) const {
+        const auto progress = end > start ? std::clamp((time - start) / (end - start), 0.0, 1.0) : 1.0;
+        return std::sin((in ? progress : 1 - progress) * std::numbers::pi / 2);
+    }
+};
+
+// A stage's blends with the clips either side of it, and which each is: the
+// placements holding it, then the two clips, so every clip under either side
+// finds the same one.
+struct StageBlend {
+    BlendEdge edge;
+    ClipBlend how;
+    std::vector<Id> key;
+};
+
+// Every blend the stages of a leaf take part in, outermost first. A blend
+// that started before what holds it, or ends after, keeps its own length.
+inline std::vector<StageBlend> stageBlends(const std::vector<CompositionStage>& stages) {
+    std::vector<StageBlend> found;
+    std::vector<Id> path;
+    for (const auto& stage : stages) {
+        if (stage.track->clips.size() > 1) {
+            for (const auto& overlap : stage.track->overlaps(stage.tempo)) {
+                const auto in = overlap.to == stage.clip->id;
+                if (!in && overlap.from != stage.clip->id) { continue; }
+                const auto to = std::find_if(stage.track->clips.begin(), stage.track->clips.end(), [&overlap](const Clip& clip) { return clip.id == overlap.to; });
+                StageBlend blend {{stage.scopeClock.projectTime(overlap.start), stage.scopeClock.projectTime(overlap.end), in}, to->blend, path};
+                blend.key.push_back(overlap.from);
+                blend.key.push_back(overlap.to);
+                found.push_back(std::move(blend));
+            }
+        }
+        path.push_back(stage.clip->id);
+    }
+    return found;
+}
+
+// Two clips, each every clip drawn under it, as one turns into the other.
+struct PreparedBlend {
+    double start = 0, end = 0;
+    BlendKind kind = BlendKind::morph;
+    int pieces = ClipBlend {}.pieces;
+    // How many placements hold it: what is inside blends first.
+    std::size_t depth = 0;
+    std::vector<std::size_t> from, to;
+    bool active(double time) const { return time >= start && time < end && !from.empty() && !to.empty(); }
+    double share(double time) const { return easeBlend((time - start) / (end - start)); }
+};
+}

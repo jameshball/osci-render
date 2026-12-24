@@ -1,0 +1,240 @@
+#include <JuceHeader.h>
+#include "../Source/motion/model/Document.h"
+#include "../Source/motion/import/SourceDecoding.h"
+#include "../Source/motion/render/BeamRenderer.h"
+#include "../Source/motion/render/HiddenLineBaker.h"
+#include "../Source/motion/render/HiddenLines.h"
+
+// Two clips that overlap on a track: one turns into the other, fades into it
+// or is rubbed out as it is drawn.
+class MotionBlendTest : public juce::UnitTest {
+public:
+    MotionBlendTest() : juce::UnitTest("Motion blends", "Motion") {}
+
+    void runTest() override {
+        beginTest("A clip may overlap the one either side of it, no more");
+        {
+            const motion::Tempo tempo(120);
+            motion::Track track;
+            expect(track.insert(clipAt(1, 0, 4), tempo) && track.insert(clipAt(2, 4, 4), tempo));
+            expect(!track.insert(clipAt(3, 7, 4), tempo), "adding a clip never overlaps by accident");
+            expect(track.insertBlending(clipAt(3, 7, 4), tempo), "but a drag may put it over the end of another");
+            expect(!track.insertBlending(clipAt(4, 5, 1), tempo), "not inside one");
+            expect(!track.insertBlending(clipAt(4, 7.5, 6), tempo), "nor with three at once");
+            expect(!track.insertBlending(clipAt(4, 7, 9), tempo), "nor starting with another");
+            const auto overlaps = track.overlaps(tempo);
+            expect(overlaps.size() == 1 && overlaps[0].from == 2 && overlaps[0].to == 3 && overlaps[0].start == 7 && overlaps[0].end == 8);
+            expect(track.sortClips(tempo) == std::optional(11.0));
+            const std::vector<motion::Id> others {9};
+            expect(!track.insertBlending(clipAt(5, 10, 4), tempo, &others) && track.insertBlending(clipAt(5, 10, 4), tempo), "or only with clips named");
+            expect(motion::rippleTrim(track, 2, false, 1, tempo), "a ripple trim carries what blends along");
+            expect(near(track.overlaps(tempo)[0].end - track.overlaps(tempo)[0].start, 1), "for as long");
+        }
+
+        beginTest("Clips blend at a join, change how, part again, and undo");
+        {
+            Made made;
+            auto& document = made.document;
+            std::vector<motion::Id> blended;
+            expect(document.blendClips({made.first}, 1, blended).failed(), "both clips of a join");
+            expect(document.blendClips({made.first, made.second}, 1, blended).wasOk());
+            expect(blended == std::vector<motion::Id> {made.second});
+            const auto overlap = only(document);
+            expect(near(overlap.start, 2.5) && near(overlap.end, 3.5), "half either side of the join");
+            const auto timing = motion::findClip(document.project(), made.second)->timing(document.project().tempo());
+            expect(near(timing.localTime(3), 0), "what the second clip shows stays where it was");
+            expect(document.setClipBlend(made.second, {motion::BlendKind::draw, 900}).wasOk());
+            expect(motion::findClip(document.project(), made.second)->blend == (motion::ClipBlend {motion::BlendKind::draw, motion::ClipBlend::mostPieces}), "pieces kept in range");
+
+            juce::UndoManager other;
+            motion::Document reopened(other);
+            expect(reopened.load(document.save()).wasOk());
+            expect(only(reopened).to == made.second && motion::findClip(reopened.project(), made.second)->blend.kind == motion::BlendKind::draw, "saved and opened again");
+
+            expect(document.removeBlend(made.second).wasOk() && overlaps(document).empty());
+            expect(near(motion::findClip(document.project(), made.first)->timing(document.project().tempo()).end(), 3), "they meet halfway through it");
+            expect(made.undo.undo());
+            expect(overlaps(document).size() == 1);
+
+            std::vector<motion::Id> copies;
+            expect(document.duplicateClips({made.first, made.second}, copies).wasOk() && overlaps(document).size() == 2, "copies of both blend too");
+            expect(document.removeClips({made.first, made.second}, true).wasOk() && overlaps(document).size() == 1, "and closing up after them leaves the copies blending");
+        }
+
+        beginTest("A morph starts as the first picture and ends as the second");
+        {
+            const auto project = blending(motion::BlendKind::morph);
+            const motion::PreparedComposition prepared(project);
+            expect(prepared.hiddenLines != nullptr && prepared.blends.size() == 1);
+            const auto first = pictureOf(prepared, 0, 1.5), second = pictureOf(prepared, 1, 3.5);
+            const auto starting = blendAt(prepared, 2.0001), ending = blendAt(prepared, 3.9999), middle = blendAt(prepared, 3);
+            expect(starting.size() > 100 && ending.size() > 100 && middle.size() > 100);
+            // Points are up to a hundredth apart along the lines.
+            expect(farthest(starting, first) < .006 && farthest(first, starting) < .006, "all of the first, and nothing else");
+            expect(farthest(ending, second) < .006 && farthest(second, ending) < .006, "all of the second, and nothing else");
+            expect(farthest(middle, first) > .03 && farthest(middle, second) > .03, "and neither half way");
+            // Nothing jumps from one frame to the next.
+            auto before = blendAt(prepared, 2.0001);
+            for (double time = 2.0 + 1.0 / 60; time < 4; time += 1.0 / 60) {
+                auto now = blendAt(prepared, time);
+                expect(farthest(now, before) < .05, "steady at " + juce::String(time));
+                before = std::move(now);
+            }
+        }
+
+        beginTest("The beam draws the blend in place of both clips");
+        {
+            for (const auto kind : {motion::BlendKind::morph, motion::BlendKind::draw}) {
+                motion::PreparedComposition prepared(blending(kind));
+                std::atomic<bool> cancel {false};
+                motion::hidden::Baker::bakeAll(*prepared.hiddenLines, 48000, cancel);
+                motion::BeamRenderer beam;
+                beam.planCycle(prepared, 3, 192000);
+                expectEquals(static_cast<int>(beam.plannedLayers()), 1, "one picture");
+                beam.planCycle(prepared, 1, 192000);
+                expectEquals(static_cast<int>(beam.plannedLayers()), 1, "the first alone before it");
+            }
+        }
+
+        beginTest("A fade dims one clip as it brightens the other");
+        {
+            const motion::PreparedComposition prepared(blending(motion::BlendKind::fade));
+            expect(prepared.blends.empty());
+            const auto& first = prepared.clips[0];
+            const auto& second = prepared.clips[1];
+            expect(near(first.brightness(1), 1) && near(first.brightness(3), .5) && near(second.brightness(3), .5) && near(second.brightness(5), 1));
+            expect(first.visible(2.5) && !second.visible(2.0), "the second shows nothing as it starts");
+            expect(near(first.brightness(2.5) + second.brightness(2.5), 1));
+        }
+
+        beginTest("Clips of a composition placed in another blend there");
+        {
+            juce::UndoManager undo;
+            motion::Document document(undo);
+            const auto project = blending(motion::BlendKind::morph);
+            document.reset(project);
+            motion::Id instance = 0;
+            expect(document.createComposition({project.tracks[0].clips[0].id, project.tracks[0].clips[1].id}, "Inside", instance).wasOk());
+            const motion::PreparedComposition prepared(document.project());
+            expect(prepared.blends.size() == 1 && near(prepared.blends[0].start, 2) && near(prepared.blends[0].end, 4));
+            expect(blendAt(prepared, 3).size() > 100);
+        }
+
+        beginTest("A tempo change can't make clips blend that didn't");
+        {
+            juce::UndoManager undo;
+            motion::Document document(undo);
+            {
+                motion::Project project;
+                project.assets = {generator(1, "rose")};
+                project.duration = 12;
+                project.bpm = 120;
+                motion::Track track;
+                track.id = 50;
+                auto beats = clipAt(51, 0, 4);
+                beats.timeBase = motion::ClipTimeBase::beats;
+                beats.duration = 8;
+                track.clips = {beats, clipAt(52, 4, 4)};
+                project.tracks = {track};
+                document.reset(std::move(project));
+            }
+            expect(document.changeTempo(100).failed());
+            expect(document.changeTempo(140).wasOk());
+        }
+    }
+
+private:
+    static bool near(double a, double b) { return std::abs(a - b) < 1.0e-6; }
+    static motion::Clip clipAt(motion::Id id, double start, double duration) {
+        motion::Clip clip;
+        clip.id = id;
+        clip.asset = 1;
+        clip.name = "Clip " + std::to_string(id);
+        clip.start = start;
+        clip.duration = duration;
+        clip.properties = motion::defaultProperties(motion::objectPropertySpecs);
+        return clip;
+    }
+    static std::shared_ptr<motion::Asset> generator(motion::Id id, const char* name) {
+        auto asset = std::make_shared<motion::Asset>();
+        asset->id = id;
+        asset->name = name;
+        asset->extension = juce::String(motion::generatorExtension.data(), motion::generatorExtension.size());
+        asset->data.append(name, std::strlen(name));
+        const auto decoded = motion::decodeAsset(*asset, nullptr, nullptr, juce::File());
+        jassert(decoded.wasOk());
+        juce::ignoreUnused(decoded);
+        return asset;
+    }
+    // A rose for two seconds, two turning into a star, and the star.
+    static motion::Project blending(motion::BlendKind kind) {
+        motion::Project project;
+        project.duration = 6;
+        project.assets = {generator(1, "rose"), generator(2, "star")};
+        auto first = clipAt(11, 0, 4), second = clipAt(12, 2, 4);
+        second.asset = 2;
+        second.blend.kind = kind;
+        motion::Track track;
+        track.id = 10;
+        track.name = "Shapes";
+        track.clips = {first, second};
+        project.tracks = {track};
+        return project;
+    }
+    // The two end to end, in a document.
+    struct Made {
+        juce::UndoManager undo;
+        motion::Document document {undo};
+        motion::Id first = 11, second = 12;
+        Made() {
+            auto project = blending(motion::BlendKind::morph);
+            project.duration = 12;
+            project.tracks.change(0).clips[0].duration = 3;
+            project.tracks.change(0).clips[1].start = 3;
+            project.tracks.change(0).clips[1].duration = 3;
+            document.reset(std::move(project));
+        }
+    };
+    static std::vector<motion::Track::Overlap> overlaps(const motion::Document& document) { return document.project().tracks[0].overlaps(document.project().tempo()); }
+    motion::Track::Overlap only(const motion::Document& document) {
+        const auto found = overlaps(document);
+        expectEquals(static_cast<int>(found.size()), 1);
+        return found.empty() ? motion::Track::Overlap {} : found.front();
+    }
+
+    using Points = std::vector<motion::Vec3>;
+    static void addPoints(Points& points, const motion::PreparedDrawing& drawing, const std::function<motion::Vec3(const osci::Point&)>& place) {
+        for (std::size_t index = 0; index < drawing.shapeCount(); ++index) {
+            auto* shape = drawing.shape(index);
+            const auto steps = std::max(1, static_cast<int>(std::ceil(shape->length() / .01)));
+            for (int step = 0; step <= steps; ++step) { points.push_back(place(shape->nextVector(static_cast<float>(step) / static_cast<float>(steps)))); }
+        }
+    }
+    static Points pictureOf(const motion::PreparedComposition& prepared, std::size_t index, double time) {
+        Points points;
+        const auto& clip = prepared.clips[index];
+        addPoints(points, *clip.source->drawingAt(clip.source->frameIndex(clip.localTime(time))), [&](const osci::Point& point) { return *prepared.worldPoint(clip, point, time); });
+        return points;
+    }
+    static Points blendAt(const motion::PreparedComposition& prepared, double time) {
+        motion::hidden::Workspace workspace;
+        const auto frame = motion::hidden::cull(prepared, time, workspace);
+        Points points;
+        for (const auto& blend : frame->blends) {
+            addPoints(points, *blend.drawing, [](const osci::Point& point) { return motion::Vec3 {point.x, point.y, point.z}; });
+        }
+        return points;
+    }
+    // How far any point of `from` is from the nearest of `to`.
+    static double farthest(const Points& from, const Points& to) {
+        double worst = 0;
+        for (const auto& point : from) {
+            auto nearest = 1.0e9;
+            for (const auto& other : to) { nearest = std::min(nearest, (point - other).length()); }
+            worst = std::max(worst, nearest);
+        }
+        return worst;
+    }
+};
+
+static MotionBlendTest motionBlendTest;

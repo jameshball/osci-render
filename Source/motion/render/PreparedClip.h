@@ -5,6 +5,7 @@
 #include "../model/PreparedSource.h"
 #include "../model/ColourSpace.h"
 #include "../live/LiveSourceFrames.h"
+#include "ClipBlends.h"
 #include "PreparedEffects.h"
 #include "TimeCache.h"
 #include <algorithm>
@@ -334,6 +335,10 @@ struct PreparedClip : PreparedClipStage {
     // A copy Delay makes, drawn as the clip was a moment before.
     bool delayed = false;
 
+    // Where it fades into, or out of, a clip it blends with (or what holds it
+    // does), in main time.
+    std::vector<BlendEdge> fades;
+
     // The composition's own effects, carried here (after its nested
     // placements') when one of them makes copies, so each copy is a clip.
     std::vector<PreparedEffect> rootEffects;
@@ -382,10 +387,15 @@ struct PreparedClip : PreparedClipStage {
         eachEffectAt(time, [&](const PreparedEffect& effect, double at) { lag += effect.lagAt(at); });
         return time - lag;
     }
-    // How bright a copy Delay makes is at a time; any other clip, fully.
-    double echoBrightness(double time) const {
-        if (!delayed) { return 1; }
+    // How bright a clip is at a time beside its own opacity: less as it fades
+    // into another, or for a copy Delay makes, the later it is.
+    double brightness(double time) const {
         double brightness = 1;
+        if (!fades.empty()) {
+            const auto at = drawnAt(time);
+            for (const auto& fade : fades) { brightness *= fade.share(at); }
+        }
+        if (!delayed) { return brightness; }
         eachEffectAt(time, [&](const PreparedEffect& effect, double at) { brightness *= effect.fadeAt(at); });
         return brightness;
     }
@@ -413,7 +423,7 @@ struct PreparedClip : PreparedClipStage {
     // Whether the beam draws it at all: opacity dims a clip through its
     // colour, and only a fully transparent one gives up its beam time.
     bool visible(double time) const {
-        bool shown = !hasCopies || (copyShows(time) && echoBrightness(time) > 0);
+        bool shown = (!hasCopies || copyShows(time)) && brightness(time) > 0;
         eachLayer(drawnAt(time), [&](const auto& layer, double at) { shown = shown && TransformPose::opacityAt(layer, at) > 0 && TransformPose::beamAt(layer, at) > 0; });
         return shown;
     }
@@ -428,7 +438,7 @@ struct PreparedClip : PreparedClipStage {
     // placements'. It dims its colour; on a display with no brightness
     // input (XY only), its share of the beam's time instead.
     double opacity(double time) const {
-        double value = echoBrightness(time);
+        double value = brightness(time);
         eachLayer(drawnAt(time), [&](const auto& layer, double at) { value *= TransformPose::opacityAt(layer, at); });
         return std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 1.0;
     }
@@ -503,9 +513,9 @@ struct PreparedClip : PreparedClipStage {
         point = processStage(point, at);
         for (const auto& ancestor : ancestors) { point = ancestor.processStage(point, at); }
         point = applyEffects(rootEffects, point, at);
-        if (!delayed) { return point; }
-        const auto brightness = static_cast<float>(echoBrightness(time));
-        return point.withColour(point.r * brightness, point.g * brightness, point.b * brightness);
+        if (!delayed && fades.empty()) { return point; }
+        const auto gain = static_cast<float>(brightness(time));
+        return point.withColour(point.r * gain, point.g * gain, point.b * gain);
     }
 };
 }

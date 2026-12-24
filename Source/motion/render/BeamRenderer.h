@@ -58,9 +58,11 @@ public:
         // The vector drawing drawn (hidden lines removed, when baked); none
         // for point frames.
         const PreparedDrawing* drawing = nullptr;
-        // Its points are in the scene already: what a mirror shows, or the
-        // camera's hatching.
+        // Its points are in the scene already: what a mirror shows, the
+        // camera's hatching, or clips turning into others.
         bool world = false;
+        // Traced by its strokes' ends and evenly by length (see finishPlan).
+        bool even = false;
         // Whether its drawing is traced stroke by stroke (complete strokes
         // where they fit), or else by phase (a point source's runs).
         bool floored = true;
@@ -184,8 +186,11 @@ private:
         // Fewer samples that still reach every stroke's ends.
         std::int64_t coarse = 2;
         // Points in the scene, placed by the camera alone: what a mirror
-        // shows, or the camera's hatching.
+        // shows, the camera's hatching, or clips turning into others.
         bool world = false;
+        // What a mirror shows, or hatching: the first simplified when a cycle
+        // can't fit everything.
+        bool yields = false;
         // Traced stroke by stroke (see Segment::floored).
         bool floored = true;
         // Its colour at full brightness, for an XY-only display.
@@ -293,8 +298,17 @@ private:
                 const auto& drawing = *entry.drawing;
                 const auto blanking = !composition.scope.xyOnly;
                 measure(composition, {.clip = &clip, .source = nullptr, .frame = 0, .length = 0, .start = {}, .end = {}, .minimum = std::max<std::int64_t>(2, drawing.minimumTraversalSamples(blanking)), .share = share,
-                    .drawing = &drawing, .shown = 1, .coarse = std::max<std::int64_t>(2, drawing.coarseTraversalSamples(blanking)), .world = true});
+                    .drawing = &drawing, .shown = 1, .coarse = std::max<std::int64_t>(2, drawing.coarseTraversalSamples(blanking)), .world = true, .yields = true});
             }
+        }
+        // Clips part way through turning into others, as any clip's lines.
+        for (std::size_t index = 0; baked != nullptr && index < baked->blends.size() && layerCount < maximumLayers; ++index) {
+            const auto& entry = baked->blends[index];
+            if (entry.clip >= composition.clips.size() || !(entry.share > 0)) { continue; }
+            const auto& drawing = *entry.drawing;
+            const auto blanking = !composition.scope.xyOnly;
+            measure(composition, {.clip = &composition.clips[entry.clip], .source = nullptr, .frame = 0, .length = 0, .start = {}, .end = {}, .minimum = std::max<std::int64_t>(2, drawing.minimumTraversalSamples(blanking)), .share = entry.share,
+                .drawing = &drawing, .shown = 1, .coarse = std::max<std::int64_t>(2, drawing.coarseTraversalSamples(blanking)), .world = true});
         }
         finishPlan(composition, first, end, rate);
     }
@@ -373,7 +387,7 @@ private:
         // fitted the cycle or not it would switch between its corners and its
         // length and flash.
         for (std::size_t i = 0; i < layerCount; ++i) {
-            if (items[i].world && items[i].coarse < floors[i]) { floors[i] = items[i].coarse; }
+            if (items[i].yields && items[i].coarse < floors[i]) { floors[i] = items[i].coarse; }
         }
         // The jumps between layers in travel order: the order stays as it
         // is while floors ease, and only the last layers drop, so each is
@@ -394,7 +408,7 @@ private:
             // it can be before anything it shows is.
             bool eased = false;
             for (const auto reflectionsOnly : {true, false}) {
-                const auto yields = [&](std::size_t i) { return !reflectionsOnly || items[i].world; };
+                const auto yields = [&](std::size_t i) { return !reflectionsOnly || items[i].yields; };
                 // The heaviest that can make do with its strokes' ends.
                 std::size_t heaviest = layerCount;
                 for (std::size_t i = 0; i < layerCount; ++i) {
@@ -571,7 +585,7 @@ private:
             const auto& layer = items[i];
             if (layer.coarse > counts[i]) { planSimplified = true; }
             push({.kind = Kind::draw, .first = cursor, .count = counts[i], .clip = layer.clip, .source = layer.source, .frame = layer.frame, .reversed = reversedFlags[i],
-                .from = layer.start, .to = layer.end, .drawing = layer.drawing, .world = layer.world, .floored = layer.floored, .gain = gains[i], .hue = layer.hue});
+                .from = layer.start, .to = layer.end, .drawing = layer.drawing, .world = layer.world, .even = layer.yields, .floored = layer.floored, .gain = gains[i], .hue = layer.hue});
             cursor += counts[i];
         }
         hold(exitOf(layerCount - 1), dwell, layerCount - 1);
@@ -743,7 +757,7 @@ private:
                 const auto* drawing = segment.drawing;
                 osci::Point raw;
                 if (drawing != nullptr && segment.floored && drawing->coarseTraversalSamples() > 0 && n >= 3) {
-                    raw = drawing->sampleTraversal(step, n, segment.world, &segment.cursor, !composition.scope.xyOnly);
+                    raw = drawing->sampleTraversal(step, n, segment.even, &segment.cursor, !composition.scope.xyOnly);
                 } else {
                     const auto span = n > 1 ? 1.0 / static_cast<double>(n - 1) : 1.0;
                     raw = drawing != nullptr ? drawing->sample(static_cast<double>(step) * span, span) : segment.source->sampleFrame(segment.frame, static_cast<double>(step) * span, span);

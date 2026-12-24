@@ -71,7 +71,8 @@ public:
             auto b = f.clip(f.second)->timing(tempo);
             a.moveTo(3);
             b.moveTo(7);
-            // Moving the first clip alone would overlap the second one.
+            a.setDuration(4);
+            // Changing the first clip alone would cover the second one.
             expect(f.document.setClipTiming(f.first, a).failed());
             expect(f.document.setClipTimings({{f.first, a}, {f.second, b}}).wasOk());
             expectEquals(f.clip(f.first)->start, 3.0);
@@ -80,9 +81,10 @@ public:
             expect(f.undo.undo());
             expectEquals(f.clip(f.first)->start, 0.0);
             expectEquals(f.clip(f.second)->start, 4.0);
+            a.setDuration(4);
             b.moveTo(4);
             const auto description = f.undo.getUndoDescription();
-            expect(f.document.setClipTimings({{f.first, a}, {f.second, b}}).failed(), "Overlapping results are rejected");
+            expect(f.document.setClipTimings({{f.first, a}, {f.second, b}}).failed(), "Results that cover a clip are rejected");
             expectEquals(f.clip(f.first)->start, 0.0);
             expect(f.undo.getUndoDescription() == description, "A rejected batch adds no undo step");
         }
@@ -105,7 +107,7 @@ public:
             fine.setDuration(60);
             expect(f.document.setClipTiming(f.second, fine).wasOk(), "a long, fast clip within the limits");
         }
-        beginTest("Nudged clips move together, presses in a row one undo step, never onto another or before the start");
+        beginTest("Nudged clips move together, presses in a row one undo step, never covering another or before the start");
         {
             Fixture f; f.initialise();
             const auto description = f.undo.getUndoDescription();
@@ -116,7 +118,7 @@ public:
             expectEquals(f.clip(f.first)->start, 1.0);
             expectEquals(f.clip(f.second)->start, 5.0);
             expect(f.undo.getUndoDescription() == "Nudge 2 clips");
-            expect(f.document.nudgeClips({f.first}, 2.5).failed(), "A clip can't land on another");
+            expect(f.document.nudgeClips({f.first}, 4).failed(), "A clip can't cover another");
             expectEquals(f.clip(f.first)->start, 1.0);
             expect(f.undo.undo());
             expectEquals(f.clip(f.first)->start, 0.0);
