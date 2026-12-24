@@ -857,8 +857,12 @@
         <FILE id="MotCameraH" name="Camera.h" compile="0" resource="0" file="Source/motion/live/Camera.h"/>
         <FILE id="MotCameraMac" name="Camera_mac.mm" compile="1" resource="0"
               file="Source/motion/live/Camera_mac.mm"/>
-        <FILE id="MotCameraOther" name="Camera_other.cpp" compile="1" resource="0"
-              file="Source/motion/live/Camera_other.cpp"/>
+        <FILE id="MotCameraThr" name="CameraThread.h" compile="0" resource="0"
+              file="Source/motion/live/CameraThread.h"/>
+        <FILE id="MotCameraLin" name="Camera_linux.cpp" compile="1" resource="0"
+              file="Source/motion/live/Camera_linux.cpp"/>
+        <FILE id="MotCameraWin" name="Camera_windows.cpp" compile="1" resource="0"
+              file="Source/motion/live/Camera_windows.cpp"/>
         <FILE id="MotGrabCursorC" name="GrabCursor.cpp" compile="1" resource="0"
               file="Source/motion/ui/GrabCursor.cpp"/>
         <FILE id="MotGrabCursorH" name="GrabCursor.h" compile="0" resource="0"

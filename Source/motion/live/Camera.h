@@ -28,8 +28,8 @@ enum class State {
     failed
 };
 
-// One picture: four bytes a pixel, blue first, rows top first and `stride`
-// bytes apart. Good only during the call.
+// One picture: four bytes a pixel, blue first (the fourth means nothing), rows
+// top first and `stride` bytes apart. Good only during the call.
 struct Picture {
     const std::uint8_t* pixels = nullptr;
     int width = 0, height = 0;

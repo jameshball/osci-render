@@ -414,13 +414,18 @@ MotionLiveSourcePanel::Picture MotionEditor::livePicture(motion::Id id) {
         case State::refused:
 #if JUCE_MAC
             picture.name = "macOS is blocking the camera";
-#else
+#elif JUCE_WINDOWS
             picture.name = "Windows is blocking the camera";
+#else
+            picture.name = "You don't have permission to use it";
 #endif
             picture.is = Picture::Is::problem;
             picture.chooses = false;
+#if !JUCE_LINUX
+            // Linux has no page of settings to send anyone to.
             picture.turnsOff = false;
             picture.allows = true;
+#endif
             break;
         case State::unplugged: picture.detail = "unplugged"; break;
         case State::busy: picture.detail = "in use by another app"; break;
