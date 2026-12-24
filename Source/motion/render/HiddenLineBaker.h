@@ -152,6 +152,7 @@ private:
     template <typename Next>
     static void run(Bake& bake, double sampleRate, Next&& next, const std::atomic<bool>& cancel) {
         if (cancel.load()) { return; }
+        const PreparedPointFrames::Waiting waiting;
         // A worker that fails gives its frames up, drawn whole, so the bake
         // still finishes.
         const auto giveUp = [&bake, &next](std::optional<std::size_t> frame) {

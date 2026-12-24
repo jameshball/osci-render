@@ -5,6 +5,7 @@
 #include "ScopeRender.h"
 #include "PropertyReference.h"
 #include "../export/SignalExporter.h"
+#include "../import/VideoSourcePreparer.h"
 #include "../../video/VideoEncodingConstants.h"
 
 // osci-motion on the command line: projects drawn offline exactly as Export
@@ -120,7 +121,6 @@ void writePreviews(const juce::File& video, const std::vector<double>& times, co
     say("Sheet " + file.getFullPathName());
 }
 
-// A video of the project as Export makes it, rendered by the app.
 // The kind of file a project's video goes in, as its codec has it (ProRes
 // in a .mov, as a transparent one always is), with the dot.
 juce::String videoExtension(const juce::File& project) {
@@ -144,6 +144,7 @@ juce::String videoExtension(const juce::File& project) {
     return "." + juce::String(VideoEncodingConstants::getVideoCodecInfo(static_cast<VideoCodec>(known ? codec : 0)).defaultFileExtension);
 }
 
+// A video of the project as Export makes it, rendered by the app.
 juce::File renderVideo(const juce::ArgumentList& args, const juce::File& project, const juce::File& destination, const std::vector<double>& stills = {}) {
     say("Rendering " + project.getFileName() + (stills.empty() ? juce::String() : " (" + juce::String(static_cast<int>(stills.size())) + " stills)") + " with the app...");
     const auto start = juce::Time::getMillisecondCounterHiRes();
@@ -497,6 +498,8 @@ bool isCommand(const juce::ArgumentList& arguments) {
 }
 
 int run(const juce::ArgumentList& arguments) {
+    // For the videos of the projects opened here.
+    motion::VideoSourcePreparer::usualDecoder() = appFFmpeg();
     const juce::ScopedJuceInitialiser_GUI initialiser;
     juce::ConsoleApplication app;
     // "help render" and "render --help" say all there is about one command.

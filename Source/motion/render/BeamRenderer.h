@@ -75,6 +75,8 @@ public:
         // shows: the colour it shows in, at full brightness. Dark where
         // nothing is drawn.
         std::array<float, 3> hue {0, 0, 0};
+        // A streamed source's frame, as this cycle draws it.
+        const PreparedPointFrames::Copy* copy = nullptr;
     };
 
     // A steady frequency's cycles lie on a fixed grid, the same however
@@ -93,6 +95,12 @@ public:
     BeamRenderer() : segments(std::make_unique<std::array<Segment, maximumSegments>>()), layers(std::make_unique<std::array<Layer, maximumLayers>>()) {}
 
     void reset() { planned = false; }
+    // Before the render thread uses it: a streamed frame that isn't in memory
+    // is never waited for, nor memory for one asked for.
+    void playLive() {
+        realtime = true;
+        for (auto& copy : copies) { copy.reserve(); }
+    }
     // Diagnostic: plans keep the greedy travel order when disabled.
     void setOrderImprovement(bool enabled) { improving = enabled; planned = false; }
 
@@ -195,7 +203,38 @@ private:
         bool floored = true;
         // Its colour at full brightness, for an XY-only display.
         std::array<float, 3> hue {1, 1, 1};
+        // A streamed source's frame, as this cycle draws it.
+        const PreparedPointFrames::Copy* copy = nullptr;
     };
+
+    // This cycle's frame of a streamed source for a clip: the clip's own copy
+    // from before, or the one longest unused. Null when the frame, and any
+    // before it, can't be had.
+    const PreparedPointFrames::Copy* copyOf(const PreparedPointFrames& frames, std::size_t frame, std::size_t clip) {
+        std::size_t best = copies.size();
+        for (std::size_t index = 0; index < copies.size(); ++index) {
+            if (copyOwners[index].clip == clip && copyOwners[index].source == frames.serial()) { best = index; break; }
+        }
+        if (best == copies.size()) {
+            best = 0;
+            for (std::size_t index = 1; index < copies.size(); ++index) {
+                if (copyOwners[index].used < copyOwners[best].used) { best = index; }
+            }
+            // More streamed clips at once than there are copies.
+            if (copyOwners[best].used == planCount) { return nullptr; }
+            if (!realtime && copies[best].points.empty()) { copies[best].reserve(); }
+            copies[best].source = 0;
+            copyOwners[best] = {frames.serial(), clip, 0};
+        }
+        copyOwners[best].used = planCount;
+        const auto here = realtime ? frames.copyFrame(frame, best, copies[best]) : frames.fetchFrame(frame, copies[best]);
+        return here ? &copies[best] : nullptr;
+    }
+    static osci::Point sampleOf(const PreparedSource& source, std::size_t frame, const PreparedPointFrames::Copy* copy, double phase, double span = 0) {
+        if (copy == nullptr) { return source.sampleFrame(frame, phase, span); }
+        const auto point = source.pointFrames()->sampleCopy(*copy, phase, span);
+        return {point.x, point.y, point.z, point.r, point.g, point.b};
+    }
 
     // The beam's travel between two points; a non-finite one counts as far.
     static double distance(double ax, double ay, double bx, double by) {
@@ -283,8 +322,12 @@ private:
             if (layerCount == maximumLayers) { break; }
             const auto shown = visible(composition, baked, clip, time, liveFrames);
             if (!shown.has_value()) { continue; }
+            const auto* frames = shown->source->pointFrames();
+            const auto streamed = frames != nullptr && frames->isStreamed();
+            const auto* copy = streamed ? copyOf(*frames, shown->frame, static_cast<std::size_t>(&clip - composition.clips.data())) : nullptr;
+            if (streamed && copy == nullptr) { continue; }
             measure(composition, {.clip = &clip, .source = shown->source, .frame = shown->frame, .length = 0, .start = {}, .end = {}, .minimum = shown->minimum, .share = shown->share,
-                .drawing = shown->drawing, .shown = shown->shown, .coarse = shown->coarse, .floored = shown->floored});
+                .drawing = shown->drawing, .shown = shown->shown, .coarse = shown->coarse, .floored = shown->floored, .copy = copy});
         }
         // What mirrors show, and the camera's hatching, each drawn as part
         // of its clip.
@@ -330,7 +373,7 @@ private:
         for (int probe = 0; probe < probes; ++probe) {
             const auto phase = static_cast<double>(probe) / (probes - 1);
             // A point source is measured on its own frame, as always.
-            const auto raw = exact ? vector->sample(phase) : layer.source->sampleFrame(layer.frame, phase);
+            const auto raw = exact ? vector->sample(phase) : sampleOf(*layer.source, layer.frame, layer.copy, phase);
             const auto point = place(composition, *layer.clip, raw, layer.world).value_or(osci::Point(0, 0, 0, 0, 0, 0));
             if (probe == 0) {
                 layer.start = point;
@@ -585,7 +628,7 @@ private:
             const auto& layer = items[i];
             if (layer.coarse > counts[i]) { planSimplified = true; }
             push({.kind = Kind::draw, .first = cursor, .count = counts[i], .clip = layer.clip, .source = layer.source, .frame = layer.frame, .reversed = reversedFlags[i],
-                .from = layer.start, .to = layer.end, .drawing = layer.drawing, .world = layer.world, .even = layer.yields, .floored = layer.floored, .gain = gains[i], .hue = layer.hue});
+                .from = layer.start, .to = layer.end, .drawing = layer.drawing, .world = layer.world, .even = layer.yields, .floored = layer.floored, .gain = gains[i], .hue = layer.hue, .copy = layer.copy});
             cursor += counts[i];
         }
         hold(exitOf(layerCount - 1), dwell, layerCount - 1);
@@ -760,7 +803,7 @@ private:
                     raw = drawing->sampleTraversal(step, n, segment.even, &segment.cursor, !composition.scope.xyOnly);
                 } else {
                     const auto span = n > 1 ? 1.0 / static_cast<double>(n - 1) : 1.0;
-                    raw = drawing != nullptr ? drawing->sample(static_cast<double>(step) * span, span) : segment.source->sampleFrame(segment.frame, static_cast<double>(step) * span, span);
+                    raw = drawing != nullptr ? drawing->sample(static_cast<double>(step) * span, span) : sampleOf(*segment.source, segment.frame, segment.copy, static_cast<double>(step) * span, span);
                 }
                 // Behind the camera there is no position: hold dark where the
                 // layer is entered.
@@ -779,6 +822,14 @@ private:
         return {0, 0, 0, 0, 0, 0};
     }
 
+    // As many streamed sources as are drawn at once.
+    std::array<PreparedPointFrames::Copy, PointFrameWindow<PointSample>::players> copies;
+    struct Owner {
+        std::uint64_t source = 0;
+        std::size_t clip = 0;
+        std::uint64_t used = 0;
+    };
+    std::array<Owner, PointFrameWindow<PointSample>::players> copyOwners;
     std::unique_ptr<std::array<Segment, maximumSegments>> segments;
     std::unique_ptr<std::array<Layer, maximumLayers>> layers;
     std::array<bool, maximumLayers> reversedFlags{};
@@ -786,7 +837,7 @@ private:
     struct Ends { double entryX, entryY, exitX, exitY; };
     std::array<Ends, maximumLayers> ends{};
     std::size_t segmentCount = 0, layerCount = 0, lastSegment = 0;
-    bool planSimplified = false;
+    bool planSimplified = false, realtime = false;
     bool planned = false, planAdvancing = true, improving = true;
     std::int64_t planFirst = 0, planEnd = 0;
     double planRate = 0, planTime = 0, planCycleRate = 0;

@@ -353,6 +353,12 @@ juce::Path MotionAssetLibrary::traceThumbnail(const motion::Asset& asset) {
     // Partway through, or the frame nearest that with something to show.
     const auto count = asset.source->frameCount();
     auto frame = count / 2;
+    const auto* points = asset.source->pointFrames();
+    if (points != nullptr && points->isStreamed()) {
+        // A long video is traced as it's needed, from the start: a second in.
+        frame = std::min(frame, static_cast<std::size_t>(points->frameRate()));
+        return motion::ui::traceSource(*asset.source, frame, 2000);
+    }
     for (std::size_t away = 0; away <= count / 2; ++away) {
         const auto shows = [&](std::size_t at) {
             const auto* drawing = at < count ? asset.source->drawingAt(at) : nullptr;
@@ -398,7 +404,16 @@ void MotionAssetLibrary::paintThumbnail(juce::Graphics& graphics, int row, juce:
     // Traced once per source (a unit-square path), then scaled to the row.
     auto found = std::find_if(thumbnails.begin(), thumbnails.end(), [&](const Thumbnail& thumbnail) { return thumbnail.source == asset.source; });
     if (found == thumbnails.end()) {
-        thumbnails.push_back({asset.source, traceThumbnail(asset)});
+        const auto lateBefore = motion::PreparedPointFrames::late();
+        auto traced = traceThumbnail(asset);
+        // A video's frame still being traced: tried again until it's here.
+        if (motion::PreparedPointFrames::late() != lateBefore) {
+            juce::Timer::callAfterDelay(200, [library = juce::Component::SafePointer<juce::Component>(const_cast<juce::ListBox*>(&list))] {
+                if (library != nullptr) { library->repaint(); }
+            });
+            return;
+        }
+        thumbnails.push_back({asset.source, std::move(traced)});
         found = std::prev(thumbnails.end());
     }
     auto path = found->path;

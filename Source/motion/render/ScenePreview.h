@@ -91,6 +91,7 @@ private:
                     for (const auto& clip : composition->clips) { identities.push_back(identityOf(clip)); }
                 }
                 if (cancel.load() || !composition->preparationError.isEmpty()) { continue; }
+                const PreparedPointFrames::Waiting waiting(&cancel);
                 auto frame = hidden::cull(*composition, job->time, workspace, &cancel, &job->eye);
                 if (frame == nullptr || cancel.load()) { continue; }
                 auto result = std::make_shared<Shown>();

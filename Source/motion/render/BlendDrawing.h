@@ -143,13 +143,15 @@ private:
     template <typename Place>
     static void addPoints(std::vector<Stroke>& strokes, const PreparedPointFrames& frames, std::size_t frame, Place&& place) {
         const auto count = frames.pointsPerFrame();
+        const auto* points = frames.frame(frame);
+        if (points == nullptr) { return; }
         Stroke stroke;
         const auto finish = [&] {
             if (stroke.points.size() > 1) { strokes.push_back(std::move(stroke)); }
             stroke = {};
         };
         for (std::size_t index = 0; index <= count; ++index) {
-            const auto& raw = frames.data()[frame * count + index % count];
+            const auto& raw = points[index % count];
             const auto lit = raw.r != 0 || raw.g != 0 || raw.b != 0;
             const auto point = lit ? place(osci::Point(raw.x, raw.y, raw.z, raw.r, raw.g, raw.b)) : std::nullopt;
             if (point.has_value()) { stroke.add(*point); } else { finish(); }

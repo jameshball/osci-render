@@ -11,6 +11,12 @@ namespace motion {
 // never blocks reading a pipe, so cancellation can terminate a stalled decoder.
 class VideoSourcePreparer {
 public:
+    // The FFmpeg a project is opened with, where nobody says otherwise: set
+    // once, as the app starts.
+    static juce::File& usualDecoder() {
+        static juce::File file;
+        return file;
+    }
     struct Limits {
         std::uint64_t rawBytes = 2ULL * 1024 * 1024 * 1024;
         int decodeMilliseconds = 120000;
@@ -48,7 +54,7 @@ public:
             static_cast<std::uint64_t>(PreparedPointFrames::maximumBytes / sizeof(PointSample) / fewest), limits.rawBytes / frameBytes});
         if (maximumFrames == 0 || limits.decodeMilliseconds <= 0) { return {nullptr, "Video preparation limits are invalid."}; }
         juce::TemporaryFile output(".rgba");
-        const auto filter = "setpts=PTS-STARTPTS,fps=" + juce::String(settings.videoFrameRate, 8) + ":start_time=0," + fitFilter(dimension);
+        const auto filter = frameFilter(settings.videoFrameRate, dimension);
         juce::StringArray args {executable.getFullPathName(), "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-y",
             "-protocol_whitelist", "file,pipe", "-i", input.getFullPathName(), "-map", "0:v:0", "-an", "-sn", "-dn",
             "-vf", filter, "-frames:v", juce::String(static_cast<juce::int64>(maximumFrames + 1)), "-pix_fmt", "rgba", "-f", "rawvideo", output.getFile().getFullPathName()};
@@ -111,6 +117,24 @@ public:
             if (progress != nullptr) { progress->store(PreparedPointFrames::madeShare * (.2 + .8 * static_cast<double>(first + count) / static_cast<double>(frames))); }
         }
         return PreparedPointFrames::create(fitted.videoFrameRate, frames, stride, std::move(points));
+    }
+
+    // Frames at an even `rate` from the start of what is read, each fitted to
+    // a square `dimension` across.
+    static juce::String frameFilter(double rate, int dimension) {
+        return "setpts=PTS-STARTPTS,fps=" + juce::String(rate, 8) + ":start_time=0," + fitFilter(dimension);
+    }
+    // How long a video says it is, in seconds, without decoding it; 0 when it
+    // can't be told.
+    static double duration(const juce::File& video, const juce::File& executable) {
+        osci::Subprocess decoder;
+        if (!executable.existsAsFile() || !decoder.start({executable.getFullPathName(), "-nostdin", "-hide_banner", "-protocol_whitelist", "file,pipe", "-i", video.getFullPathName()}, osci::Subprocess::Output::capture)) { return 0; }
+        juce::MemoryBlock said;
+        char buffer[4096];
+        for (auto count = decoder.read(buffer, sizeof(buffer)); count > 0 && said.getSize() < 1 << 20; count = decoder.read(buffer, sizeof(buffer))) { said.append(buffer, static_cast<std::size_t>(count)); }
+        decoder.wait(2000);
+        const auto parts = juce::StringArray::fromTokens(said.toString().fromFirstOccurrenceOf("Duration: ", false, false).upToFirstOccurrenceOf(",", false, false), ":", "");
+        return parts.size() == 3 ? parts[0].getDoubleValue() * 3600 + parts[1].getDoubleValue() * 60 + parts[2].getDoubleValue() : 0;
     }
 
     // The fewest points per frame a long video is drawn with.

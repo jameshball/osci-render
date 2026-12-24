@@ -794,7 +794,7 @@ juce::XmlElement Document::save(const Project& project) {
                 if (!asset->isLinked()) { item->createNewChildElement("source")->addTextElement(asset->data.toBase64Encoding()); }
                 auto* cache = item->createNewChildElement("video-cache");
                 cache->setAttribute("key", asset->bakeKey);
-                cache->addTextElement(asset->bakedData.toBase64Encoding());
+                if (asset->bakedData.getSize() > 0) { cache->addTextElement(asset->bakedData.toBase64Encoding()); }
             } else if (!asset->isLinked()) {
                 item->addTextElement(asset->data.toBase64Encoding());
             }
@@ -960,7 +960,9 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
         }
         if (videoSource) {
             const auto* cache = item->getChildByName("video-cache");
-            if (cache == nullptr || !readBase64(cache->getAllSubText(), asset->bakedData, BakedSourceArchive::maximumCompressedBytes) || asset->bakedData.getSize() == 0) {
+            // None for one played from disk: made again from the video.
+            const auto streamed = cache != nullptr && cache->getStringAttribute("key").isNotEmpty() && cache->getAllSubText().isEmpty();
+            if (cache == nullptr || (!streamed && (!readBase64(cache->getAllSubText(), asset->bakedData, BakedSourceArchive::maximumCompressedBytes) || asset->bakedData.getSize() == 0))) {
                 leaveOut("Video whose prepared frames are missing (import it again)");
                 continue;
             }

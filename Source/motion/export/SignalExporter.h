@@ -42,6 +42,7 @@ public:
             }
             if (cancel.load()) { return juce::Result::fail("Export cancelled."); }
         }
+        const PreparedPointFrames::Waiting waiting;
         BeamRenderer beam;
         const auto sample = [&](double index, double time) {
             // From one stretch to the next, the beam seeks as it would playing.

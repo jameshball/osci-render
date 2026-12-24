@@ -271,6 +271,8 @@ private:
     const std::vector<ScreenPiece>& screenPieces() const;
     mutable std::vector<ScreenPiece> pieceCache;
     mutable std::optional<PiecesKey> pieceKey;
+    // Drawn without a video frame that was still being traced.
+    mutable bool piecesLate = false;
     mutable std::shared_ptr<const motion::LiveSourceFrames> pieceLive;
     std::uint64_t preparedSerial = 0;
     // Lighting worked out since the project or the composition edited last

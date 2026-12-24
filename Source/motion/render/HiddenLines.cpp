@@ -613,12 +613,11 @@ private:
         const auto& item = items[surface];
         auto& kept = keptBy[surface];
         bool lost = false;
-        const auto& data = item.points->data();
+        const auto* data = item.points->frame(item.frame);
         const auto count = item.points->pointsPerFrame();
-        const auto offset = item.frame * count;
-        if (offset + count > data.size()) { return; }
+        if (data == nullptr) { return; }
         const auto pointAt = [&](std::size_t index) {
-            const auto& sample = data[offset + index % count];
+            const auto& sample = data[index % count];
             return osci::Point(sample.x, sample.y, sample.z, sample.r, sample.g, sample.b);
         };
         const auto dark = [](const osci::Point& point) { return point.r == 0 && point.g == 0 && point.b == 0; };

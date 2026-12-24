@@ -1,10 +1,12 @@
 #include "MotionProcessor.h"
 #include "MotionEditor.h"
 #include "VisualiserState.h"
+#include "import/VideoSourcePreparer.h"
 
 MotionProcessor::MotionProcessor()
     : CommonAudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
     addAllParameters();
+    motion::VideoSourcePreparer::usualDecoder() = getFFmpegFile();
     rgbEnabled = true;
     // The document drives the Scope's beam and display properties: the audio
     // thread publishes their values each block and the visualiser applies
@@ -163,6 +165,7 @@ bool MotionProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
 void MotionProcessor::prepareToPlayInternal(double sampleRate, int samplesPerBlock) {
     signal.setSize(6, samplesPerBlock);
     beamDelay.prepare(sampleRate);
+    beam.playLive();
     audioSample = motion::sampleIndex(audioTime, sampleRate).value_or(0);
     oscillatorSample = audioSample;
     requestedSampleRate.store(sampleRate);

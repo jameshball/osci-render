@@ -3,6 +3,7 @@
 #include "BakedSourceArchive.h"
 #include "LuaBaker.h"
 #include "RasterSourcePreparer.h"
+#include "VideoLines.h"
 #include "VideoSourcePreparer.h"
 #include "../live/BlenderCaptureArchive.h"
 #include "../live/PreparedBlenderFrame.h"
@@ -67,6 +68,48 @@ juce::String videoBakeKey(const Asset& asset) {
 
 juce::Result keepMissing(Asset& asset, std::atomic<double>* progress);
 
+// More than this much traced video plays from disk rather than from memory
+// (and the project).
+constexpr std::uint64_t mostVideoInMemory = 64 * 1024 * 1024;
+
+// A video played from disk, by the frames kept for `key` or made for it. Not
+// one short enough to keep in memory: `asset.source` is left as it was.
+juce::Result streamVideo(Asset& asset, const juce::String& key, const juce::File& decoder, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
+    const auto& settings = asset.rasterSettings;
+    auto frames = VideoLines::framesKept(key);
+    if (frames == 0) {
+        std::unique_ptr<juce::TemporaryFile> copy;
+        if (!asset.isLinked()) {
+            copy = std::make_unique<juce::TemporaryFile>(".mov");
+            if (!copy->getFile().replaceWithData(asset.data.getData(), asset.data.getSize())) { return juce::Result::fail("Couldn't create a temporary copy of the video."); }
+        }
+        const auto seconds = VideoSourcePreparer::duration(copy != nullptr ? copy->getFile() : asset.linked, decoder);
+        frames = static_cast<std::uint64_t>(std::max(0.0, std::ceil(seconds * settings.videoFrameRate - 1.0e-3)));
+        if (frames * settings.pointsPerFrame * sizeof(PointSample) <= mostVideoInMemory) { return juce::Result::ok(); }
+    }
+    auto opened = VideoLines::open({.key = key, .file = asset.linked, .data = asset.isLinked() ? nullptr : std::make_shared<const juce::MemoryBlock>(asset.data), .decoder = decoder, .settings = settings, .frames = frames});
+    if (opened.lines == nullptr) { return juce::Result::fail(opened.error); }
+    // Its first frame, so that one that can't be decoded says so now.
+    std::vector<PointSample> first(settings.pointsPerFrame);
+    for (int waited = 0; !opened.lines->read(0, first.data()); ++waited) {
+        if (cancelled(cancel)) { return juce::Result::fail("Video preparation cancelled."); }
+        if (opened.lines->failed() || waited > 3000) {
+            const auto why = opened.lines->whyFailed();
+            return juce::Result::fail(why.isNotEmpty() ? why : "Couldn't decode this video. Check that it contains a supported, undamaged video stream.");
+        }
+        opened.lines->want(0);
+        juce::Thread::sleep(10);
+    }
+    const auto streamed = PreparedPointFrames::stream(settings.videoFrameRate, frames, settings.pointsPerFrame, std::move(opened.lines));
+    if (!streamed) { return juce::Result::fail(juce::String(streamed.error)); }
+    asset.source = std::make_shared<const PreparedSource>(streamed.source);
+    asset.audio.reset();
+    asset.bakedData.reset();
+    asset.bakeKey = key;
+    if (progress != nullptr) { progress->store(1); }
+    return juce::Result::ok();
+}
+
 // A source kept with a baked cache: the saved cache when its key matches,
 // or `bake()` run afresh and archived. Either way the frames must have the
 // shape the asset's settings ask for.
@@ -119,6 +162,12 @@ juce::Result keepMissing(Asset& asset, std::atomic<double>* progress) {
         });
         if (!silence) { return juce::Result::fail(juce::String(silence.error)); }
         asset.audio = silence.audio;
+        return juce::Result::ok();
+    }
+    if (asset.bakedData.getSize() == 0 && osci::files::isVideo(asset.extension) && VideoLines::framesKept(asset.bakeKey) > 0) {
+        // Played from disk before: by the frames this computer still has.
+        const auto key = asset.bakeKey;
+        streamVideo(asset, key, VideoSourcePreparer::usualDecoder(), nullptr, progress);
         return juce::Result::ok();
     }
     if (asset.bakedData.getSize() > 0) {
@@ -591,6 +640,12 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         const auto invalid = asset.rasterSettings.validate();
         if (!invalid.empty()) { return juce::Result::fail(invalid); }
         const auto& settings = asset.rasterSettings;
+        if (asset.bakedData.getSize() == 0) {
+            const auto decoder = videoDecoder != juce::File() ? videoDecoder : VideoSourcePreparer::usualDecoder();
+            asset.source.reset();
+            const auto streamed = streamVideo(asset, videoBakeKey(asset), decoder, cancel, progress);
+            if (streamed.failed() || asset.source != nullptr) { return streamed; }
+        }
         // Traced now, a video too long for its points per frame keeps the
         // fewer it was drawn with, so its settings and cache say what it is.
         if (asset.bakedData.getSize() == 0) {

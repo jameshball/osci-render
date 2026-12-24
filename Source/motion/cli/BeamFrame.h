@@ -24,6 +24,7 @@ struct BeamFrame {
         const auto end = BeamRenderer::cycleStart(cycle + 1, rate, prepared.beamRate);
         frame.time = static_cast<double>(first) / rate;
         frame.samples.reserve(static_cast<std::size_t>(end - first));
+        const PreparedPointFrames::Waiting waiting;
         BeamRenderer beam;
         const auto start = juce::Time::getMillisecondCounterHiRes();
         for (auto index = first; index < end; ++index) { frame.samples.push_back(beam.sample(prepared, static_cast<double>(index) / rate, index, rate, true, 1)); }

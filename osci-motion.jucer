@@ -606,6 +606,8 @@
               resource="0" file="Source/motion/import/SourceDecoding.cpp"/>
         <FILE id="MotimportSourceDecodingh" name="SourceDecoding.h" compile="0"
               resource="0" file="Source/motion/import/SourceDecoding.h"/>
+        <FILE id="MotimportVideoLinesh" name="VideoLines.h" compile="0" resource="0"
+              file="Source/motion/import/VideoLines.h"/>
         <FILE id="MotimportVideoSourcePreparerh" name="VideoSourcePreparer.h"
               compile="0" resource="0" file="Source/motion/import/VideoSourcePreparer.h"/>
         <GROUP id="MotimportThirdParty" name="third_party">
@@ -701,6 +703,8 @@
               file="Source/motion/model/ModulationGraph.h"/>
         <FILE id="motmodulators" name="Modulators.h" compile="0" resource="0"
               file="Source/motion/model/Modulators.h"/>
+        <FILE id="MotmodelPointFrameStreamh" name="PointFrameStream.h" compile="0"
+              resource="0" file="Source/motion/model/PointFrameStream.h"/>
         <FILE id="MotmodelPointFrameCacheh" name="PointFrameCache.h" compile="0"
               resource="0" file="Source/motion/model/PointFrameCache.h"/>
         <FILE id="MotmodelPreparedAudioh" name="PreparedAudio.h" compile="0"

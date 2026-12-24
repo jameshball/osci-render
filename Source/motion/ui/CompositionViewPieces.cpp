@@ -33,8 +33,9 @@ const std::vector<MotionCompositionView::ScreenPiece>& MotionCompositionView::sc
     auto latest = askForLighting(time) && scenePreview != nullptr ? scenePreview->latest() : nullptr;
     if (latest != nullptr && latest->revision < lightingSince) { latest.reset(); }
     const PiecesKey key {preparedSerial, live.get(), latest.get(), time, camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.pitch, camera.fovDegrees, selected, getWidth(), getHeight(), solidView, partMode};
-    if (pieceKey == key) { return pieceCache; }
+    if (pieceKey == key && !piecesLate) { return pieceCache; }
     pieceKey = key;
+    const auto lateBefore = motion::PreparedPointFrames::late();
     // Held so a later set of live frames cannot reuse this one's address.
     pieceLive = std::move(live);
     lighting = std::move(latest);
@@ -95,6 +96,13 @@ const std::vector<MotionCompositionView::ScreenPiece>& MotionCompositionView::sc
         }
     }
     if (solidView) { keepUnhidden(view, time); }
+    // A video's frame still being traced: drawn again until it's here.
+    piecesLate = motion::PreparedPointFrames::late() != lateBefore;
+    if (piecesLate) {
+        juce::Timer::callAfterDelay(50, [view = juce::Component::SafePointer<juce::Component>(const_cast<MotionCompositionView*>(this))] {
+            if (view != nullptr) { view->repaint(); }
+        });
+    }
     return pieceCache;
 }
 
