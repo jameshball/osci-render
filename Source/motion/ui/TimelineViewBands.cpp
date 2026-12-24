@@ -146,7 +146,8 @@ void MotionTimelineView::cameraBandDown(const juce::MouseEvent& event) {
         return;
     }
     if (cut == nullptr) {
-        if (camera == 0) { processor.seek(time); }
+        // The default view is the composition's own, so its settings show.
+        if (camera == 0) { selectClip(0); processor.seek(time); }
         repaint();
         return;
     }
@@ -635,5 +636,59 @@ void MotionTimelineView::loopDragged(const juce::MouseEvent& event) {
     const auto changed = updated.loopStart != before.loopStart || updated.loopEnd != before.loopEnd;
     const motion::Document::ViewChange view(processor.document);
     edit.show(std::move(updated), changed);
+    repaint();
+}
+
+juce::Rectangle<int> MotionTimelineView::endHandle() const {
+    const auto x = timeX(processor.document.project().duration);
+    if (x < namesWidth || x >= getWidth()) { return {}; }
+    return {x, cameraBandTop(), 12, cameraBandHeight};
+}
+
+// Nothing plays past the end, so what is there is darker.
+void MotionTimelineView::paintPastEnd(juce::Graphics& g, int top, int height) const {
+    const auto x = std::max(namesWidth, timeX(processor.document.project().duration));
+    if (x >= getWidth()) { return; }
+    g.setColour(osci::Colours::veryDark().withAlpha(.5f));
+    g.fillRect(x, top, getWidth() - x, height);
+}
+
+void MotionTimelineView::paintEnd(juce::Graphics& g) const {
+    paintPastEnd(g, cameraBandTop(), cameraBandHeight);
+    const auto handle = endHandle();
+    if (handle.isEmpty()) { return; }
+    const auto held = endHover || active<EndDrag>() != nullptr;
+    const auto x = handle.getX();
+    g.setColour(osci::Colours::text().withAlpha(held ? .55f : .22f));
+    g.fillRect(x, toolsHeight, 1, getHeight() - toolsHeight);
+    juce::Path tab;
+    tab.addRoundedRectangle(static_cast<float>(x), static_cast<float>(handle.getY()) + 4.0f, 6.0f, static_cast<float>(cameraBandHeight) - 8.0f, motion::style::radiusSmall, motion::style::radiusSmall, false, true, false, true);
+    g.setColour(held ? osci::Colours::text() : osci::Colours::textMuted().withAlpha(.6f));
+    g.fillPath(tab);
+}
+
+void MotionTimelineView::hoverEnd(bool over) {
+    if (over == endHover) { return; }
+    endHover = over;
+    repaint(endHandle().withHeight(getHeight()));
+}
+
+void MotionTimelineView::endDown(const juce::MouseEvent& event) {
+    // Properties shows the Duration as it changes.
+    selectClip(0);
+    edit.begin();
+    gesture = EndDrag {processor.document.project().duration, event.x};
+    repaint();
+}
+
+void MotionTimelineView::endDragged(const juce::MouseEvent& event) {
+    const auto& drag = std::get<EndDrag>(gesture);
+    if (edit.stale()) { gesture = {}; edit.reset(); return; }
+    const auto& before = edit.start();
+    const auto wanted = snapEdge(drag.end + (event.x - drag.downX) / pixelsPerSecond, event.mods, before, {});
+    const auto end = std::clamp(wanted, std::min(motion::Document::soonestEnd(before), drag.end), std::max(drag.end, motion::ClipTiming::longest));
+    auto candidate = before;
+    if (!motion::Document::endAt(candidate, end).wasOk()) { return; }
+    edit.show(std::move(candidate), end != drag.end);
     repaint();
 }

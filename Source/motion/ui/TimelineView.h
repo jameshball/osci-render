@@ -336,6 +336,16 @@ private:
     // without a loop it makes one from there to the playhead.
     bool moveNearestLoopEdge(const juce::MouseEvent& event);
     void loopDragged(const juce::MouseEvent& event);
+    // The composition's end: a line down the tracks, with a handle just past
+    // it in the camera band, where what the cameras show stops.
+    struct EndDrag { double end; int downX; };
+    juce::Rectangle<int> endHandle() const;
+    void paintPastEnd(juce::Graphics& g, int top, int height) const;
+    void paintEnd(juce::Graphics& g) const;
+    void endDown(const juce::MouseEvent& event);
+    void endDragged(const juce::MouseEvent& event);
+    void hoverEnd(bool over);
+    bool endHover = false;
     std::optional<juce::Rectangle<int>> blocked;
     // Keeps the time under `x` fixed while zooming.
     void zoomAround(int x, double factor);
@@ -887,7 +897,7 @@ private:
     // Middle-dragging grabs the view: time follows sideways, tracks up and down.
     struct Pan { juce::Point<int> down; double scrollTime; int scrollY; };
     // The one gesture under way, if any; starting another replaces it.
-    std::variant<std::monostate, ClipDrag, KeyDrag, BeamDrag, LoopDrag, BarDrag, HeightDrag, CutDrag, CameraKeyDrag, TrackDrag, MarkerDrag, Scrub, NamesResize, Pan, KeyMarquee, ClipMarquee> gesture;
+    std::variant<std::monostate, ClipDrag, KeyDrag, BeamDrag, LoopDrag, EndDrag, BarDrag, HeightDrag, CutDrag, CameraKeyDrag, TrackDrag, MarkerDrag, Scrub, NamesResize, Pan, KeyMarquee, ClipMarquee> gesture;
     template <typename T> T* active() { return std::get_if<T>(&gesture); }
     template <typename T> const T* active() const { return std::get_if<T>(&gesture); }
     // A clip or marker drag, or a scrub: what cancelClipGesture() ends.

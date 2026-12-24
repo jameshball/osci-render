@@ -615,7 +615,8 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
     for (auto* item : xml.getChildWithTagNameIterator("marker")) {
         const auto id = claimId(*item, identities);
         Marker marker {id.value_or(0), item->getDoubleAttribute("time", -1), item->getStringAttribute("name")};
-        if (!id.has_value() || !marker.valid(project.duration)) {
+        // One past the end stays: the composition was made shorter after it.
+        if (!id.has_value() || !marker.valid(ClipTiming::longest)) {
             notes.note("Marker that isn't valid", marker.name);
             continue;
         }

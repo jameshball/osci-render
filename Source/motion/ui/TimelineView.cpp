@@ -658,6 +658,7 @@ void MotionTimelineView::paint(juce::Graphics& g) {
             g.drawRoundedRectangle(juce::Rectangle<float>(0.0f, static_cast<float>(rowY(visible)), static_cast<float>(getWidth()), static_cast<float>(heightOf(static_cast<std::size_t>(visible)) - bandGap)).reduced(.75f), motion::style::radiusControl, 1.5f);
         }
     }
+    paintPastEnd(g, rulerHeight, viewHeight());
     g.restoreState();
     paintBeamLabel(g);
     paintJoin(g);
@@ -735,6 +736,7 @@ void MotionTimelineView::paint(juce::Graphics& g) {
         }
     }
     paintCameraBand(g);
+    paintEnd(g);
     if (snapGuide.has_value()) {
         const auto x = timeX(*snapGuide);
         if (x >= namesWidth && x <= getWidth()) {
@@ -807,6 +809,7 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
         gesture = HeightDrag {id, heightOf(static_cast<std::size_t>(edge)), event.y, storedHeight(id)};
         return;
     }
+    if (event.mods.isLeftButtonDown() && endHandle().contains(event.getPosition())) { endDown(event); return; }
     if (inCameraBand(event.y)) {
         cameraBandDown(event);
         return;
@@ -1046,6 +1049,13 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
         setTooltip("Double-click to switch looping on or off");
         return;
     }
+    hoverEnd(endHandle().contains(event.getPosition()));
+    if (endHover) {
+        setHover(0, 0, event.x);
+        setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+        setTooltip("The composition ends here, at " + juce::String(processor.document.project().timeGrid().positionLabel(processor.document.project().duration)) + ". Drag to change its duration");
+        return;
+    }
     if (edgeRow >= 0) {
         setHover(0, 0, event.x);
         setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
@@ -1124,6 +1134,7 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
 void MotionTimelineView::mouseExit(const juce::MouseEvent&) {
     if (hoveredBar != 0) { hoveredBar = 0; repaint(); }
     if (hoveredEdge >= 0) { hoveredEdge = -1; repaint(); }
+    hoverEnd(false);
     setHover(0, 0, beamPointer);
     hoverJoin(std::nullopt);
     if (hoveredBlend != 0) { hoveredBlend = 0; repaint(); }
@@ -1160,6 +1171,7 @@ void MotionTimelineView::mouseDrag(const juce::MouseEvent& event) {
     if (active<BeamDrag>() != nullptr) { beamDragged(event); return; }
     if (active<BarDrag>() != nullptr) { barDragged(event); return; }
     if (active<LoopDrag>() != nullptr) { loopDragged(event); return; }
+    if (active<EndDrag>() != nullptr) { endDragged(event); return; }
     const auto* heightDrag = active<HeightDrag>();
     if (heightDrag != nullptr) {
         processor.document.setTrackHeight(heightDrag->track, std::clamp(heightDrag->startHeight + event.y - heightDrag->downY, motion::Track::minimumHeight, motion::Track::maximumHeight));
@@ -1439,6 +1451,8 @@ juce::String MotionTimelineView::dragLabel() const {
             return "Change Beam share";
         } else if constexpr (std::is_same_v<Drag, LoopDrag>) {
             return "Move loop";
+        } else if constexpr (std::is_same_v<Drag, EndDrag>) {
+            return "Change composition duration";
         } else if constexpr (std::is_same_v<Drag, CutDrag>) {
             return drag.mode == CutDrag::Mode::move ? "Move camera cut" : "Trim camera cut";
         } else if constexpr (std::is_same_v<Drag, CameraKeyDrag>) {

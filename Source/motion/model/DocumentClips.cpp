@@ -364,8 +364,15 @@ juce::Result Document::removeClips(const std::vector<Id>& clipIds, bool ripple) 
 }
 
 juce::Result Document::trimTo(double length, const juce::String& label) {
-    if (!std::isfinite(length) || length <= 0) { return juce::Result::fail("Enter a length longer than zero."); }
     auto candidate = project();
+    const auto result = endAt(candidate, length);
+    if (result.failed()) { return result; }
+    edit(label, [candidate = std::move(candidate)](Project& value) { value = candidate; });
+    return juce::Result::ok();
+}
+
+juce::Result Document::endAt(Project& candidate, double length) {
+    if (!std::isfinite(length) || length <= 0) { return juce::Result::fail("Enter a length longer than zero."); }
     const auto tempo = candidate.tempo();
     for (std::size_t index = 0; index < candidate.tracks.size(); ++index) {
         const auto& before = candidate.tracks[index];
@@ -383,8 +390,21 @@ juce::Result Document::trimTo(double length, const juce::String& label) {
     }
     candidate.duration = length;
     candidate.clampLoop();
-    edit(label, [candidate = std::move(candidate)](Project& value) { value = candidate; });
     return juce::Result::ok();
+}
+
+double Document::soonestEnd(const Project& project) {
+    const auto tempo = project.tempo();
+    const auto frame = project.frameRate > 0 ? 1.0 / project.frameRate : 1.0 / 60;
+    auto soonest = frame;
+    for (const auto& track : project.tracks) {
+        for (const auto& clip : track.clips) {
+            const auto timing = clip.timing(tempo);
+            const auto fills = !track.locked && std::abs(timing.end() - project.duration) <= 1.0e-9;
+            soonest = std::max(soonest, fills ? std::min(timing.start + frame, timing.end()) : timing.end());
+        }
+    }
+    return soonest;
 }
 
 bool Document::onlyFillingClipsPast(double length) const {

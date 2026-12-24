@@ -134,6 +134,10 @@ public:
         motion::Document loaded(loadedUndo);
         expect(loaded.load(document.save()).wasOk());
         expectEquals(loaded.project().markers.front().time, 4.125);
+        // One past the end, after the composition was made shorter, stays.
+        auto shorter = document.save();
+        shorter.setAttribute("duration", 3.0);
+        expect(loaded.load(shorter).wasOk() && loaded.project().markers.size() == 1, "a marker past the end is kept");
         auto invalid = document.save();
         invalid.getChildByName("marker")->setAttribute("time", "nan");
         expect(opensLeavingOut(loaded, invalid), "a marker that isn't valid is left out");

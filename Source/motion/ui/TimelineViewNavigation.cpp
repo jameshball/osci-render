@@ -190,10 +190,11 @@ int* MotionTimelineView::dragOrigin() {
     auto* key = active<KeyDrag>();
     auto* cameraKey = active<CameraKeyDrag>();
     auto* cut = active<CutDrag>();
+    auto* end = active<EndDrag>();
     auto* clips = active<ClipMarquee>();
     auto* keys = active<KeyMarquee>();
     return clip != nullptr ? &clip->downX : marker != nullptr ? &marker->downX : key != nullptr ? &key->downX : cameraKey != nullptr ? &cameraKey->downX
-         : cut != nullptr ? &cut->downX : clips != nullptr ? &clips->start.x : keys != nullptr ? &keys->start.x : nullptr;
+         : cut != nullptr ? &cut->downX : end != nullptr ? &end->downX : clips != nullptr ? &clips->start.x : keys != nullptr ? &keys->start.x : nullptr;
 }
 
 void MotionTimelineView::followEdge(const juce::MouseEvent& event) {

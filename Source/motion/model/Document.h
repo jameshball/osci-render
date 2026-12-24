@@ -401,6 +401,11 @@ public:
     // starting after it removed: one step, named `label`. A locked track
     // with a clip past the end refuses it.
     juce::Result trimTo(double length, const juce::String& label);
+    // As trimTo, on a project of the caller's own.
+    static juce::Result endAt(Project& project, double length);
+    // The soonest the composition's end can be dragged to: the end of its last
+    // clip, but clips that fill it are trimmed with it, to a frame at least.
+    static double soonestEnd(const Project& project);
     // Whether every clip past `length` ran to the composition's end, starts
     // before `length` and can be trimmed: clips that filled it, which a
     // shorter composition trims with it.

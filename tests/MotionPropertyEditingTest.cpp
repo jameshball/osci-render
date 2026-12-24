@@ -184,6 +184,24 @@ public:
             expect(!f.document.onlyFillingClipsPast(start), "not one that would go entirely");
         }
 
+        beginTest("The end of the composition stops at its last clip, and takes one that fills it along");
+        {
+            Fixture f;
+            auto project = f.document.project();
+            const auto last = project.tracks[0].clips.front().timing(project.tempo());
+            expect(std::abs(motion::Document::soonestEnd(project) - last.end()) < 1.0e-9, "the clip's end");
+            auto fills = last;
+            fills.setDuration(project.duration - fills.start);
+            project.tracks.change(0).clips.front().setTiming(fills, project.tempo());
+            const auto soonest = motion::Document::soonestEnd(project);
+            expect(std::abs(soonest - fills.start - 1.0 / project.frameRate) < 1.0e-9, "a frame of the one that fills it");
+            expect(motion::Document::endAt(project, soonest).wasOk() && project.tracks[0].clips.size() == 1, "which stays");
+            project = f.document.project();
+            project.tracks.change(0).clips.front().setTiming(fills, project.tempo());
+            project.tracks.change(0).locked = true;
+            expect(std::abs(motion::Document::soonestEnd(project) - project.duration) < 1.0e-9, "not from a locked track");
+        }
+
         beginTest("Stepping between keys skips the one at the edit time");
         {
             Fixture f;
