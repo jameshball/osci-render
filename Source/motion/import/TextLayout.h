@@ -107,6 +107,46 @@ inline juce::GlyphArrangement row(const juce::Font& font, const juce::String& te
     return glyphs;
 }
 
+// Rows broken so none has over `wrap` letters where it can be helped: between
+// words, or anywhere among letters written without spaces.
+inline juce::StringArray wrapped(const juce::StringArray& lines, int wrap) {
+    if (wrap <= 0) { return lines; }
+    const auto unspaced = [](juce::juce_wchar letter) { return (letter >= 0x3040 && letter <= 0x30ff) || (letter >= 0x3400 && letter <= 0x9fff) || (letter >= 0xf900 && letter <= 0xfaff) || (letter >= 0x20000 && letter <= 0x3ffff); };
+    juce::StringArray rows;
+    for (const auto& line : lines) {
+        auto rest = line.trimEnd();
+        while (rest.length() > wrap) {
+            int cut = -1;
+            // The last place it may break, a letter past the end at most: a space there is dropped.
+            for (int index = std::min(wrap, rest.length() - 1); index > 0 && cut < 0; --index) {
+                if (juce::CharacterFunctions::isWhitespace(rest[index]) || (index < wrap + 1 && index > 0 && (unspaced(rest[index]) && unspaced(rest[index - 1])))) { cut = index; }
+            }
+            // One long word is left whole: up to where it ends.
+            for (int index = wrap; index < rest.length() && cut < 0; ++index) {
+                if (juce::CharacterFunctions::isWhitespace(rest[index])) { cut = index; }
+            }
+            if (cut < 0) { break; }
+            rows.add(rest.substring(0, cut).trimEnd());
+            rest = rest.substring(cut).trimStart();
+        }
+        rows.add(rest);
+    }
+    return rows;
+}
+
+// As few rows as `wrap` allows, broken so they are as even as they can be: never
+// a word left on its own under a full row when two halves would do.
+inline juce::StringArray balanced(const juce::String& line, int wrap) {
+    auto rows = wrapped({line}, wrap);
+    if (rows.size() < 2) { return rows; }
+    for (auto less = wrap - 1; less > 0; --less) {
+        auto even = wrapped({line}, less);
+        if (even.size() > rows.size()) { break; }
+        rows = std::move(even);
+    }
+    return rows;
+}
+
 // Where a row starts, by its alignment: left, centred or right on 0.
 inline float offset(const juce::GlyphArrangement& glyphs, int alignment) {
     if (glyphs.getNumGlyphs() == 0) { return 0; }

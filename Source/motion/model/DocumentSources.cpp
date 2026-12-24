@@ -317,7 +317,10 @@ Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
         clip.properties = defaultProperties(audioPropertySpecs);
         return clip;
     }
-    if (hasOwnLength(asset)) {
+    if (asset.lyrics != nullptr) {
+        // To where its last line ends: its source stays blank after that.
+        clip.duration = asset.lyrics->end();
+    } else if (hasOwnLength(asset)) {
         clip.duration = asset.source->duration();
     } else if (until > time) {
         clip.duration = spanUntil(time, until);
@@ -328,7 +331,7 @@ Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
     // wireframe, so flat designs laid over each other all show.
     const auto* generator = generatorOf(asset);
     const auto* drawing = asset.source != nullptr && asset.source->frameCount() > 0 ? asset.source->drawingAt(0) : nullptr;
-    const auto flat = generator != nullptr ? generator->category == GeneratorCategory::shape : drawing != nullptr && drawing->faces().planar;
+    const auto flat = asset.lyrics != nullptr || (generator != nullptr ? generator->category == GeneratorCategory::shape : drawing != nullptr && drawing->faces().planar);
     if (flat) { clip.properties["solid"] = Curve(0); }
     // An L-system's clip starts at the depth chosen as it was imported.
     if (isFractal(asset.extension)) { clip.properties["fractal.depth"] = Curve(asset.fractalDepth); }

@@ -27,6 +27,7 @@ inline juce::String sourceKind(const Asset& asset) {
     if (generator != nullptr) { return juce::String(generatorCategoryLabel(generator->category).data()); }
     if (asset.audio != nullptr) { return "Audio"; }
     if (extension == ".txt") { return "Text"; }
+    if (asset.lyrics != nullptr) { return "Lyrics"; }
     if (extension == ".lua") { return "Lua"; }
     if (extension == ".lsystem") { return "Fractal"; }
     if (osci::files::isVideo(extension)) { return "Video"; }

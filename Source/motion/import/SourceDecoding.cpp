@@ -1,5 +1,6 @@
 #include "SourceDecoding.h"
 #include "TextLayout.h"
+#include "TimedTextFiles.h"
 #include "../model/GeneratorDrawing.h"
 #include "BakedSourceArchive.h"
 #include "LuaBaker.h"
@@ -355,6 +356,98 @@ juce::Result prepareAnimatedText(Asset& asset, const juce::GlyphArrangement& gly
     }, cancel, progress, [settled](int frame) { return frame > settled; }, {}, true);
 }
 
+// Lyrics or subtitles: a frame for every stretch the same lines show, blank
+// between, each as long as it lasts. All are one size, set by the widest row
+// and the tallest line, and rows sit on the same places, so nothing jumps or
+// grows as one line gives way to the next.
+juce::Result prepareLyrics(Asset& asset, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
+    const auto invalid = asset.textSettings.validate();
+    if (invalid.isNotEmpty()) { return juce::Result::fail(invalid); }
+    auto read = timedtext::readPlain(asset.data.toString());
+    if (!read) { return juce::Result::fail(read.error); }
+    if (read.unread > 0) { return juce::Result::fail("Start each line with its times, like [0:12.500 - 0:15.000]."); }
+    const auto& lines = read.text.lines;
+    const auto& settings = asset.textSettings;
+    const auto font = settings.font(30);
+    const auto rowHeight = font.getHeight() * static_cast<float>(settings.lineSpacing);
+    asset.missingLetters.clear();
+    // Each line's rows, set once.
+    std::vector<std::vector<juce::GlyphArrangement>> rows(lines.size());
+    float widest = 0;
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }
+        juce::StringArray set;
+        for (const auto& row : juce::StringArray::fromLines(lines[index].text)) { set.addArray(textlayout::balanced(row, settings.wrap)); }
+        for (const auto& row : set) {
+            auto glyphs = textlayout::row(font, row, &asset.missingLetters);
+            if (glyphs.getNumGlyphs() > 0) { widest = std::max(widest, glyphs.getBoundingBox(0, glyphs.getNumGlyphs(), true).getWidth()); }
+            rows[index].push_back(std::move(glyphs));
+        }
+    }
+    if (!(widest > 0)) { return juce::Result::fail(asset.missingLetters.isNotEmpty() ? textlayout::missingMessage(asset.missingLetters) : juce::String("These lyrics have no letters that can be drawn.")); }
+    // Every moment what shows changes, and what shows from each.
+    std::vector<double> moments {0};
+    for (const auto& line : lines) {
+        moments.push_back(line.start);
+        moments.push_back(line.end);
+    }
+    std::sort(moments.begin(), moments.end());
+    moments.erase(std::unique(moments.begin(), moments.end(), [](double a, double b) { return b - a < 1.0e-6; }), moments.end());
+    std::vector<std::vector<std::size_t>> showing(moments.size());
+    std::size_t tallest = 1;
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        for (auto moment = static_cast<std::size_t>(std::lower_bound(moments.begin(), moments.end(), lines[index].start - 1.0e-6) - moments.begin()); moment < moments.size() && moments[moment] < lines[index].end - 1.0e-6; ++moment) { showing[moment].push_back(index); }
+    }
+    for (const auto& shown : showing) {
+        std::size_t count = 0;
+        for (const auto index : shown) { count += rows[index].size(); }
+        tallest = std::max(tallest, count);
+    }
+    const auto scale = 1.8f / std::max(widest, rowHeight * static_cast<float>(tallest));
+    std::vector<std::shared_ptr<const PreparedDrawing>> frames;
+    std::vector<double> ends;
+    const auto blank = std::make_shared<const PreparedDrawing>(std::vector<std::unique_ptr<osci::Shape>> {});
+    std::size_t shapesMade = 0;
+    for (std::size_t moment = 0; moment < moments.size(); ++moment) {
+        if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }
+        // Past the last line it stays blank, for as long as a source can last,
+        // rather than starting over.
+        ends.push_back(moment + 1 < moments.size() ? moments[moment + 1] : 86400.0);
+        if (showing[moment].empty()) {
+            frames.push_back(blank);
+            continue;
+        }
+        std::size_t count = 0, at = 0;
+        for (const auto index : showing[moment]) { count += rows[index].size(); }
+        juce::Path path;
+        for (const auto index : showing[moment]) {
+            for (auto glyphs : rows[index]) {
+                const auto side = settings.alignment == 0 ? -widest / 2 : settings.alignment == 2 ? widest / 2 : 0.0f;
+                // Capitals' middles about the middle.
+                const auto baseline = (static_cast<float>(at++) - static_cast<float>(count - 1) / 2) * rowHeight + font.getAscent() * .36f;
+                glyphs.moveRangeOfGlyphs(0, glyphs.getNumGlyphs(), side + textlayout::offset(glyphs, settings.alignment), baseline);
+                glyphs.createPath(path);
+            }
+        }
+        ImportShapes shapes;
+        SvgParser::pathToShapes(path, shapes, false);
+        shapesMade += shapes.size();
+        if (shapesMade > maximumSourceShapes) { return juce::Result::fail("This is more lettering than one source can hold. Split it into shorter files."); }
+        for (auto& shape : shapes) { shape->scale(scale, scale, 1); }
+        auto drawing = std::make_shared<PreparedDrawing>(std::move(shapes));
+        drawing->setFaces(fill::of(*drawing));
+        frames.push_back(std::move(drawing));
+        if (progress != nullptr) { progress->store(static_cast<double>(moment + 1) / static_cast<double>(moments.size() + 1)); }
+    }
+    auto timing = FrameTiming::createFromEndSeconds(std::move(ends));
+    if (!timing) { return juce::Result::fail("These times can't be used: lyrics last a day at most."); }
+    asset.source = std::make_shared<const PreparedSource>(std::move(frames), timing.timing);
+    asset.lyrics = std::make_shared<const TimedText>(std::move(read.text));
+    asset.audio.reset();
+    if (progress != nullptr) { progress->store(1.0); }
+    return juce::Result::ok();
+}
+
 bool finiteNumber(const juce::var& value) {
     return (value.isInt() || value.isInt64() || value.isDouble()) && std::isfinite(static_cast<double>(value));
 }
@@ -573,6 +666,20 @@ juce::Result decodeGpla(Asset& asset, const std::atomic<bool>* cancel, std::atom
 }
 }
 
+juce::Result lyricsFromFile(Asset& asset, int* unread) {
+    const auto read = timedtext::read(asset.data, asset.extension);
+    if (unread != nullptr) { *unread = read.unread; }
+    if (!read) { return juce::Result::fail(read.error); }
+    const auto plain = timedtext::writePlain(read.text);
+    asset.data.replaceAll(plain.toRawUTF8(), plain.getNumBytesAsUTF8());
+    asset.extension = timedtext::extension;
+    if (asset.textSettings == TextSettings()) {
+        asset.textSettings.alignment = 1;
+        asset.textSettings.wrap = timedtext::usualWrap;
+    }
+    return juce::Result::ok();
+}
+
 juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::atomic<double>* progress, const juce::File& videoDecoder) try {
     if (progress != nullptr) {
         progress->store(0.0, std::memory_order_relaxed);
@@ -711,6 +818,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         }
         return juce::Result::ok();
     }
+    if (extension == timedtext::extension) { return prepareLyrics(asset, cancel, progress); }
     if (extension == meshanimation::extension) { return prepareMeshAnimation(asset, cancel, progress); }
     if (extension == ".gpla") {
         return decodeGpla(asset, cancel, progress);
@@ -805,6 +913,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         constexpr float height = 30;
         juce::StringArray lines;
         lines.addLines(content);
+        lines = textlayout::wrapped(lines, asset.textSettings.wrap);
         asset.missingLetters.clear();
         const auto glyphs = textlayout::rows(asset.textSettings, lines, height, &asset.missingLetters);
         if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }

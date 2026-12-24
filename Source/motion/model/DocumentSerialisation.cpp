@@ -6,6 +6,7 @@
 #include "PropertySchema.h"
 #include "../import/BakedSourceArchive.h"
 #include "../import/SourceDecoding.h"
+#include "../import/TimedTextFiles.h"
 #include "../live/TextureSource.h"
 #include <charconv>
 #include <iomanip>
@@ -772,13 +773,14 @@ juce::XmlElement Document::save(const Project& project) {
                 if (osci::files::isVideo(asset->extension)) { raster->setAttribute("frameRate", exactNumber(asset->rasterSettings.videoFrameRate)); }
                 raster->setAttribute("pointsPerFrame", static_cast<int>(asset->rasterSettings.pointsPerFrame));
             }
-            if (asset->extension.equalsIgnoreCase(".txt")) {
+            if (asset->extension.equalsIgnoreCase(".txt") || asset->extension.equalsIgnoreCase(timedtext::extension)) {
                 auto* text = item->createNewChildElement("typography");
                 text->setAttribute("family", asset->textSettings.family);
                 text->setAttribute("style", asset->textSettings.style);
                 text->setAttribute("alignment", asset->textSettings.alignment);
                 text->setAttribute("lineSpacing", exactNumber(asset->textSettings.lineSpacing));
                 text->setAttribute("tracking", exactNumber(asset->textSettings.tracking));
+                if (asset->textSettings.wrap > 0) { text->setAttribute("wrap", asset->textSettings.wrap); }
                 if (asset->textSettings.animated()) {
                     text->setAttribute("animation", static_cast<int>(asset->textSettings.animation));
                     text->setAttribute("characterDelay", exactNumber(asset->textSettings.characterDelay));
@@ -913,7 +915,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
         if (asset->extension.equalsIgnoreCase(".lsystem")) { asset->fractalDepth = item->getIntAttribute("fractalDepth", -1); }
         asset->originalSize = asset->extension.equalsIgnoreCase(".obj") && item->getBoolAttribute("originalSize", false);
         asset->sceneObject = {item->getStringAttribute("sceneObject").toStdString(), item->getStringAttribute("sceneMotion").toStdString(), item->getDoubleAttribute("sceneStart"), item->getDoubleAttribute("sceneDuration")};
-        if (asset->extension.equalsIgnoreCase(".txt")) {
+        if (asset->extension.equalsIgnoreCase(".txt") || asset->extension.equalsIgnoreCase(timedtext::extension)) {
             const auto* text = item->getChildByName("typography");
             if (text != nullptr) {
                 asset->textSettings.family = text->getStringAttribute("family");
@@ -921,6 +923,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
                 asset->textSettings.alignment = text->getIntAttribute("alignment", -1);
                 asset->textSettings.lineSpacing = text->getDoubleAttribute("lineSpacing", -1);
                 asset->textSettings.tracking = text->getDoubleAttribute("tracking", -1);
+                asset->textSettings.wrap = text->getIntAttribute("wrap", 0);
                 const TextSettings defaults;
                 asset->textSettings.animation = static_cast<TextSettings::Animation>(text->getIntAttribute("animation", 0));
                 asset->textSettings.characterDelay = text->getDoubleAttribute("characterDelay", defaults.characterDelay);

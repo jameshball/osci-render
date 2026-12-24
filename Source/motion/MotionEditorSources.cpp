@@ -3,6 +3,7 @@
 #include "model/SourceParts.h"
 #include "import/SourceDecoding.h"
 #include "import/TextLayout.h"
+#include "import/TimedTextFiles.h"
 #include "live/BlenderCaptureArchive.h"
 #include "import/BakedSourceArchive.h"
 #include "ui/DrawingEditor.h"
@@ -116,7 +117,7 @@ bool MotionEditor::openSourceFile(const juce::File& file) {
 }
 
 void MotionEditor::replaceSourceFile(motion::Id asset) {
-    chooser = std::make_unique<juce::FileChooser>("Replace source", processor.getLastOpenedDirectory(), osci::files::sourceWildcard());
+    chooser = std::make_unique<juce::FileChooser>("Replace source", processor.getLastOpenedDirectory(), osci::files::sourceWildcard() + ";" + motion::timedtext::wildcard());
     const juce::Component::SafePointer<MotionEditor> owner(this);
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [owner, asset](const juce::FileChooser& chosen) {
         if (owner == nullptr || chosen.getResult() == juce::File()) { return; }
@@ -140,7 +141,11 @@ bool MotionEditor::importSourceFile(const juce::File& file, motion::Id relink, s
         importScene(file, placement.has_value() ? placement->first : processor.position.load());
         return true;
     }
-    if (!osci::files::isSupportedSource(extension)) {
+    if (extension == ".sub" || extension == ".sbv" || extension == ".ttml") {
+        statusBar.show("osci-motion reads .lrc, .srt, .vtt and .ass subtitles. Convert this one to .srt to use it.");
+        return false;
+    }
+    if (!osci::files::isSupportedSource(extension) && !motion::timedtext::isFile(extension)) {
         statusBar.show("This kind of file can't be used as a source.");
         return false;
     }
@@ -291,7 +296,7 @@ void MotionEditor::loadProject(const juce::File& file, bool example) {
 }
 
 void MotionEditor::chooseSourceFile() {
-    chooser = std::make_unique<juce::FileChooser>("Import source", processor.getLastOpenedDirectory(), osci::files::sourceWildcard() + ";" + motion::scene3d::sceneWildcard());
+    chooser = std::make_unique<juce::FileChooser>("Import source", processor.getLastOpenedDirectory(), osci::files::sourceWildcard() + ";" + motion::timedtext::wildcard() + ";" + motion::scene3d::sceneWildcard());
     const juce::Component::SafePointer<MotionEditor> owner(this);
     // Several at once: SVGs among them may be an animation's frames.
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [owner](const juce::FileChooser& chosen) {
@@ -645,7 +650,7 @@ void MotionEditor::showNextPreparationSettings() {
     const auto extension = request.replacement != nullptr ? request.replacement->extension : request.file.getFileExtension();
     const bool raster = osci::files::isImage(extension);
     const bool video = osci::files::isVideo(extension);
-    const bool text = extension.equalsIgnoreCase(".txt");
+    const bool text = extension.equalsIgnoreCase(".txt") || extension == motion::timedtext::extension;
     const bool fractal = extension.equalsIgnoreCase(".lsystem");
     // Text and Lua are written in the Scene. Images, videos and fractals
     // are added at once, their settings in Properties.
@@ -738,7 +743,8 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                     result = juce::Result::fail("This source exceeds the 64 MiB preparation limit.");
                 } else {
                     if (request.file.loadFileAsData(asset->data)) {
-                        result = motion::decodeAsset(*asset, &task->cancelled, &task->progress, videoDecoder);
+                        result = motion::timedtext::isFile(asset->extension) ? motion::lyricsFromFile(*asset, &task->unread) : juce::Result::ok();
+                        if (result.wasOk()) { result = motion::decodeAsset(*asset, &task->cancelled, &task->progress, videoDecoder); }
                     } else {
                         result = juce::Result::fail("Couldn't read the source file.");
                     }
@@ -768,7 +774,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                 // does; the editor shows the error where it is.
                 const auto& assets = owner->processor.document.project().assets;
                 const auto newScript = request.replacement == nullptr && request.relink == 0 && request.file.hasFileExtension("lua");
-                const auto editedScript = request.uniqueClip == 0 && request.replacement != nullptr && (request.replacement->extension.equalsIgnoreCase(".lua") || request.replacement->extension.equalsIgnoreCase(".txt"))
+                const auto editedScript = request.uniqueClip == 0 && request.replacement != nullptr && (request.replacement->extension.equalsIgnoreCase(".lua") || request.replacement->extension.equalsIgnoreCase(".txt") || request.replacement->extension == motion::timedtext::extension)
                     && std::find(assets.begin(), assets.end(), request.replacement) != assets.end();
                 if (newScript || editedScript) {
                     auto retry = request;
@@ -804,7 +810,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                 }
                 asset->id = request.replacement->id;
                 const auto label = request.undoName.isNotEmpty() ? request.undoName
-                    : request.editedText.has_value() ? juce::String(asset->extension.equalsIgnoreCase(".lua") ? "Edit Lua source" : "Edit text source")
+                    : request.editedText.has_value() ? juce::String(asset->extension.equalsIgnoreCase(".lua") ? "Edit Lua source" : asset->lyrics != nullptr ? "Edit lyrics" : "Edit text source")
                     : request.textSettings.has_value() ? juce::String("Animate text")
                     : request.originalSize.has_value() ? juce::String(*request.originalSize ? "Keep original size" : "Fit to the screen")
                     : "Change " + motion::ui::sourceKindInSentence(*asset) + " settings";
@@ -832,7 +838,10 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             }
             asset->id = document.newId();
             asset->name = motion::Document::uniqueAssetName(document.mainProject(), asset->name);
-            auto clip = motion::Document::makeClip(document.newId(), *asset, time, document.project().openUntil(time, request.track));
+            // Words start where the song does, wherever they are dropped.
+            const auto song = asset->lyrics != nullptr ? owner->firstSound() : std::nullopt;
+            const auto starts = song.has_value() ? song->second : asset->lyrics != nullptr ? 0.0 : time;
+            auto clip = motion::Document::makeClip(document.newId(), *asset, starts, document.project().openUntil(starts, request.track));
             motion::Track track;
             track.id = document.newId();
             track.name = asset->name.toStdString();
@@ -853,6 +862,12 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             owner->assetLibrary.selectAsset(asset->id);
             owner->select(clip.id);
             if (asset->audio != nullptr) { owner->offerTempoFrom(clip.id, asset->audio); }
+            if (asset->lyrics != nullptr) {
+                const auto count = static_cast<int>(asset->lyrics->lines.size());
+                auto said = asset->name + " added: " + juce::String(count) + (count == 1 ? " line" : " lines") + (song.has_value() ? ", starting with " + song->first : juce::String()) + ".";
+                if (task->unread > 0) { said << " " << task->unread << (task->unread == 1 ? " more had no time it could read." : " more had no times it could read."); }
+                owner->statusBar.show(said, task->unread > 0 ? MotionStatusBar::Kind::warning : MotionStatusBar::Kind::notice);
+            }
             owner->sayMissingLetters(*asset);
             // A picture is added as it comes; how it's traced is changed
             // where its clip's other settings are.
@@ -863,6 +878,21 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             }
         });
     });
+}
+
+// The first sound on the timeline, by its name and where it starts.
+std::optional<std::pair<juce::String, double>> MotionEditor::firstSound() const {
+    std::optional<std::pair<juce::String, double>> first;
+    const auto& project = processor.document.project();
+    for (const auto& track : project.tracks) {
+        for (const auto& clip : track.clips) {
+            const auto asset = clip.composition == 0 ? motion::findAsset(processor.document.mainProject().assets, clip.asset) : nullptr;
+            if (asset == nullptr || asset->audio == nullptr) { continue; }
+            const auto start = clip.timing(project.tempo()).start;
+            if (!first.has_value() || start < first->second) { first = std::pair {asset->name, start}; }
+        }
+    }
+    return first;
 }
 
 // Letters no font here can draw as lines, said once each time they change: a
@@ -1108,6 +1138,7 @@ void MotionEditor::showTextEditor(SourceRequest request) {
     // Other queued sources wait until the text is saved or cancelled.
     preparationSettingsOpen = true;
     auto& editor = openSceneEditor(std::make_unique<MotionTextSourceEditor>(draft, asset.name.upToLastOccurrenceOf(".", false, false), settings, request.preparationError));
+    if (asset.lyrics != nullptr) { editor.setFileKind(asset.name.fromLastOccurrenceOf(".", true, false)); }
     editor.onChanged = [this] { textPreviewDue = juce::Time::getMillisecondCounterHiRes() + 120; };
     editor.onDone = [this, opened = &editor](const juce::String& text, const motion::TextSettings& chosen) {
         juce::MessageManager::callAsync([owner = juce::Component::SafePointer<MotionEditor>(this), opened, text, chosen] {

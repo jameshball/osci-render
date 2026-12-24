@@ -104,6 +104,11 @@ public:
     juce::String currentText() const { return text.getText(); }
     const motion::TextSettings& currentSettings() const { return settings; }
     // The name the header shows (a new text's follows its first line).
+    // What its name ends in: .txt, or a lyric file's own.
+    void setFileKind(const juce::String& extension) {
+        fileKind = extension;
+        repaint();
+    }
     void setSourceName(const juce::String& name) {
         if (name == sourceName) { return; }
         sourceName = name;
@@ -154,7 +159,7 @@ public:
     }
 
     void paint(juce::Graphics& g) override {
-        motion::style::sceneEditor::paint(g, getLocalBounds(), titleArea, creating && text.getText().trim().isEmpty() ? juce::String() : sourceName + ".txt", creating ? "New text" : "Editing", error.isNotEmpty());
+        motion::style::sceneEditor::paint(g, getLocalBounds(), titleArea, creating && text.getText().trim().isEmpty() ? juce::String() : sourceName + fileKind, creating ? "New text" : "Editing", error.isNotEmpty());
         // The type bar and the foot are bands of the panel's surface.
         for (const auto& band : {bar, footer}) {
             g.setColour(osci::Colours::surface());
@@ -238,6 +243,7 @@ private:
     juce::StringArray families;
     static constexpr int barInset = 2, footerHeight = 26;
     juce::String sourceName;
+    juce::String fileKind {".txt"};
     juce::Rectangle<int> bar, footer, titleArea;
     std::vector<juce::Rectangle<float>> separators;
     bool twoLines = false;

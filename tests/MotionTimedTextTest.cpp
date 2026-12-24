@@ -1,4 +1,6 @@
 #include <JuceHeader.h>
+#include "../Source/motion/import/SourceDecoding.h"
+#include "../Source/motion/import/TextLayout.h"
 #include "../Source/motion/import/TimedTextFiles.h"
 
 // Lyric and subtitle files, tidy and untidy, and the plain form they're kept in.
@@ -104,6 +106,82 @@ public:
                 check(again.text.lines[index], text.lines[index].start, text.lines[index].end, text.lines[index].text);
                 expect(again.text.lines[index].sung == text.lines[index].sung);
             }
+        }
+
+        beginTest("Rows wrap between words, or among letters written without spaces");
+        {
+            const auto wrap = [](const juce::String& text, int most) { return textlayout::wrapped(juce::StringArray::fromLines(text), most).joinIntoString("|"); };
+            expectEquals(wrap("Fold the paper and set it down", 14), juce::String("Fold the paper|and set it|down"));
+            expectEquals(wrap("one\ntwo words", 6), juce::String("one|two|words"));
+            expectEquals(wrap("incomprehensibilities now", 8), juce::String("incomprehensibilities|now"));
+            expectEquals(wrap(juce::String::fromUTF8("\xe7\xb4\x99\xe3\x81\xae\xe8\x88\x9f\xe3\x82\x92\xe6\x8a\x98\xe3\x82\x8b"), 4), juce::String::fromUTF8("\xe7\xb4\x99\xe3\x81\xae\xe8\x88\x9f\xe3\x82\x92|\xe6\x8a\x98\xe3\x82\x8b"));
+            expectEquals(wrap("as it is", 0), juce::String("as it is"));
+            expectEquals(textlayout::balanced("Fold the paper, fold it twice", 24).joinIntoString("|"), juce::String("Fold the paper,|fold it twice"));
+            expectEquals(textlayout::balanced("short", 24).joinIntoString("|"), juce::String("short"));
+        }
+
+        beginTest("A lyric file becomes a source that shows each line at its time, all one size");
+        {
+            const juce::String song = "[0:02.00]Hi\n[0:04.00]A much longer line of words to sing\n[0:06.00]\n[0:08.00]Hi\n";
+            motion::Asset asset;
+            asset.id = 1;
+            asset.name = "Paper boats.lrc";
+            asset.extension = ".lrc";
+            asset.data = {song.toRawUTF8(), song.getNumBytesAsUTF8()};
+            expect(motion::lyricsFromFile(asset).wasOk() && asset.extension == ".lyrics");
+            const auto decoded = motion::decodeAsset(asset);
+            expect(decoded.wasOk(), decoded.getErrorMessage());
+            if (decoded.failed()) { return; }
+            const auto drawnAt = [&](double time) { return asset.source->drawingAt(asset.source->frameIndex(time)); };
+            for (const auto time : {0.0, 1.99, 6.5, 7.99, 16.01, 500.0}) { expect(drawnAt(time)->empty(), "nothing at " + juce::String(time)); }
+            for (const auto time : {2.0, 3.99, 4.0, 5.99, 8.0, 15.9}) { expect(!drawnAt(time)->empty(), "a line at " + juce::String(time)); }
+            const auto size = [&](double time) {
+                const auto* drawing = drawnAt(time);
+                juce::Rectangle<float> bounds;
+                for (std::size_t index = 0; index < drawing->shapeCount(); ++index) {
+                    for (const auto t : {0.0f, .5f, 1.0f}) {
+                        const auto point = drawing->shape(index)->nextVector(t);
+                        const juce::Rectangle<float> at(point.x, point.y, 1.0e-6f, 1.0e-6f);
+                        bounds = bounds.isEmpty() ? at : bounds.getUnion(at);
+                    }
+                }
+                return bounds;
+            };
+            expectWithinAbsoluteError(size(5).getWidth(), 1.8f, .12f, "the longest row fills the frame");
+            expect(size(2).getWidth() < size(5).getWidth() / 5, "a short line isn't blown up to match");
+            expect(size(2) == size(8), "the same words, the same place");
+            expect(std::abs(size(2).getCentreX()) < .05f);
+            // Its clip lasts as long as the words do, and it is kept as it is.
+            const auto clip = motion::Document::makeClip(2, asset, 1);
+            expectWithinAbsoluteError(clip.duration, 16.0, 1.0e-9);
+            expect(clip.properties.at("solid").evaluate(0) == 0, "words are flat, as other text is");
+            juce::UndoManager undo;
+            motion::Document document(undo);
+            document.edit("Add", [&](motion::Project& project) {
+                project.assets.push_back(std::make_shared<motion::Asset>(asset));
+                motion::Track track;
+                track.id = 3;
+                track.clips.push_back(clip);
+                project.tracks.push_back(track);
+            });
+            motion::Project reopened;
+            expect(motion::Document::prepareLoad(document.save(), reopened).wasOk());
+            expect(reopened.assets.size() == 1 && reopened.assets[0]->lyrics != nullptr && *reopened.assets[0]->lyrics == *asset.lyrics && reopened.assets[0]->textSettings == asset.textSettings);
+        }
+
+        beginTest("Lines at once stack, and what can't be used says why");
+        {
+            motion::Asset asset;
+            asset.id = 1;
+            asset.extension = ".lyrics";
+            const auto decode = [&](const juce::String& plain) {
+                asset.data.replaceAll(plain.toRawUTF8(), plain.getNumBytesAsUTF8());
+                return motion::decodeAsset(asset);
+            };
+            expect(decode("[0:00.0 - 0:04.0] One\n[0:02.0 - 0:06.0] Two\n").wasOk());
+            const auto shapes = [&](double time) { return asset.source->drawingAt(asset.source->frameIndex(time))->shapeCount(); };
+            expectEquals(static_cast<int>(shapes(3)), static_cast<int>(shapes(1) + shapes(5)));
+            expect(decode("no times").failed() && decode("[0:01.0 - 0:02.0] fine\n[nonsense] not").failed());
         }
 
         beginTest("A film's worth is read quickly, and too much is refused");

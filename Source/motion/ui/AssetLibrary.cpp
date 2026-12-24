@@ -2,6 +2,7 @@
 #include "../search/SearchIndex.h"
 #include "../../parser/FileFormatRegistry.h"
 #include "SourcePreview.h"
+#include "../import/TimedTextFiles.h"
 #include "GeneratorIcons.h"
 #include "SourceKind.h"
 #include "MenuIcons.h"
@@ -180,6 +181,7 @@ juce::String MotionAssetLibrary::editLabel(int row) const {
     const auto extension = asset.extension.toLowerCase();
     if (asset.missing) { return "Find its file..."; }
     if (extension == ".txt") { return "Edit text..."; }
+    if (extension == motion::timedtext::extension) { return "Edit lyrics..."; }
     if (extension == ".lua") { return "Edit Lua..."; }
     if (motion::ui::isDrawing(asset)) { return "Edit drawing..."; }
     return {};
@@ -335,7 +337,10 @@ std::pair<juce::String, juce::Colour> MotionAssetLibrary::captionFor(int row) co
         // much fitting it would scale it).
         if (asset.originalSize && modelRow(row)) { detail.add("unscaled"); }
         // Animated sources say how long they run.
-        if (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".blender-capture"))) {
+        if (asset.lyrics != nullptr) {
+            const auto lines = static_cast<juce::int64>(asset.lyrics->lines.size());
+            detail.add(juce::String(lines) + (lines == 1 ? " line" : " lines"));
+        } else if (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".blender-capture"))) {
             detail.add(juce::String(asset.source->duration(), 1) + " s");
         }
         // Its linked file wasn't found, or changed: its edit button finds it again.
@@ -355,6 +360,8 @@ juce::Path MotionAssetLibrary::traceThumbnail(const motion::Asset& asset) {
     if (asset.source == nullptr || asset.source->frameCount() == 0) { return {}; }
     // Partway through, or the frame nearest that with something to show.
     const auto count = asset.source->frameCount();
+    // Of lyrics, their first line.
+    if (asset.lyrics != nullptr) { return motion::ui::traceSource(*asset.source, asset.source->frameIndex(asset.lyrics->lines.front().start + 1.0e-4), 2000); }
     auto frame = count / 2;
     const auto* points = asset.source->pointFrames();
     if (points != nullptr && points->isStreamed()) {

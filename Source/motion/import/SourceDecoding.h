@@ -7,4 +7,8 @@ namespace motion {
 // Prepares a source from its file data: drawn frames or audio. Runs on
 // an import thread; `cancel` stops it and `progress` reports 0..1.
 juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel = nullptr, std::atomic<double>* progress = nullptr, const juce::File& videoDecoder = {});
+// A lyric or subtitle file's contents made a source's: kept in the plain form
+// (see TimedTextFiles.h), centred and wrapped unless its settings say. How many
+// lines had no time to read goes in `unread`.
+juce::Result lyricsFromFile(Asset& asset, int* unread = nullptr);
 }

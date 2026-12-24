@@ -165,6 +165,7 @@ private:
     MotionLiveSourcePanel::Picture livePicture(motion::Id id);
     juce::Result recordLivePicture(motion::Id id);
     void sayMissingLetters(const motion::Asset& asset);
+    std::optional<std::pair<juce::String, double>> firstSound() const;
     juce::String saidMissing;
     void stopPlayingWithRecording();
     // Record started the timeline, so stopping it stops that too.
@@ -753,6 +754,7 @@ private:
         motion::Id settingsOf = 0; // the source whose settings this applies
         motion::Id changes = 0; // the source this prepares again, whatever changed
         bool superseded = false; // stopped for a newer change to the same source
+        int unread = 0; // lines of lyrics with no time it could read
         // A 3D scene: the frame it is on of how many, then its lines made.
         bool scene = false;
         // Known to take a while: said from the start.

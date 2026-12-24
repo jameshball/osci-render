@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../import/TimedTextFiles.h"
 #include "../import/SourceDecoding.h"
 #include "../import/SceneBuilder.h"
 #include "../import/FbxReader.h"
@@ -70,6 +71,7 @@ inline juce::File appFFmpeg() {
 //   {"name": "Title", "text": "Title", "typography": {"family": "", "bold": true, "align": "centre",
 //    "tracking": 0.05, "animation": "rise", "characterDelay": 0.05, "characterDuration": 0.4, "hold": 30}}
 //   {"name": "Song", "file": "song.wav"}                      (an audio file: a soundtrack track)
+//   {"name": "Words", "file": "song.lrc", "typography": {"align": "centre", "wrap": 24}}   (lyrics or subtitles: .lrc, .srt, .vtt, .ass)
 //   {"name": "Sketch", "file": "sketch.lua", "bake": {"duration": 4, "pointsPerFrame": 2048}}
 //   {"name": "Dragon 5", "file": "dragon.lsystem", "fractalDepth": 5, "track": "Dragon", "start": 4, "duration": 1}
 //   {"name": "Loop", "file": "loop.mp4", "raster": {"mode": "hilbert", "shading": "density", "threshold": 0.1, "invert": false,
@@ -421,6 +423,12 @@ private:
             }
             asset->name = source.getFileName();
             asset->extension = source.getFileExtension().toLowerCase();
+            if (timedtext::isFile(asset->extension)) {
+                const auto kept = lyricsFromFile(*asset);
+                if (kept.failed()) { return kept; }
+                const auto typed = typography(object["typography"], asset->textSettings);
+                if (typed.failed()) { return typed; }
+            }
         } else {
             return juce::Result::fail("An object needs a \"generator\", a \"file\" or \"text\".");
         }
@@ -633,7 +641,7 @@ private:
         if (!given.isObject()) {
             return juce::Result::ok();
         }
-        const auto known = onlyHas(given, {"family", "bold", "italic", "align", "lineSpacing", "tracking", "animation", "characterDelay", "characterDuration", "hold", "amount"});
+        const auto known = onlyHas(given, {"family", "bold", "italic", "align", "lineSpacing", "tracking", "wrap", "animation", "characterDelay", "characterDuration", "hold", "amount"});
         if (known.failed()) { return juce::Result::fail("typography: " + known.getErrorMessage()); }
         settings.family = given["family"].toString();
         settings.style = (static_cast<bool>(given["bold"]) ? TextSettings::bold : 0) | (static_cast<bool>(given["italic"]) ? TextSettings::italic : 0);
@@ -641,6 +649,7 @@ private:
         settings.alignment = align == "centre" || align == "center" ? 1 : align == "right" ? 2 : 0;
         settings.lineSpacing = number(given, "lineSpacing", settings.lineSpacing);
         settings.tracking = number(given, "tracking", settings.tracking);
+        settings.wrap = static_cast<int>(number(given, "wrap", settings.wrap));
         const std::array<std::pair<const char*, TextSettings::Animation>, 6> animations {{{"none", TextSettings::Animation::none}, {"typewriter", TextSettings::Animation::typeOn},
             {"rise", TextSettings::Animation::rise}, {"pop", TextSettings::Animation::pop}, {"wave", TextSettings::Animation::wave}, {"scatter", TextSettings::Animation::scatter}}};
         const auto animation = given["animation"].toString();

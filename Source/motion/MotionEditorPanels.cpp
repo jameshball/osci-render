@@ -146,7 +146,7 @@ void MotionEditor::setUpScene() {
         if (asset == nullptr) { return; }
         if (motion::ui::isDrawing(*asset)) {
             showDrawingEditor(asset->id);
-        } else if (asset->extension.equalsIgnoreCase(".txt") || asset->extension.equalsIgnoreCase(".lua")) {
+        } else if (asset->extension.equalsIgnoreCase(".txt") || asset->extension.equalsIgnoreCase(".lua") || asset->lyrics != nullptr) {
             assetLibrary.onBake(asset->id);
         }
     };
@@ -285,7 +285,7 @@ void MotionEditor::setUpLibrary() {
             if (assetLibrary.onSelectUses) { assetLibrary.onSelectUses(id); }
             return;
         }
-        if (!found->extension.equalsIgnoreCase(".lua") && !found->extension.equalsIgnoreCase(".txt")) { return; }
+        if (!found->extension.equalsIgnoreCase(".lua") && !found->extension.equalsIgnoreCase(".txt") && found->lyrics == nullptr) { return; }
         preparationRequests.push_back({{}, processor.position.load(), processor.document.generation(), found});
         showNextPreparationSettings();
     };

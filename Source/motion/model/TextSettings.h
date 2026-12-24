@@ -13,6 +13,10 @@ struct TextSettings {
     int alignment = 0; // Left, centre, right; explicit line breaks are preserved.
     double lineSpacing = 1.2;
     double tracking = 0.0; // Additional advance in em units.
+    // The most letters a row holds before it goes on to the next; 0 for as
+    // many as there are.
+    int wrap = 0;
+    static constexpr int longestWrap = 200;
     // Per-character animation, baked into frames at 60 fps. Each visible
     // character starts `characterDelay` seconds after the previous one and
     // takes `characterDuration`; the last pose then holds for `hold` seconds
@@ -29,6 +33,7 @@ struct TextSettings {
         if (alignment < 0 || alignment > 2) { return "Invalid text alignment."; }
         if (!std::isfinite(lineSpacing) || lineSpacing < 0.5 || lineSpacing > 4) { return "Line spacing must be between 0.5 and 4 times the line height."; }
         if (!std::isfinite(tracking) || tracking < -0.2 || tracking > 1) { return "Tracking must be between -0.2 and 1 em."; }
+        if (wrap < 0 || wrap > longestWrap) { return "Rows wrap at 1 to 200 letters, or 0 not to."; }
         if (static_cast<int>(animation) < 0 || static_cast<int>(animation) > 5) { return "Unknown text animation."; }
         const auto seconds = [](double value) { return std::isfinite(value) && value >= 0 && value <= 30; };
         if (!seconds(characterDelay) || !seconds(hold) || !std::isfinite(characterDuration) || characterDuration < 0.01 || characterDuration > 30) {

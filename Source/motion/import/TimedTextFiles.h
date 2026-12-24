@@ -14,6 +14,8 @@ namespace motion::timedtext {
 
 inline const juce::String extension = ".lyrics";
 bool isFile(const juce::String& extension);
+// For a file chooser: "*.lrc;*.srt".
+inline juce::String wildcard() { return "*.lrc;*.srt;*.vtt;*.ass;*.ssa"; }
 
 struct Read {
     TimedText text;
@@ -26,6 +28,9 @@ struct Read {
 Read read(const juce::MemoryBlock& data, const juce::String& extension);
 Read readPlain(const juce::String& text);
 juce::String writePlain(const TimedText& text);
+
+// A new source's own settings: centred, and rows no longer than reads well.
+inline constexpr int usualWrap = 24;
 
 // A time as people write one: 1:02.5, 0:01:02,500. Nothing if it isn't.
 std::optional<double> parseTime(juce::String text);
