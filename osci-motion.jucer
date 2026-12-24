@@ -755,6 +755,8 @@
               compile="0" resource="0" file="Source/motion/render/BeamTransitionGuard.h"/>
         <FILE id="MotrenderCompositionPreparationWorkerh" name="CompositionPreparationWorker.h"
               compile="0" resource="0" file="Source/motion/render/CompositionPreparationWorker.h"/>
+        <FILE id="MotLyricParts" name="LyricParts.h" compile="0" resource="0"
+              file="Source/motion/render/LyricParts.h"/>
         <FILE id="MotCompositionRenderer" name="CompositionRenderer.h" compile="0"
               resource="0" file="Source/motion/render/CompositionRenderer.h"/>
         <FILE id="MotrenderPreparedCliph" name="PreparedClip.h" compile="0"

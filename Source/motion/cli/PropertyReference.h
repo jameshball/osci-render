@@ -85,7 +85,7 @@ private:
     // What has properties and isn't a generator or an effect.
     struct Other { juce::String name, about; Rows rows; };
     static std::vector<Other> others() {
-        Rows object, script, fractal, sound, camera, scope;
+        Rows object, script, fractal, lyrics, sound, camera, scope;
         add(object, objectInspectorSpecs);
         auto drawn = object, text = object;
         // What is flat starts see-through, and what has depth solid.
@@ -95,6 +95,8 @@ private:
         script.insert(script.end(), drawn.begin(), drawn.end());
         add(fractal, fractalPropertySpecs, "Fractal");
         fractal.insert(fractal.end(), drawn.begin(), drawn.end());
+        add(lyrics, lyricPropertySpecs, "Lyrics");
+        lyrics.insert(lyrics.end(), text.begin(), text.end());
         add(sound, audioPropertySpecs);
         add(camera, cameraPropertySpecs);
         add(scope, beamPropertySpecs, "Picture");
@@ -103,6 +105,7 @@ private:
             {"file", "an object from a file that draws (a 3D model, an SVG, an image, a video...): \"file\": \"teapot.obj\"", drawn},
             {"lua", "an object from a script, with its sliders: \"file\": \"sketch.lua\"", script},
             {"lsystem", "an object from an L-system: \"file\": \"dragon.lsystem\"", fractal},
+            {"lyrics", "an object from lyrics or subtitles: \"file\": \"song.lrc\"", lyrics},
             {"sound", "an object from an audio file: \"file\": \"song.wav\"", sound},
             {"group", "what moves everything in it together: \"groups\"", object},
             {"camera", "\"camera\", or each of \"cameras\"", camera},

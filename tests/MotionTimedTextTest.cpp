@@ -2,6 +2,8 @@
 #include "../Source/motion/import/SourceDecoding.h"
 #include "../Source/motion/import/TextLayout.h"
 #include "../Source/motion/import/TimedTextFiles.h"
+#include "../Source/motion/render/CompositionRenderer.h"
+#include "../Source/motion/render/HiddenLines.h"
 
 // Lyric and subtitle files, tidy and untidy, and the plain form they're kept in.
 class MotionTimedTextTest : public juce::UnitTest {
@@ -246,6 +248,86 @@ public:
             const auto each = (juce::Time::getMillisecondCounterHiRes() - started) / 10;
             logMessage("Moving one of 1500 lines: " + juce::String(each, 1) + " ms");
             expect(each < 150);
+        }
+
+        beginTest("Lines come and go: together where they are near, from nothing where they aren't");
+        {
+            motion::Asset asset;
+            asset.id = 1;
+            asset.extension = ".lyrics";
+            const juce::String plain("[0:01.000 - 0:03.000] One two\n[0:03.000 - 0:05.000] Three\n[0:07.000 - 0:07.300] Quick\n");
+            asset.data.replaceAll(plain.toRawUTF8(), plain.getNumBytesAsUTF8());
+            expect(motion::decodeAsset(asset).wasOk() && asset.lyricPictures.size() == 3 && asset.lyricPictures[0].letters->size() == 6);
+            const auto after = [](double value) { return [value](double) { return value; }; };
+            const auto plan = motion::planLyrics(asset.lyricPictures, motion::LineChange::draw, after(.4), after(.2));
+            expect(plan.parts.size() == 3 && plan.turns.size() == 5);
+            expectWithinAbsoluteError(plan.parts[0].end, 3.4, 1.0e-9, "the first goes as the second comes");
+            expect(plan.turns[1].from == std::size_t {0} && plan.turns[1].to == std::size_t {1});
+            expect(!plan.turns[0].from.has_value() && !plan.turns[2].to.has_value());
+            expectWithinAbsoluteError(plan.turns[3].end, 7.2, 1.0e-9, "a short line shares what time it has");
+            const auto typed = motion::planLyrics(asset.lyricPictures, motion::LineChange::type, after(.4), after(.2));
+            expect(typed.parts[0].end == 3 && !typed.turns[1].from.has_value(), "typed over, not rubbed out");
+            // As it is drawn.
+            motion::Project project;
+            project.duration = 10;
+            project.assets.push_back(std::make_shared<motion::Asset>(asset));
+            motion::Track track;
+            track.id = 3;
+            track.clips.push_back(motion::Document::makeClip(2, asset, 0));
+            project.tracks.push_back(track);
+            expect(project.tracks[0].clips[0].lines == motion::LineChange::draw);
+            const auto drawnAt = [&](motion::LineChange change, double time) {
+                auto changed = project;
+                changed.tracks.changeById(3)->clips[0].lines = change;
+                const motion::PreparedComposition prepared(changed);
+                motion::hidden::Workspace workspace;
+                const auto frame = motion::hidden::cull(prepared, time, workspace, nullptr, nullptr);
+                double length = 0;
+                if (frame != nullptr) {
+                    for (const auto& blend : frame->blends) {
+                        for (std::size_t index = 0; index < blend.drawing->shapeCount(); ++index) { length += blend.drawing->shape(index)->length(); }
+                    }
+                }
+                return length;
+            };
+            using motion::LineChange;
+            const auto early = drawnAt(LineChange::draw, 1.1), late = drawnAt(LineChange::draw, 1.3);
+            expect(early > 0 && late > early * 1.5, "drawn on from nothing");
+            expect(drawnAt(LineChange::draw, 4.95) < drawnAt(LineChange::draw, 4.85), "and rubbed out");
+            expect(drawnAt(LineChange::draw, 2) == 0, "whole between, with nothing to blend");
+            const auto first = drawnAt(LineChange::type, 1.01), second = drawnAt(LineChange::type, 1.1);
+            expect(first > 0 && drawnAt(LineChange::type, 1.05) == first && second > first, "a whole letter at a time");
+            // Part of a line is as bright as the whole: as much of the beam, dimmed by how little there is.
+            {
+                const motion::PreparedComposition prepared(project);
+                motion::hidden::Workspace workspace;
+                const auto frame = motion::hidden::cull(prepared, 1.1, workspace, nullptr, nullptr);
+                expect(frame != nullptr && frame->blends.size() == 1 && frame->blends[0].share == 1);
+                const auto part = motion::easeBlend(.25);
+                expectWithinAbsoluteError(static_cast<double>(frame->blends[0].drawing->shape(0)->nextVector(.5f).g), part, .01);
+            }
+            // Each letter's own box, the way up it is drawn.
+            const auto* words = asset.lyricPictures[0].source->drawingAt(0);
+            for (std::size_t index = 0; index < words->shapeCount(); ++index) {
+                const auto point = words->shape(index)->nextVector(.5f);
+                expect(std::any_of(asset.lyricPictures[0].letters->begin(), asset.lyricPictures[0].letters->end(), [&point](const auto& box) { return box.expanded(1.0e-3f).contains(point.x, point.y); }));
+            }
+            expect(drawnAt(LineChange::cut, 1.1) == 0 && motion::PreparedComposition(project).clips.size() == 3);
+            // A piece split off part way through a line just carries on.
+            auto split = project;
+            auto& piece = split.tracks.changeById(3)->clips[0];
+            piece.start = piece.offset = 2;
+            piece.duration = 5;
+            const motion::PreparedComposition prepared(split);
+            expect(prepared.clips.size() == 2 && prepared.clips[0].start == 2 && std::none_of(prepared.blends.begin(), prepared.blends.end(), [](const auto& blend) { return blend.active(2.01); }));
+            // Kept with the project.
+            juce::UndoManager undo;
+            motion::Document document(undo);
+            document.edit("Add", [&](motion::Project& loaded) { loaded = project; loaded.tracks.changeById(3)->clips[0].properties["lyrics.in"] = motion::Curve(1.5); });
+            motion::Project reopened;
+            expect(motion::Document::prepareLoad(document.save(), reopened).wasOk());
+            const auto& kept = reopened.tracks[0].clips[0];
+            expect(kept.lines == LineChange::draw && kept.properties.at("lyrics.in").evaluate(0) == 1.5);
         }
 
         beginTest("A film's worth is read quickly, and too much is refused");

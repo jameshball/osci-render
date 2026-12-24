@@ -3,10 +3,12 @@
 #include <JuceHeader.h>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <numeric>
 #include <vector>
 
 namespace motion {
+class PreparedSource;
 
 // Words shown for a while: a line of a song or a subtitle.
 struct TimedLine {
@@ -55,6 +57,16 @@ struct ArrangedLines {
     std::vector<std::size_t> from;
     std::size_t index = 0;
 };
+// Lines that show together, and for how long, as they are drawn.
+struct LyricPicture {
+    double start = 0, end = 0;
+    // Which lines, by their order.
+    std::vector<std::size_t> lines;
+    std::shared_ptr<const PreparedSource> source;
+    // Where each letter is in it, in the order they are read.
+    std::shared_ptr<const std::vector<juce::Rectangle<float>>> letters;
+};
+
 enum class LinePart { whole, start, end };
 
 // Line `index` moved by `delta` seconds, or only its start or end. It stops at

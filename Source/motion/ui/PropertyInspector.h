@@ -144,6 +144,8 @@ private:
     std::unique_ptr<motion::ui::TileGrid> solidTiles;
     // A light's presets, as tiles: steady, or moving on its own.
     std::unique_ptr<motion::ui::TileGrid> presetTiles;
+    // How lyrics change from line to line.
+    std::unique_ptr<motion::ui::TileGrid> lineTiles;
     // How a camera shades: by brightness, or by hatching.
     std::unique_ptr<motion::ui::TileGrid> shadingTiles;
     // Fills `slot` with two chips for a property that is off (0) or on (100),

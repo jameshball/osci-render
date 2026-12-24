@@ -36,8 +36,13 @@ struct LyricSheet {
     };
     std::vector<std::shared_ptr<const Line>> lines;
     float scale = 0, widest = 0;
-    // The drawing for each few lines that show at once.
-    std::map<std::vector<const Line*>, std::shared_ptr<const PreparedDrawing>> drawings;
+    // What is drawn for each few lines that show at once, and its letters.
+    struct Drawn {
+        std::shared_ptr<const PreparedDrawing> drawing;
+        std::shared_ptr<const PreparedSource> alone;
+        std::shared_ptr<const std::vector<juce::Rectangle<float>>> letters;
+    };
+    std::map<std::vector<const Line*>, Drawn> drawings;
 };
 
 namespace {
@@ -392,9 +397,13 @@ juce::Result drawLyrics(Asset& asset, TimedText text, LyricSheet sheet, const st
     std::sort(moments.begin(), moments.end());
     moments.erase(std::unique(moments.begin(), moments.end(), [](double a, double b) { return b - a < 1.0e-6; }), moments.end());
     std::vector<std::vector<const LyricSheet::Line*>> showing(moments.size());
+    std::vector<LyricPicture> pictures(moments.size());
     std::size_t tallest = 1;
     for (std::size_t index = 0; index < lines.size(); ++index) {
-        for (auto moment = static_cast<std::size_t>(std::lower_bound(moments.begin(), moments.end(), lines[index].start - 1.0e-6) - moments.begin()); moment < moments.size() && moments[moment] < lines[index].end - 1.0e-6; ++moment) { showing[moment].push_back(sheet.lines[index].get()); }
+        for (auto moment = static_cast<std::size_t>(std::lower_bound(moments.begin(), moments.end(), lines[index].start - 1.0e-6) - moments.begin()); moment < moments.size() && moments[moment] < lines[index].end - 1.0e-6; ++moment) {
+            showing[moment].push_back(sheet.lines[index].get());
+            pictures[moment].lines.push_back(index);
+        }
     }
     const auto rowsIn = [](const auto& shown) { return std::accumulate(shown.begin(), shown.end(), std::size_t {0}, [](auto sum, const auto* line) { return sum + line->rows.size(); }); };
     for (const auto& shown : showing) { tallest = std::max(tallest, rowsIn(shown)); }
@@ -411,17 +420,26 @@ juce::Result drawLyrics(Asset& asset, TimedText text, LyricSheet sheet, const st
         // rather than starting over.
         ends.push_back(moment + 1 < moments.size() ? moments[moment + 1] : 86400.0);
         auto& made = sheet.drawings[showing[moment]];
-        if (made == nullptr) {
+        if (made.drawing == nullptr) {
             const auto count = rowsIn(showing[moment]);
             std::size_t at = 0;
             juce::Path path;
+            std::vector<juce::Rectangle<float>> letters;
             for (const auto* line : showing[moment]) {
                 for (auto glyphs : line->rows) {
                     const auto side = settings.alignment == 0 ? -widest / 2 : settings.alignment == 2 ? widest / 2 : 0.0f;
                     // Capitals' middles about the middle.
                     const auto baseline = (static_cast<float>(at++) - static_cast<float>(count - 1) / 2) * rowHeight + font.getAscent() * .36f;
                     glyphs.moveRangeOfGlyphs(0, glyphs.getNumGlyphs(), side + textlayout::offset(glyphs, settings.alignment), baseline);
-                    glyphs.createPath(path);
+                    for (int letter = 0; letter < glyphs.getNumGlyphs(); ++letter) {
+                        juce::Path outline;
+                        glyphs.getGlyph(letter).createPath(outline);
+                        if (outline.isEmpty()) { continue; }
+                        // Type runs down the page, and what is drawn up it.
+                        const auto box = outline.getBounds() * scale;
+                        letters.push_back(box.withY(-box.getBottom()));
+                        path.addPath(outline);
+                    }
                 }
             }
             ImportShapes shapes;
@@ -432,15 +450,24 @@ juce::Result drawLyrics(Asset& asset, TimedText text, LyricSheet sheet, const st
             const auto blank = shapes.empty();
             auto drawing = std::make_shared<PreparedDrawing>(std::move(shapes));
             if (!blank) { drawing->setFaces(fill::of(*drawing)); }
-            made = std::move(drawing);
+            made.drawing = std::move(drawing);
+            made.alone = std::make_shared<const PreparedSource>(std::vector {made.drawing}, 1.0);
+            made.letters = std::make_shared<const std::vector<juce::Rectangle<float>>>(std::move(letters));
         }
-        frames.push_back(made);
+        frames.push_back(made.drawing);
+        auto& picture = pictures[moment];
+        picture.start = moments[moment];
+        picture.end = ends.back();
+        picture.source = made.alone;
+        picture.letters = made.letters;
         if (progress != nullptr) { progress->store(static_cast<double>(moment + 1) / static_cast<double>(moments.size() + 1)); }
     }
     auto timing = FrameTiming::createFromEndSeconds(std::move(ends));
     if (!timing) { return juce::Result::fail("These times can't be used: lyrics last a day at most."); }
     asset.source = std::make_shared<const PreparedSource>(std::move(frames), timing.timing);
     asset.lyrics = std::make_shared<const TimedText>(std::move(text));
+    std::erase_if(pictures, [](const auto& picture) { return picture.lines.empty(); });
+    asset.lyricPictures = std::move(pictures);
     asset.lyricSheet = std::make_shared<const LyricSheet>(std::move(sheet));
     asset.audio.reset();
     if (progress != nullptr) { progress->store(1.0); }

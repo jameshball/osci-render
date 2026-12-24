@@ -72,7 +72,19 @@ struct PreparedBlend {
     // How many placements hold it: what is inside blends first.
     std::size_t depth = 0;
     std::vector<std::size_t> from, to;
-    bool active(double time) const { return time >= start && time < end && !from.empty() && !to.empty(); }
-    double share(double time) const { return easeBlend((time - start) / (end - start)); }
+    // A line of lyrics, which may come from nothing or go to it; and typed,
+    // whole letters at a steady pace.
+    bool line = false, letters = false;
+    bool active(double time) const { return time >= start && time < end && (line ? !from.empty() || !to.empty() : !from.empty() && !to.empty()); }
+    double share(double time) const {
+        const auto progress = (time - start) / (end - start);
+        return letters ? std::clamp(progress, 0.0, 1.0) : easeBlend(progress);
+    }
+    // Turning into nothing, or out of it. It keeps its whole share of the beam,
+    // and what there is of it dims to match, so a few letters are no brighter
+    // than the line they become.
+    bool alone() const { return line && (from.empty() || to.empty()); }
+    // A clip of either side.
+    std::size_t any() const { return from.empty() ? to.front() : from.front(); }
 };
 }

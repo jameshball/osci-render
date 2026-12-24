@@ -1347,7 +1347,8 @@ std::unique_ptr<Frame> cull(const PreparedComposition& composition, double time,
             }
             return most;
         };
-        const auto beam = beamOf(blend->from) * (1 - share) + beamOf(blend->to) * share;
+        const auto even = blend->alone() && !composition.scope.xyOnly;
+        const auto beam = even ? beamOf(blend->from) + beamOf(blend->to) : beamOf(blend->from) * (1 - share) + beamOf(blend->to) * share;
         const auto within = [blend](std::size_t clip) {
             return std::find(blend->from.begin(), blend->from.end(), clip) != blend->from.end() || std::find(blend->to.begin(), blend->to.end(), clip) != blend->to.end();
         };
@@ -1366,7 +1367,7 @@ std::unique_ptr<Frame> cull(const PreparedComposition& composition, double time,
             }
         }
         std::sort(frame->drawings.begin(), frame->drawings.end(), [](const auto& a, const auto& b) { return a.clip < b.clip; });
-        if (!drawing->empty()) { frame->blends.push_back({blend->from.front(), std::move(drawing), 1, beam}); }
+        if (!drawing->empty()) { frame->blends.push_back({blend->any(), std::move(drawing), 1, beam}); }
     }
     return frame;
 }

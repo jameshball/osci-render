@@ -38,9 +38,14 @@ public:
         const auto from = strokesOf(blend.from, &frame, time), to = strokesOf(blend.to, &frame, time);
         Lines lines;
         lines.xyOnly = composition.scope.xyOnly;
-        if (blend.kind == BlendKind::draw) {
-            addPart(lines, from, share, 1);
-            addPart(lines, to, 0, share);
+        // Where brightness is only the beam's time, less of it does as much.
+        const auto even = blend.alone() && !lines.xyOnly;
+        if (blend.letters) {
+            addLetters(lines, from, 1 - share, even);
+            addLetters(lines, to, share, even);
+        } else if (blend.kind == BlendKind::draw) {
+            addPart(lines, from, share, 1, even ? 1 - share : 1);
+            addPart(lines, to, 0, share, even ? share : 1);
         } else if (blend.kind == BlendKind::fade) {
             for (const auto& stroke : from) { addLine(lines, stroke.points, 1 - share); }
             for (const auto& stroke : to) { addLine(lines, stroke.points, share); }
@@ -72,6 +77,8 @@ private:
         std::vector<Point> points;
         std::vector<double> along;
         bool closed = false;
+        // Which letter it is part of, of lyrics.
+        std::size_t letter = 0;
         double length() const { return along.empty() ? 0.0 : along.back(); }
         void add(const Point& point) {
             const auto step = points.empty() ? 0.0 : (point.at - points.back().at).length();
@@ -97,7 +104,7 @@ private:
 
     // A drawing's shapes as strokes, straight ones by their ends.
     template <typename Place>
-    static void addDrawing(std::vector<Stroke>& strokes, const PreparedDrawing& drawing, Place&& place) {
+    static void addDrawing(std::vector<Stroke>& strokes, const PreparedDrawing& drawing, Place&& place, const std::vector<juce::Rectangle<float>>* letters = nullptr) {
         Stroke stroke;
         std::optional<Point> last;
         const auto finish = [&] {
@@ -113,6 +120,7 @@ private:
             const auto start = place(shape->nextVector(0));
             if (!start.has_value()) { finish(); last.reset(); continue; }
             if (!last.has_value() || (start->at - last->at).length() > touching) { finish(); }
+            if (stroke.points.empty() && letters != nullptr) { stroke.letter = letterAt(*letters, shape->nextVector(0)); }
             stroke.add(*start);
             constexpr int probes = 8;
             const auto end = place(shape->nextVector(1));
@@ -139,6 +147,22 @@ private:
         finish();
     }
 
+    // The letter a point is on, or the one nearest it.
+    static std::size_t letterAt(const std::vector<juce::Rectangle<float>>& letters, const osci::Point& point) {
+        std::size_t nearest = 0;
+        auto least = std::numeric_limits<float>::infinity();
+        for (std::size_t index = 0; index < letters.size(); ++index) {
+            const auto& box = letters[index];
+            const auto outside = std::hypot(std::max({box.getX() - point.x, 0.0f, point.x - box.getRight()}), std::max({box.getY() - point.y, 0.0f, point.y - box.getBottom()}));
+            // Inside two, the one it is more in the middle of.
+            const auto away = outside * 1000 + std::abs(point.x - box.getCentreX());
+            if (away < least) {
+                least = away;
+                nearest = index;
+            }
+        }
+        return nearest;
+    }
     // The lit runs of a frame of points.
     template <typename Place>
     static void addPoints(std::vector<Stroke>& strokes, const PreparedPointFrames& frames, std::size_t frame, Place&& place) {
@@ -177,7 +201,7 @@ private:
             const auto at = clip.source->frameIndex(clip.localTime(time));
             const auto* drawing = shown != nullptr ? shown : clip.source->drawingAt(at);
             if (drawing != nullptr) {
-                addDrawing(strokes, *drawing, placed);
+                addDrawing(strokes, *drawing, placed, clip.letters.get());
             } else if (clip.source->pointFrames() != nullptr) {
                 addPoints(strokes, *clip.source->pointFrames(), at, placed);
             }
@@ -204,13 +228,29 @@ private:
         }
     }
     // The part of all the strokes between two shares of their length.
-    static void addPart(Lines& lines, const std::vector<Stroke>& strokes, double low, double high) {
+    static void addPart(Lines& lines, const std::vector<Stroke>& strokes, double low, double high, double gain) {
         double total = 0, before = 0;
         for (const auto& stroke : strokes) { total += stroke.length(); }
         for (const auto& stroke : strokes) {
             const auto from = std::max(0.0, low * total - before), to = std::min(stroke.length(), high * total - before);
-            if (to > from) { addLine(lines, cut(stroke, from, to).points); }
+            if (to > from) { addLine(lines, cut(stroke, from, to).points, gain); }
             before += stroke.length();
+        }
+    }
+
+    // The first letters, up to a share of them, whole; `even`: as bright as
+    // all of them would be.
+    static void addLetters(Lines& lines, const std::vector<Stroke>& strokes, double share, bool even) {
+        std::size_t last = 0;
+        for (const auto& stroke : strokes) { last = std::max(last, stroke.letter); }
+        const auto shown = std::ceil(share * static_cast<double>(last + 1) - 1.0e-6);
+        double all = 0, some = 0;
+        for (const auto& stroke : strokes) {
+            all += stroke.length();
+            if (static_cast<double>(stroke.letter) < shown) { some += stroke.length(); }
+        }
+        for (const auto& stroke : strokes) {
+            if (static_cast<double>(stroke.letter) < shown) { addLine(lines, stroke.points, even && all > 0 ? some / all : 1); }
         }
     }
 

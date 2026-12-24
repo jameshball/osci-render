@@ -164,6 +164,13 @@ inline constexpr auto fractalPropertySpecs = std::to_array<PropertySpec>({
     {"fractal.depth", "Depth", "Depth", "", 0, 15, 3, .05, 2, ""},
 });
 
+// How long a line of lyrics takes to come and to go, in its clip's own time:
+// each line as set where it starts.
+inline constexpr auto lyricPropertySpecs = std::to_array<PropertySpec>({
+    {"lyrics.in", "In time", "In", "", 0, 10, .4, .01, 2, "s"},
+    {"lyrics.out", "Out time", "Out", "", 0, 10, .2, .01, 2, "s"},
+});
+
 // Hatching: the scene shaded by a Hilbert curve over the frame, denser where
 // more light falls, rather than by brightness. Hatch detail is how many of
 // its cells span the frame where the light is full.
@@ -240,7 +247,7 @@ consteval bool namedOnce(const std::array<PropertySpec, size>& specs) {
     }
     return true;
 }
-static_assert(namedOnce(objectPropertySpecs) && namedOnce(audioPropertySpecs) && namedOnce(luaSliderSpecs) && namedOnce(fractalPropertySpecs) && namedOnce(cameraPropertySpecs) && namedOnce(beamPropertySpecs), "every property has a name of its own");
+static_assert(namedOnce(objectPropertySpecs) && namedOnce(audioPropertySpecs) && namedOnce(luaSliderSpecs) && namedOnce(fractalPropertySpecs) && namedOnce(lyricPropertySpecs) && namedOnce(cameraPropertySpecs) && namedOnce(beamPropertySpecs), "every property has a name of its own");
 
 // A new target's properties: each spec's default, unanimated.
 template <std::size_t size>

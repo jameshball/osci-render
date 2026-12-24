@@ -71,7 +71,8 @@ inline juce::File appFFmpeg() {
 //   {"name": "Title", "text": "Title", "typography": {"family": "", "bold": true, "align": "centre",
 //    "tracking": 0.05, "animation": "rise", "characterDelay": 0.05, "characterDuration": 0.4, "hold": 30}}
 //   {"name": "Song", "file": "song.wav"}                      (an audio file: a soundtrack track)
-//   {"name": "Words", "file": "song.lrc", "typography": {"align": "centre", "wrap": 24}}   (lyrics or subtitles: .lrc, .srt, .vtt, .ass)
+//   {"name": "Words", "file": "song.lrc", "typography": {"align": "centre", "wrap": 24}}   (lyrics or subtitles: .lrc, .srt, .vtt, .ass;
+//    "lines": "cut", "type", "draw", "morph" or "fade" is how one gives way to the next)
 //   {"name": "Sketch", "file": "sketch.lua", "bake": {"duration": 4, "pointsPerFrame": 2048}}
 //   {"name": "Dragon 5", "file": "dragon.lsystem", "fractalDepth": 5, "track": "Dragon", "start": 4, "duration": 1}
 //   {"name": "Loop", "file": "loop.mp4", "raster": {"mode": "hilbert", "shading": "density", "threshold": 0.1, "invert": false,
@@ -395,7 +396,7 @@ private:
     }
 
     juce::Result addObject(const juce::var& object) {
-        const auto known = onlyHas(object, {"name", "generator", "file", "text", "typography", "preset", "start", "duration", "offset", "rate", "track", "blend", "group", "properties", "keys", "effects", "fractalDepth", "bake", "raster"});
+        const auto known = onlyHas(object, {"name", "generator", "file", "text", "typography", "preset", "start", "duration", "offset", "rate", "track", "blend", "lines", "group", "properties", "keys", "effects", "fractalDepth", "bake", "raster"});
         if (known.failed()) { return known; }
         auto asset = std::make_shared<Asset>();
         asset->id = next++;
@@ -497,6 +498,12 @@ private:
             clip.blend.kind = static_cast<BlendKind>(found - blendKindNames.begin());
             clip.blend.pieces = static_cast<int>(number(blend, "pieces", clip.blend.pieces));
             if (clip.blend.pieces < 1 || clip.blend.pieces > ClipBlend::mostPieces) { return juce::Result::fail("A morph has 1 to 200 pieces."); }
+        }
+        if (object.hasProperty("lines")) {
+            const auto found = std::find(lineChangeNames.begin(), lineChangeNames.end(), object["lines"].toString().toStdString());
+            if (asset->lyrics == nullptr) { return juce::Result::fail("Only lyrics and subtitles have lines."); }
+            if (found == lineChangeNames.end()) { return juce::Result::fail("Lines cut, type, draw, morph or fade."); }
+            clip.lines = static_cast<LineChange>(found - lineChangeNames.begin());
         }
         const auto set = setProperties(clip.properties, object, clip.duration);
         if (set.failed()) { return set; }

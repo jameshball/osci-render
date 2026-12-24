@@ -339,6 +339,9 @@ struct PreparedClip : PreparedClipStage {
     // does), in main time.
     std::vector<BlendEdge> fades;
 
+    // Where each letter of the lyrics it draws is, in the source's own space.
+    std::shared_ptr<const std::vector<juce::Rectangle<float>>> letters;
+
     // The composition's own effects, carried here (after its nested
     // placements') when one of them makes copies, so each copy is a clip.
     std::vector<PreparedEffect> rootEffects;

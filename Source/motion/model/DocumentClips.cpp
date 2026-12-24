@@ -1022,6 +1022,16 @@ juce::Result Document::removeBlend(Id clip) {
     return juce::Result::fail("The clip doesn't blend with the one before it.");
 }
 
+juce::Result Document::setLineChange(Id clip, LineChange change) {
+    const auto* track = findClipTrack(project(), clip);
+    const auto* found = findClip(project(), clip);
+    if (track == nullptr || found == nullptr) { return juce::Result::fail("The clip no longer exists."); }
+    if (track->locked) { return juce::Result::fail("Unlock the track to change how its lines come and go."); }
+    if (found->lines == change) { return juce::Result::ok(); }
+    edit("Change how lines come and go", [clip, change](Project& project) { changeClip(project, clip)->lines = change; });
+    return juce::Result::ok();
+}
+
 juce::Result Document::setClipBlend(Id clip, ClipBlend blend) {
     blend.pieces = std::clamp(blend.pieces, 1, ClipBlend::mostPieces);
     const auto* track = findClipTrack(project(), clip);

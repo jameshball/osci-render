@@ -18,6 +18,7 @@
 #include "../model/LuaClipBake.h"
 #include "SampleClock.h"
 #include "TimeCache.h"
+#include "LyricParts.h"
 #include "PreparedClip.h"
 #include "PreparedCamera.h"
 #include <array>
@@ -254,7 +255,21 @@ struct PreparedComposition {
             // What it turns into or out of. A live source and a light only
             // fade: what they are is not known ahead.
             const auto turning = stageBlends(stages);
-            const auto addClip = [&](PreparedClip&& made) {
+            // Lyrics are a clip for each few lines that show at once, so each can
+            // come and go; the editor's shapes are the whole of them.
+            const auto lined = asset->lyrics != nullptr && clip.lines != LineChange::cut && purpose != CompositionPurpose::editorGeometry;
+            LyricPlan plan;
+            if (lined) {
+                const auto timeOf = [&](const PropertySpec& spec) {
+                    const std::string id(spec.id);
+                    const auto stored = clip.properties.find(id);
+                    auto curve = stored != clip.properties.end() ? stored->second : Curve(spec.defaultValue);
+                    drivers.drive(curve, scopeOf(stages, stages.size() - 1), leaf.scopeClock, clip.id, spec.id);
+                    return [curve = std::move(curve), spec](double time) { return spec.clamp(curve.evaluate(time)); };
+                };
+                plan = planLyrics(asset->lyricPictures, clip.lines, timeOf(lyricPropertySpecs[0]), timeOf(lyricPropertySpecs[1]));
+            }
+            const auto addWhole = [&](PreparedClip&& made) {
                 // A glitch tears the lines as they are drawn: which are hidden,
                 // and how they are lit, is as without it, or its pieces would
                 // hide one another, and be worked out again at every tear.
@@ -275,6 +290,47 @@ struct PreparedComposition {
                     (blend.edge.in ? joined.to : joined.from).push_back(clips.size());
                 }
                 clips.push_back(std::move(made));
+            };
+            std::vector<Id> path;
+            for (const auto& stage : stages) { path.push_back(stage.clip->id); }
+            const auto addClip = [&](PreparedClip&& made) {
+                if (!lined) {
+                    addWhole(std::move(made));
+                    return;
+                }
+                const auto mainTime = [&made](double time) { return made.clock.projectTime(time); };
+                for (std::size_t index = 0; index < plan.parts.size(); ++index) {
+                    const auto& part = plan.parts[index];
+                    auto line = made;
+                    line.start = std::max(made.start, mainTime(part.start));
+                    line.end = std::min(made.end, mainTime(part.end));
+                    if (!(line.end > line.start)) { continue; }
+                    line.source = asset->lyricPictures[part.picture].source;
+                    line.letters = asset->lyricPictures[part.picture].letters;
+                    for (std::size_t turn = 0; turn < plan.turns.size(); ++turn) {
+                        const auto& each = plan.turns[turn];
+                        const auto comes = each.to == index;
+                        if (!comes && each.from != index) { continue; }
+                        const BlendEdge edge {mainTime(each.start), mainTime(each.end), comes};
+                        if (line.light || line.delayed) {
+                            line.fades.push_back(edge);
+                            continue;
+                        }
+                        // Longer than any blend its clip is in, which it is inside.
+                        auto key = path;
+                        key.insert(key.end(), {static_cast<Id>(turn + 1), Id(1), Id(1)});
+                        auto& joined = blendsByKey[key];
+                        joined.start = edge.start;
+                        joined.end = edge.end;
+                        joined.kind = blendFor(clip.lines);
+                        joined.pieces = ClipBlend {}.pieces;
+                        joined.line = true;
+                        joined.letters = clip.lines == LineChange::type;
+                        joined.depth = key.size();
+                        (comes ? joined.to : joined.from).push_back(clips.size());
+                    }
+                    addWhole(std::move(line));
+                }
             };
             // One clip for each copy the effects on it make together, the
             // first (copy 0 of each) first: a clip with none is one.
@@ -307,7 +363,7 @@ struct PreparedComposition {
             }
         }, cancel);
         for (auto& [key, blend] : blendsByKey) {
-            if (!blend.from.empty() && !blend.to.empty()) { blends.push_back(std::move(blend)); }
+            if (blend.line || (!blend.from.empty() && !blend.to.empty())) { blends.push_back(std::move(blend)); }
         }
         // What is inside a clip blends before the clip does.
         std::stable_sort(blends.begin(), blends.end(), [](const auto& a, const auto& b) { return a.depth > b.depth; });

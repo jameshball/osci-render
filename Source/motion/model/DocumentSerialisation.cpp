@@ -276,6 +276,7 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
             if (clip.quaternionRotation) { item->setAttribute("quaternionRotation", true); }
             if (clip.blend.kind != ClipBlend {}.kind) { item->setAttribute("blend", blendKindNames[static_cast<std::size_t>(clip.blend.kind)]); }
             if (clip.blend.pieces != ClipBlend {}.pieces) { item->setAttribute("blendPieces", clip.blend.pieces); }
+            if (clip.lines != LineChange::cut) { item->setAttribute("lines", lineChangeNames[static_cast<std::size_t>(clip.lines)]); }
             saveEffects(*item, clip.effects);
             saveProperties(*item, clip.properties);
             if (clip.luaBake != nullptr && clip.luaBake->archive.getSize() > 0) {
@@ -507,6 +508,14 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
                     notes.note("Blend this version doesn't have, made a morph", clipName);
                 }
             }
+            if (item->hasAttribute("lines")) {
+                const auto change = std::find(lineChangeNames.begin(), lineChangeNames.end(), item->getStringAttribute("lines").toStdString());
+                if (change != lineChangeNames.end()) {
+                    clip.lines = static_cast<LineChange>(change - lineChangeNames.begin());
+                } else {
+                    notes.note("Way for lines to change this version doesn't have, made a cut", clipName);
+                }
+            }
             clip.blend.pieces = std::clamp(item->getIntAttribute("blendPieces", ClipBlend {}.pieces), 1, ClipBlend::mostPieces);
             const auto found = findAsset(assets, clip.asset);
             if (clip.composition != 0) {
@@ -529,12 +538,14 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
             const auto specs = track.kind == TrackKind::audio ? std::span<const PropertySpec>(audioPropertySpecs) : objectPropertySpecs;
             const bool luaClip = clip.composition == 0 && found != nullptr && found->extension.equalsIgnoreCase(".lua");
             const bool fractalClip = clip.composition == 0 && found != nullptr && isFractal(found->extension);
+            const bool lyricClip = clip.composition == 0 && found != nullptr && found->lyrics != nullptr;
             const auto* generator = clip.composition == 0 && found != nullptr ? generatorOf(*found) : nullptr;
             for (auto* property : item->getChildWithTagNameIterator("property")) {
                 const auto name = property->getStringAttribute("name").toStdString();
                 auto* spec = findPropertySpec(specs, name);
                 if (spec == nullptr && luaClip) { spec = findPropertySpec(luaSliderSpecs, name); }
                 if (spec == nullptr && fractalClip) { spec = findPropertySpec(fractalPropertySpecs, name); }
+                if (spec == nullptr && lyricClip) { spec = findPropertySpec(lyricPropertySpecs, name); }
                 if (spec == nullptr && generator != nullptr) { spec = findPropertySpec(generator->parameters, name); }
                 if (spec == nullptr) {
                     notes.note("Clip property this version doesn't have", name.empty() ? juce::String("(unnamed)") : juce::String(name));

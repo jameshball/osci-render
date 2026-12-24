@@ -42,6 +42,12 @@ struct ClipBlend {
     bool operator==(const ClipBlend&) const = default;
 };
 
+// How a clip of lyrics or subtitles changes from line to line: at once, a
+// letter at a time, drawn as the last is rubbed out, by moving its lines, or
+// by fading.
+enum class LineChange { cut, type, draw, morph, fade };
+inline constexpr std::array<const char*, 5> lineChangeNames {"cut", "type", "draw", "morph", "fade"};
+
 struct Clip {
     Id id = 0;
     Id asset = 0;
@@ -64,6 +70,8 @@ struct Clip {
     std::shared_ptr<const LuaClipBake> luaBake;
     // How it comes in where it overlaps the clip before it.
     ClipBlend blend;
+    // Lyrics' and subtitles' only.
+    LineChange lines = LineChange::cut;
 
     // Canonical fields above use beats for musical clips, seconds otherwise.
     // Resolved content remains seconds so visual curves and their tangents are

@@ -46,6 +46,8 @@ struct Asset {
     juce::String missingLetters;
     // Lyrics' or subtitles' lines, read from its data when decoded.
     std::shared_ptr<const TimedText> lyrics;
+    // As they are drawn, in order; none where nothing shows.
+    std::vector<LyricPicture> lyricPictures;
     // Those lines as set in its font, for arrangeLyrics().
     std::shared_ptr<const LyricSheet> lyricSheet;
     int fractalDepth = 3;
@@ -335,6 +337,8 @@ public:
     juce::Result removeBlend(Id clip);
     // How `clip` comes in where it overlaps the one before it.
     juce::Result setClipBlend(Id clip, ClipBlend blend);
+    // How a clip of lyrics changes from line to line.
+    juce::Result setLineChange(Id clip, LineChange change);
     juce::Result duplicateClip(Id sourceId, Id& duplicateId);
     juce::Result makeSourceUnique(Id clipId, const std::shared_ptr<const Asset>& expected, Asset copy, Id& madeId);
     std::size_t compositionReferenceCount(Id definition) const;

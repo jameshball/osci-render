@@ -120,6 +120,8 @@ std::optional<PropertySpec> specFor(const ProjectType& project, Id target, std::
     if (spec == nullptr) { spec = findPropertySpec(luaSliderSpecs, property); }
     if (spec == nullptr) { spec = generatorSpec(project, target, property); }
     if (spec != nullptr) { return *spec; }
+    spec = findPropertySpec(lyricPropertySpecs, property);
+    if (spec != nullptr) { return *spec; }
     // An L-system's depth defaults to the one its source was imported at.
     spec = findPropertySpec(fractalPropertySpecs, property);
     if (spec == nullptr) { return std::nullopt; }
@@ -144,12 +146,12 @@ Curve* ensurePropertyCurve(ProjectType& project, Id id, std::string_view propert
 }
 
 // A property's curve to edit, made at its default when the project never
-// stored it: a Lua slider's and an L-system's depth too, which a clip only
-// stores once edited.
+// stored it: a Lua slider's, an L-system's depth and lyrics' times too, which
+// a clip only stores once edited.
 template <typename ProjectType>
 Curve* editableCurve(ProjectType& project, Id id, std::string_view property) {
     auto* curve = ensurePropertyCurve(project, id, property);
-    if (curve != nullptr || (!property.starts_with("slider.") && !property.starts_with("fractal."))) { return curve; }
+    if (curve != nullptr || (!property.starts_with("slider.") && !property.starts_with("fractal.") && !property.starts_with("lyrics."))) { return curve; }
     auto target = findPropertyTarget(project, id);
     const auto spec = specFor(project, id, property);
     if (!target.has_value() || target->properties == nullptr || !spec.has_value()) { return nullptr; }

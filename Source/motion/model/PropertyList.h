@@ -68,6 +68,10 @@ inline std::vector<ListedProperty> propertiesOf(const Project& project, Id id, b
         depth.defaultValue = asset->fractalDepth;
         listed.push_back({depth, "Fractal", true});
     }
+    if (asset != nullptr && asset->lyrics != nullptr) {
+        // They do nothing where one line cuts to the next.
+        for (const auto& spec : lyricPropertySpecs) { listed.push_back({spec, "Lyrics", true, clip->lines != LineChange::cut}); }
+    }
     if (generator != nullptr) {
         for (const auto& spec : generator->parameters) { listed.push_back({spec, generatorName, true}); }
     }

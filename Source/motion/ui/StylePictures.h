@@ -3,9 +3,11 @@
 #include <JuceHeader.h>
 #include "../model/LightPresets.h"
 #include "../model/MirrorPresets.h"
+#include "../model/Timeline.h"
 #include "../render/HiddenLineHatching.h"
 #include "../render/SurfaceLines.h"
 #include "GeneratorIcons.h"
+#include "MotionStyle.h"
 
 // Pictures of how a surface can draw itself, of a light's presets and of
 // mirrors, for tiles and menus to choose them by. A surface's are a ball drawn that way by the same
@@ -338,4 +340,69 @@ inline Picture flatMirror() {
 }
 // A mirror preset's picture: a ball for a round one, else a pane.
 inline Picture ofMirror(const MirrorPreset& preset) { return preset.generator == "sphere" ? mirrorBall() : flatMirror(); }
+
+// How one line of lyrics gives way to the next, as two letters: both there,
+// one typed, one half drawn, one on its way to being the other, one faint.
+inline Picture linePicture(LineChange change) {
+    juce::GlyphArrangement glyphs;
+    glyphs.addLineOfText(motion::style::body(), "ab", 0, 0);
+    juce::Path a, b;
+    glyphs.getGlyph(0).createPath(a);
+    glyphs.getGlyph(1).createPath(b);
+    // As wide as the square, a letter each side of the middle.
+    const auto whole = a.getBounds().getUnion(b.getBounds());
+    const auto size = 1.7f / std::max(whole.getWidth(), whole.getHeight());
+    const auto fit = juce::AffineTransform::translation(-whole.getCentreX(), -whole.getCentreY()).scaled(size);
+    a.applyTransform(fit);
+    b.applyTransform(fit);
+    Picture picture;
+    if (change == LineChange::cut) {
+        picture.lines = a;
+        picture.lines.addPath(b);
+    } else if (change == LineChange::type) {
+        picture.lines = a;
+        const auto x = (a.getBounds().getRight() + b.getBounds().getX()) / 2;
+        picture.lines.startNewSubPath(x, -1);
+        picture.lines.lineTo(x, 1);
+        picture.context = b;
+    } else if (change == LineChange::draw) {
+        picture.lines = a;
+        const auto length = b.getLength();
+        for (int step = 0; step <= 24; ++step) {
+            const auto point = b.getPointAlongPath(length * .42f * static_cast<float>(step) / 24);
+            if (step == 0) { picture.lines.startNewSubPath(point); } else { picture.lines.lineTo(point); }
+        }
+        picture.context = b;
+    } else if (change == LineChange::morph) {
+        // Part way from one letter to the other, in the middle.
+        constexpr int steps = 72;
+        const auto first = a.getBounds().getCentre(), second = b.getBounds().getCentre();
+        const auto outer = [](const juce::Path& letter) {
+            juce::Path longest, part;
+            for (juce::PathFlatteningIterator point(letter, {}, .01f); point.next();) {
+                if (point.subPathIndex > 0 && part.isEmpty() && point.x1 != point.x2) { part.startNewSubPath(point.x1, point.y1); }
+                if (part.isEmpty()) { part.startNewSubPath(point.x1, point.y1); }
+                part.lineTo(point.x2, point.y2);
+                if (point.isLastInSubpath() || point.closesSubPath) {
+                    if (part.getLength() > longest.getLength()) { longest = part; }
+                    part.clear();
+                }
+            }
+            return longest;
+        };
+        const auto from = outer(a), to = outer(b);
+        for (int step = 0; step <= steps; ++step) {
+            const auto along = static_cast<float>(step) / steps;
+            const auto start = from.getPointAlongPath(from.getLength() * along) - first, end = to.getPointAlongPath(to.getLength() * along) - second;
+            const auto point = (start + (end - start) * .5f) * 1.25f;
+            if (step == 0) { picture.lines.startNewSubPath(point); } else { picture.lines.lineTo(point); }
+        }
+        picture.context = b;
+        picture.context.applyTransform(juce::AffineTransform::translation(-second.x, -second.y).scaled(1.25f));
+    } else {
+        picture.context = a;
+        picture.lines = b;
+    }
+    return picture;
+}
 }

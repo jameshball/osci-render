@@ -131,10 +131,10 @@ juce::Result Document::replaceAsset(Id assetId, std::shared_ptr<const Asset> rep
         return juce::Result::fail(audio(*found) ? "Replace audio with another audio file." : "Replace a visual source with another visual file.");
     }
     const bool lua = replacement->extension.equalsIgnoreCase(".lua");
-    const bool fractal = isFractal(replacement->extension);
+    const bool fractal = isFractal(replacement->extension), lyrics = replacement->lyrics != nullptr;
     const auto* generator = generatorOf(*replacement);
     // Every clip of it, in every composition, not only the one being edited.
-    editProject("Replace source", [assetId, replacement, lua, fractal, generator](Project& project) {
+    editProject("Replace source", [assetId, replacement, lua, fractal, lyrics, generator](Project& project) {
         for (auto& asset : project.assets) {
             if (asset != nullptr && asset->id == assetId) { asset = replacement; }
         }
@@ -143,7 +143,7 @@ juce::Result Document::replaceAsset(Id assetId, std::shared_ptr<const Asset> rep
         // links to them are pruned.
         const auto ownedByNew = [&](const Track& track, const std::string& name) {
             const auto specs = track.kind == TrackKind::audio ? std::span<const PropertySpec>(audioPropertySpecs) : std::span<const PropertySpec>(objectPropertySpecs);
-            return findPropertySpec(specs, name) != nullptr || (lua && name.starts_with("slider.")) || (fractal && findPropertySpec(fractalPropertySpecs, name) != nullptr)
+            return findPropertySpec(specs, name) != nullptr || (lua && name.starts_with("slider.")) || (fractal && findPropertySpec(fractalPropertySpecs, name) != nullptr) || (lyrics && findPropertySpec(lyricPropertySpecs, name) != nullptr)
                 || (generator != nullptr && findPropertySpec(generator->parameters, name) != nullptr);
         };
         const auto trackUses = [assetId](const Track& track) {
@@ -320,6 +320,8 @@ Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
     if (asset.lyrics != nullptr) {
         // To where its last line ends: its source stays blank after that.
         clip.duration = asset.lyrics->end();
+        // Drawn on, unless there are so many it would take long to work out.
+        clip.lines = asset.lyrics->lines.size() <= 300 ? LineChange::draw : LineChange::cut;
     } else if (hasOwnLength(asset)) {
         clip.duration = asset.source->duration();
     } else if (until > time) {

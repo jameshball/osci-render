@@ -617,6 +617,7 @@ void MotionPropertyInspector::build() {
     surfaceTiles.reset();
     solidTiles.reset();
     presetTiles.reset();
+    lineTiles.reset();
     shadingTiles.reset();
     const auto lists = [this](std::string_view property) { return std::any_of(listed.begin(), listed.end(), [&](const auto& shown) { return shown.spec.id == property; }); };
     if (lists("hatching")) {
@@ -677,6 +678,19 @@ void MotionPropertyInspector::build() {
             if (editing.onPropertySelected) { editing.onPropertySelected(target, property); }
         };
         content.addAndMakeVisible(*surfaceTiles);
+    }
+    if (lists("lyrics.in")) {
+        using motion::LineChange;
+        using motion::ui::pictures::linePicture;
+        lineTiles = std::make_unique<motion::ui::TileGrid>("Lines", std::vector<motion::ui::TileGrid::Choice> {
+            {"Cut", "Each line shows at once", linePicture(LineChange::cut)},
+            {"Type", "A letter at a time", linePicture(LineChange::type)},
+            {"Draw", "Each is drawn on, as the one before is rubbed out", linePicture(LineChange::draw)},
+            {"Morph", "Each line's strokes move to become the next's", linePicture(LineChange::morph)},
+            {"Fade", "One dims as the next brightens", linePicture(LineChange::fade)}}, 5, motion::ui::TileGrid::Look::pictures, true);
+        lineTiles->setCompact(46, 0, 0);
+        lineTiles->onClick = [this](std::size_t index) { processor.document.setLineChange(target, static_cast<LineChange>(index)); };
+        content.addAndMakeVisible(*lineTiles);
     }
     const auto* generator = targetGenerator();
     if (generator != nullptr && generator->category == motion::GeneratorCategory::light) {
@@ -751,6 +765,18 @@ bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, 
         presetTiles->setState(0, !current.has_value());
         for (std::size_t index = 0; index < motion::lightPresets.size(); ++index) { presetTiles->setState(index + 1, current == motion::lightPresets[index]); }
         presetTiles->setLocked(found.locked);
+    }
+    if (lineTiles != nullptr) {
+        const auto* clip = motion::findClip(project, target);
+        const auto change = clip != nullptr ? clip->lines : motion::LineChange::cut;
+        for (std::size_t index = 0; index < motion::lineChangeNames.size(); ++index) { lineTiles->setState(index, index == static_cast<std::size_t>(change)); }
+        lineTiles->setLocked(found.locked);
+        for (auto& row : rows) {
+            const auto shown = change != motion::LineChange::cut;
+            if (row->section != "Lyrics" || row->isVisible() == shown) { continue; }
+            row->setVisible(shown);
+            changed = true;
+        }
     }
     // The Scope's folded rows; one keyed or driven stays out.
     for (auto& row : rows) {
@@ -839,6 +865,11 @@ void MotionPropertyInspector::layoutContent() {
     // What makes it opens the page under the panel's header, which already
     // names it (Sphere, Point light), so with no heading of its own.
     if (first > 0) { y = motion::style::padding; }
+    if (lineTiles != nullptr) {
+        const auto height = lineTiles->heightFor(inner);
+        lineTiles->setBounds(motion::style::padding, y, inner, height);
+        y += height + motion::style::padding;
+    }
     place(0, first, false, false);
     // A light's presets, under what it is.
     if (presetTiles != nullptr) {

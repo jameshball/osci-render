@@ -24,7 +24,7 @@ public:
         const auto blending = std::any_of(composition.blends.begin(), composition.blends.end(), [time](const PreparedBlend& blend) { return blend.active(time); });
         colours = composition.reflects(time) || hatching > 0 || blending;
         for (const auto& blend : composition.blends) {
-            if (blend.active(time)) { add(static_cast<double>(blend.kind), static_cast<double>(blend.pieces), blend.start, blend.end, blend.share(time)); }
+            if (blend.active(time)) { add(static_cast<double>(blend.kind), static_cast<double>(blend.pieces), blend.start, blend.end, blend.share(time), blend.letters ? 1.0 : 0.0); }
         }
         add(camera != nullptr ? static_cast<double>(camera - composition.cameras.data()) : -1.0);
         if (camera != nullptr) {
