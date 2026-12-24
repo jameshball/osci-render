@@ -36,7 +36,7 @@ public:
             apply(next);
         };
         addAndMakeVisible(mode);
-        const std::array<const char*, fieldCount> names {"Lines", "Threshold", "Detail", "Points", "Invert", "Frame rate"};
+        const std::array<const char*, fieldCount> names {"Lines", "Threshold", "Detail", "Points", "Invert", "Smooth", "Frame rate"};
         for (std::size_t index = 0; index < fieldCount; ++index) {
             motion::style::inspector::styleCaption(captions[index], names[index]);
             addChildComponent(captions[index]);
@@ -74,8 +74,11 @@ public:
             addChildComponent(combo);
         }
         invert.setTooltip("For dark artwork on a light background");
-        invert.toggle.onClick = [this] { applyFields(); };
-        addChildComponent(invert);
+        smooth.setTooltip("Draws slopes and curves as a pen would, instead of in pixel steps");
+        for (auto* field : {&invert, &smooth}) {
+            field->toggle.onClick = [this] { applyFields(); };
+            addChildComponent(field);
+        }
     }
 
     std::function<void(motion::Id, motion::RasterSettings)> onApply;
@@ -114,8 +117,9 @@ public:
             fillChoices(points, {512, 1024, 2048, 4096, 8192, 16384}, static_cast<int>(raster.pointsPerFrame), {});
             shading.setSelected(raster.shading == motion::RasterSettings::Shading::colour ? 1 : 0);
             invert.toggle.setToggleState(raster.invert, juce::dontSendNotification);
+            smooth.toggle.setToggleState(raster.smooth, juce::dontSendNotification);
             const auto locked = isLocked();
-            for (auto* component : std::initializer_list<juce::Component*> {&mode, &lines, &threshold, &frameRate, &detail, &points, &shading, &invert}) { component->setEnabled(!locked); }
+            for (auto* component : std::initializer_list<juce::Component*> {&mode, &lines, &threshold, &frameRate, &detail, &points, &shading, &invert, &smooth}) { component->setEnabled(!locked); }
         }
         lastHeight = preferredHeight();
         resized();
@@ -133,7 +137,7 @@ public:
         shading.setVisible(hilbert());
         if (hilbert()) { shading.setBounds(area.removeFromTop(motion::style::inspector::row).reduced(0, 3)); }
         const auto visible = visibleFields();
-        const std::array<juce::Component*, fieldCount> fields {&lines, &threshold, &detail, &points, &invert, &frameRate};
+        const std::array<juce::Component*, fieldCount> fields {&lines, &threshold, &detail, &points, &invert, &smooth, &frameRate};
         for (std::size_t index = 0; index < fieldCount; ++index) {
             fields[index]->setVisible(visible[index]);
             captions[index].setVisible(visible[index]);
@@ -142,7 +146,7 @@ public:
     }
 
 private:
-    static constexpr std::size_t fieldCount = 6;
+    static constexpr std::size_t fieldCount = 7;
     // As the control shows them, left to right.
     static constexpr std::array modes {motion::RasterSettings::Mode::sketch, motion::RasterSettings::Mode::contours, motion::RasterSettings::Mode::scanlines, motion::RasterSettings::Mode::hilbert};
     static constexpr motion::PropertySpec linesSpec {"source.lines", "Lines", "Image", "", 0, 100, 50, .5, 0, "%"};
@@ -165,6 +169,7 @@ public:
         if (from.lines != to.lines) { return "Change " + kind + " lines"; }
         if (from.threshold != to.threshold) { return "Change " + kind + " threshold"; }
         if (from.invert != to.invert) { return to.invert ? "Invert " + kind : "Stop inverting " + kind; }
+        if (from.smooth != to.smooth) { return to.smooth ? "Smooth " + kind : "Stop smoothing " + kind; }
         if (from.videoFrameRate != to.videoFrameRate) { return "Change video frame rate"; }
         if (from.shading != to.shading) { return to.shading == motion::RasterSettings::Shading::colour ? "Shade by brightness" : "Shade by density"; }
         return "Change " + kind + " settings";
@@ -179,8 +184,8 @@ public:
 private:
     // A switch in a field, its caption laid over it as the others' are.
     struct SwitchField final : public juce::Component, public juce::SettableTooltipClient {
-        SwitchField() {
-            setName("Invert image field");
+        explicit SwitchField(const juce::String& name) : toggle(name) {
+            setName(name + " field");
             addAndMakeVisible(toggle);
         }
         void paint(juce::Graphics& g) override {
@@ -188,7 +193,7 @@ private:
             g.fillRoundedRectangle(getLocalBounds().toFloat(), static_cast<float>(motion::style::radiusControl));
         }
         void resized() override { toggle.setBounds(getLocalBounds().removeFromRight(motion::ui::Switch::width + 12)); }
-        motion::ui::Switch toggle {"Invert image"};
+        motion::ui::Switch toggle;
     };
 
     std::array<bool, fieldCount> visibleFields() const {
@@ -196,8 +201,8 @@ private:
         if (asset == nullptr) { return {}; }
         const auto video = osci::files::isVideo(asset->extension);
         // A sketch works out what to leave out, and is always drawn in full.
-        if (current().mode == motion::RasterSettings::Mode::sketch) { return {true, false, true, false, false, video}; }
-        return {false, true, true, true, true, video};
+        if (current().mode == motion::RasterSettings::Mode::sketch) { return {true, false, true, false, false, false, video}; }
+        return {false, true, true, true, true, current().mode == motion::RasterSettings::Mode::contours, video};
     }
     bool hilbert() const {
         return sourceAsset() != nullptr && current().mode == motion::RasterSettings::Mode::hilbert;
@@ -238,6 +243,7 @@ private:
         if (points.getSelectedId() > 0) { raster.pointsPerFrame = static_cast<std::size_t>(points.getSelectedId()); }
         raster.shading = shading.getSelected() == 1 ? motion::RasterSettings::Shading::colour : motion::RasterSettings::Shading::density;
         raster.invert = invert.toggle.getToggleState();
+        raster.smooth = smooth.toggle.getToggleState();
         apply(next);
     }
     void apply(const motion::RasterSettings& next) {
@@ -263,5 +269,5 @@ private:
     motion::ui::ScrubField lines, threshold, frameRate;
     juce::ComboBox detail, points;
     motion::ui::SegmentedControl shading {"Image shading", {"Density", "Brightness"}};
-    SwitchField invert;
+    SwitchField invert {"Invert image"}, smooth {"Smooth outlines"};
 };

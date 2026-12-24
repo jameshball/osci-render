@@ -213,6 +213,22 @@ int main() {
             return std::any_of(outlined.points.begin(), outlined.points.end(), [&](const auto& p) { return !dark(p) && std::hypot(p.x * 128 + 128 - x, 128 - p.y * 128 - y) < 2; });
         };
         for (const auto& [x, y] : std::vector<std::pair<double, double>> {{20, 60}, {100, 60}, {100, 200}, {20, 200}, {60, 60}, {150, 60}, {190, 100}, {215, 125}, {150, 200}, {230, 200}}) { check(reaches(x, y), "a cut-out's corners and slopes are all drawn"); }
+        // Outlines smoothed: a disc's edge stays on its circle, in its own
+        // colour, where the pixels' edges step off it.
+        motion::RasterSettings outline;
+        const auto strays = [&](bool smooth) {
+            outline.smooth = smooth;
+            const auto drawn = cutout.build(outline);
+            verify(drawn, outline.pointsPerFrame);
+            double furthest = 0;
+            for (const auto& p : drawn.points) {
+                if (dark(p)) { continue; }
+                check(std::abs(p.r * 255 - 40) < 1 && std::abs(p.g * 255 - 225) < 1, "smoothed outlines keep the picture's colours");
+                furthest = std::max(furthest, std::abs(std::hypot(p.x * 128, p.y * 128) - 40));
+            }
+            return furthest;
+        };
+        check(strays(true) < strays(false) * .75, "Smooth takes the steps out of a curve");
         // More lines, more drawn.
         Image grain(128, 128);
         unsigned noise = 1;

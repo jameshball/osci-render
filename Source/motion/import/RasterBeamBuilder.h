@@ -260,10 +260,11 @@ public:
                             // before closing, retaining all actual corners.
                             if (direction == initialDirection && path.vertices.size() > 1) { path.vertices.erase(path.vertices.begin()); }
                             path.vertices.push_back(path.vertices.front());
-                            if (sketch) {
-                                // A speck of a pixel or two is noise.
-                                if (steps < 8) { continue; }
+                            // A speck of a pixel or two in a sketch is noise.
+                            if (sketch && steps < 8) { continue; }
+                            if (sketch || settings.smooth) {
                                 path.vertices = rounded(path.vertices);
+                                path.smooth = true;
                             }
                             addPath(std::move(path));
                         }
@@ -341,6 +342,12 @@ public:
                                 const auto& to = path.colours[v];
                                 return shown(path, {from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share, from[2] + (to[2] - from[2]) * share});
                             }
+                            // Just inside the edge; further in from a smoothed
+                            // one, which strays from it by up to a pixel.
+                            if (path.smooth) {
+                                const auto x = a.x + ux * distance, y = a.y + uy * distance;
+                                return shown(path, colour(static_cast<int>(std::floor(x - uy * 1.25)), static_cast<int>(std::floor(y + ux * 1.25))));
+                            }
                             const auto inset = path.contour ? 0.25 : 0.0;
                             distance = std::clamp(distance, inset, segment.length - inset);
                             return shown(path, colour(static_cast<int>(std::floor(a.x + ux * distance - uy * inset)),
@@ -366,7 +373,7 @@ public:
 private:
     struct Vertex { double x, y; };
     // A path's corners; for a Hilbert curve, each corner's colour too.
-    struct Path { std::vector<Vertex> vertices; std::vector<std::array<float, 3>> colours; bool contour = false; std::size_t dwell = 0; bool fullHue = false; };
+    struct Path { std::vector<Vertex> vertices; std::vector<std::array<float, 3>> colours; bool contour = false, smooth = false; std::size_t dwell = 0; bool fullHue = false; };
     // What a sketch marks: where the picture, a little softened, is darker than
     // the wider softening of it. By ratio, so a dim room draws as a bright one
     // does; more than a faint difference, so a plain wall stays empty; and no
@@ -454,7 +461,7 @@ private:
             std::swap(middles, even);
         }
         std::swap(middles, even);
-        // As few corners as keep within a tenth of a pixel of it: the beam
+        // As few corners as keep within a thirtieth of a pixel of it: the beam
         // stops a moment at each, so more than it needs would show as beads.
         constexpr std::size_t longest = 32;
         for (std::size_t from = 0; from < count;) {
@@ -465,7 +472,7 @@ private:
                 const auto& b = even[(to + 1) % count];
                 const auto length = std::hypot(b.x - a.x, b.y - a.y);
                 bool straight = length > 0;
-                for (auto index = from + 1; straight && index <= to; ++index) { straight = std::abs((b.x - a.x) * (even[index].y - a.y) - (b.y - a.y) * (even[index].x - a.x)) / length < .1; }
+                for (auto index = from + 1; straight && index <= to; ++index) { straight = std::abs((b.x - a.x) * (even[index].y - a.y) - (b.y - a.y) * (even[index].x - a.x)) / length < .03; }
                 if (!straight) { break; }
                 ++to;
             }

@@ -767,6 +767,7 @@ juce::XmlElement Document::save(const Project& project) {
                 raster->setAttribute("shading", asset->rasterSettings.shading == RasterSettings::Shading::colour ? "colour" : "density");
                 raster->setAttribute("threshold", exactNumber(asset->rasterSettings.threshold));
                 raster->setAttribute("invert", asset->rasterSettings.invert);
+                if (asset->rasterSettings.smooth) { raster->setAttribute("smooth", true); }
                 raster->setAttribute("resolution", asset->rasterSettings.resolution);
                 if (osci::files::isVideo(asset->extension)) { raster->setAttribute("frameRate", exactNumber(asset->rasterSettings.videoFrameRate)); }
                 raster->setAttribute("pointsPerFrame", static_cast<int>(asset->rasterSettings.pointsPerFrame));
@@ -955,6 +956,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
                 asset->rasterSettings.threshold = raster->getDoubleAttribute("threshold", rasterDefaults.threshold);
                 asset->rasterSettings.lines = raster->getDoubleAttribute("lines", rasterDefaults.lines);
                 asset->rasterSettings.invert = raster->getBoolAttribute("invert");
+                asset->rasterSettings.smooth = raster->getBoolAttribute("smooth");
                 asset->rasterSettings.resolution = raster->getIntAttribute("resolution", rasterDefaults.resolution);
                 if (videoSource) { asset->rasterSettings.videoFrameRate = raster->getDoubleAttribute("frameRate", 0); }
                 const auto points = raster->getIntAttribute("pointsPerFrame", 0);

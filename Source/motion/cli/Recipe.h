@@ -443,7 +443,7 @@ private:
         // How an image or a video is traced.
         const auto& raster = object["raster"];
         if (raster.isObject()) {
-            const auto rasterKnown = onlyHas(raster, {"mode", "shading", "lines", "threshold", "invert", "resolution", "pointsPerFrame", "frameRate"});
+            const auto rasterKnown = onlyHas(raster, {"mode", "shading", "lines", "smooth", "threshold", "invert", "resolution", "pointsPerFrame", "frameRate"});
             if (rasterKnown.failed()) { return juce::Result::fail("raster: " + rasterKnown.getErrorMessage()); }
             auto& settings = asset->rasterSettings;
             const auto mode = raster.getProperty("mode", "contours").toString();
@@ -451,6 +451,7 @@ private:
             if (!known.has_value()) { return juce::Result::fail("A raster's mode is sketch, contours, scanlines or hilbert."); }
             settings.mode = *known;
             settings.lines = number(raster, "lines", settings.lines);
+            settings.smooth = static_cast<bool>(raster.getProperty("smooth", settings.smooth));
             const auto shading = raster.getProperty("shading", "density").toString();
             if (shading != "density" && shading != "colour") { return juce::Result::fail("A raster's shading is density or colour."); }
             settings.shading = shading == "colour" ? RasterSettings::Shading::colour : RasterSettings::Shading::density;

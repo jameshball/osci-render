@@ -1355,12 +1355,13 @@ void MotionEditor::indexSettings() {
                  {"Shading", "Image shading", {"density", "brightness", "hilbert shading"}},
              }) {
             auto* field = shown ? findNamed(sourceSettings, name) : nullptr;
+                 {"Smooth", "Smooth outlines", {"smooth lines", "pixel steps", "jagged", "staircase", "anti-alias"}},
             const auto video = juce::String(name).startsWith("Video");
             Entry entry {.id = "source:" + juce::String(name), .title = title, .kind = Kind::setting, .path = shown ? section : video ? "Video clip" : "Image or video clip", .keywords = words, .run = [] {}};
             if (field != nullptr && field->isVisible()) {
                 entry.run = acting(revealIn(sourceSettings, name, false));
             } else if (shown && !video) {
-                entry.unavailable = [field = juce::String(name)] { return juce::String(field == "Image shading" ? "Choose Hilbert under Trace first" : field == "Sketch lines" ? "Choose Sketch under Trace first" : "Sketch works this out by itself; choose another Trace first"); };
+                entry.unavailable = [field = juce::String(name)] { return juce::String(field == "Image shading" ? "Choose Hilbert under Trace first" : field == "Smooth outlines" ? "Choose Outlines under Trace first" : field == "Sketch lines" ? "Choose Sketch under Trace first" : "Sketch works this out by itself; choose another Trace first"); };
             } else {
                 entry.unavailable = [video] { return juce::String(video ? "Select a video clip first" : "Select an image or video clip first"); };
             }
