@@ -93,19 +93,35 @@ inline double chance(std::int64_t band, std::int64_t tear, std::uint64_t salt) {
     return static_cast<double>((value ^ (value >> 31)) >> 11) * 0x1.0p-53;
 }
 
-// `input` in its band of the picture (`bands` of them from -1 to 1, and on
-// beyond), slid sideways if this `tear` takes the band, and in one of the
-// three colours each band is striped with, set apart by `split`. Every third
-// line or so takes each colour, so the beam draws nothing more than it did.
+// Which piece of the picture a height (0 to 1 across it, and on beyond) is in,
+// in `parts` even parts, each cut into one of `cuts`: hairlines lie next to
+// thick ones, and differently at each tear.
+struct Piece { std::int64_t part, within; };
+inline Piece pieceAt(double height, double parts, const std::array<int, 6>& cuts, std::int64_t tear, std::uint64_t salt) {
+    // Shifted too, so the parts' own edges are never in the same places.
+    const auto place = height * parts + chance(0, tear, salt);
+    const auto part = static_cast<std::int64_t>(std::floor(place));
+    const auto cut = cuts[static_cast<std::size_t>(chance(part, tear, salt + 1) * static_cast<double>(cuts.size()))];
+    return {part, static_cast<std::int64_t>((place - static_cast<double>(part)) * cut)};
+}
+
+// `input` in its band of the picture (about `bands` of them), slid sideways if
+// this `tear` takes the band, and in one of the three colours the picture is
+// striped with, set apart by `split`. Every third line or so takes each
+// colour, so the beam draws nothing more than it did.
 inline osci::Point tear(osci::Point input, double slide, double torn, double split, double bands, std::int64_t tear) {
-    const auto height = (static_cast<double>(input.y) + 1) * .5 * bands;
-    // Bands of uneven heights, different at each tear.
-    const auto uneven = height + .42 * std::sin(height * 1.9 + 6.2832 * chance(0, tear, 3));
-    const auto band = static_cast<std::int64_t>(std::floor(uneven));
-    const auto stripe = static_cast<int>(((static_cast<std::int64_t>(std::floor(height * 3)) % 3) + 3) % 3);
+    const auto height = (static_cast<double>(input.y) + 1) * .5;
+    const auto piece = pieceAt(height, bands / 3.5, {1, 1, 2, 3, 5, 9}, tear, 3);
+    const auto band = piece.part * 16 + piece.within;
+    // The colours are finer than any band, so lines side by side differ.
+    const auto strip = pieceAt(height, 14, {3, 5, 7, 8, 11, 14}, tear, 5);
+    const auto stripe = static_cast<int>((static_cast<std::int64_t>(chance(strip.part, tear, 7) * 3) + strip.within) % 3);
     const auto taken = chance(band, tear, 1) < torn;
+    // Most slip a little and a few go far.
+    const auto side = chance(band, tear, 2) * 2 - 1;
+    const auto far = side * (.25 + .75 * side * side);
     auto output = input;
-    output.x += static_cast<float>((taken ? (chance(band, tear, 2) * 2 - 1) * slide : 0.0) + (stripe - 1) * split * (taken ? .16 : .05));
+    output.x += static_cast<float>((taken ? far * slide : 0.0) + (stripe - 1) * split * (taken ? .16 : .05));
     // A point with no colour of its own takes its clip's later: left alone.
     const auto light = std::max({input.r, input.g, input.b});
     if (!(light > 0)) { return output; }
