@@ -2,6 +2,8 @@
 
 #include "../model/Document.h"
 #include "../model/ModulationGraph.h"
+#include "../model/PropertySchema.h"
+#include "../model/StartingRoute.h"
 #include "PreparedEffects.h"
 #include <functional>
 #include <map>
@@ -17,30 +19,33 @@ public:
     using Loudness = std::function<std::shared_ptr<const SoundtrackEnvelope>(const Modulation&)>;
     explicit PreparedDrivers(Loudness loudness) : loudness(std::move(loudness)) {}
 
-    // `scopeClock` maps project seconds to the scope's own seconds.
-    void drive(Curve& curve, const Composition& scope, const ClipTiming& scopeClock, Id owner, std::string_view property) {
-        drive(curve, scope, scopeClock, owner, property, 0);
+    // `scopeClock` maps project seconds to the scope's own seconds. `spec`
+    // says what the property is, for driving to keep to; without it, it isn't
+    // kept to anything.
+    void drive(Curve& curve, const Composition& scope, const ClipTiming& scopeClock, Id owner, std::string_view property, const PropertySpec* spec) {
+        drive(curve, scope, scopeClock, owner, property, 0, spec);
     }
     // Each property's curve as `properties` hold it (its default otherwise),
     // driven.
     void driveAll(std::span<Curve> curves, const PropertyMap& properties, std::span<const PropertySpec> specs, const Composition& scope, const ClipTiming& scopeClock, Id owner) {
         for (std::size_t index = 0; index < curves.size() && index < specs.size(); ++index) {
             curves[index] = curveOrDefault(properties, specs[index]);
-            drive(curves[index], scope, scopeClock, owner, specs[index].id);
+            drive(curves[index], scope, scopeClock, owner, specs[index].id, &specs[index]);
         }
     }
     // The Scope's picture: the main composition's routes and links, on
     // project-time curves the composition scope cannot look up itself.
     void driveBeam(Curve& curve, const Project& project, std::string_view property) {
         const ClipTiming projectClock(0.0, project.duration);
-        attach(curve, project, projectClock, project.beam.id, projectClock, property, 0);
+        attach(curve, project, projectClock, project.beam.id, projectClock, property, 0, findPropertySpec(beamPropertySpecs, property));
     }
     void driveEffects(std::vector<PreparedEffect>& prepared, const std::vector<EffectInstance>& effects, const Composition& scope, const ClipTiming& scopeClock) {
         for (std::size_t index = 0; index < prepared.size() && index < effects.size(); ++index) {
             const auto* definition = effectDefinition(effects[index].type);
             if (definition == nullptr) { continue; }
             for (std::size_t parameter = 0; parameter < prepared[index].count && parameter < definition->parameters.size(); ++parameter) {
-                drive(prepared[index].curves[parameter], scope, scopeClock, effects[index].id, definition->parameters[parameter].id);
+                const auto spec = effectPropertySpec(definition->parameters[parameter]);
+                drive(prepared[index].curves[parameter], scope, scopeClock, effects[index].id, spec.id, &spec);
             }
         }
     }
@@ -68,13 +73,13 @@ private:
     }
 
     // Most curves have no route or link; only driven ones need their owner's clock.
-    void drive(Curve& curve, const Composition& scope, const ClipTiming& scopeClock, Id owner, std::string_view property, int depth) {
+    void drive(Curve& curve, const Composition& scope, const ClipTiming& scopeClock, Id owner, std::string_view property, int depth, const PropertySpec* spec) {
         if (!curve.link.has_value() && routesInto(scope, owner, property) == nullptr) { return; }
         const auto target = findPropertyTarget(scope, owner);
         if (!target.has_value()) { return; }
-        attach(curve, scope, scopeClock, owner, target->clock(), property, depth);
+        attach(curve, scope, scopeClock, owner, target->clock(), property, depth, spec);
     }
-    void attach(Curve& curve, const Composition& scope, const ClipTiming& scopeClock, Id owner, const ClipTiming& ownerClock, std::string_view property, int depth) {
+    void attach(Curve& curve, const Composition& scope, const ClipTiming& scopeClock, Id owner, const ClipTiming& ownerClock, std::string_view property, int depth, const PropertySpec* spec) {
         const auto* routes = routesInto(scope, owner, property);
         if (routes == nullptr && !curve.link.has_value()) { return; }
         auto drivers = std::make_shared<CurveDrivers>();
@@ -83,7 +88,14 @@ private:
         if (routes != nullptr) {
             for (const auto* route : *routes) {
                 auto modulator = prepare(scope, scopeClock, route->modulator);
-                if (modulator != nullptr) { drivers->routes.push_back({std::move(modulator), route->amount, route->mode}); }
+                if (modulator == nullptr) { continue; }
+                drivers->stepped = drivers->stepped || movementOf(modulator->shape) == Movement::step;
+                drivers->routes.push_back({std::move(modulator), route->amount, route->mode});
+            }
+            if (spec != nullptr && spec->bounded()) {
+                drivers->least = spec->minimum;
+                drivers->most = spec->maximum;
+                drivers->turn = spec->turn;
             }
         }
         if (curve.link.has_value() && depth < maximumLinkDepth) {
@@ -108,7 +120,7 @@ private:
         if (authored == nullptr) { return nullptr; }
         auto copy = std::make_shared<Curve>(*authored);
         copy->drivers.reset();
-        drive(*copy, scope, scopeClock, owner, property, depth);
+        drive(*copy, scope, scopeClock, owner, property, depth, nullptr);
         std::shared_ptr<const Curve> result = std::move(copy);
         cache.insert_or_assign(key, result);
         return result;

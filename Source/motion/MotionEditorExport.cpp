@@ -301,16 +301,17 @@ void MotionEditor::startVideoExport(std::shared_ptr<ExportState> state, motion::
                 }
                 auto startRender = [owner, state, temporary, config, destination, renderMode, beamSnapshot, picture, finished] {
                     if (owner == nullptr) { return; }
-                    // Frames render in order from the start, so the beam
-                    // follows the document sample by sample.
+                    // Frames render in order from the start. Each has the Scope
+                    // as it is when the frame starts, which is when what it
+                    // shows is drawn as: read at its end, it would glow with
+                    // the next one's hit.
                     if (picture != nullptr) {
                         auto slots = std::make_shared<motion::ScopeBeamSlots>(beamSnapshot->params);
                         beamSnapshot->params.applyExternalModulation = [picture, slots, state, rate = state->sampleRate, cursor = std::make_shared<juce::int64>(0)](int samples) {
-                            for (std::size_t index = 0; index < motion::beamPropertySpecs.size(); ++index) {
-                                slots->fill(index, samples, [&](int sample) {
-                                    const auto seconds = static_cast<double>(*cursor + sample) / rate;
-                                    return picture->value(index, state->stretches.has_value() ? state->stretches->timeAt(seconds) : seconds);
-                                });
+                            const auto seconds = static_cast<double>(*cursor) / rate;
+                            const auto now = picture->at(state->stretches.has_value() ? state->stretches->timeAt(seconds) : seconds);
+                            for (std::size_t index = 0; index < now.size(); ++index) {
+                                slots->fill(index, samples, [value = now[index]](int) { return value; });
                             }
                             *cursor += samples;
                         };

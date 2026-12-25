@@ -276,6 +276,7 @@ void MotionProcessor::processChunk(juce::AudioBuffer<float>& buffer) {
     const auto audible = !muteParameter->getBoolValue();
     const auto* volumes = volumeEffect->getAnimatedValuesReadPointer(0, count);
     const auto fallbackVolume = volumeEffect->getValue();
+    const auto blockTime = static_cast<double>(audioSample) / sampleRate;
     for (int i = 0; i < count; ++i) {
         audioTime = static_cast<double>(audioSample) / sampleRate;
         if (running && atSpeed) { oscillatorSample = audioSample; }
@@ -305,7 +306,9 @@ void MotionProcessor::processChunk(juce::AudioBuffer<float>& buffer) {
     positionStamp.store(juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
     positionAdvance.store(running ? speed : 0.0, std::memory_order_relaxed);
     blockSeconds.store(count / sampleRate, std::memory_order_relaxed);
-    const auto picture = prepared->beam.at(audioTime);
+    // As it was when what is drawn was: read after it, a frame of video would
+    // glow with the next one's hit.
+    const auto picture = prepared->beam.at(blockTime);
     for (std::size_t index = 0; index < picture.size(); ++index) { scopeBeam[index].store(picture[index], std::memory_order_relaxed); }
     juce::AudioBuffer<float> block(signal.getArrayOfWritePointers(), 6, count);
     threadManager.write(block, "VisualiserRenderer");

@@ -7,7 +7,9 @@
 #include "LuaClipBake.h"
 #include "ModulationGraph.h"
 #include "PropertySchema.h"
+#include "StartingRoute.h"
 #include "../import/SourceDecoding.h"
+#include <map>
 #include <numbers>
 #include <set>
 
@@ -225,12 +227,11 @@ juce::Result Document::addModulator(Modulator modulator, Id& id) {
     return juce::Result::ok();
 }
 
-static double defaultRouteAmount(const std::string& property) {
-    // A quarter unit keeps a moved or scaled object on the canvas; rotations
-    // swing 45 degrees; a hue a sixth of the way round.
-    if (turnsRound(property)) { return 45.0; }
-    if (property == "colour.hue") { return 60.0; }
-    return 0.25;
+double Document::routeAmount(const Project& project, Id target, const std::string& property, const Modulation& shape) {
+    const auto spec = specFor(project, target, property);
+    if (!spec.has_value()) { return .25; }
+    const auto* curve = findPropertyCurve(project, target, property);
+    return startingAmount(*spec, shape, curve != nullptr ? curve->most() : spec->defaultValue);
 }
 
 juce::Result Document::setModulator(Modulator modulator) {
@@ -239,20 +240,23 @@ juce::Result Document::setModulator(Modulator modulator) {
     if (found == list.end()) { return juce::Result::fail("The modulator no longer exists."); }
     if (!modulator.valid()) { return juce::Result::fail("Invalid modulator settings."); }
     if (*found == modulator) { return juce::Result::ok(); }
-    // A saw driving an angle turns it all the way round, seamlessly: an
-    // angle it drives by the default swing turns a whole turn (±180°), and
-    // back when it stops being a saw.
-    const auto before = found->shape.waveform, after = modulator.shape.waveform;
-    const auto toSaw = after == ModulationWaveform::saw && before != ModulationWaveform::saw;
-    const auto fromSaw = before == ModulationWaveform::saw && after != ModulationWaveform::saw;
-    editCoalesced("Change modulator", "modulator:" + juce::String(modulator.id), [modulator, toSaw, fromSaw](Project& project) {
+    // Moving another way, it drives what it drives by as much as it would
+    // have been joined to it with, where that hasn't been changed: a saw
+    // turns an angle all the way round.
+    std::map<Id, double> amounts;
+    if (movementOf(found->shape) != movementOf(modulator.shape)) {
+        for (const auto& route : project().routes) {
+            if (route.modulator != modulator.id || route.mode != ModulationMode::add || route.amount != routeAmount(project(), route.target, route.property, found->shape)) { continue; }
+            amounts[route.id] = routeAmount(project(), route.target, route.property, modulator.shape);
+        }
+    }
+    editCoalesced("Change modulator", "modulator:" + juce::String(modulator.id), [modulator, amounts](Project& project) {
         for (auto& item : project.modulators) {
             if (item.id == modulator.id) { item = modulator; }
         }
         for (auto& route : project.routes) {
-            if (route.modulator != modulator.id || route.mode != ModulationMode::add || !turnsRound(route.property)) { continue; }
-            if (toSaw && route.amount == defaultRouteAmount(route.property)) { route.amount = halfTurn; }
-            if (fromSaw && route.amount == halfTurn) { route.amount = defaultRouteAmount(route.property); }
+            const auto amount = amounts.find(route.id);
+            if (amount != amounts.end()) { route.amount = amount->second; }
         }
     });
     return juce::Result::ok();
@@ -282,20 +286,6 @@ juce::Result Document::addRoute(ModulationRoute route, Id& id) {
     return juce::Result::ok();
 }
 
-
-// A quarter of a property's range when it has one (a percentage moves by 25),
-// rotations and colours as defaultRouteAmount says, and a quarter unit for
-// the unbounded (a position or a scale).
-double Document::routeAmount(const Project& project, Id target, const std::string& property) {
-    const auto found = findPropertyTarget(project, target);
-    const auto* beam = found.has_value() && found->kind == TargetKind::scope ? findPropertySpec(beamPropertySpecs, property) : nullptr;
-    if (beam != nullptr) { return 0.25 * (beam->maximum - beam->minimum); }
-    const auto spec = specFor(project, target, property);
-    const auto bounded = spec.has_value() && spec->minimum > -unbounded && spec->maximum < unbounded && spec->maximum > spec->minimum;
-    if (bounded && !turnsRound(property)) { return 0.25 * (spec->maximum - spec->minimum); }
-    return defaultRouteAmount(property);
-}
-
 // Routes from `modulator` to each of `properties` of `target` that it does
 // not drive yet and that can be driven, each once, numbered by `nextId`.
 template <typename NextId>
@@ -306,10 +296,9 @@ static std::vector<ModulationRoute> newRoutes(const Project& project, Id modulat
     };
     for (const auto& property : properties) {
         if (drives(project.routes, property) || drives(added, property) || !drivableProperty(project, target, property)) { continue; }
-        // A saw turns an angle a whole turn, as setModulator explains.
         const auto source = std::find_if(project.modulators.begin(), project.modulators.end(), [&](const auto& item) { return item.id == modulator; });
-        const auto turns = source != project.modulators.end() && source->shape.waveform == ModulationWaveform::saw && turnsRound(property);
-        added.push_back({nextId(), modulator, target, property, turns ? halfTurn : Document::routeAmount(project, target, property), ModulationMode::add});
+        if (source == project.modulators.end()) { continue; }
+        added.push_back({nextId(), modulator, target, property, Document::routeAmount(project, target, property, source->shape), ModulationMode::add});
     }
     return added;
 }

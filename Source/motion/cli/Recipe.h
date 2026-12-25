@@ -69,8 +69,10 @@ inline juce::File appFFmpeg() {
 // A modulator with "waveform": "soundtrack" follows the soundtrack's loudness
 // (0 to 1), or with "band": "bass", "mids" or "highs" that band's; with
 // "hits": true it jumps to 1 at each drum or stab instead ("sensitivity" 0 to
-// 100, "fall" in seconds); and
-// "scope" drives the Scope's beam (intensity, glow...).
+// 100, "fall" in seconds), or with "steps": true goes on by 1 at each and
+// stays; and "scope" drives the Scope's beam (intensity, glow...). A route
+// with an "effect" ("Ripple") drives that effect on what it's to, and one
+// with no "amount" has the one the app would give it.
 // More, object by object:
 //   {"name": "Title", "text": "Title", "typography": {"family": "", "bold": true, "align": "centre",
 //    "tracking": 0.05, "animation": "rise", "characterDelay": 0.05, "characterDuration": 0.4, "hold": 30}}
@@ -600,7 +602,7 @@ private:
     }
 
     juce::Result addModulator(const juce::var& settings) {
-        const auto known = onlyHas(settings, {"name", "waveform", "rate", "beats", "phase", "band", "hits", "sensitivity", "fall", "routes"});
+        const auto known = onlyHas(settings, {"name", "waveform", "rate", "beats", "phase", "band", "hits", "steps", "sensitivity", "fall", "routes"});
         if (known.failed()) { return known; }
         Modulator modulator;
         modulator.id = next++;
@@ -625,24 +627,32 @@ private:
             if (named == modulationBandNames.end()) { return juce::Result::fail("A band is all, bass, mids or highs, not \"" + band + "\"."); }
             modulator.shape.band = static_cast<ModulationBand>(named - modulationBandNames.begin());
         }
-        modulator.shape.hits = static_cast<bool>(settings.getProperty("hits", false));
+        modulator.shape.follows = settings.getProperty("steps", false) ? MusicFollows::steps : settings.getProperty("hits", false) ? MusicFollows::hits : MusicFollows::loudness;
         modulator.shape.sensitivity = number(settings, "sensitivity", modulator.shape.sensitivity);
         modulator.shape.fall = number(settings, "fall", modulator.shape.fall);
-        if (modulator.shape.hits && modulator.shape.waveform != ModulationWaveform::soundtrack) { return juce::Result::fail("Only a \"soundtrack\" modulator has \"hits\"."); }
+        if (modulator.shape.follows != MusicFollows::loudness && modulator.shape.waveform != ModulationWaveform::soundtrack) { return juce::Result::fail("Only a \"soundtrack\" modulator has \"hits\" or \"steps\"."); }
         if (!modulator.shape.valid()) { return juce::Result::fail("Its rate is 0.001-1000 Hz, or a cycle every 0.0625-64 \"beats\", and its phase 0-1 of a cycle."); }
         const auto* routes = settings["routes"].getArray();
         if (routes == nullptr || routes->isEmpty()) { return juce::Result::fail("A modulator needs \"routes\" to drive."); }
         for (const auto& item : *routes) {
-            const auto routeKnown = onlyHas(item, {"to", "property", "amount", "mode"});
+            const auto routeKnown = onlyHas(item, {"to", "effect", "property", "amount", "mode"});
             if (routeKnown.failed()) { return juce::Result::fail("routes: " + routeKnown.getErrorMessage()); }
             const auto to = item["to"].toString();
             ModulationRoute route;
             const auto target = meant(to, "There is no object \"" + to + "\" to drive (or a camera, or \"scope\").", route.target);
             if (target.failed()) { return target; }
+            const auto effect = item["effect"].toString();
+            if (effect.isNotEmpty()) {
+                const auto* effects = findEffectOwner(std::as_const(project), route.target);
+                const auto is = [&effect](const EffectInstance& candidate) { return effect.equalsIgnoreCase(juce::String(candidate.name)) || effect.equalsIgnoreCase(juce::String(candidate.type)); };
+                const auto on = effects != nullptr ? std::count_if(effects->begin(), effects->end(), is) : 0;
+                if (on != 1) { return juce::Result::fail(on == 0 ? "\"" + to + "\" has no effect \"" + effect + "\"." : "\"" + to + "\" has more than one effect \"" + effect + "\"."); }
+                route.target = std::find_if(effects->begin(), effects->end(), is)->id;
+            }
             route.id = next++;
             route.modulator = modulator.id;
             route.property = item["property"].toString().toStdString();
-            route.amount = number(item, "amount", 1);
+            route.amount = item.hasProperty("amount") ? number(item, "amount", 1) : Document::routeAmount(project, route.target, route.property, modulator.shape);
             route.mode = item["mode"].toString().equalsIgnoreCase("multiply") ? ModulationMode::multiply : ModulationMode::add;
             if (!route.valid()) { return juce::Result::fail("A route is {\"to\", \"property\", \"amount\"}."); }
             project.routes.push_back(route);

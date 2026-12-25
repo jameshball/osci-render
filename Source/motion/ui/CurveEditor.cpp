@@ -1210,7 +1210,8 @@ std::shared_ptr<const motion::CurveDrivers> MotionCurveEditor::resultDrivers(con
         if (targetId == document.mainProject().beam.id) {
             prepared.driveBeam(copy, document.mainProject(), propertyName);
         } else {
-            prepared.drive(copy, document.project(), motion::ClipTiming {}, targetId, propertyName);
+            const auto spec = motion::specFor(document.project(), targetId, propertyName);
+            prepared.drive(copy, document.project(), motion::ClipTiming {}, targetId, propertyName, spec.has_value() ? &*spec : nullptr);
         }
         cachedDrivers = copy.drivers;
     }
@@ -1589,7 +1590,7 @@ void MotionCurveEditor::fit(bool primaryOnly) {
     // A flat curve shows on an axis sized to its property (a hundred of its
     // steps: 10 dB for a gain, 100% for an opacity), kept within its range.
     const auto spec = motion::specFor(processor.document.project(), clip->id, propertyName);
-    const auto minimumSpan = motion::turnsRound(propertyName) ? 90.0 : spec.has_value() ? std::max(spec->step * 100, 1.0e-6) : 1.0;
+    const auto minimumSpan = !spec.has_value() ? 1.0 : spec->turn > 0 && !spec->bounded() ? spec->turn / 4 : std::max(spec->step * 100, 1.0e-6);
     if (high - low < minimumSpan) {
         const auto middle = low * 0.5 + high * 0.5;
         low = middle - minimumSpan * 0.5;

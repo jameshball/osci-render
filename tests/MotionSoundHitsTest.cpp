@@ -69,7 +69,7 @@ public:
             shape.waveform = motion::ModulationWaveform::soundtrack;
             shape.band = ModulationBand::bass;
             expect(motion::musicEnvelope(heard, shape) == nullptr, "loudness wasn't heard");
-            shape.hits = true;
+            shape.follows = motion::MusicFollows::hits;
             const auto given = motion::musicEnvelope(heard, shape);
             expect(given->at(1.52) > .5 && given->at(1.45) == 0);
             expect(motion::musicEnvelope(heard, shape) == given, "found once");
@@ -81,7 +81,7 @@ public:
             motion::Document document(undo);
             document.edit("Add", [&](motion::Project& project) {
                 project.modulators.push_back({5, "Bass hits 1", shape});
-                shape.hits = false;
+                shape.follows = motion::MusicFollows::loudness;
                 project.modulators.push_back({6, "Bass 1", shape});
             });
             // One that doesn't use hits is written as it always was.
@@ -95,7 +95,7 @@ public:
             expectEquals(written, 2);
             motion::Project reopened;
             expect(motion::Document::prepareLoad(xml, reopened).wasOk());
-            expect(reopened.modulators == document.project().modulators && reopened.modulators[0].shape.hits && !reopened.modulators[1].shape.hits);
+            expect(reopened.modulators == document.project().modulators && reopened.modulators[0].shape.follows == motion::MusicFollows::hits && reopened.modulators[1].shape.follows == motion::MusicFollows::loudness);
         }
     }
 

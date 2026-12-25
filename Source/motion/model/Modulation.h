@@ -45,6 +45,9 @@ struct SoundtrackEnvelopes {
     bool operator==(const SoundtrackEnvelopes&) const = default;
 };
 enum class ModulationMode { add, multiply };
+// What of the soundtrack a modulator follows: how loud it is, a jump at each
+// thing that hits in it, or a step on at each, which stays.
+enum class MusicFollows { loudness, hits, steps };
 
 // A modulator's wave and clock: how it moves from -1 to 1 over time (the
 // soundtrack's loudness is read by the prepared modulator instead).
@@ -56,16 +59,16 @@ struct Modulation {
     double beatsPerCycle = 1;
     std::uint32_t seed = 0;
     ModulationBand band = ModulationBand::all;
-    // The soundtrack's hits rather than its loudness: a jump at each drum or
-    // stab, falling away over `fall` seconds. `sensitivity`, in percent: at 0
-    // only the strongest count, at 100 nearly everything.
-    bool hits = false;
+    MusicFollows follows = MusicFollows::loudness;
+    // `sensitivity`, in percent: at 0 only the strongest hits count, at 100
+    // nearly everything. `fall`: the seconds loudness or a hit takes to go.
     double sensitivity = 50, fall = .28;
 
     bool operator==(const Modulation&) const = default;
     bool valid() const {
         return static_cast<int>(waveform) >= 0 && static_cast<int>(waveform) <= 6
             && static_cast<int>(band) >= 0 && static_cast<int>(band) <= static_cast<int>(ModulationBand::highs)
+            && static_cast<int>(follows) >= 0 && static_cast<int>(follows) <= static_cast<int>(MusicFollows::steps)
             && std::isfinite(rateHz) && rateHz >= 0.001 && rateHz <= 1000
             && std::isfinite(phase) && phase >= 0 && phase <= 1
             && std::isfinite(sensitivity) && sensitivity >= 0 && sensitivity <= 100 && std::isfinite(fall) && fall >= .02 && fall <= 10

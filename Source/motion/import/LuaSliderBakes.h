@@ -99,7 +99,7 @@ public:
         auto plan = luaSliderPlan(asset, clip, composition);
         if (!plan.has_value()) { return plan; }
         PreparedDrivers drivers(nullptr);
-        for (const auto& name : plan->driven) { drivers.drive(plan->sliders[name], composition, ClipTiming {}, clip.id, name); }
+        for (const auto& name : plan->driven) { drivers.drive(plan->sliders[name], composition, ClipTiming {}, clip.id, name, findPropertySpec(luaSliderSpecs, name)); }
         return plan;
     }
 

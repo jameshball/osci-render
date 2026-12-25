@@ -335,7 +335,8 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
         item->setAttribute("beatsPerCycle", exactNumber(modulator.shape.beatsPerCycle));
         item->setAttribute("seed", juce::String(static_cast<juce::int64>(modulator.shape.seed)));
         if (modulator.shape.band != ModulationBand::all) { item->setAttribute("band", static_cast<int>(modulator.shape.band)); }
-        if (modulator.shape.hits) { item->setAttribute("hits", true); }
+        if (modulator.shape.follows != MusicFollows::loudness) { item->setAttribute("hits", true); }
+        if (modulator.shape.follows == MusicFollows::steps) { item->setAttribute("steps", true); }
         if (modulator.shape.sensitivity != Modulation {}.sensitivity) { item->setAttribute("sensitivity", exactNumber(modulator.shape.sensitivity)); }
         if (modulator.shape.fall != Modulation {}.fall) { item->setAttribute("fall", exactNumber(modulator.shape.fall)); }
     }
@@ -708,7 +709,7 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         modulator.shape.beatsPerCycle = item->getDoubleAttribute("beatsPerCycle", 1);
         modulator.shape.seed = static_cast<std::uint32_t>(std::clamp<juce::int64>(seed, 0, std::numeric_limits<std::uint32_t>::max()));
         modulator.shape.band = static_cast<ModulationBand>(item->getIntAttribute("band", 0));
-        modulator.shape.hits = item->getBoolAttribute("hits", false);
+        modulator.shape.follows = item->getBoolAttribute("steps", false) ? MusicFollows::steps : item->getBoolAttribute("hits", false) ? MusicFollows::hits : MusicFollows::loudness;
         modulator.shape.sensitivity = std::clamp(item->getDoubleAttribute("sensitivity", Modulation {}.sensitivity), 0.0, 100.0);
         modulator.shape.fall = std::clamp(item->getDoubleAttribute("fall", Modulation {}.fall), .02, 10.0);
         if (!identity.has_value() || tempoSync < 0 || tempoSync > 1 || !modulator.valid()) {

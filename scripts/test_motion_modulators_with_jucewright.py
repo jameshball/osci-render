@@ -198,12 +198,21 @@ try:
     assert bass.get("waveform") == "6" and bass.get("band") == "1", ET.tostring(bass)
     # The same modulator on the music's hits, renamed for that too.
     follows = first(json.loads(command("snapshot", "--json", "--full")), lambda node: node.get("componentName") == "Music follows")["bounds"]
-    step("on its hits", "click-xy", follows["x"] + follows["w"] * 3 // 4, follows["y"] + follows["h"] // 2)
+    step("on its hits", "click-xy", follows["x"] + follows["w"] // 2, follows["y"] + follows["h"] // 2)
     command("wait-for-locator", "--name", "Bass hits 1", "--exact", "--timeout-ms", 5000)
     step("less sensitive", "set-value", "--component-name", "Hit sensitivity", "--exact", "30")
     step("hits screenshot", "screenshot", "--file", session.artifact_dir / "hits.png", "--scale", "2")
     hits = next(m for m in saved().iter("modulator") if m.get("name") == "Bass hits 1")
     assert hits.get("hits") == "1" and hits.get("sensitivity") == "30", ET.tostring(hits)
+    # And stepping on at each: no Fall, and nothing falls.
+    step("steps", "click-xy", follows["x"] + follows["w"] * 5 // 6, follows["y"] + follows["h"] // 2)
+    command("wait-for-locator", "--name", "Bass steps 1", "--exact", "--timeout-ms", 5000)
+    now = json.loads(command("snapshot", "--json", "--full"))
+    assert first(now, lambda node: node.get("componentName") == "Hit sensitivity" and node.get("visible", True)), "Steps have a sensitivity"
+    assert not first(now, lambda node: node.get("componentName") == "Hit fall" and node.get("visible", True)), "Steps don't fall"
+    step("steps screenshot", "screenshot", "--file", session.artifact_dir / "steps.png", "--scale", "2")
+    steps = next(m for m in saved().iter("modulator") if m.get("name") == "Bass steps 1")
+    assert steps.get("hits") == "1" and steps.get("steps") == "1", ET.tostring(steps)
     print("Shared modulators, routing, links and spatial path passed.", flush=True)
 finally:
     session.stop_app()

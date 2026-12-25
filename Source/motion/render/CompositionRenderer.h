@@ -184,7 +184,7 @@ struct PreparedComposition {
                 if (group == stage.groups->end()) { break; }
                 item.groups.emplace_back(*group);
                 auto& prepared = item.groups.back();
-                for (std::size_t i = 0; i < objectPropertySpecs.size(); ++i) { drivers.drive(prepared.curves[i], scope, stage.scopeClock, group->id, objectPropertySpecs[i].id); }
+                for (std::size_t i = 0; i < objectPropertySpecs.size(); ++i) { drivers.drive(prepared.curves[i], scope, stage.scopeClock, group->id, objectPropertySpecs[i].id, &objectPropertySpecs[i]); }
                 prepared.flow = flowOver(prepared.curves[noiseFlowIndex], item.scopeTime(item.start), item.scopeTime(item.end));
                 drivers.driveEffects(prepared.effects, group->effects, scope, stage.scopeClock);
                 groupId = group->parent;
@@ -316,7 +316,7 @@ struct PreparedComposition {
                 const auto& scope = scopeOf(stages, stages.size() - 1);
                 const auto stored = clip.properties.find("fractal.depth");
                 auto depth = stored != clip.properties.end() ? stored->second : Curve(asset->fractalDepth);
-                drivers.drive(depth, scope, leaf.scopeClock, clip.id, "fractal.depth");
+                drivers.drive(depth, scope, leaf.scopeClock, clip.id, "fractal.depth", findPropertySpec(fractalPropertySpecs, "fractal.depth"));
                 const auto drawn = fractal::clipSource(asset->data.toString(), depth.steady() ? 0.0 : contentEnd, project.frameRate, [&](double seconds) { return depth.evaluate(seconds); });
                 if (drawn != nullptr) { item.source = drawn; }
             }
@@ -352,7 +352,7 @@ struct PreparedComposition {
                     const std::string id(spec.id);
                     const auto stored = clip.properties.find(id);
                     auto curve = stored != clip.properties.end() ? stored->second : Curve(spec.defaultValue);
-                    drivers.drive(curve, scopeOf(stages, stages.size() - 1), leaf.scopeClock, clip.id, spec.id);
+                    drivers.drive(curve, scopeOf(stages, stages.size() - 1), leaf.scopeClock, clip.id, spec.id, &spec);
                     return [curve = std::move(curve), spec](double time) { return spec.clamp(curve.evaluate(time)); };
                 };
                 const auto waiting = timeOf(lyricPropertySpecs[2]);
@@ -703,7 +703,7 @@ private:
     // a jump at each hit in it.
     std::shared_ptr<const SoundtrackEnvelope> musicFor(const Modulation& shape, const std::atomic<bool>* cancel) {
         const auto band = static_cast<std::size_t>(shape.band);
-        if (shape.hits) {
+        if (shape.follows != MusicFollows::loudness) {
             if (loudness.spectrum == nullptr) { loudness.spectrum = Heard::all().spectrum(soundtrack, duration, cancel); }
         } else if (loudness[band] == nullptr) {
             loudness[band] = Heard::all().loudness(soundtrack, duration, shape.band, cancel);

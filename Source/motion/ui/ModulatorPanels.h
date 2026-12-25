@@ -18,8 +18,6 @@ inline constexpr PropertySpec sensitivitySpec {"sensitivity", "Sensitivity", "",
 inline constexpr PropertySpec fallSpec {"fall", "Fall", "", "", .02, 10, .28, .01, 2, "s"};
 inline constexpr PropertySpec seedSpec {"seed", "Seed", "", "", 0, 4294967295.0, 0, 1, 0, ""};
 inline constexpr PropertySpec amountSpec {"amount", "Amount", "", "", -unbounded, unbounded, 1, .01, 3, ""};
-// An angle's amount, in degrees each way.
-inline constexpr PropertySpec angleAmountSpec {"amount", "Amount", "", "", -unbounded, unbounded, 1, 1, 1, "\xc2\xb0"};
 inline constexpr PropertySpec delaySpec {"delay", "Delay", "", "", -3600, 3600, 0, .01, 3, "s"};
 
 // A labelled scrub row; owners set the spec and callbacks.
@@ -49,7 +47,7 @@ public:
     static void showAll(std::vector<std::unique_ptr<RouteRow>>& rows, juce::Component& parent, const std::vector<std::pair<ModulationRoute, juce::String>>& routes, Document& document, const std::function<void(const juce::Result&)>& report);
 
 private:
-    bool showsDegrees = false;
+    PropertySpec amountShown = amountSpec;
     void apply(double value, ModulationMode next);
 
     Document& document;
@@ -70,7 +68,16 @@ namespace motion::ui {
 inline void paintModulatorShape(juce::Graphics& g, const Modulator& modulator, juce::Rectangle<float> area, juce::Colour colour, float stroke = 1.4f) {
     juce::Path path;
     const auto point = [&](double x, double y) { return juce::Point<float>(area.getX() + static_cast<float>(x) * area.getWidth(), area.getCentreY() - static_cast<float>(y) * area.getHeight() * .5f); };
-    if (modulator.shape.waveform == ModulationWaveform::soundtrack && modulator.shape.hits) {
+    if (modulator.shape.waveform == ModulationWaveform::soundtrack && modulator.shape.follows == MusicFollows::steps) {
+        // Steps: up a stair at each hit.
+        constexpr std::array<double, 4> stairs {.14, .4, .56, .84};
+        path.startNewSubPath(point(0, -.9));
+        for (std::size_t stair = 0; stair < stairs.size(); ++stair) {
+            path.lineTo(point(stairs[stair], -.9 + .45 * static_cast<double>(stair)));
+            path.lineTo(point(stairs[stair] + .02, -.9 + .45 * static_cast<double>(stair + 1)));
+        }
+        path.lineTo(point(1, .9));
+    } else if (modulator.shape.waveform == ModulationWaveform::soundtrack && modulator.shape.follows == MusicFollows::hits) {
         // Hits: up at once, and away.
         path.startNewSubPath(point(0, -.9));
         for (const auto at : {.12, .42, .74}) {
@@ -121,19 +128,25 @@ inline juce::String modulatorKindName(const Modulator& modulator) {
     if (modulator.shape.waveform == ModulationWaveform::soundtrack) {
         const juce::String band(modulationBandNames[static_cast<std::size_t>(modulator.shape.band)]);
         const auto all = modulator.shape.band == ModulationBand::all;
-        if (modulator.shape.hits) { return all ? juce::String("Hits") : band + " hits"; }
+        if (modulator.shape.follows == MusicFollows::hits) { return all ? juce::String("Hits") : band + " hits"; }
+        if (modulator.shape.follows == MusicFollows::steps) { return all ? juce::String("Steps") : band + " steps"; }
         return all ? juce::String("Loudness") : band;
     }
     if (modulator.shape.waveform == ModulationWaveform::noiseSmooth || modulator.shape.waveform == ModulationWaveform::noiseHold) { return "Random"; }
     return "LFO";
 }
 
+// How long what follows the music takes to fall to begin with: loudness
+// gently, so what it moves doesn't tremble; a hit quickly.
+inline double startingFall(MusicFollows follows) { return follows == MusicFollows::loudness ? .6 : .28; }
+
 // A new modulator of `waveform`, named for its kind and numbered past the
 // project's others ("LFO 2").
-inline Modulator newModulator(const Project& project, ModulationWaveform waveform, bool hits = false) {
+inline Modulator newModulator(const Project& project, ModulationWaveform waveform, MusicFollows follows = MusicFollows::loudness) {
     Modulator modulator;
     modulator.shape.waveform = waveform;
-    modulator.shape.hits = hits;
+    modulator.shape.follows = follows;
+    modulator.shape.fall = startingFall(follows);
     const auto base = modulatorKindName(modulator).toStdString();
     for (int number = 1;; ++number) {
         modulator.name = base + " " + std::to_string(number);
@@ -162,7 +175,7 @@ public:
 
     void refresh();
     // Adds a modulator of a kind (a sine unless asked), selected and named for it.
-    void add(motion::ModulationWaveform waveform = motion::ModulationWaveform::sine, bool hits = false);
+    void add(motion::ModulationWaveform waveform = motion::ModulationWaveform::sine, motion::MusicFollows follows = motion::MusicFollows::loudness);
     // LFO, Random or Music, under its button.
     void showAddMenu();
     // Its kinds as the shape buttons name them.
@@ -197,10 +210,10 @@ private:
             if (pointed && onHover) { onHover(*this, true); }
         }
         void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
-        // Music's picture: its loudness, or its hits.
-        void showHits(bool hits) {
-            if (shape.shape.hits == hits) { return; }
-            shape.shape.hits = hits;
+        // Music's picture: its loudness, its hits or its steps.
+        void showFollowing(motion::MusicFollows follows) {
+            if (shape.shape.follows == follows) { return; }
+            shape.shape.follows = follows;
             repaint();
         }
         std::function<void(ShapeButton&, bool)> onHover;
@@ -268,7 +281,7 @@ private:
     motion::ui::Chip hertz {"Hz"}, beatsChip {"Beats"};
     // How loud the music is, or where it hits; which part of it; and what
     // that part sounds like.
-    motion::ui::SegmentedControl follows {"Music follows", {"Loudness", "Hits"}};
+    motion::ui::SegmentedControl follows {"Music follows", {"Loudness", "Hits", "Steps"}};
     motion::ui::SoundPicture sound {processor};
     motion::ui::SegmentedControl band {"Soundtrack band", juce::StringArray(motion::modulationBandNames.data(), static_cast<int>(motion::modulationBandNames.size()))};
     juce::Label name, routesTitle, routesHint;

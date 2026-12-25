@@ -473,7 +473,9 @@ public:
     // preview while a modulator is dragged over a property. None when no new
     // route would be made.
     std::optional<Project> previewRoute(Id modulator, Id target, const std::vector<std::string>& properties) const;
-    static double routeAmount(const Project& project, Id target, const std::string& property);
+    // How far a modulator of this shape moves a property when they are joined
+    // (see StartingRoute.h).
+    static double routeAmount(const Project& project, Id target, const std::string& property, const Modulation& shape);
     // Creates a modulator already driving one property, as one undo step.
     juce::Result addRoutedModulator(Modulator modulator, ModulationRoute route, Id& modulatorId);
     juce::Result setRoute(const ModulationRoute& route);

@@ -92,9 +92,13 @@ public:
         const auto values = traced();
         if (values != nullptr) {
             juce::Path path;
+            // Steps only go up: as far as they do in view, from the foot.
+            const auto steps = shape.follows == MusicFollows::steps;
+            const auto foot = steps && from >= 0 ? values->at(from) : 0.0;
+            const auto climb = steps ? std::max(1.0, values->at(from + seconds) - foot) : 1.0;
             for (int x = 0; x <= across; ++x) {
                 const auto time = from + seconds * x / across;
-                const auto value = time >= 0 ? values->at(time) : 0.0;
+                const auto value = time >= 0 ? (values->at(time) - foot) / climb : 0.0;
                 const juce::Point<float> at(static_cast<float>(x), line.getBottom() - 3 - static_cast<float>(value) * (line.getHeight() - 6));
                 if (x == 0) { path.startNewSubPath(at); } else { path.lineTo(at); }
             }
@@ -123,7 +127,7 @@ private:
     std::shared_ptr<const SoundtrackEnvelope> traced() {
         if (trace == nullptr) {
             trace = musicEnvelope(*heard, shape);
-            nothingHits = shape.hits && trace != nullptr && std::all_of(trace->values.begin(), trace->values.end(), [](float value) { return value <= 0; });
+            nothingHits = shape.follows != MusicFollows::loudness && trace != nullptr && std::all_of(trace->values.begin(), trace->values.end(), [](float value) { return value <= 0; });
         }
         return trace;
     }

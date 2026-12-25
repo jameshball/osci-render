@@ -230,7 +230,7 @@ public:
             // A group LFO of 4 beats: at beat 10 (6 s under the map) it is halfway: saw = 0.
             motion::PreparedGroup preparedGroup(document.project().groups[0]);
             motion::PreparedDrivers drivers(nullptr);
-            drivers.drive(preparedGroup.curves[0], document.project(), motion::ClipTiming(0, 20), group.id, "position.x");
+            drivers.drive(preparedGroup.curves[0], document.project(), motion::ClipTiming(0, 20), group.id, "position.x", nullptr);
             expectWithinAbsoluteError(preparedGroup.curves[0].evaluate(tempo.seconds(10)), 0.0, 1.0e-9);
             expectWithinAbsoluteError(preparedGroup.curves[0].evaluate(tempo.seconds(11)), 0.5, 1.0e-9);
         }

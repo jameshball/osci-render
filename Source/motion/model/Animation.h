@@ -121,6 +121,19 @@ struct CurveDrivers {
     // clock: composition <-> curve local; projectClock: project <-> composition.
     ClipTiming clock, projectClock;
     std::vector<Route> routes;
+    // What the property can be, for driving to keep to: past the end of what
+    // goes round (`turn`) it comes in at the other, and steps on at the end of
+    // what doesn't turn back.
+    double least = -std::numeric_limits<double>::infinity(), most = std::numeric_limits<double>::infinity(), turn = 0;
+    bool stepped = false;
+    double kept(double value) const {
+        if (value >= least && value <= most) { return value; }
+        if (turn > 0) { return value > most ? value - std::ceil((value - most) / turn) * turn : value + std::ceil((least - value) / turn) * turn; }
+        const auto range = most - least;
+        if (!stepped || !(range > 0) || !std::isfinite(range)) { return value; }
+        const auto along = std::fmod(std::abs(value - least), 2 * range);
+        return least + (along > range ? 2 * range - along : along);
+    }
     std::shared_ptr<const Curve> linkSource;
     ClipTiming linkClock; // composition -> source local
     PropertyLink link;
@@ -151,6 +164,7 @@ public:
                 const auto movement = route.amount * route.modulator->value(composition, project);
                 value = route.mode == ModulationMode::add ? value + movement : value * (1 + movement);
             }
+            if (std::isfinite(value)) { value = drivers->kept(value); }
         }
         return std::isfinite(value) ? value : baseValue;
     }

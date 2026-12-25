@@ -295,20 +295,38 @@ inline std::vector<Peak> peaksOf(const std::vector<double>& rise) {
 // When what rises about a frame does so, in seconds: where the level of the
 // lows, middles or highs, whichever `range` is among, leaps the most.
 inline double landing(const Spectrum& spectrum, const Range& range, std::size_t frame) {
-    constexpr std::size_t before = 6, after = 14, back = 3;
+    constexpr std::size_t before = 6, after = 14, back = 3, reach = 10;
+    constexpr float heardAt = .4f; // Of its loudest there: less isn't a click.
     const auto middle = std::sqrt(range.low * range.high);
     const auto part = middle < Spectrum::lows ? 0u : middle < Spectrum::middles ? 1u : 2u;
-    const auto level = [&](std::size_t at) { return at < spectrum.frames ? spectrum.sizes[at][part] : 0.0f; };
-    std::array<float, before + after + 1> leaps {};
+    const auto level = [&](std::size_t at, unsigned which) { return at < spectrum.frames ? spectrum.sizes[at][which] : 0.0f; };
+    // Where a part starts to leap between two frames, and by how much of its loudest there.
+    struct Start { std::size_t at; float share; };
+    const auto startOf = [&](unsigned which, std::size_t from, std::size_t to) {
+        std::vector<float> leaps(to - from + 1);
+        for (std::size_t index = 0; index < leaps.size(); ++index) {
+            float earlier = 0;
+            for (std::size_t step = 1; step <= back && step <= from + index; ++step) { earlier = std::max(earlier, level(from + index - step, which)); }
+            leaps[index] = level(from + index, which) - earlier;
+        }
+        const auto most = *std::max_element(leaps.begin(), leaps.end());
+        float loudest = 1.0e-9f;
+        for (auto at = from; at <= to + 4; ++at) { loudest = std::max(loudest, level(at, which)); }
+        return Start {from + static_cast<std::size_t>(std::find_if(leaps.begin(), leaps.end(), [most](float leap) { return leap >= most * .25f; }) - leaps.begin()), most / loudest};
+    };
     const auto first = frame > before ? frame - before : 0;
-    for (std::size_t index = 0; index < leaps.size(); ++index) {
-        float earlier = 0;
-        for (std::size_t step = 1; step <= back && step <= first + index; ++step) { earlier = std::max(earlier, level(first + index - step)); }
-        leaps[index] = level(first + index) - earlier;
+    auto best = startOf(part, first, first + before + after).at;
+    // A bass drum's click comes before its body has got loud: where the middles
+    // or highs leap just before the lows do, that is when it is heard to start.
+    if (part == 0) {
+        const auto from = best > reach ? best - reach : 0;
+        auto heard = best;
+        for (const auto higher : {1u, 2u}) {
+            const auto start = startOf(higher, from, best + 1);
+            if (start.share >= heardAt) { heard = std::min(heard, start.at); }
+        }
+        best = heard;
     }
-    // As it starts to, not at its steepest: a drum's body takes a moment.
-    const auto most = *std::max_element(leaps.begin(), leaps.end());
-    const auto best = first + static_cast<std::size_t>(std::find_if(leaps.begin(), leaps.end(), [most](float leap) { return leap >= most * .25f; }) - leaps.begin());
     return static_cast<double>(best) / rate;
 }
 // How big a strong one is: the middle of the biggest sixth, of eight at least.
@@ -389,6 +407,26 @@ inline std::vector<float> jumpsFrom(const std::vector<Hit>& hits, double duratio
             if (gone >= 1) { break; }
             values[frame] = std::max(values[frame], static_cast<float>(hit.strength * (1 - gone) * (1 - gone)));
         }
+    }
+    return values;
+}
+
+// On by one at each hit, however hard, taking a moment to get there; how many
+// there have been, from then on.
+inline std::vector<float> stepsFrom(const std::vector<Hit>& hits, double duration) {
+    constexpr double takes = .15;
+    std::vector<float> values(static_cast<std::size_t>(std::ceil(std::max(0.0, duration) * rate)) + 2, 0.0f);
+    std::size_t arrived = 0, begun = 0;
+    for (std::size_t frame = 0; frame < values.size(); ++frame) {
+        const auto time = static_cast<double>(frame) / rate;
+        while (begun < hits.size() && hits[begun].time <= time + 1.0e-9) { ++begun; }
+        while (arrived < begun && time - hits[arrived].time >= takes) { ++arrived; }
+        auto value = static_cast<double>(arrived);
+        for (auto hit = arrived; hit < begun; ++hit) {
+            const auto left = 1 - (time - hits[hit].time) / takes;
+            value += 1 - left * left * left;
+        }
+        values[frame] = static_cast<float>(value);
     }
     return values;
 }

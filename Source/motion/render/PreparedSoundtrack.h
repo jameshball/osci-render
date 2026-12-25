@@ -9,6 +9,7 @@
 #include "ClipBlends.h"
 #include <atomic>
 #include <bit>
+#include <deque>
 
 namespace motion {
 // Built with each prepared composition, off the audio thread. Sampling owns no
@@ -210,7 +211,7 @@ SoundtrackEnvelopes soundtrackBandEnvelopes(double duration, const Sampler& samp
             double total = 0;
             for (const auto value : recent[band]) { total += value; }
             const auto level = static_cast<float>(std::sqrt(total / (perBin * windowBins)));
-            follower[band] = level > follower[band] ? follower[band] + (level - follower[band]) * .6f : follower[band] * .93f;
+            follower[band] = level > follower[band] ? follower[band] + (level - follower[band]) * .6f : level;
             envelopes[band]->values[bin] = follower[band];
             loudest[band] = std::max(loudest[band], follower[band]);
         }
@@ -225,8 +226,8 @@ SoundtrackEnvelopes soundtrackBandEnvelopes(double duration, const Sampler& samp
     return result;
 }
 
-// The soundtrack's overall loudness on the 240 Hz grid: its peaks, followed
-// down slowly, beside its own loudest moment. Null if cancelled.
+// The soundtrack's overall loudness on the 240 Hz grid: its peaks, beside its
+// own loudest moment. Null if cancelled.
 template <typename Sampler>
 std::shared_ptr<const SoundtrackEnvelope> soundtrackLoudness(double duration, const Sampler& sample, const std::atomic<bool>* cancel = nullptr) {
     auto envelope = std::make_shared<SoundtrackEnvelope>();
@@ -241,7 +242,7 @@ std::shared_ptr<const SoundtrackEnvelope> soundtrackLoudness(double duration, co
             const auto at = sample((static_cast<double>(bin) + probe / static_cast<double>(probes)) / envelope->rate);
             peak = std::max({peak, std::abs(static_cast<float>(at.left)), std::abs(static_cast<float>(at.right))});
         }
-        follower = peak > follower ? follower + (peak - follower) * .6f : follower * .93f;
+        follower = peak > follower ? follower + (peak - follower) * .6f : peak;
         envelope->values[bin] = follower;
         loudest = std::max(loudest, follower);
     }
@@ -329,15 +330,37 @@ private:
     std::vector<std::pair<std::uint64_t, SoundtrackEnvelopes>> kept;
 };
 
+// Loudness that takes `fall` seconds to go, and holds between the waves of a
+// low note rather than dipping with each.
+inline std::vector<float> fallingFrom(const SoundtrackEnvelope& loudness, double fall) {
+    const auto& values = loudness.values;
+    const auto hold = static_cast<std::size_t>(std::lround(loudness.rate / 30));
+    const auto keeps = static_cast<float>(std::exp(-4.6 / (std::max(.02, fall) * loudness.rate)));
+    std::vector<float> made(values.size());
+    std::deque<std::size_t> highest; // The most of the last few, and each less one after it.
+    float level = 0;
+    for (std::size_t index = 0; index < values.size(); ++index) {
+        while (!highest.empty() && values[highest.back()] <= values[index]) { highest.pop_back(); }
+        highest.push_back(index);
+        if (highest.front() + hold < index) { highest.pop_front(); }
+        level = std::max(values[highest.front()], level * keeps);
+        made[index] = level;
+    }
+    return made;
+}
+
 // What a modulator that follows the soundtrack gives, from what was heard of
-// it; null where that wasn't. The last few for hits are kept: finding them in a
+// it; null where that wasn't. The last few are kept: working them out for a
 // long song is too slow to do again at every edit.
 inline std::shared_ptr<const SoundtrackEnvelope> musicEnvelope(const SoundtrackEnvelopes& heard, const Modulation& shape) {
-    if (!shape.hits) { return heard[static_cast<std::size_t>(shape.band)]; }
-    if (heard.spectrum == nullptr) { return nullptr; }
+    const auto loud = shape.follows == MusicFollows::loudness;
+    const auto& loudness = heard[static_cast<std::size_t>(shape.band)];
+    const auto from = loud ? std::shared_ptr<const void>(loudness) : std::shared_ptr<const void>(heard.spectrum);
+    if (from == nullptr) { return nullptr; }
     struct Made {
-        std::weak_ptr<const sound::Spectrum> from;
+        std::weak_ptr<const void> from;
         ModulationBand band;
+        MusicFollows follows;
         double sensitivity, fall;
         std::shared_ptr<const SoundtrackEnvelope> envelope;
     };
@@ -346,19 +369,26 @@ inline std::shared_ptr<const SoundtrackEnvelope> musicEnvelope(const SoundtrackE
     {
         const juce::SpinLock::ScopedLockType lock(guard);
         for (const auto& made : kept) {
-            if (made.band == shape.band && made.sensitivity == shape.sensitivity && made.fall == shape.fall && made.from.lock() == heard.spectrum) { return made.envelope; }
+            if (made.band == shape.band && made.follows == shape.follows && made.sensitivity == shape.sensitivity && made.fall == shape.fall && made.from.lock() == from) { return made.envelope; }
         }
     }
     auto envelope = std::make_shared<SoundtrackEnvelope>();
-    envelope->rate = sound::rate;
-    envelope->values = sound::jumpsFrom(sound::findHits(*heard.spectrum, soundRange(shape.band), shape.sensitivity), static_cast<double>(heard.spectrum->frames) / sound::rate, shape.fall);
+    if (loud) {
+        envelope->rate = loudness->rate;
+        envelope->values = fallingFrom(*loudness, shape.fall);
+    } else {
+        const auto hits = sound::findHits(*heard.spectrum, soundRange(shape.band), shape.sensitivity);
+        const auto duration = static_cast<double>(heard.spectrum->frames) / sound::rate;
+        envelope->rate = sound::rate;
+        envelope->values = shape.follows == MusicFollows::steps ? sound::stepsFrom(hits, duration) : sound::jumpsFrom(hits, duration, shape.fall);
+    }
     Made released;
     const juce::SpinLock::ScopedLockType lock(guard);
     if (kept.size() >= 16) {
         released = std::move(kept.front());
         kept.erase(kept.begin());
     }
-    kept.push_back({heard.spectrum, shape.band, shape.sensitivity, shape.fall, envelope});
+    kept.push_back({from, shape.band, shape.follows, shape.sensitivity, shape.fall, envelope});
     return envelope;
 }
 

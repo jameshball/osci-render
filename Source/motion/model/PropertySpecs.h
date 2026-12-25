@@ -9,20 +9,25 @@ namespace motion {
 // Every animatable property's name, range, default and presentation: the one
 // source for what targets hold, what loads as valid, and how the inspector,
 // Graph and timeline show and edit values.
+inline constexpr double unbounded = 1.0e6;
 struct PropertySpec {
     std::string_view id, label, group, axis;
     double minimum, maximum, defaultValue, step;
     int decimals;
     std::string_view unit;
+    // How much brings it back round to where it was: 360 for an angle or a
+    // hue. 0 for what doesn't go round.
+    double turn = 0;
 
+    // Whether it counts things, so stands only on whole numbers.
+    bool counts() const { return decimals == 0 && unit.empty(); }
+    // Whether it is how much of something, from none to all.
+    bool share() const { return unit == "%" || (minimum == 0 && maximum == 1); }
+    bool bounded() const { return minimum > -unbounded && maximum < unbounded; }
     double clamp(double value) const { return std::clamp(value, minimum, maximum); }
     bool contains(double value) const { return std::isfinite(value) && value >= minimum && value <= maximum; }
 };
 
-inline constexpr double unbounded = 1.0e6;
-// Properties that are angles a turn can go all the way round: rotations and
-// a camera's orbit.
-inline constexpr bool turnsRound(std::string_view id) { return id.starts_with("rotation.") || id == "orbit"; }
 // The most one object's beam time can be scaled by.
 inline constexpr double maximumBeam = 16;
 // 2 atan(1/4), in degrees: a 0.5-wide frame fills the view at the default
@@ -49,15 +54,15 @@ inline constexpr auto objectPropertySpecs = std::to_array<PropertySpec>({
     {"position.x", "Position X", "Position", "X", -unbounded, unbounded, 0, .01, 3, ""},
     {"position.y", "Position Y", "Position", "Y", -unbounded, unbounded, 0, .01, 3, ""},
     {"position.z", "Position Z", "Position", "Z", -unbounded, unbounded, 0, .01, 3, ""},
-    {"rotation.x", "Rotation X", "Rotation", "X", -unbounded, unbounded, 0, 1, 1, "°"},
-    {"rotation.y", "Rotation Y", "Rotation", "Y", -unbounded, unbounded, 0, 1, 1, "°"},
-    {"rotation.z", "Rotation Z", "Rotation", "Z", -unbounded, unbounded, 0, 1, 1, "°"},
+    {"rotation.x", "Rotation X", "Rotation", "X", -unbounded, unbounded, 0, 1, 1, "°", 360},
+    {"rotation.y", "Rotation Y", "Rotation", "Y", -unbounded, unbounded, 0, 1, 1, "°", 360},
+    {"rotation.z", "Rotation Z", "Rotation", "Z", -unbounded, unbounded, 0, 1, 1, "°", 360},
     {"scale.x", "Scale X", "Scale", "X", -unbounded, unbounded, 1, .01, 3, ""},
     {"scale.y", "Scale Y", "Scale", "Y", -unbounded, unbounded, 1, .01, 3, ""},
     {"scale.z", "Scale Z", "Scale", "Z", -unbounded, unbounded, 1, .01, 3, ""},
     // Colour as hue (any number of turns, so keys can go round the wheel),
     // saturation and brightness; white by default.
-    {"colour.hue", "Hue", "Colour", "H", -unbounded, unbounded, 0, 1, 0, "°"},
+    {"colour.hue", "Hue", "Colour", "H", -unbounded, unbounded, 0, 1, 0, "°", 360},
     {"colour.saturation", "Saturation", "Colour", "S", 0, 100, 0, 1, 0, "%"},
     {"colour.brightness", "Brightness", "Colour", "B", 0, 100, 100, 1, 0, "%"},
     {"opacity", "Opacity", "Opacity", "", 0, 100, 100, 1, 0, "%"},
@@ -75,7 +80,7 @@ inline constexpr auto objectPropertySpecs = std::to_array<PropertySpec>({
     {"slices", "Slices", "Slices", "", 0, 100, 0, 1, 0, "%"},
     {"rings", "Rings", "Rings", "", 0, 100, 0, 1, 0, "%"},
     {"fillDetail", "Fill detail", "Fill detail", "", 2, 64, 8, 1, 0, ""},
-    {"noisePhase", "Noise phase", "Noise phase", "", -unbounded, unbounded, 0, 1, 0, "°"},
+    {"noisePhase", "Noise phase", "Noise phase", "", -unbounded, unbounded, 0, 1, 0, "°", 360},
     {"noiseFlow", "Noise flow", "Noise flow", "", -10, 10, 0, .01, 2, "/s"},
     // How far its lines are joined up and its short ones left out, for the
     // beam to draw the rest brighter.
@@ -180,12 +185,12 @@ inline constexpr auto cameraPropertySpecs = std::to_array<PropertySpec>({
     {"position.x", "Position X", "Position", "X", -unbounded, unbounded, 0, .01, 3, ""},
     {"position.y", "Position Y", "Position", "Y", -unbounded, unbounded, 0, .01, 3, ""},
     {"position.z", "Position Z", "Position", "Z", -unbounded, unbounded, 4, .01, 3, ""},
-    {"rotation.x", "Rotation X", "Rotation", "X", -unbounded, unbounded, 0, 1, 1, "°"},
-    {"rotation.y", "Rotation Y", "Rotation", "Y", -unbounded, unbounded, 0, 1, 1, "°"},
-    {"rotation.z", "Rotation Z", "Rotation", "Z", -unbounded, unbounded, 0, 1, 1, "°"},
+    {"rotation.x", "Rotation X", "Rotation", "X", -unbounded, unbounded, 0, 1, 1, "°", 360},
+    {"rotation.y", "Rotation Y", "Rotation", "Y", -unbounded, unbounded, 0, 1, 1, "°", 360},
+    {"rotation.z", "Rotation Z", "Rotation", "Z", -unbounded, unbounded, 0, 1, 1, "°", 360},
     // How far round what it looks at it has turned, about the vertical: a
     // saw on it circles the target.
-    {"orbit", "Orbit", "Orbit", "", -unbounded, unbounded, 0, 1, 1, "°"},
+    {"orbit", "Orbit", "Orbit", "", -unbounded, unbounded, 0, 1, 1, "°", 360},
     {"fov", "Field of view", "Field of view", "", 1, 179, defaultCameraFieldOfView, .5, 1, "°"},
     {"hatching", "Hatching", "Hatching", "", 0, 100, 0, 1, 0, "%"},
     {"hatchDetail", "Hatch detail", "Hatch detail", "", 8, 256, 64, 1, 0, ""},
@@ -204,7 +209,7 @@ inline constexpr auto beamPropertySpecs = std::to_array<PropertySpec>({
     {"persistence", "Trails", "Trails", "", 0, 6, .5, .01, 2, ""},
     {"afterglow", "Afterglow", "Afterglow", "", 0, 10, 1, .02, 2, ""},
     {"glow", "Glow", "Glow", "", 0, 1, .3, .005, 2, ""},
-    {"hue", "Hue", "Hue", "", 0, 359, 125, 1, 0, "°"},
+    {"hue", "Hue", "Hue", "", 0, 359, 125, 1, 0, "°", 360},
     {"lineSaturation", "Saturation", "Saturation", "", 0, 5, 1, .01, 2, ""},
     {"ambient", "Background", "Background", "", 0, 5, 0, .01, 2, ""},
     {"visualiserSmoothing", "Smoothing", "Smoothing", "", 0, 1, 0, .005, 2, ""},

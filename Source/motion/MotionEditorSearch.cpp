@@ -1003,7 +1003,12 @@ void MotionEditor::indexAdding() {
     entries.push_back({.id = "modulator:Music hits", .title = "Add modulator that jumps on the music's hits", .kind = Kind::add, .path = "Modulators", .keywords = vocabulary::modulatorKeywords("Music hits"),
         .run = acting([](MotionEditor& editor) {
             editor.libraryTabs.setSelectedIndex(2);
-            editor.modulatorLibrary.add(motion::ModulationWaveform::soundtrack, true);
+            editor.modulatorLibrary.add(motion::ModulationWaveform::soundtrack, motion::MusicFollows::hits);
+        })});
+    entries.push_back({.id = "modulator:Music steps", .title = "Add modulator that steps on at each of the music's hits", .kind = Kind::add, .path = "Modulators", .keywords = vocabulary::modulatorKeywords("Music steps"),
+        .run = acting([](MotionEditor& editor) {
+            editor.libraryTabs.setSelectedIndex(2);
+            editor.modulatorLibrary.add(motion::ModulationWaveform::soundtrack, motion::MusicFollows::steps);
         })});
     entries.push_back({.id = "add:track", .title = "Add track", .kind = Kind::add, .path = "Timeline", .keywords = {"new track", "layer", "lane"},
         .run = acting([](MotionEditor& editor) { editor.timeline.addNewTrack(); })});
@@ -2057,7 +2062,7 @@ void MotionEditor::indexGoals() {
             modulator.shape.waveform = Waveform::saw;
             modulator.shape.tempoSync = true;
             modulator.shape.beatsPerCycle = 8;
-            const motion::ModulationRoute route {document.newId(), modulator.id, effect.id, "hue", 180, Mode::add};
+            const motion::ModulationRoute route {document.newId(), modulator.id, effect.id, "hue", 180, Mode::add}; // All the way round.
             const auto made = document.tryEdit("Colour cycle", [&](motion::Project& updated) {
                 auto* clip = motion::changeClip(updated, id);
                 if (clip == nullptr) {

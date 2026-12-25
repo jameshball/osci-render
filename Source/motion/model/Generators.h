@@ -62,7 +62,7 @@ inline constexpr auto ring = std::to_array<PropertySpec>({
 });
 inline constexpr auto arc = std::to_array<PropertySpec>({
     {"generator.radius", "Radius", "Radius", "", 0, 2, .5, .01, 3, ""},
-    {"generator.start", "Start", "Start", "", -360, 360, 0, 1, 1, "°"},
+    {"generator.start", "Start", "Start", "", -360, 360, 0, 1, 1, "°", 360},
     {"generator.sweep", "Sweep", "Sweep", "", 0, 360, 270, 1, 1, "°"},
 });
 inline constexpr auto spiral = std::to_array<PropertySpec>({
@@ -73,7 +73,7 @@ inline constexpr auto spiral = std::to_array<PropertySpec>({
 inline constexpr auto lissajous = std::to_array<PropertySpec>({
     {"generator.frequencyX", "Frequency X", "Frequency X", "", 1, 32, 3, 1, 0, ""},
     {"generator.frequencyY", "Frequency Y", "Frequency Y", "", 1, 32, 2, 1, 0, ""},
-    {"generator.phase", "Phase", "Phase", "", -360, 360, 90, 1, 1, "°"},
+    {"generator.phase", "Phase", "Phase", "", -360, 360, 90, 1, 1, "°", 360},
     {"generator.radius", "Size", "Size", "", 0, 2, .5, .01, 3, ""},
 });
 inline constexpr auto spirograph = std::to_array<PropertySpec>({
@@ -89,7 +89,7 @@ inline constexpr auto wave = std::to_array<PropertySpec>({
     {"generator.cycles", "Cycles", "Cycles", "", 0, 64, 3, .01, 2, ""},
     {"generator.amplitude", "Amplitude", "Amplitude", "", 0, 2, .25, .01, 3, ""},
     {"generator.width", "Length", "Length", "", 0, 4, 1.6, .01, 3, ""},
-    {"generator.phase", "Phase", "Phase", "", -360, 360, 0, 1, 1, "°"},
+    {"generator.phase", "Phase", "Phase", "", -360, 360, 0, 1, 1, "°", 360},
 });
 inline constexpr auto grid = std::to_array<PropertySpec>({
     {"generator.columns", "Columns", "Columns", "", 1, 64, 8, 1, 0, ""},
@@ -149,7 +149,7 @@ inline constexpr auto particles = std::to_array<PropertySpec>({
     {"particles.lasts", "Lasts", "Lasts", "", .05, 60, 1.9, .01, 2, "s"},
     {"particles.tail", "Tail", "Tail", "", 0, 100, 12, .5, 0, "%"},
     {"particles.size", "Size", "Size", "", 0, 4, .05, .001, 3, ""},
-    {"particles.ends.hue", "Ends as hue", "Ends as", "H", -unbounded, unbounded, 33, 1, 0, "°"},
+    {"particles.ends.hue", "Ends as hue", "Ends as", "H", -unbounded, unbounded, 33, 1, 0, "°", 360},
     {"particles.ends.saturation", "Ends as saturation", "Ends as", "S", 0, 100, 86, 1, 0, "%"},
     {"particles.ends.brightness", "Ends as brightness", "Ends as", "B", 0, 100, 100, 1, 0, "%"},
     {"particles.hollow", "Hollow", "Hollow", "", 0, 100, 0, 1, 0, "%"},

@@ -49,14 +49,24 @@ void RouteRow::show(const ModulationRoute& value, const juce::String& text) {
             component->setTitle(name + text);
         }
     }
-    // Added to an angle, the amount is in degrees, either way of the value.
-    const auto degrees = route.mode == ModulationMode::add && (motion::turnsRound(route.property) || route.property == "colour.hue");
-    if (degrees != showsDegrees) {
-        showsDegrees = degrees;
-        amount.setSpec(degrees ? angleAmountSpec : amountSpec);
+    // Added to a property, the amount is in its own units and steps.
+    const auto property = route.mode == ModulationMode::add ? specFor(document.project(), route.target, route.property) : std::nullopt;
+    auto spec = amountSpec;
+    if (property.has_value()) {
+        spec.step = property->step;
+        spec.decimals = property->decimals;
+        spec.unit = property->unit;
     }
-    amount.setTooltip(route.mode == ModulationMode::add ? "How far the modulator moves the value either way" + juce::String(degrees ? juce::String::fromUTF8(": \xc2\xb1") + juce::String(route.amount, 1) + juce::String::fromUTF8("\xc2\xb0") : juce::String())
-                                                         : "How much the modulator scales the value either way");
+    if (spec.step != amountShown.step || spec.decimals != amountShown.decimals || spec.unit != amountShown.unit) {
+        amountShown = spec;
+        amount.setSpec(spec);
+    }
+    const auto& modulators = document.project().modulators;
+    const auto source = std::find_if(modulators.begin(), modulators.end(), [&value](const auto& item) { return item.id == value.modulator; });
+    const auto movement = source != modulators.end() ? movementOf(source->shape) : Movement::swing;
+    amount.setTooltip(route.mode == ModulationMode::multiply ? "How much the modulator scales the value"
+        : movement == Movement::step ? "How far each hit moves the value on"
+        : movement == Movement::push ? "How far the music moves the value, at its most" : "How far the modulator moves the value either way");
     amount.setValue(route.amount);
     mode.setSelected(route.mode == ModulationMode::multiply ? 1 : 0);
 }
@@ -151,8 +161,8 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
         content.addAndMakeVisible(chip);
     }
     beatsChip.setTooltip("Beats per cycle, following the tempo");
-    follows.setTooltip("Loudness: how loud it is, moment to moment. Hits: a jump each time something hits, falling away after it");
-    follows.onChange = [this](int index) { reshape([index](auto& modulator) { modulator.shape.hits = index == 1; }); };
+    follows.setTooltip("Loudness: how loud it is, moment to moment. Hits: a jump each time something hits, falling away after it. Steps: on by the amount at each hit, and staying there");
+    follows.onChange = [this](int index) { reshape([index](auto& modulator) { modulator.shape.follows = static_cast<motion::MusicFollows>(index); }); };
     content.addAndMakeVisible(follows);
     content.addChildComponent(sound);
     sensitivity.setup(content, "Sensitivity", "Hit sensitivity", motion::ui::sensitivitySpec);
@@ -230,13 +240,13 @@ void MotionModulatorLibrary::refresh() {
     seed.setVisible(noise && showMore);
     follows.setVisible(soundtrack);
     sound.setVisible(soundtrack);
-    sensitivity.setVisible(soundtrack && modulator->shape.hits);
-    fall.setVisible(soundtrack && modulator->shape.hits);
+    sensitivity.setVisible(soundtrack && modulator->shape.follows != motion::MusicFollows::loudness);
+    fall.setVisible(soundtrack && modulator->shape.follows != motion::MusicFollows::steps);
     band.setVisible(soundtrack);
     if (modulator != nullptr) {
         if (!name.isBeingEdited()) { name.setText(juce::String(modulator->name), juce::dontSendNotification); }
         for (std::size_t index = 0; index < shapes.size(); ++index) { shapes[index]->setToggleState(kindIndex(*modulator) == index, juce::dontSendNotification); }
-        shapes.back()->showHits(modulator->shape.hits);
+        shapes.back()->showFollowing(modulator->shape.follows);
         hertz.setToggleState(!modulator->shape.tempoSync, juce::dontSendNotification);
         beatsChip.setToggleState(modulator->shape.tempoSync, juce::dontSendNotification);
         rate.field.setSpec(modulator->shape.tempoSync ? motion::ui::beatsSpec : motion::ui::rateHzSpec);
@@ -244,7 +254,7 @@ void MotionModulatorLibrary::refresh() {
         phase.field.setValue(modulator->shape.phase * 360.0);
         seed.field.setValue(modulator->shape.seed);
         band.setSelected(static_cast<int>(modulator->shape.band));
-        follows.setSelected(modulator->shape.hits ? 1 : 0);
+        follows.setSelected(static_cast<int>(modulator->shape.follows));
         sensitivity.field.setValue(modulator->shape.sensitivity);
         fall.field.setValue(modulator->shape.fall);
         if (soundtrack) { sound.show(modulator->shape); }
@@ -414,8 +424,10 @@ void MotionModulatorLibrary::reshape(const std::function<void(motion::Modulator&
     const auto* modulator = current();
     if (modulator == nullptr) { return; }
     const auto oldBase = motion::ui::modulatorKindName(*modulator).toStdString();
+    const auto untouched = modulator->shape.waveform != motion::ModulationWaveform::soundtrack || modulator->shape.fall == motion::ui::startingFall(modulator->shape.follows);
     change([&](auto& edited) {
         update(edited);
+        if (untouched) { edited.shape.fall = motion::ui::startingFall(edited.shape.follows); }
         if (edited.name.rfind(oldBase + " ", 0) == 0) { edited.name = motion::ui::modulatorKindName(edited).toStdString() + edited.name.substr(oldBase.size()); }
     });
 }
@@ -455,9 +467,9 @@ void MotionModulatorLibrary::showAddMenu() {
     });
 }
 
-void MotionModulatorLibrary::add(motion::ModulationWaveform waveform, bool hits) {
+void MotionModulatorLibrary::add(motion::ModulationWaveform waveform, motion::MusicFollows follows) {
     motion::Id id = 0;
-    const auto result = processor.document.addModulator(motion::ui::newModulator(processor.document.project(), waveform, hits), id);
+    const auto result = processor.document.addModulator(motion::ui::newModulator(processor.document.project(), waveform, follows), id);
     report(result);
     if (result.wasOk()) { selected = id; }
     refresh();
@@ -659,11 +671,11 @@ void MotionRoutingPanel::showModulateMenu() {
     static constexpr std::array<std::pair<const char*, ModulationWaveform>, 3> kinds {{
         {"New LFO", ModulationWaveform::sine}, {"New random", ModulationWaveform::noiseSmooth}, {"New music", ModulationWaveform::soundtrack}}};
     juce::PopupMenu menu;
-    // An angle can spin: a saw, once round every 4 beats, with no jump.
+    // What goes round can go all the way: a saw, once every 4 beats, with no jump.
     constexpr int spinItem = 1000;
-    const auto angle = motion::turnsRound(propertyName);
-    if (angle) {
-        menu.addItem(spinItem, propertyName == "orbit" ? "Orbit: once round every 4 beats" : "Spin: a turn every 4 beats");
+    const auto spec = motion::specFor(project, targetId, propertyName);
+    if (spec.has_value() && spec->turn > 0) {
+        menu.addItem(spinItem, propertyName == "orbit" ? "Orbit: once round every 4 beats" : propertyName.starts_with("rotation.") ? "Spin: a turn every 4 beats" : "Cycle: all the way round every 4 beats");
         menu.addSeparator();
     }
     for (std::size_t index = 0; index < kinds.size(); ++index) { menu.addItem(static_cast<int>(index) + 1, kinds[index].first); }
@@ -685,13 +697,13 @@ void MotionRoutingPanel::showModulateMenu() {
             auto modulator = motion::ui::newModulator(document.project(), ModulationWaveform::saw);
             const auto& modulators = document.project().modulators;
             for (int number = 1;; ++number) {
-                const std::string base = property == "orbit" ? "Orbit" : "Spin";
+                const std::string base = property == "orbit" ? "Orbit" : property.starts_with("rotation.") ? "Spin" : "Cycle";
                 modulator.name = number == 1 ? base : base + " " + std::to_string(number);
                 if (std::none_of(modulators.begin(), modulators.end(), [&modulator](const auto& item) { return item.name == modulator.name; })) { break; }
             }
             modulator.shape.tempoSync = true;
             modulator.shape.beatsPerCycle = 4;
-            const motion::ModulationRoute route {0, 0, id, property, 180.0, motion::ModulationMode::add};
+            const motion::ModulationRoute route {0, 0, id, property, motion::Document::routeAmount(document.project(), id, property, modulator.shape), motion::ModulationMode::add};
             motion::Id made = 0;
             const auto added = document.addRoutedModulator(modulator, route, made);
             report(added);
@@ -704,7 +716,7 @@ void MotionRoutingPanel::showModulateMenu() {
             return;
         }
         const auto modulator = motion::ui::newModulator(document.project(), kinds[static_cast<std::size_t>(result) - 1].second);
-        const motion::ModulationRoute route {0, 0, id, property, motion::Document::routeAmount(document.project(), id, property), motion::ModulationMode::add};
+        const motion::ModulationRoute route {0, 0, id, property, motion::Document::routeAmount(document.project(), id, property, modulator.shape), motion::ModulationMode::add};
         motion::Id made = 0;
         const auto added = document.addRoutedModulator(modulator, route, made);
         report(added);

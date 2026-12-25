@@ -51,7 +51,7 @@ inline const PropertySpec* findPropertySpec(std::span<const PropertySpec> specs,
 // Effects declare their own parameter ranges in the catalogue.
 inline PropertySpec effectPropertySpec(const EffectParameterDefinition& parameter) {
     const auto span = parameter.max - parameter.min;
-    return {parameter.id, parameter.name, "Effect", "", parameter.min, parameter.max, parameter.defaultValue, span / 200.0, parameter.decimals >= 0 ? parameter.decimals : span >= 10 ? 1 : 2, parameter.unit};
+    return {parameter.id, parameter.name, "Effect", "", parameter.min, parameter.max, parameter.defaultValue, span / 200.0, parameter.decimals >= 0 ? parameter.decimals : span >= 10 ? 1 : 2, parameter.unit, parameter.turn};
 }
 
 // The asset a clip draws: null when the clip, or its asset, is missing, or
