@@ -3,6 +3,7 @@
 #include "../model/Particles.h"
 #include "../model/PreparedSource.h"
 #include <bit>
+#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -84,9 +85,154 @@ inline std::shared_ptr<const PreparedDrawing> drawingOf(const std::vector<Stroke
             add(std::make_unique<Streak>(stroke, dot), stroke.beam);
             continue;
         }
-        for (std::size_t index = 1; index < stroke.points.size(); ++index) { add(std::make_unique<Side>(stroke.points[index - 1], stroke.points[index]), stroke.beam / static_cast<double>(stroke.points.size() - 1)); }
+        double whole = 0;
+        if (stroke.even) {
+            for (std::size_t index = 1; index < stroke.points.size(); ++index) { whole += (stroke.points[index].at - stroke.points[index - 1].at).length(); }
+            if (!(whole > 0)) { continue; }
+        }
+        for (std::size_t index = 1; index < stroke.points.size(); ++index) {
+            const auto share = stroke.even ? (stroke.points[index].at - stroke.points[index - 1].at).length() / whole : 1.0 / static_cast<double>(stroke.points.size() - 1);
+            add(std::make_unique<Side>(stroke.points[index - 1], stroke.points[index]), stroke.beam * share);
+        }
     }
+    // Between them they are as long as an ordinary object's lines, however many
+    // there are, so what is drawn beside them keeps its part of the beam; how
+    // much more or less they want is their share (see Drawn).
+    constexpr double ordinary = 12;
+    double whole = 0;
+    for (const auto& stroke : strokes) { whole += stroke.beam; }
+    for (auto& weight : weights) { weight *= ordinary / whole; }
     return std::make_shared<const PreparedDrawing>(std::move(shapes), false, weights);
+}
+
+namespace detail {
+inline double distanceTo(const Vec3& from, const Vec3& to, const Vec3& point) {
+    const auto along = to - from, out = point - from;
+    const auto squared = along.x * along.x + along.y * along.y + along.z * along.z;
+    const auto share = squared > 1.0e-18 ? std::clamp((out.x * along.x + out.y * along.y + out.z * along.z) / squared, 0.0, 1.0) : 0.0;
+    return (out - along * share).length();
+}
+inline double distanceTo(const std::vector<Vec3>& line, const Vec3& point) {
+    auto least = std::numeric_limits<double>::infinity();
+    for (std::size_t index = 1; index < line.size(); ++index) { least = std::min(least, distanceTo(line[index - 1], line[index], point)); }
+    return least;
+}
+// The corners a line needs to stay within `away` of how it was.
+inline void corners(const std::vector<Vec3>& line, std::size_t from, std::size_t to, double away, std::vector<bool>& kept) {
+    std::vector<std::pair<std::size_t, std::size_t>> parts {{from, to}};
+    while (!parts.empty()) {
+        const auto [first, last] = parts.back();
+        parts.pop_back();
+        double most = away;
+        std::size_t farthest = 0;
+        for (auto index = first + 1; index < last; ++index) {
+            const auto distance = distanceTo(line[first], line[last], line[index]);
+            if (distance > most) {
+                most = distance;
+                farthest = index;
+            }
+        }
+        if (farthest == 0) { continue; }
+        kept[farthest] = true;
+        parts.push_back({first, farthest});
+        parts.push_back({farthest, last});
+    }
+}
+}
+
+// A drawing as each of them is drawn: turned as `posed` turns it, about its
+// middle, and with few enough corners for `many` to be drawn at once: those
+// that show least go first. Null where there is nothing to draw.
+inline std::shared_ptr<const Figure> figureOf(const PreparedSource& source, std::size_t frame, const std::function<Vec3(Vec3)>& posed, double many = 1) {
+    const auto most = static_cast<std::size_t>(std::clamp(1000 / std::max(1.0, many), 10.0, 40.0));
+    std::vector<std::vector<Vec3>> lines;
+    const auto at = [&posed](const osci::Point& point) { return posed({point.x, point.y, point.z}); };
+    if (const auto* drawing = source.drawingAt(frame); drawing != nullptr) {
+        for (std::size_t index = 0; index < drawing->shapeCount(); ++index) {
+            auto* shape = drawing->shape(index);
+            if (shape == nullptr || !(shape->length() > 0)) { continue; }
+            const auto start = at(shape->nextVector(0));
+            if (lines.empty() || (lines.back().back() - start).length() > 1.0e-4) { lines.push_back({start}); }
+            const auto pieces = shape->type() == "Line" ? 1 : 12;
+            for (int piece = 1; piece <= pieces; ++piece) { lines.back().push_back(at(shape->nextVector(static_cast<float>(piece) / static_cast<float>(pieces)))); }
+        }
+    } else if (source.pointFrames() != nullptr) {
+        constexpr int samples = 256;
+        auto dark = true;
+        for (int sample = 0; sample < samples; ++sample) {
+            const auto point = source.sampleFrame(frame, static_cast<double>(sample) / samples, 1.0 / samples);
+            const auto lit = point.r + point.g + point.b > 0;
+            if (lit && dark) { lines.emplace_back(); }
+            if (lit) { lines.back().push_back(at(point)); }
+            dark = !lit;
+        }
+    }
+    std::erase_if(lines, [](const auto& line) { return line.size() < 2 || std::any_of(line.begin(), line.end(), [](const Vec3& point) { return !std::isfinite(point.x + point.y + point.z); }); });
+    if (lines.empty()) { return nullptr; }
+    Vec3 low = lines.front().front(), high = low;
+    for (const auto& line : lines) {
+        for (const auto& point : line) {
+            low = {std::min(low.x, point.x), std::min(low.y, point.y), std::min(low.z, point.z)};
+            high = {std::max(high.x, point.x), std::max(high.y, point.y), std::max(high.z, point.z)};
+        }
+    }
+    const auto middle = (low + high) * .5;
+    double reach = 0;
+    for (const auto& line : lines) {
+        for (const auto& point : line) { reach = std::max(reach, (point - middle).length()); }
+    }
+    if (!(reach > 1.0e-9)) { return nullptr; }
+    for (auto& line : lines) {
+        for (auto& point : line) { point = (point - middle) * (1 / reach); }
+        // One that closes starts at a corner, so where it starts isn't one more.
+        if (line.size() > 3 && (line.front() - line.back()).length() < 1.0e-4) {
+            line.pop_back();
+            std::rotate(line.begin(), std::max_element(line.begin(), line.end(), [](const Vec3& a, const Vec3& b) { return a.length() < b.length(); }), line.end());
+            line.push_back(line.front());
+        }
+    }
+    const auto lengthOf = [](const std::vector<Vec3>& line) {
+        double length = 0;
+        for (std::size_t index = 1; index < line.size(); ++index) { length += (line[index] - line[index - 1]).length(); }
+        return length;
+    };
+    // The longest of very many: the rest are too small to be seen.
+    if (lines.size() > most) {
+        std::stable_sort(lines.begin(), lines.end(), [&](const auto& a, const auto& b) { return lengthOf(a) > lengthOf(b); });
+        lines.resize(most);
+    }
+    auto figure = std::make_shared<Figure>();
+    for (double away = .004;; away *= 1.5) {
+        figure->lines.clear();
+        std::size_t sides = 0;
+        for (const auto& line : lines) {
+            // Too small to be seen by now, unless it is all there is.
+            const auto speck = std::all_of(line.begin(), line.end(), [&](const Vec3& point) { return (point - line.front()).length() <= away; });
+            if (speck && lines.size() > 1) { continue; }
+            std::vector<bool> kept(line.size(), false);
+            kept.front() = kept.back() = true;
+            detail::corners(line, 0, line.size() - 1, away, kept);
+            std::vector<Vec3> simpler;
+            for (std::size_t index = 0; index < line.size(); ++index) {
+                if (kept[index]) { simpler.push_back(line[index]); }
+            }
+            sides += simpler.size() - 1;
+            figure->lines.push_back(std::move(simpler));
+        }
+        if (sides <= most || away > 1) { break; }
+    }
+    // Two edges of one stroke are too close to tell apart when it is this small.
+    std::vector<std::vector<Vec3>> apart;
+    for (auto& line : figure->lines) {
+        const auto drawn = std::any_of(apart.begin(), apart.end(), [&line](const auto& kept) {
+            return std::all_of(line.begin(), line.end(), [&kept](const Vec3& point) { return detail::distanceTo(kept, point) < .04; })
+                && std::all_of(kept.begin(), kept.end(), [&line](const Vec3& point) { return detail::distanceTo(line, point) < .04; });
+        });
+        if (!drawn) { apart.push_back(std::move(line)); }
+    }
+    figure->lines = std::move(apart);
+    for (const auto& line : figure->lines) { figure->length += lengthOf(line); }
+    return figure->length > 0 ? figure : nullptr;
 }
 
 // The share of the beam, beside an ordinary object's, at which particles are
@@ -110,6 +256,12 @@ inline std::uint64_t fingerprint(const Swarm& swarm, double until, double frameR
     const auto addAll = [&](const Vec3& value) { add(value.x); add(value.y); add(value.z); };
     add(until);
     add(frameRate);
+    if (swarm.figure != nullptr) {
+        for (const auto& line : swarm.figure->lines) {
+            add(static_cast<double>(line.size()));
+            for (const auto& point : line) { addAll(point); }
+        }
+    }
     for (const auto& numbers : swarm.numbers) {
         for (const auto value : {numbers.trail, numbers.fade, numbers.fadeIn, numbers.endSize, numbers.twinkle, numbers.spin, numbers.beam, static_cast<double>(numbers.look), numbers.flat ? 1.0 : 0.0}) { add(value); }
         addAll(numbers.colour);

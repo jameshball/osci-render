@@ -231,6 +231,66 @@ struct PreparedComposition {
             std::sort(bursts.begin(), bursts.end());
             return bursts;
         };
+        // What a generator draws with these values of its parameters, once if
+        // they hold still.
+        const auto generatedBy = [&project](const GeneratorDefinition& generator, const std::vector<Curve>& parameters, double contentEnd) {
+            const auto steady = std::all_of(parameters.begin(), parameters.end(), [](const Curve& curve) { return curve.steady(); });
+            std::vector<double> values(parameters.size());
+            return generator::clipSource(generator, steady ? 0.0 : contentEnd, project.frameRate, [&](double seconds) {
+                for (std::size_t index = 0; index < parameters.size(); ++index) { values[index] = parameters[index].evaluate(seconds); }
+                return values;
+            });
+        };
+        const auto grownBy = [&](const Asset& asset, const Clip& clip, const Composition& scope, const ClipTiming& scopeClock, double contentEnd) {
+            const auto stored = clip.properties.find("fractal.depth");
+            auto depth = stored != clip.properties.end() ? stored->second : Curve(asset.fractalDepth);
+            drivers.drive(depth, scope, scopeClock, clip.id, "fractal.depth", findPropertySpec(fractalPropertySpecs, "fractal.depth"));
+            return fractal::clipSource(asset.data.toString(), depth.steady() ? 0.0 : contentEnd, project.frameRate, [&](double seconds) { return depth.evaluate(seconds); });
+        };
+        // A clip's drawing where it is in its scope, for particles to come off
+        // or be drawn as: held as it starts before it does, and as it ends after.
+        struct Drawing {
+            std::shared_ptr<const PreparedSource> source;
+            std::array<Curve, objectPropertySpecs.size()> curves;
+            std::shared_ptr<const PreparedSpatial> spatial;
+            std::vector<PreparedEffect> effects;
+            ClipTiming clock;
+
+            Vec3 place(double scopeTime, double along) const {
+                if (source == nullptr) { return {}; }
+                const auto local = clock.localTime(std::clamp(scopeTime, clock.start, std::nextafter(clock.end(), clock.start)));
+                const auto point = applyEffects(effects, source->sampleFrame(source->frameIndex(local), along), local);
+                const auto at = TransformPose::at(curves, local, spatial.get()).apply(point, false);
+                return {at.x, at.y, at.z};
+            }
+            // Turned and scaled as it is then, wherever it is.
+            std::function<Vec3(Vec3)> poseAt(double scopeTime) const {
+                return [pose = TransformPose::at(curves, clock.localTime(scopeTime), spatial.get())](Vec3 value) -> Vec3 {
+                    const auto at = pose.apply(osci::Point(static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z)), false);
+                    return {at.x, at.y, at.z};
+                };
+            }
+        };
+        const auto drawingOf = [&](const Clip& clip, const Composition& scope, const ClipTiming& scopeClock) {
+            Drawing drawing;
+            const auto asset = findAsset(project.assets, clip.asset);
+            drawing.clock = clip.timing(scope.tempo());
+            const auto contentEnd = drawing.clock.localTime(drawing.clock.end());
+            drawing.source = clip.luaBake != nullptr && clip.luaBake->source != nullptr ? clip.luaBake->source : asset->source;
+            if (const auto* generator = generatorOf(*asset); generator != nullptr) {
+                std::vector<Curve> parameters(generator->parameters.size());
+                drivers.driveAll(parameters, clip.properties, generator->parameters, scope, scopeClock, clip.id);
+                drawing.source = generatedBy(*generator, parameters, contentEnd);
+            } else if (isFractal(asset->extension)) {
+                const auto drawn = grownBy(*asset, clip, scope, scopeClock, contentEnd);
+                if (drawn != nullptr) { drawing.source = drawn; }
+            }
+            drivers.driveAll(drawing.curves, clip.properties, objectPropertySpecs, scope, scopeClock, clip.id);
+            drawing.spatial = prepareSpatial(clip.spatialPath, clip.quaternionRotation, drawing.curves);
+            drawing.effects = prepareEffects(clip.effects);
+            drivers.driveEffects(drawing.effects, clip.effects, scope, scopeClock);
+            return drawing;
+        };
         // Every one of a clip's particles there will be, in its scope's space:
         // where each starts and goes is set as it is born, by its clip's
         // values then. `deep`: how many clips it came through to here.
@@ -285,9 +345,19 @@ struct PreparedComposition {
             emitter.bursts = burstsOf(scope, scopeClock, clip);
             particles::Swarm source;
             const auto* parent = clip.particles.from != 0 && deep < 4 ? findClip(scope, clip.particles.from) : nullptr;
-            const auto asset = parent != nullptr ? findAsset(project.assets, parent->asset) : nullptr;
-            const auto* kind = asset != nullptr ? generatorOf(*asset) : nullptr;
-            if (kind != nullptr && kind->kind == GeneratorKind::particles) {
+            if (parent != nullptr && hasOwnLines(project.assets, *parent)) {
+                auto drawing = std::make_shared<Drawing>(drawingOf(*parent, scope, scopeClock));
+                emitter.lines = [drawing, timing](double time, double along) { return drawing->place(timing.projectTime(time), along); };
+            }
+            const auto* figure = clip.particles.look == particles::Look::clip ? findClip(scope, clip.particles.drawnAs) : nullptr;
+            if (figure != nullptr && hasOwnLines(project.assets, *figure)) {
+                const auto drawing = drawingOf(*figure, scope, scopeClock);
+                if (drawing.source != nullptr) {
+                    const auto pose = drawing.poseAt(drawing.clock.start);
+                    emitter.figure = particles::figureOf(*drawing.source, drawing.source->frameIndex(drawing.clock.offset), [&pose](Vec3 at) { return pose(at); }, emitter.dials(0).many);
+                }
+            }
+            if (parent != nullptr && comesOutOfParticles(project.assets, scope, clip)) {
                 source = self(self, scope, scopeClock, *parent, deep + 1);
                 emitter.source = &source;
                 emitter.fromSource = [theirs = parent->timing(scope.tempo()), timing](double time) { return timing.localTime(theirs.projectTime(time)); };
@@ -318,8 +388,6 @@ struct PreparedComposition {
             if (generator != nullptr) {
                 parameters.resize(generator->parameters.size());
                 drivers.driveAll(parameters, clip.properties, generator->parameters, scopeOf(stages, stages.size() - 1), leaf.scopeClock, clip.id);
-                std::vector<double> values(parameters.size());
-                const auto steady = std::all_of(parameters.begin(), parameters.end(), [](const Curve& curve) { return curve.steady(); });
                 if (generator->kind == GeneratorKind::particles) {
                     const auto& scope = scopeOf(stages, stages.size() - 1);
                     const auto timing = clip.timing(scope.tempo());
@@ -343,20 +411,13 @@ struct PreparedComposition {
                     played = std::make_shared<const music::Shape>(music::Shape {generator->kind, generator->parameters, parameters, item.clock, std::move(heights), !exact || loudness.spectrum == nullptr});
                     item.source = generator->kind == GeneratorKind::bars ? music::block() : music::ridge();
                 } else {
-                    item.source = generator::clipSource(*generator, steady ? 0.0 : contentEnd, project.frameRate, [&](double seconds) {
-                    for (std::size_t index = 0; index < parameters.size(); ++index) { values[index] = parameters[index].evaluate(seconds); }
-                    return values;
-                    });
+                    item.source = generatedBy(*generator, parameters, contentEnd);
                 }
             }
             // An L-system is drawn at this clip's depth, keyed, modulated and
             // linked like any property; a depth between two grows the next.
             if (isFractal(asset->extension)) {
-                const auto& scope = scopeOf(stages, stages.size() - 1);
-                const auto stored = clip.properties.find("fractal.depth");
-                auto depth = stored != clip.properties.end() ? stored->second : Curve(asset->fractalDepth);
-                drivers.drive(depth, scope, leaf.scopeClock, clip.id, "fractal.depth", findPropertySpec(fractalPropertySpecs, "fractal.depth"));
-                const auto drawn = fractal::clipSource(asset->data.toString(), depth.steady() ? 0.0 : contentEnd, project.frameRate, [&](double seconds) { return depth.evaluate(seconds); });
+                const auto drawn = grownBy(*asset, clip, scopeOf(stages, stages.size() - 1), leaf.scopeClock, contentEnd);
                 if (drawn != nullptr) { item.source = drawn; }
             }
             for (std::size_t index = stages.size() - 1; index > 0; --index) {

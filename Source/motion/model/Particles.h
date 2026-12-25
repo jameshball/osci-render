@@ -244,6 +244,8 @@ inline Numbers numbersFor(const Dials& dials, bool feeds = false) {
         made.beam = .4;
     } else if (dials.look == Look::snowflake) {
         made.beam *= .55;
+    } else if (dials.look == Look::clip) {
+        made.trail = 0;
     }
     return made;
 }
@@ -304,6 +306,13 @@ struct Flight {
     }
 };
 
+// A drawing small enough for each of them to be drawn as: its lines, about its
+// middle, the farthest of it 1 away.
+struct Figure {
+    std::vector<std::vector<Vec3>> lines;
+    double length = 0;
+};
+
 // What throws them: its dials and its place at any of its own times (from its
 // start, to `until`), and what these come out of, if anything.
 struct Emitter {
@@ -320,10 +329,16 @@ struct Emitter {
     // When a burst goes off, in order, where something other than its start
     // sets it off: the music's hits.
     std::optional<std::vector<double>> bursts;
+    // A place on the lines they come off at one of its own times, `along` 0 to
+    // 1 of the way over them, where they come off some.
+    std::function<Vec3(double time, double along)> lines;
+    // What each is drawn as, when that is a clip.
+    std::shared_ptr<const Figure> figure;
 };
 
 // All of them there will ever be, and the most there can be.
 struct Swarm {
+    std::shared_ptr<const Figure> figure;
     static constexpr std::size_t most = 200000;
     std::vector<Numbers> numbers;
     // In the order they are born.
@@ -368,6 +383,7 @@ inline Swarm Swarm::made(const Emitter& emitter) {
     using detail::chance;
     using detail::mix;
     Swarm swarm;
+    swarm.figure = emitter.figure;
     std::optional<Dials> last;
     Pose pose;
     bool posed = false;
@@ -433,6 +449,10 @@ inline Swarm Swarm::made(const Emitter& emitter) {
         }
         if (place.has_value()) {
             flight.from = *place;
+        } else if (emitter.lines) {
+            // Evenly over them, however many there turn out to be.
+            const auto along = id * .6180339887498949 + chance(emitter.seed, 21);
+            flight.from = emitter.lines(birth, along - std::floor(along)) + at.position;
         } else {
             const auto seat = [&](double which) { return chance(id, 8 + which + emitter.seed) - .5; };
             const Vec3 local {(numbers.offset.x + numbers.area.x * seat(0)) * at.scale.x, (numbers.offset.y + numbers.area.y * seat(1)) * at.scale.y, (numbers.offset.z + numbers.area.z * seat(2)) * at.scale.z};
@@ -445,7 +465,9 @@ inline Swarm Swarm::made(const Emitter& emitter) {
         flight.wanderSpeed = numbers.wanderSpeed;
         flight.size = numbers.size * about(5);
         // What falls stops at the foot of its area.
-        const auto floor = numbers.turnsDown ? std::optional(at.position.y - numbers.offset.y * at.scale.y) : numbers.floor;
+        // Off a line, that is as far under it as its area is high.
+        const auto foot = emitter.lines ? flight.from.y - 2 * numbers.offset.y * at.scale.y : at.position.y - numbers.offset.y * at.scale.y;
+        const auto floor = numbers.turnsDown ? std::optional(foot) : numbers.floor;
         if (floor.has_value() && flight.course(flight.life).y < *floor) {
             double low = 0, high = flight.life;
             for (int step = 0; step < 16; ++step) {
@@ -578,6 +600,8 @@ struct Stroke {
     bool head = false;
     // One with corners to draw exactly, rather than a tail.
     bool shape = false;
+    // As bright all along, however long each of its sides is.
+    bool even = false;
 };
 
 namespace detail {
@@ -600,7 +624,7 @@ inline const Lines& linesOf(Look look) {
     return look == Look::glitter ? cross : look == Look::snowflake ? snowflake : circle;
 }
 
-inline void draw(const Flight& flight, const Numbers& numbers, double now, std::vector<Stroke>& strokes) {
+inline void draw(const Flight& flight, const Numbers& numbers, double now, const Figure* figure, std::vector<Stroke>& strokes) {
     const auto age = now - flight.birth, trail = numbers.trail;
     if (age < 0 || age >= flight.life) { return; }
     const auto stop = flight.hops.empty() ? flight.lands : std::numeric_limits<double>::infinity();
@@ -624,6 +648,24 @@ inline void draw(const Flight& flight, const Numbers& numbers, double now, std::
         const auto spin = numbers.spin > 0 ? numbers.spin * age * tau * (chance(flight.id, 13) - .5) * 2 + tau * chance(flight.id, 14) : 0.0;
         const auto c = std::cos(spin), s = std::sin(spin), lean = 80 * std::numbers::pi / 180;
         const auto shown = colour(1, bright);
+        if (numbers.look == Look::clip) {
+            if (figure == nullptr) { return; }
+            // No more of the beam than the finest of the others.
+            const auto each = numbers.beam * std::min(2.2, 40 / std::max(1.0e-6, figure->length));
+            for (const auto& line : figure->lines) {
+                Stroke stroke;
+                stroke.shape = stroke.even = true;
+                double length = 0;
+                for (std::size_t index = 0; index < line.size(); ++index) {
+                    const auto& at = line[index];
+                    if (index > 0) { length += (at - line[index - 1]).length(); }
+                    stroke.points.push_back({here + flight.axes[0] * ((at.x * c - at.y * s) * size) + flight.axes[1] * ((at.x * s + at.y * c) * size) + flight.axes[2] * (at.z * size), shown});
+                }
+                stroke.beam = each * length;
+                strokes.push_back(std::move(stroke));
+            }
+            return;
+        }
         for (const auto& line : linesOf(numbers.look)) {
             Stroke stroke;
             stroke.shape = true;
@@ -660,7 +702,7 @@ inline void draw(const Flight& flight, const Numbers& numbers, double now, std::
 inline std::vector<Stroke> strokesAt(const Swarm& swarm, double now) {
     std::vector<Stroke> strokes;
     const auto first = std::lower_bound(swarm.flights.begin(), swarm.flights.end(), now - swarm.longest, [](const Flight& flight, double time) { return flight.birth < time; });
-    for (auto flight = first; flight != swarm.flights.end() && flight->birth <= now; ++flight) { detail::draw(*flight, swarm.numbers[flight->numbers], now, strokes); }
+    for (auto flight = first; flight != swarm.flights.end() && flight->birth <= now; ++flight) { detail::draw(*flight, swarm.numbers[flight->numbers], now, swarm.figure.get(), strokes); }
     return strokes;
 }
 }

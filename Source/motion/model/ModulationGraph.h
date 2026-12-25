@@ -167,8 +167,10 @@ void pruneReferences(CompositionType& composition, Dropped&& dropped = {}) {
             camera.target = 0;
         }
     }
-    // Particles that came out of a clip that's gone come out by themselves.
-    const auto orphaned = [&composition](const auto& clip) { return clip.particles.from != 0 && !hasVisualClip(composition, clip.particles.from); };
+    // Particles that came out of a clip that's gone come out by themselves, and
+    // those drawn as one are dots.
+    const auto gone = [&composition](Id id) { return id != 0 && !hasVisualClip(composition, id); };
+    const auto orphaned = [&gone](const auto& clip) { return gone(clip.particles.from) || gone(clip.particles.drawnAs); };
     std::set<Id> orphans;
     for (const auto& track : composition.tracks) {
         for (const auto& clip : track.clips) {
@@ -178,7 +180,11 @@ void pruneReferences(CompositionType& composition, Dropped&& dropped = {}) {
     if (orphans.empty()) { return; }
     composition.tracks.changeEach([&](const auto& track) { return std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip) { return orphans.contains(clip.id); }); }, [&](auto& track) {
         for (auto& clip : track.clips) {
-            if (orphans.contains(clip.id)) { clip.particles.from = 0; }
+            if (gone(clip.particles.from)) { clip.particles.from = 0; }
+            if (gone(clip.particles.drawnAs)) {
+                clip.particles.drawnAs = 0;
+                clip.particles.look = particles::Look::dot;
+            }
         }
     });
 }

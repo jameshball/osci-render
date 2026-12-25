@@ -520,18 +520,28 @@ private:
             const auto way = std::find(particles::wayNames.begin(), particles::wayNames.end(), chosen.getProperty("way", "burst").toString().toStdString());
             const auto look = std::find(particles::lookNames.begin(), particles::lookNames.end(), chosen.getProperty("look", "dot").toString().toStdString());
             if (way == particles::wayNames.end()) { return juce::Result::fail("Particles burst, jet, fall or drift."); }
-            if (look == particles::lookNames.end()) { return juce::Result::fail("Particles are drawn as a dot, glitter, snowflake, circle or ripple."); }
-            const auto from = chosen.getProperty("from", {}).toString();
-            if (from.isNotEmpty()) {
+            const auto before = [this](const juce::String& name) {
+                Id id = 0;
                 for (const auto& track : project.tracks) {
                     for (const auto& other : track.clips) {
-                        if (juce::String(other.name) == from) { clip.particles.from = other.id; }
+                        if (juce::String(other.name) == name) { id = other.id; }
                     }
                 }
+                return id;
+            };
+            const auto* drawnAs = look == particles::lookNames.end() || *look == std::string_view("clip") ? findClip(project, before(chosen["look"].toString())) : nullptr;
+            if ((look == particles::lookNames.end() || *look == std::string_view("clip")) && (drawnAs == nullptr || !hasOwnLines(project.assets, *drawnAs))) { return juce::Result::fail("Particles are drawn as a dot, glitter, snowflake, circle or ripple, or by name as an object before this one."); }
+            const auto from = chosen.getProperty("from", {}).toString();
+            if (from.isNotEmpty()) {
+                clip.particles.from = before(from);
                 if (clip.particles.from == 0) { return juce::Result::fail("There is no object \"" + from + "\" before this one for particles to come out of."); }
             }
-            Document::startParticles(clip, particles::startOf(static_cast<particles::Way>(way - particles::wayNames.begin()), clip.particles.from != 0));
-            clip.particles.look = static_cast<particles::Look>(look - particles::lookNames.begin());
+            Document::startParticles(clip, particles::startOf(static_cast<particles::Way>(way - particles::wayNames.begin()), comesOutOfParticles(project.assets, project, clip)));
+            clip.particles.look = drawnAs != nullptr ? particles::Look::clip : static_cast<particles::Look>(look - particles::lookNames.begin());
+            if (drawnAs != nullptr) {
+                clip.particles.drawnAs = drawnAs->id;
+                clip.properties["particles.size"] = Curve(.12);
+            }
             clip.particles.seed = static_cast<int>(number(chosen, "seed", clip.particles.seed));
         }
         if (object.hasProperty("lines")) {

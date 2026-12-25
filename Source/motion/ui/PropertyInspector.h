@@ -159,6 +159,9 @@ private:
     };
     std::unique_ptr<ListRow> lookList, sourceList;
     std::vector<motion::Id> sources;
+    // The clips they can be drawn as, listed after the looks there always are.
+    std::vector<motion::Id> figures;
+    static constexpr int firstFigure = 5;
     void addParticleChoices();
     bool refreshParticles(const motion::PropertyTarget& found, double time);
     // How a camera shades: by brightness, or by hatching.

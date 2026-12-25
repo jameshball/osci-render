@@ -286,6 +286,7 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
                 item->setAttribute("particles", particles::wayNames[static_cast<std::size_t>(clip.particles.way)]);
                 item->setAttribute("particleLook", particles::lookNames[static_cast<std::size_t>(clip.particles.look)]);
                 if (clip.particles.from != 0) { item->setAttribute("particlesFrom", juce::String(clip.particles.from)); }
+                if (clip.particles.drawnAs != 0) { item->setAttribute("particlesDrawnAs", juce::String(clip.particles.drawnAs)); }
                 item->setAttribute("particleSeed", clip.particles.seed);
             }
             if (clip.lines != LineChange::cut) { item->setAttribute("lines", lineChangeNames[static_cast<std::size_t>(clip.lines)]); }
@@ -534,6 +535,11 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
                 clip.particles.way = static_cast<particles::Way>(named("particles", particles::wayNames));
                 clip.particles.look = static_cast<particles::Look>(named("particleLook", particles::lookNames));
                 clip.particles.from = static_cast<Id>(std::max<juce::int64>(0, item->getStringAttribute("particlesFrom").getLargeIntValue()));
+                clip.particles.drawnAs = static_cast<Id>(std::max<juce::int64>(0, item->getStringAttribute("particlesDrawnAs").getLargeIntValue()));
+                if ((clip.particles.look == particles::Look::clip) != (clip.particles.drawnAs != 0)) {
+                    clip.particles.look = particles::Look::dot;
+                    clip.particles.drawnAs = 0;
+                }
                 clip.particles.seed = item->getIntAttribute("particleSeed", 1);
             }
             if (item->hasAttribute("lines")) {

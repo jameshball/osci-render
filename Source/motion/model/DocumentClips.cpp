@@ -198,10 +198,13 @@ juce::Result Document::duplicateClips(const std::vector<Id>& sourceIds, std::vec
         ids.push_back(copy.id);
     }
     // Copies of particles and of what comes out of them go together.
-    const auto follows = [&](const Clip& clip) { return clip.particles.from != 0 && owners.contains(clip.particles.from) && std::find(ids.begin(), ids.end(), clip.id) != ids.end(); };
+    const auto follows = [&](const Clip& clip) { return (owners.contains(clip.particles.from) || owners.contains(clip.particles.drawnAs)) && std::find(ids.begin(), ids.end(), clip.id) != ids.end(); };
     candidate.tracks.changeEach([&](const Track& track) { return std::any_of(track.clips.begin(), track.clips.end(), follows); }, [&](Track& track) {
         for (auto& clip : track.clips) {
-            if (follows(clip)) { clip.particles.from = owners.at(clip.particles.from); }
+            if (!follows(clip)) { continue; }
+            for (auto* used : {&clip.particles.from, &clip.particles.drawnAs}) {
+                if (owners.contains(*used)) { *used = owners.at(*used); }
+            }
         }
     });
     // A duplicate keeps its routed modulators, like its own keys.
@@ -595,8 +598,11 @@ juce::Result Document::makeCompositionUnique(Id clipId, Id& definitionId) {
             if (curve.link.has_value()) { curve.link->source = remap(curve.link->source); }
         }
     });
-    copy->tracks.changeEach([](const Track& track) { return std::any_of(track.clips.begin(), track.clips.end(), [](const Clip& clip) { return clip.particles.from != 0; }); }, [&](Track& track) {
-        for (auto& clip : track.clips) { clip.particles.from = remap(clip.particles.from); }
+    copy->tracks.changeEach([](const Track& track) { return std::any_of(track.clips.begin(), track.clips.end(), [](const Clip& clip) { return clip.particles.from != 0 || clip.particles.drawnAs != 0; }); }, [&](Track& track) {
+        for (auto& clip : track.clips) {
+            clip.particles.from = remap(clip.particles.from);
+            clip.particles.drawnAs = remap(clip.particles.drawnAs);
+        }
     });
     for (auto& camera : copy->cameras) {
         camera.target = remap(camera.target);
@@ -1042,24 +1048,47 @@ static juce::Result changeParticles(Document& document, Id clip, const juce::Str
 }
 
 juce::Result Document::setParticleWay(Id clip, particles::Way way) {
-    return changeParticles(*this, clip, juce::String("Change how particles come out"), [way](Project&, Clip& changed) {
+    return changeParticles(*this, clip, juce::String("Change how particles come out"), [way](Project& project, Clip& changed) {
         const auto look = changed.particles.look;
-        startParticles(changed, particles::startOf(way, changed.particles.from != 0));
-        // One that only makes sense out of another stays with it.
-        if (changed.particles.from != 0) { changed.particles.look = look; }
+        const auto out = comesOutOfParticles(project.assets, project, changed);
+        startParticles(changed, particles::startOf(way, out));
+        // One that only makes sense out of another stays with it, as does a clip.
+        if (out || look == particles::Look::clip) { changed.particles.look = look; }
+        if (look == particles::Look::clip) {
+            changed.properties["particles.size"] = Curve(.12);
+            changed.properties["particles.many"] = Curve(std::min(24.0, changed.properties["particles.many"].base));
+        }
     });
 }
 
 juce::Result Document::setParticleLook(Id clip, particles::Look look) {
     const auto* found = findClip(project(), clip);
     if (found != nullptr && found->particles.look == look) { return juce::Result::ok(); }
-    return changeParticles(*this, clip, "Change what particles are drawn as", [look](Project&, Clip& changed) {
+    return changeParticles(*this, clip, "Change what particles are drawn as", [look](Project& project, Clip& changed) {
         changed.particles.look = look;
+        changed.particles.drawnAs = 0;
         // One ripple where each lands, big enough to see.
         if (look == particles::Look::ripple) {
-            changed.properties["particles.many"] = Curve(changed.particles.from != 0 ? 1 : 12);
+            changed.properties["particles.many"] = Curve(comesOutOfParticles(project.assets, project, changed) ? 1 : 12);
             changed.properties["particles.size"] = Curve(.15);
         }
+    });
+}
+
+juce::Result Document::setParticlesDrawnAs(Id clip, Id drawing) {
+    const auto* found = findClip(project(), clip);
+    const auto* drawn = findClip(project(), drawing);
+    if (found != nullptr && found->particles.look == particles::Look::clip && found->particles.drawnAs == drawing) { return juce::Result::ok(); }
+    if (drawn == nullptr || !hasOwnLines(project().assets, *drawn)) { return juce::Result::fail("Particles can be drawn as a clip with lines of its own."); }
+    return changeParticles(*this, clip, "Change what particles are drawn as", [drawing](Project&, Clip& changed) {
+        // Big enough to tell what each is, and few enough for the beam to draw.
+        if (changed.particles.look != particles::Look::clip) {
+            changed.properties["particles.size"] = Curve(.12);
+            const auto many = changed.properties.find("particles.many");
+            if (many != changed.properties.end() && many->second.keyframes().empty() && many->second.base > 24) { many->second = Curve(24); }
+        }
+        changed.particles.look = particles::Look::clip;
+        changed.particles.drawnAs = drawing;
     });
 }
 
@@ -1073,11 +1102,12 @@ juce::Result Document::setParticleSource(Id clip, Id from) {
         const auto* source = findClip(project(), next);
         next = source != nullptr ? source->particles.from : 0;
     }
-    return changeParticles(*this, clip, "Change what particles come out of", [from](Project&, Clip& changed) {
-        const auto first = changed.particles.from == 0 && from != 0;
+    return changeParticles(*this, clip, "Change what particles come out of", [from](Project& project, Clip& changed) {
+        const auto before = comesOutOfParticles(project.assets, project, changed);
         changed.particles.from = from;
-        if (!first) { return; }
-        // Only a burst or a jet can come out of another, and starts small.
+        // Off a drawing's lines they are as they were; only a burst or a jet can
+        // come out of other particles, and starts small.
+        if (before || !comesOutOfParticles(project.assets, project, changed)) { return; }
         const auto way = changed.particles.way == particles::Way::jet ? particles::Way::jet : particles::Way::burst;
         const auto look = changed.particles.look;
         startParticles(changed, particles::startOf(way, true));

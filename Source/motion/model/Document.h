@@ -207,6 +207,26 @@ inline const GeneratorDefinition* generatorOf(const Asset& asset) {
     return findGenerator(asset.data.toString().trim().toStdString());
 }
 
+// Whether a clip is a drawing with lines of its own, for particles to come off
+// or be drawn as: not a composition, a light, what plays the music, a camera's
+// picture or other particles.
+template <typename Assets>
+bool hasOwnLines(const Assets& assets, const Clip& clip) {
+    const auto asset = clip.composition == 0 ? findAsset(assets, clip.asset) : nullptr;
+    if (asset == nullptr || asset->source == nullptr || asset->liveIdentity != nullptr) { return false; }
+    const auto* generator = generatorOf(*asset);
+    return generator == nullptr || (generator->category != GeneratorCategory::particles && generator->category != GeneratorCategory::music && generator->category != GeneratorCategory::light);
+}
+// Whether a clip of particles comes out of others, rather than off a drawing or
+// from its own area.
+template <typename Assets>
+bool comesOutOfParticles(const Assets& assets, const Composition& scope, const Clip& clip) {
+    const auto* source = clip.particles.from != 0 ? findClip(scope, clip.particles.from) : nullptr;
+    const auto asset = source != nullptr && source->composition == 0 ? findAsset(assets, source->asset) : nullptr;
+    const auto* generator = asset != nullptr ? generatorOf(*asset) : nullptr;
+    return generator != nullptr && generator->category == GeneratorCategory::particles;
+}
+
 // How a project is exported: its frame (the Scope's canvas too, so what is
 // framed is what is exported), the video codec (as VideoCodec numbers it),
 // the encoder's quality (its CRF: 1 best to 51, 0 lossless) and whether the
@@ -525,6 +545,7 @@ public:
     juce::Result setParticleWay(Id clip, particles::Way way);
     juce::Result setParticleLook(Id clip, particles::Look look);
     juce::Result setParticleSource(Id clip, Id from);
+    juce::Result setParticlesDrawnAs(Id clip, Id drawing);
     // "Fern.lsystem" becomes "Fern 2.lsystem" when another source has the name.
     static juce::String uniqueAssetName(const Project& project, const juce::String& name) {
         const auto taken = [&project](const juce::String& candidate) {

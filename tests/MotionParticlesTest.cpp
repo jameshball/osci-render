@@ -305,6 +305,112 @@ public:
             }
         }
 
+        beginTest("Off the lines of a drawing where it is then, and drawn as one");
+        {
+            auto project = beside(2);
+            auto& clips = project.tracks.change(0).clips;
+            // A square that moves right as it goes, and is gone after a second.
+            auto& square = clips[0];
+            square.duration = 1;
+            square.properties["position.x"].setKeyValue(0, 0);
+            square.properties["position.x"].setKeyValue(1, 2);
+            auto& sparks = project.tracks.change(1).clips[0];
+            sparks.particles.from = square.id;
+            sparks.properties["particles.many"] = motion::Curve(400);
+            sparks.properties["particles.far"] = motion::Curve(0);
+            sparks.properties["particles.weight"] = motion::Curve(0);
+            sparks.properties["particles.tail"] = motion::Curve(0);
+            const auto across = [&](double start) {
+                project.tracks.change(1).clips[0].start = start;
+                const motion::PreparedComposition prepared(project, 48000);
+                const auto& clip = *std::find_if(prepared.clips.begin(), prepared.clips.end(), [](const auto& item) { return item.particles != nullptr; });
+                const auto* drawing = clip.source->drawingAt(0);
+                juce::Range<float> x, y;
+                for (std::size_t index = 0; drawing != nullptr && index < drawing->shapeCount(); ++index) {
+                    const auto at = drawing->shape(index)->nextVector(0);
+                    x = index == 0 ? juce::Range<float>(at.x, at.x) : x.getUnionWith(at.x);
+                    y = index == 0 ? juce::Range<float>(at.y, at.y) : y.getUnionWith(at.y);
+                }
+                return std::pair(x, y);
+            };
+            const auto [whereX, whereY] = across(0);
+            const auto wide = whereX.getLength();
+            expect(wide > .3f && std::abs(whereX.getStart() + whereX.getEnd()) < .1f && whereY.getLength() > .3f, "all round it");
+            const auto half = across(.5).first;
+            expectWithinAbsoluteError((half.getStart() + half.getEnd()) / 2, 1.0f, .1f);
+            const auto after = across(1.5).first;
+            expectWithinAbsoluteError((after.getStart() + after.getEnd()) / 2, 2.0f, .1f);
+
+            // Drawn as it: four sides each, as big as they are told to be.
+            juce::UndoManager undo;
+            motion::Document document(undo);
+            document.reset(beside(2));
+            const auto drawn = document.project().tracks[0].clips[0].id, many = document.project().tracks[1].clips[0].id;
+            expect(document.setParticlesDrawnAs(many, many).failed(), "never as themselves");
+            expect(document.setParticlesDrawnAs(many, drawn).wasOk());
+            document.edit("Few", [many](motion::Project& given) {
+                auto* clip = motion::changeClip(given, many);
+                clip->properties["particles.many"] = motion::Curve(3);
+                clip->properties["particles.size"] = motion::Curve(.2);
+            });
+            const auto sides = [](const motion::Project& given) {
+                const motion::PreparedComposition prepared(given, 48000);
+                const auto& clip = *std::find_if(prepared.clips.begin(), prepared.clips.end(), [](const auto& item) { return item.particles != nullptr; });
+                return static_cast<int>(clip.source->drawingAt(3)->shapeCount());
+            };
+            // Its stroke's two edges are one line at this size.
+            expectEquals(sides(document.project()), 12);
+            motion::Project reopened;
+            expect(motion::Document::prepareLoad(document.save(), reopened).wasOk());
+            expect(motion::findClip(reopened, many)->particles == motion::findClip(document.project(), many)->particles);
+            expect(document.setParticleSource(many, drawn).wasOk());
+            expect(motion::findClip(document.project(), many)->particles.look == Look::clip);
+            // Without it, they are dots from their own place.
+            document.removeClips({drawn});
+            const auto* left = motion::findClip(document.project(), many);
+            expect(left != nullptr && left->particles.look == Look::dot && left->particles.drawnAs == 0 && left->particles.from == 0);
+            sides(document.project());
+        }
+
+        beginTest("What is drawn beside them keeps its part of the beam");
+        {
+            const auto lit = [](Look look, bool there) {
+                auto project = beside(2);
+                auto& clip = project.tracks.change(1).clips[0];
+                clip.particles.look = look;
+                clip.properties["particles.size"] = motion::Curve(.1);
+                clip.properties["particles.many"] = motion::Curve(20);
+                clip.properties["position.x"] = motion::Curve(4);
+                if (!there) { project.tracks.change(1).clips.clear(); }
+                const motion::PreparedComposition prepared(project, 192000);
+                motion::BeamRenderer beam;
+                double light = 0;
+                for (std::int64_t index = 0; index < 3200; ++index) {
+                    const auto point = beam.sample(prepared, .3, index, 192000, false, 1);
+                    if (std::abs(point.x) < 1.5f) { light += point.r; }
+                }
+                return light;
+            };
+            const auto alone = lit(Look::dot, false);
+            for (const auto look : {Look::dot, Look::snowflake, Look::circle}) { expect(lit(look, true) > alone * .3, juce::String(lit(look, true) / alone)); }
+        }
+
+        beginTest("A drawing is made small: few corners, about its middle, as big as 1");
+        {
+            std::vector<std::unique_ptr<osci::Shape>> shapes;
+            for (int index = 0; index < 900; ++index) {
+                const auto at = [](int step) { return osci::Point(5 + 3 * std::cos(step / 900.0f * 6.2831853f), 1 + 3 * std::sin(step / 900.0f * 6.2831853f), 0); };
+                const auto from = at(index), to = at(index + 1);
+                shapes.push_back(std::make_unique<osci::Line>(from, to));
+            }
+            const motion::PreparedSource source({std::make_shared<const motion::PreparedDrawing>(std::move(shapes))}, 60);
+            const auto figure = particles::figureOf(source, 0, [](motion::Vec3 at) { return at; });
+            expect(figure != nullptr && figure->lines.size() == 1 && figure->lines[0].size() <= 41 && figure->lines[0].size() > 8);
+            for (const auto& point : figure->lines[0]) { expectWithinAbsoluteError(point.length(), 1.0, .02); }
+            const motion::PreparedSource nothing({std::make_shared<const motion::PreparedDrawing>(std::vector<std::unique_ptr<osci::Shape>> {})}, 60);
+            expect(particles::figureOf(nothing, 0, [](motion::Vec3 at) { return at; }) == nullptr);
+        }
+
         beginTest("The music sets off a burst at each hit, wherever its clip is, and louder ones are bigger");
         {
             std::vector<std::pair<double, float>> kicks;
@@ -383,6 +489,29 @@ private:
         made.steady = true;
         made.until = until;
         return made;
+    }
+    // A square on one track and a clip of particles on the next.
+    static motion::Project beside(double seconds) {
+        motion::Project project;
+        project.duration = seconds;
+        auto square = std::make_shared<motion::Asset>();
+        square->id = 8;
+        square->name = "Square";
+        square->extension = ".svg";
+        const juce::String drawn = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M10 10H90V90H10Z" fill="none" stroke="black"/></svg>)";
+        square->data.append(drawn.toRawUTF8(), drawn.getNumBytesAsUTF8());
+        motion::decodeAsset(*square);
+        project.assets = {generator(), square};
+        motion::Track first, second;
+        first.id = 2;
+        first.clips.push_back(motion::Document::makeClip(10, *square, 0, seconds));
+        first.clips[0].start = 0;
+        first.clips[0].duration = seconds;
+        second.id = 3;
+        second.clips.push_back(motion::Document::makeClip(11, *project.assets[0], 0, seconds));
+        project.tracks.push_back(first);
+        project.tracks.push_back(second);
+        return project;
     }
     // A clip of particles that last a moment, set off by the kicks of a song.
     static motion::Project playing(const std::vector<std::pair<double, float>>& kicks, double seconds) {

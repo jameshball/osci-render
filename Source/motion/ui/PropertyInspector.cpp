@@ -876,8 +876,15 @@ void MotionPropertyInspector::addParticleChoices() {
     outTiles->onClick = [this](std::size_t index) { processor.document.setParticleWay(target, index == 0 ? Way::burst : Way::jet); };
     lookList = std::make_unique<ListRow>("Drawn as", "What each one is drawn as");
     lookList->list.addItemList({"Dot", "Glitter", "Snowflake", "Circle", "Ripple"}, 1);
-    lookList->list.onChange = [this] { processor.document.setParticleLook(target, static_cast<motion::particles::Look>(lookList->list.getSelectedItemIndex())); };
-    sourceList = std::make_unique<ListRow>("Come out of", "Other particles for these to come out of, where each of them lands or goes out, or all along its way");
+    lookList->list.onChange = [this] {
+        const auto id = lookList->list.getSelectedId();
+        if (id > firstFigure) {
+            processor.document.setParticlesDrawnAs(target, figures[static_cast<std::size_t>(id - firstFigure - 1)]);
+        } else {
+            processor.document.setParticleLook(target, static_cast<motion::particles::Look>(id - 1));
+        }
+    };
+    sourceList = std::make_unique<ListRow>("Come out of", "A drawing for these to come off the lines of, or other particles for them to come out of");
     sourceList->list.onChange = [this] {
         const auto index = sourceList->list.getSelectedItemIndex();
         if (index >= 0 && index < static_cast<int>(sources.size())) { processor.document.setParticleSource(target, sources[static_cast<std::size_t>(index)]); }
@@ -892,7 +899,7 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
     const auto* clip = motion::findClip(project, target);
     if (clip == nullptr) { return false; }
     const auto& chosen = clip->particles;
-    const auto out = chosen.from != 0;
+    const auto out = motion::comesOutOfParticles(project.assets, project, *clip), lined = chosen.from != 0 && !out;
     bool changed = false;
     const auto show = [&changed](juce::Component& component, bool shown) {
         if (component.isVisible() == shown) { return; }
@@ -906,13 +913,20 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
     outTiles->setState(1, chosen.way == Way::jet);
     wayTiles->setLocked(found.locked);
     outTiles->setLocked(found.locked);
-    lookList->list.setSelectedItemIndex(static_cast<int>(chosen.look), juce::dontSendNotification);
     lookList->list.setEnabled(!found.locked);
-    // Every other clip of particles here that doesn't come out of these.
-    std::vector<motion::Id> others {0};
-    juce::StringArray names {"Nothing"};
+    // Every drawing here, and every other clip of particles that doesn't come
+    // out of these.
+    std::vector<motion::Id> others {0}, drawings;
+    juce::StringArray names {"Nothing"}, drawingNames;
     for (const auto& track : project.tracks) {
         for (const auto& other : track.clips) {
+            if (motion::hasOwnLines(project.assets, other)) {
+                drawings.push_back(other.id);
+                drawingNames.add(juce::String(other.name));
+                others.push_back(other.id);
+                names.add(juce::String(other.name));
+                continue;
+            }
             const auto asset = other.id != target && other.composition == 0 ? motion::findAsset(project.assets, other.asset) : nullptr;
             const auto* generator = asset != nullptr ? motion::generatorOf(*asset) : nullptr;
             if (generator == nullptr || generator->category != motion::GeneratorCategory::particles) { continue; }
@@ -933,13 +947,24 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
         sourceList->list.clear(juce::dontSendNotification);
         sourceList->list.addItemList(names, 1);
     }
+    juce::StringArray listedFigures;
+    for (int index = firstFigure; index < lookList->list.getNumItems(); ++index) { listedFigures.add(lookList->list.getItemText(index)); }
+    if (drawings != figures || drawingNames != listedFigures) {
+        figures = drawings;
+        lookList->list.clear(juce::dontSendNotification);
+        lookList->list.addItemList({"Dot", "Glitter", "Snowflake", "Circle", "Ripple"}, 1);
+        if (!figures.empty()) { lookList->list.addSeparator(); }
+        lookList->list.addItemList(drawingNames, firstFigure + 1);
+    }
+    const auto figure = std::find(figures.begin(), figures.end(), chosen.drawnAs);
+    lookList->list.setSelectedId(chosen.look == Look::clip && figure != figures.end() ? firstFigure + 1 + static_cast<int>(figure - figures.begin()) : static_cast<int>(chosen.look) + 1, juce::dontSendNotification);
     const auto from = std::find(sources.begin(), sources.end(), chosen.from);
     sourceList->list.setSelectedItemIndex(from != sources.end() ? static_cast<int>(from - sources.begin()) : 0, juce::dontSendNotification);
     sourceList->list.setEnabled(!found.locked && sources.size() > 1);
     // Only what does something shows.
     advancedAvailable = true;
     const auto open = advanced.getToggleState();
-    show(*sourceList, open || out);
+    show(*sourceList, open || chosen.from != 0);
     const auto still = chosen.look == Look::ripple, area = chosen.way == Way::fall || chosen.way == Way::drift;
     const auto floored = baseValue(found, "particles.floor", time) > motion::generator_specs::noFloor;
     for (auto& row : rows) {
@@ -954,7 +979,8 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
                 row->repaint();
             }
         } else if (group == "Area") {
-            shown = area;
+            // Off lines, only how far they fall is left of it.
+            shown = lined ? chosen.way == Way::fall : area;
         } else if (group == "Throw") {
             shown = chosen.way != Way::fall && !still;
         } else if (group == "Weight") {

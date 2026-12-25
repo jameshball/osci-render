@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Particles: added from Add source, each way they can come out, what they are drawn as, and one coming out of another."""
+"""Particles: added from Add source, each way they can come out, what they are drawn as, one coming out of another, and off a drawing's lines."""
 import subprocess
 import time
 
@@ -85,6 +85,21 @@ try:
     step("as they land", "click-xy", 187 + 125, 635)
     time.sleep(1.5)
     save("ripples")
+    # Off the lines of a drawing, and drawn as it.
+    step("import the cat", "drop-files", "--file", session.root_dir / "Resources/svg/cat.svg", "--class", "MotionEditor", "--exact")
+    time.sleep(1.5)
+    add()
+    step("off the cat", "select-option", "--name", "Come out of", "--class", "juce::ComboBox", "--exact", "--text", "cat.svg")
+    session.wait_for_undo("Change what particles come out of", 5)
+    step("a moment in", "click-xy", 187 + 150, 635)
+    time.sleep(1)
+    save("off-lines")
+    step("as cats", "select-option", "--name", "Drawn as", "--class", "juce::ComboBox", "--exact", "--text", "cat.svg")
+    session.wait_for_undo("Change what particles are drawn as", 5)
+    time.sleep(1)
+    save("as-cats")
+    step("as dots again", "select-option", "--name", "Drawn as", "--class", "juce::ComboBox", "--exact", "--text", "Dot")
+    session.wait_for_undo("Change what particles are drawn as", 5)
     print("Motion particles smoke passed")
 except Exception:
     save("failed")
