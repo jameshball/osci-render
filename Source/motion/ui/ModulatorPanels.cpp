@@ -746,9 +746,7 @@ void MotionRoutingPanel::showModulateMenu() {
             modulator.shape.beatsPerCycle = 4;
             const motion::ModulationRoute route {0, 0, id, property, motion::Document::routeAmount(document.project(), id, property, modulator.shape), motion::ModulationMode::add};
             motion::Id made = 0;
-            const auto added = document.addRoutedModulator(modulator, route, made);
-            report(added);
-            if (added.wasOk() && onShowModulator) { onShowModulator(made); }
+            report(document.addRoutedModulator(modulator, route, made));
             return;
         }
         if (result > static_cast<int>(kinds.size())) {
@@ -759,9 +757,7 @@ void MotionRoutingPanel::showModulateMenu() {
         const auto modulator = motion::ui::newModulator(document.project(), kinds[static_cast<std::size_t>(result) - 1].second);
         const motion::ModulationRoute route {0, 0, id, property, motion::Document::routeAmount(document.project(), id, property, modulator.shape), motion::ModulationMode::add};
         motion::Id made = 0;
-        const auto added = document.addRoutedModulator(modulator, route, made);
-        report(added);
-        if (added.wasOk() && onShowModulator) { onShowModulator(made); }
+        report(document.addRoutedModulator(modulator, route, made));
     });
 }
 

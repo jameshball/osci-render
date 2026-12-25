@@ -116,10 +116,6 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     const auto size = static_cast<float>(processor.globalSettings.getDouble("interfaceSize", 1.0));
     if (std::abs(size - 1.0f) > .001f) { setInterfaceSize(size, false); }
     cameraRig.onOrbit = [this](const juce::String& text) { statusBar.show(text, MotionStatusBar::Kind::notice); };
-    cameraRig.onShowModulator = [this](motion::Id id) {
-        libraryTabs.setSelectedIndex(2);
-        modulatorLibrary.reveal(id);
-    };
     sliderBakes.onStatus = [this](const juce::String& text, bool error) {
         statusBar.show(text, error ? MotionStatusBar::Kind::error : MotionStatusBar::Kind::notice);
     };

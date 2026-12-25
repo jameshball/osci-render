@@ -995,19 +995,16 @@ void MotionEditor::indexAdding() {
             .path = "Modulators",
             .keywords = vocabulary::modulatorKeywords(kind.name),
             .run = acting([waveform = kind.waveform](MotionEditor& editor) {
-                editor.libraryTabs.setSelectedIndex(2);
                 editor.modulatorLibrary.add(waveform);
             }),
         });
     }
     entries.push_back({.id = "modulator:Music hits", .title = "Add modulator that jumps on the music's hits", .kind = Kind::add, .path = "Modulators", .keywords = vocabulary::modulatorKeywords("Music hits"),
         .run = acting([](MotionEditor& editor) {
-            editor.libraryTabs.setSelectedIndex(2);
             editor.modulatorLibrary.add(motion::ModulationWaveform::soundtrack, motion::MusicFollows::hits);
         })});
     entries.push_back({.id = "modulator:Music steps", .title = "Add modulator that steps on at each of the music's hits", .kind = Kind::add, .path = "Modulators", .keywords = vocabulary::modulatorKeywords("Music steps"),
         .run = acting([](MotionEditor& editor) {
-            editor.libraryTabs.setSelectedIndex(2);
             editor.modulatorLibrary.add(motion::ModulationWaveform::soundtrack, motion::MusicFollows::steps);
         })});
     entries.push_back({.id = "add:track", .title = "Add track", .kind = Kind::add, .path = "Timeline", .keywords = {"new track", "layer", "lane"},

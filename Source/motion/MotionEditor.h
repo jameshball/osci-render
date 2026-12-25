@@ -662,6 +662,9 @@ private:
     // playhead, without asking (off when osci-motion opens).
     motion::icons::Button autoKeyButton { "Auto-key", motion::icons::Icon::autoKey };
     void setAutoKey(bool on);
+    // Whatever makes a modulator opens Modulators at it, so nothing that makes
+    // one has to. An undo, a redo or a copy isn't an edit that makes one.
+    void showNewModulator(const motion::Project& before);
     // A change to what wasn't animated, made past its clip's start, offers
     // to animate (or with auto-key, does). The changes wait here for it.
     void editRecorded(const motion::Project& before);

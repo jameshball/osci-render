@@ -408,8 +408,21 @@ void MotionEditor::setAutoKey(bool on) {
     if (on) { statusBar.show("Auto-key on: every change is keyed at the playhead.", MotionStatusBar::Kind::notice); }
 }
 
+void MotionEditor::showNewModulator(const motion::Project& before) {
+    const auto& made = processor.document.project().modulators;
+    const auto isNew = [&before](const auto& modulator) {
+        return std::none_of(before.modulators.begin(), before.modulators.end(), [&modulator](const auto& item) { return item.id == modulator.id; });
+    };
+    const auto first = std::find_if(made.begin(), made.end(), isNew);
+    if (first == made.end()) { return; }
+    const auto id = first->id;
+    libraryTabs.setSelectedIndex(2);
+    modulatorLibrary.reveal(id);
+}
+
 void MotionEditor::editRecorded(const motion::Project& before) {
     if (animating) { return; }
+    showNewModulator(before);
     const auto& project = processor.document.project();
     const auto time = project.frameTime(processor.position.load());
     auto changes = motion::staticChanges(before, project);

@@ -331,8 +331,6 @@ public:
     ~MotionRoutingPanel() override { processor.document.removeChangeListener(this); }
 
     std::function<void(const juce::String&)> onError;
-    // A modulator made here, to show its settings.
-    std::function<void(motion::Id)> onShowModulator;
 
     void setTarget(motion::Id id, std::string property);
     void refresh();

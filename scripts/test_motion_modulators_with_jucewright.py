@@ -4,6 +4,7 @@ import json
 import math
 import struct
 import subprocess
+import time
 import wave
 import xml.etree.ElementTree as ET
 from jucewright_osci_browser.cli import parse_args
@@ -239,6 +240,27 @@ try:
     step("listen to everything", "select-option", "--name", "Listens to", "--class", "juce::ComboBox", "--exact", "--text", "All the music")
     command("wait-for-locator", "--name", "Bass steps 1", "--exact", "--timeout-ms", 5000)
     assert not any(m.get("track") for m in saved().iter("modulator"))
+    # Whatever makes a modulator opens Modulators at it: here a search. An
+    # undo or a redo of it leaves the tab that is open.
+    step("timeline for the search", "click", "--name", "Timeline", "--class", "osci::TabBar::Tab", "--exact")
+    step("select leader to spin", "click", "--class", "MotionTimelineView", "--position", "314,64")
+    step("sources tab", "click", "--name", "Sources", "--class", "osci::TabBar::Tab", "--exact")
+    step("search spin", "fill", "--class", "motion::ui::SearchField::Field", "--exact", "Spin in 3D")
+    time.sleep(1)
+    step("spin it", "press", "return", "--class", "motion::ui::SearchField::Field", "--exact")
+    wait_undo("Spin in 3D")
+    command("wait-for-locator", "--name", "Add modulator", "--exact", "--timeout-ms", 5000)
+    step("opened screenshot", "screenshot", "--file", session.artifact_dir / "opened.png", "--scale", "2")
+    selected = first(json.loads(command("snapshot", "--json", "--full")), lambda node: node.get("componentName") == "Modulator name")
+    assert "Spin" in json.dumps(selected), selected
+    step("sources tab again", "click", "--name", "Sources", "--class", "osci::TabBar::Tab", "--exact")
+    step("undo the spin", "click", "--name", "Undo", "--class", "osci::WithPopupMenu<motion::icons::Button>", "--exact")
+    step("redo the spin", "click", "--name", "Redo", "--class", "osci::WithPopupMenu<motion::icons::Button>", "--exact")
+    wait_undo("Spin in 3D")
+    time.sleep(.5)
+    assert any("Spin" in m.get("name") for m in saved().iter("modulator"))
+    command("wait-for-locator", "--name", "Add source", "--exact", "--timeout-ms", 5000)
+    step("stayed screenshot", "screenshot", "--file", session.artifact_dir / "stayed.png")
     print("Shared modulators, routing, links and spatial path passed.", flush=True)
 finally:
     session.stop_app()

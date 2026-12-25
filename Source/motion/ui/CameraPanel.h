@@ -63,8 +63,6 @@ public:
 
     // What an orbit did, or why it couldn't, for the status bar.
     std::function<void(const juce::String&)> onOrbit;
-    // The modulator a new orbit made, to open where its speed is set.
-    std::function<void(motion::Id)> onShowModulator;
 
     void setCamera(motion::Id id) {
         camera = id;
@@ -195,7 +193,6 @@ private:
         const auto made = document.orbitCamera(camera, orbitBeats, phase, modulator);
         if (onOrbit) { onOrbit(made.wasOk() ? said : made.getErrorMessage()); }
         refresh();
-        if (made.wasOk() && onShowModulator) { onShowModulator(modulator); }
     }
 
     // A key on every camera property at the playhead (linked ones follow
