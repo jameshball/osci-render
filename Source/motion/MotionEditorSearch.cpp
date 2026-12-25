@@ -2045,6 +2045,13 @@ void MotionEditor::indexGoals() {
     goal("pulse-kick", "Pulse to the kick", "Music", {"kick", "kick drum", "bass drum", "pulse to the bass", "react to the kick", "thump"},
         drive("Kick pulse", kick, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the soundtrack's bass", false,
             {{"intensity", 1, Mode::multiply}}, "The whole picture brightens with the soundtrack's bass"), pulseNeeds);
+    // Hits on how many there are set off a burst each.
+    auto hits = loudness;
+    hits.follows = motion::MusicFollows::hits;
+    const auto* made = motion::generatorFor(project, selection);
+    goal("particles-hits", "Burst on the music's hits", "Music", {"fireworks to the music", "burst on the beat", "explode on the kick", "sparks on the drums", "on every hit", "set off"},
+        drive("Hits", hits, {{"particles.many", 42, Mode::add}}, "Bursts at each of the music's hits", false),
+        made == nullptr || made->kind != motion::GeneratorKind::particles ? juce::String("Select some particles first") : !hasSoundtrack ? juce::String("Add a soundtrack first") : juce::String());
     // A colour cycle needs a Colour effect to turn: both go in, one step.
     goal("colour-cycle", "Colour cycle", "Look", {"rainbow", "cycle colours", "hue cycle", "colour shift", "color cycle"},
         acting([noted](MotionEditor& editor) {

@@ -268,6 +268,111 @@ public:
             const auto usual = brightest(84), few = brightest(2);
             expect(usual > .9f && few < usual * .4f, juce::String(usual) + " " + juce::String(few));
         }
+
+        beginTest("Bursts set off at times of their own, by themselves and out of others");
+        {
+            auto dials = particles::startOf(Way::burst);
+            dials.many = 30;
+            auto set = emitter(dials, 6);
+            set.bursts = std::vector<double> {.5, 1.25, 4};
+            const auto swarm = particles::Swarm::made(set);
+            expectEquals(static_cast<int>(swarm.flights.size()), 90);
+            for (std::size_t index = 0; index < swarm.flights.size(); ++index) { expectEquals(swarm.flights[index].birth, (*set.bursts)[index / 30]); }
+            // No two bursts are the same.
+            expect((swarm.flights[3].velocity - swarm.flights[33].velocity).length() > .01);
+            set.bursts->clear();
+            expect(particles::Swarm::made(set).flights.empty(), "none without a hit");
+
+            // Out of what is in the air then, and nowhere else.
+            auto rising = particles::startOf(Way::jet);
+            rising.lasts = 1;
+            const auto source = particles::Swarm::made(emitter(rising, 3));
+            auto out = emitter(particles::startOf(Way::burst, true), 6);
+            const auto each = std::floor(out.dials(0).many + .5);
+            out.source = &source;
+            // The source's clip starts a second before this one.
+            out.toSource = [](double time) { return time + 1; };
+            out.fromSource = [](double time) { return time - 1; };
+            out.bursts = std::vector<double> {.5, 5.5};
+            const auto sparks = particles::Swarm::made(out);
+            expectEquals(static_cast<double>(sparks.flights.size()), each);
+            for (const auto& spark : sparks.flights) {
+                const auto close = std::any_of(source.flights.begin(), source.flights.end(), [&spark](const auto& parent) {
+                    const auto age = 1.5 - parent.birth;
+                    return age >= 0 && age < parent.life && (parent.where(age) - spark.from).length() < 1.0e-6;
+                });
+                expect(spark.birth == .5 && close, "starts where one of them is");
+            }
+        }
+
+        beginTest("The music sets off a burst at each hit, wherever its clip is, and louder ones are bigger");
+        {
+            std::vector<std::pair<double, float>> kicks;
+            std::vector<double> times;
+            for (int beat = 1; beat < 24; ++beat) {
+                times.push_back(beat * .5);
+                kicks.push_back({times.back(), beat % 4 == 0 ? .2f : 1.0f});
+            }
+            auto project = playing(kicks, 12);
+            const auto births = [](const motion::Project& given, motion::CompositionPurpose purpose = motion::CompositionPurpose::signal) {
+                const motion::PreparedComposition prepared(given, 48000, nullptr, purpose);
+                std::vector<int> frames;
+                // The first frame of its content each burst shows on.
+                const auto& source = *prepared.clips.at(0).particles->source;
+                for (std::size_t frame = 0; frame < source.frameCount(); ++frame) {
+                    const auto shows = source.drawingAt(frame) != nullptr && !source.drawingAt(frame)->empty();
+                    const auto before = frame > 0 && source.drawingAt(frame - 1) != nullptr && !source.drawingAt(frame - 1)->empty();
+                    if (shows && !before) { frames.push_back(static_cast<int>(frame)); }
+                }
+                return frames;
+            };
+            const auto near = [this](const std::vector<int>& frames, const std::vector<double>& times) {
+                expectEquals(static_cast<int>(frames.size()), static_cast<int>(times.size()));
+                for (std::size_t index = 0; index < std::min(frames.size(), times.size()); ++index) { expect(std::abs(frames[index] / 60.0 - times[index]) <= 1.01 / 60, juce::String(frames[index] / 60.0) + " for " + juce::String(times[index])); }
+            };
+            near(births(project), times);
+            // How much there is to draw just after each: the quiet one's is the least.
+            const motion::PreparedComposition prepared(project, 48000);
+            const auto& drawn = *prepared.clips.at(0).particles;
+            const auto after = [&drawn](double time) { return drawn.shares.at(static_cast<std::size_t>(std::lround(time * 60)) + 2); };
+            expect(after(2) > 0 && after(2) < after(1) * .95 && after(2) < after(2.5) * .95, juce::String(after(1)) + " " + juce::String(after(2)) + " " + juce::String(after(2.5)));
+            // The Scene draws the same once the song has been listened to, and
+            // knows it hasn't until then.
+            near(births(project, motion::CompositionPurpose::editorGeometry), times);
+            auto unheard = playing({{.7, 1.0f}, {2.2, 1.0f}}, 7);
+            expect(motion::PreparedComposition(unheard, 48000, nullptr, motion::CompositionPurpose::editorGeometry).clips.at(0).awaitsSound);
+            expect(!motion::PreparedComposition(unheard, 48000).clips.at(0).awaitsSound);
+            const motion::PreparedComposition scene(unheard, 48000, nullptr, motion::CompositionPurpose::editorGeometry);
+            expect(!scene.clips.at(0).awaitsSound && scene.clips.at(0).particles->shares == motion::PreparedComposition(unheard, 48000).clips.at(0).particles->shares);
+            // With no song, there is nothing to wait for.
+            auto quiet = unheard;
+            quiet.tracks.change(1).clips.clear();
+            const motion::PreparedComposition still(quiet, 48000, nullptr, motion::CompositionPurpose::editorGeometry);
+            expect(!still.clips.at(0).awaitsSound && births(quiet).empty());
+            // Set off out of what is flying: rockets from another clip.
+            auto rockets = project;
+            auto jet = motion::Document::makeClip(12, *project.assets[0], 0, 12);
+            motion::Document::startParticles(jet, particles::startOf(Way::jet));
+            motion::Track above;
+            above.id = 3;
+            above.clips.push_back(jet);
+            rockets.tracks.push_back(above);
+            rockets.tracks.change(0).clips[0].particles.from = 12;
+            near(births(rockets), times);
+            // A clip that starts later hears only what plays while it is there.
+            auto later = project;
+            later.tracks.change(0).clips[0].start = 2.5;
+            later.tracks.change(0).clips[0].duration = 3;
+            near(births(later), {0, .5, 1, 1.5, 2, 2.5, 3});
+            // As it was, without the modulator.
+            auto alone = project;
+            alone.routes.clear();
+            near(births(alone), {0});
+            // Loudness sets nothing off; it is only how many there are.
+            auto loud = project;
+            loud.modulators[0].shape.follows = motion::MusicFollows::loudness;
+            near(births(loud), {0});
+        }
     }
 
 private:
@@ -278,6 +383,45 @@ private:
         made.steady = true;
         made.until = until;
         return made;
+    }
+    // A clip of particles that last a moment, set off by the kicks of a song.
+    static motion::Project playing(const std::vector<std::pair<double, float>>& kicks, double seconds) {
+        motion::Project project;
+        project.duration = seconds;
+        project.frameRate = 60;
+        auto song = std::make_shared<motion::Asset>();
+        song->id = 9;
+        song->name = "Song";
+        song->extension = ".wav";
+        std::vector<float> samples(static_cast<std::size_t>(seconds * 24000));
+        for (const auto& [at, level] : kicks) {
+            const auto start = static_cast<std::size_t>(at * 24000);
+            for (std::size_t index = 0; index < 4800 && start + index < samples.size(); ++index) {
+                const auto time = static_cast<double>(index) / 24000;
+                samples[start + index] += level * static_cast<float>(.8 * std::exp(-time * 18) * std::sin(2 * std::numbers::pi * (55 * time + 3 * (1 - std::exp(-time * 40)))));
+            }
+        }
+        const std::array<std::span<const float>, 1> channels {samples};
+        song->audio = motion::PreparedAudio::fromPlanar(24000, channels).audio;
+        project.assets = {generator(), song};
+        motion::Track shown;
+        shown.id = 2;
+        shown.clips.push_back(motion::Document::makeClip(11, *project.assets[0], 0, seconds));
+        shown.clips[0].properties["particles.lasts"] = motion::Curve(.2);
+        shown.clips[0].properties["particles.tail"] = motion::Curve(0);
+        shown.clips[0].properties["particles.many"] = motion::Curve(10);
+        motion::Track heard;
+        heard.id = 4;
+        heard.kind = motion::TrackKind::audio;
+        heard.clips.push_back(motion::Document::makeClip(5, *song, 0, seconds));
+        project.tracks.push_back(shown);
+        project.tracks.push_back(heard);
+        motion::Modulation hits;
+        hits.waveform = motion::ModulationWaveform::soundtrack;
+        hits.follows = motion::MusicFollows::hits;
+        project.modulators.push_back({20, "Hits", hits});
+        project.routes.push_back({21, 20, 11, "particles.many", 42, motion::ModulationMode::add});
+        return project;
     }
     static std::shared_ptr<motion::Asset> generator() {
         auto asset = std::make_shared<motion::Asset>();

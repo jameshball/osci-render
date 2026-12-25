@@ -182,4 +182,17 @@ void pruneReferences(CompositionType& composition, Dropped&& dropped = {}) {
         }
     });
 }
+
+// The Music modulators whose hits set off a clip's bursts of particles: those
+// on hits, or stepping at them, that drive how many there are.
+inline std::vector<const Modulator*> burstsSetOffBy(const Composition& composition, const Clip& clip) {
+    std::vector<const Modulator*> found;
+    if (clip.particles.way != particles::Way::burst) { return found; }
+    for (const auto& route : composition.routes) {
+        if (route.target != clip.id || route.property != "particles.many") { continue; }
+        const auto modulator = std::find_if(composition.modulators.begin(), composition.modulators.end(), [&route](const auto& item) { return item.id == route.modulator; });
+        if (modulator != composition.modulators.end() && modulator->shape.waveform == ModulationWaveform::soundtrack && modulator->shape.follows != MusicFollows::loudness) { found.push_back(&*modulator); }
+    }
+    return found;
+}
 }

@@ -197,6 +197,40 @@ struct PreparedComposition {
             if (index == 0) { return project; }
             return *definitions.at(stages[index - 1].clip->composition);
         };
+        // What the music's hits give, in the editor's shapes only once the song
+        // has been listened to.
+        const auto hitsOf = [this, cancel, purpose](const Modulation& shape) -> std::shared_ptr<const SoundtrackEnvelope> {
+            if (purpose == CompositionPurpose::editorGeometry) {
+                if (shape.follows == MusicFollows::loudness) { return nullptr; }
+                if (loudness.spectrum == nullptr) { loudness.spectrum = Heard::all().spectrum(soundtrack, duration, cancel, false); }
+                if (loudness.spectrum == nullptr) { return nullptr; }
+            }
+            return musicFor(shape, cancel);
+        };
+        // Particles are as many as the hits make them wherever they are drawn.
+        PreparedDrivers born(hitsOf);
+        // When the music sets off a clip's bursts, in the clip's own time;
+        // nothing where it doesn't. `heard`: false if it has yet to be listened to.
+        const auto burstsOf = [&](const Composition& scope, const ClipTiming& scopeClock, const Clip& clip, bool* heard = nullptr) -> std::optional<std::vector<double>> {
+            const auto modulators = burstsSetOffBy(scope, clip);
+            if (modulators.empty()) { return std::nullopt; }
+            std::vector<double> bursts;
+            const auto timing = clip.timing(scope.tempo());
+            const auto until = timing.localTime(timing.end());
+            for (const auto* modulator : modulators) {
+                const auto music = hitsOf(modulator->shape);
+                if (music == nullptr) {
+                    if (heard != nullptr) { *heard = soundtrack.silent(); }
+                    continue;
+                }
+                for (const auto hit : music->hits) {
+                    const auto local = timing.localTime(scopeClock.localTime(hit));
+                    if (local >= 0 && local <= until) { bursts.push_back(local); }
+                }
+            }
+            std::sort(bursts.begin(), bursts.end());
+            return bursts;
+        };
         // Every one of a clip's particles there will be, in its scope's space:
         // where each starts and goes is set as it is born, by its clip's
         // values then. `deep`: how many clips it came through to here.
@@ -204,8 +238,8 @@ struct PreparedComposition {
             const auto& specs = generator_specs::particles;
             const auto curves = std::make_shared<std::array<Curve, objectPropertySpecs.size()>>();
             const auto dialled = std::make_shared<std::vector<Curve>>(specs.size());
-            drivers.driveAll(*curves, clip.properties, objectPropertySpecs, scope, scopeClock, clip.id);
-            drivers.driveAll(*dialled, clip.properties, specs, scope, scopeClock, clip.id);
+            born.driveAll(*curves, clip.properties, objectPropertySpecs, scope, scopeClock, clip.id);
+            born.driveAll(*dialled, clip.properties, specs, scope, scopeClock, clip.id);
             const auto spatial = prepareSpatial(clip.spatialPath, clip.quaternionRotation, *curves);
             const auto timing = clip.timing(scope.tempo());
             const auto another = std::any_of(specs.begin(), specs.end(), [&clip](const auto& spec) { return spec.group == "Ends as" && clip.properties.contains(std::string(spec.id)); });
@@ -246,8 +280,9 @@ struct PreparedComposition {
                 return pose;
             };
             for (const auto& track : scope.tracks) {
-                emitter.feeds = emitter.feeds || std::any_of(track.clips.begin(), track.clips.end(), [&clip](const auto& other) { return other.particles.from == clip.id && other.particles.way == particles::Way::burst; });
+                emitter.feeds = emitter.feeds || std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& other) { return other.particles.from == clip.id && other.particles.way == particles::Way::burst && !burstsOf(scope, scopeClock, other).has_value(); });
             }
+            emitter.bursts = burstsOf(scope, scopeClock, clip);
             particles::Swarm source;
             const auto* parent = clip.particles.from != 0 && deep < 4 ? findClip(scope, clip.particles.from) : nullptr;
             const auto asset = parent != nullptr ? findAsset(project.assets, parent->asset) : nullptr;
@@ -256,6 +291,7 @@ struct PreparedComposition {
                 source = self(self, scope, scopeClock, *parent, deep + 1);
                 emitter.source = &source;
                 emitter.fromSource = [theirs = parent->timing(scope.tempo()), timing](double time) { return timing.localTime(theirs.projectTime(time)); };
+                emitter.toSource = [theirs = parent->timing(scope.tempo()), timing](double time) { return theirs.localTime(timing.projectTime(time)); };
             }
             return particles::Swarm::made(emitter);
         };
@@ -289,6 +325,9 @@ struct PreparedComposition {
                     const auto timing = clip.timing(scope.tempo());
                     item.particles = particles::drawnFrom(swarmOf(swarmOf, scope, leaf.scopeClock, clip, 0), timing.localTime(timing.end()), project.frameRate, purpose == CompositionPurpose::editorGeometry);
                     item.source = item.particles->source;
+                    bool heard = true;
+                    burstsOf(scope, leaf.scopeClock, clip, &heard);
+                    item.awaitsSound = !heard;
                     // Already where, and the colour, they were born.
                     for (std::size_t index = 0; index < objectPropertySpecs.size(); ++index) {
                         if (index < 9 || (index >= colourIndex && index < colourIndex + 3) || (index >= anchorIndex && index < anchorIndex + 3)) { item.curves[index] = Curve(objectPropertySpecs[index].defaultValue); }

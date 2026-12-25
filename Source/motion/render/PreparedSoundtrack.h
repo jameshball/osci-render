@@ -380,6 +380,8 @@ inline std::shared_ptr<const SoundtrackEnvelope> musicEnvelope(const SoundtrackE
         const auto hits = sound::findHits(*heard.spectrum, soundRange(shape.band), shape.sensitivity);
         const auto duration = static_cast<double>(heard.spectrum->frames) / sound::rate;
         envelope->rate = sound::rate;
+        envelope->hits.reserve(hits.size());
+        for (const auto& hit : hits) { envelope->hits.push_back(hit.time); }
         envelope->values = shape.follows == MusicFollows::steps ? sound::stepsFrom(hits, duration) : sound::jumpsFrom(hits, duration, shape.fall);
     }
     Made released;

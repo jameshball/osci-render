@@ -272,7 +272,7 @@ void MotionCompositionView::preview(const motion::Project& project) {
 
 void MotionCompositionView::soundHeard() {
     if (prepared == nullptr || shownProject == nullptr) { return; }
-    const auto waits = std::any_of(prepared->clips.begin(), prepared->clips.end(), [](const auto& clip) { return clip.music.has_value() && clip.music->whole().standsIn; });
+    const auto waits = std::any_of(prepared->clips.begin(), prepared->clips.end(), [](const auto& clip) { return clip.awaitsSound || (clip.music.has_value() && clip.music->whole().standsIn); });
     if (waits) { prepare(motion::Project(*shownProject)); }
 }
 

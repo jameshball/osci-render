@@ -25,6 +25,9 @@ inline constexpr std::array<const char*, 4> modulationBandNames {"All", "Bass", 
 struct SoundtrackEnvelope {
     std::vector<float> values;
     double rate = 240;
+    // When each thing it jumps or steps on at hits, in order, for what is set
+    // off by them.
+    std::vector<double> hits;
     double at(double projectTime) const {
         if (values.empty() || !std::isfinite(projectTime) || projectTime < 0) { return 0; }
         const auto position = std::min(projectTime * rate, static_cast<double>(values.size() - 1));

@@ -343,6 +343,8 @@ struct PreparedClip : PreparedClipStage {
 
     // Particles' frames, and how much of the beam each wants.
     std::shared_ptr<const particles::Drawn> particles;
+    // They are set off by the music, which hasn't been listened to yet.
+    bool awaitsSound = false;
 
     // Which block or ridge of a shape made from the soundtrack it is.
     std::optional<music::Part> music;

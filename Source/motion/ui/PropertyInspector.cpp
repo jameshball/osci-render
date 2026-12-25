@@ -948,6 +948,11 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
         auto shown = true;
         if (group == "How many") {
             shown = !(still && out);
+            const juce::String when = motion::burstsSetOffBy(project, *clip).empty() ? "" : "at each hit";
+            if (row->note != when) {
+                row->note = when;
+                row->repaint();
+            }
         } else if (group == "Area") {
             shown = area;
         } else if (group == "Throw") {
