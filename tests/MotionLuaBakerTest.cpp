@@ -59,14 +59,15 @@ public:
             const auto invalid = motion::LuaBaker::bake("invalid.lua", script, settings);
             expect(!invalid && !invalid.error.empty());
         }
-        // An error says what isn't clear from the script alone.
-        const juce::String taken(motion::LuaBaker::bake("taken.lua", "function step(a) return a end\nreturn {step(1), 0}", settings).error);
+        // An error says what isn't clear from the script alone: made once, at
+        // the first point, its step is the app's number again by the second.
+        const juce::String taken(motion::LuaBaker::bake("taken.lua", "if not made then function step(a) return a end made = true end\nreturn {step(1), 0}", settings).error);
         expect(taken.startsWith("Line 2: ") && taken.contains("osci-motion sets \"step\" itself"), taken);
         const juce::String own(motion::LuaBaker::bake("own.lua", "shape = 4\nreturn {shape(1), 0}", settings).error);
         expect(own.contains("shape") && !own.contains("osci-motion sets"), own);
         const juce::String slow(motion::LuaBaker::bake("slow.lua", "n = (n or 0) + 1\nif n == 3 then while true do end end\nreturn {0, 0}", settings).error);
         expect(slow.contains("point 3 of frame 1") && slow.contains("100,000 steps"), slow);
-        expect(motion::LuaBaker::bake("local.lua", "local function step(a) return a / 4 end\nreturn {step(1), 0}", settings));
+        expect(static_cast<bool>(motion::LuaBaker::bake("local.lua", "local function step(a) return a / 4 end\nreturn {step(1), 0}", settings)));
         std::atomic<bool> cancelled {true};
         expect(!motion::LuaBaker::bake("cancel.lua", "return {1,2}", settings, &cancelled));
         settings.duration = 1.0e300;

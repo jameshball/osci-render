@@ -84,6 +84,67 @@ public:
             expect(offline.tracks[0].clips[0].luaBake != nullptr && offline.tracks[0].clips[0].luaBake->key == plan->key, "the same bake the app makes");
         }
 
+        beginTest("Frames too big to save are drawn all the same, and baked again once opened");
+        {
+            juce::String error;
+            const auto big = motion::LuaSliderBakes::bakeNow(*plan, nullptr, error, 64);
+            expect(big != nullptr && error.isEmpty() && big->archive.isEmpty(), error);
+            if (big != nullptr) {
+                const auto point = big->source->sample(1.95, 0);
+                expectWithinAbsoluteError(std::hypot(point.x, point.y), 0.95f, 1.0e-4f, "the slider moves in them");
+                const auto id = document.project().tracks[0].clips[0].id;
+                const auto kept = document.project().tracks[0].clips[0].luaBake;
+                document.setLuaBake(id, big);
+                motion::Project opened;
+                expect(motion::Document::prepareLoad(document.save(), opened).wasOk());
+                expect(opened.tracks[0].clips[0].luaBake == nullptr);
+                expect(motion::LuaSliderBakes::bakeAll(opened, nullptr).wasOk());
+                expect(opened.tracks[0].clips[0].luaBake != nullptr && opened.tracks[0].clips[0].luaBake->key == plan->key);
+                document.setLuaBake(id, kept);
+            }
+        }
+
+        beginTest("Sliders that can't be baked say why until they can, unless their track is muted");
+        {
+            juce::UndoManager brokenUndo;
+            motion::Document broken(brokenUndo);
+            auto failing = std::make_shared<motion::Asset>(*asset);
+            failing->id = broken.newId(); failing->name = "far.lua"; failing->bakedData.reset();
+            const juce::String far("if slider_a > 0.5 then error('too far') end return {slider_a, 0}");
+            failing->data.replaceAll(far.toRawUTF8(), far.getNumBytesAsUTF8());
+            const auto made = motion::decodeAsset(*failing);
+            expect(made.wasOk(), made.getErrorMessage());
+            auto one = motion::Document::makeClip(broken.newId(), *failing, 0);
+            one.duration = 1; one.properties["slider.a"].base = 1;
+            motion::Track lua;
+            lua.id = broken.newId(); lua.name = "Lua"; lua.insert(one, motion::Tempo(120));
+            motion::Project start;
+            start.duration = 1; start.assets = {failing}; start.tracks = {lua};
+            broken.reset(start);
+            motion::LuaSliderBakes baking(broken);
+            const auto finish = [&baking] {
+                baking.update();
+                for (int attempt = 0; attempt < 400 && baking.busy(); ++attempt) { juce::MessageManager::getInstance()->runDispatchLoopUntil(10); }
+            };
+            finish();
+            expect(!baking.busy() && baking.failure().contains("far.lua") && baking.failure().contains("too far"), baking.failure());
+            finish();
+            expect(baking.failure().isNotEmpty(), "still so when asked again");
+            auto offline = broken.project();
+            expect(motion::LuaSliderBakes::bakeAll(offline, nullptr).failed());
+            broken.edit("Mute", [](motion::Project& updated) { updated.tracks.change(0).muted = true; });
+            finish();
+            expect(baking.failure().isEmpty(), "a muted clip isn't drawn");
+            offline = broken.project();
+            expect(motion::LuaSliderBakes::bakeAll(offline, nullptr).wasOk());
+            broken.edit("Nearer", [](motion::Project& updated) {
+                updated.tracks.change(0).muted = false;
+                updated.tracks.change(0).clips[0].properties["slider.a"].base = 0.25;
+            });
+            finish();
+            expect(baking.failure().isEmpty() && broken.project().tracks[0].clips[0].luaBake != nullptr, baking.failure());
+        }
+
         beginTest("A stale saved bake is dropped at load");
         {
             auto xml = document.save();

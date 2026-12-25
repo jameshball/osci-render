@@ -34,7 +34,9 @@ public:
 
     using Plan = LuaSliderPlan;
     // A plan's frames, baked on this thread; null (and why) if they can't be.
-    static std::shared_ptr<LuaClipBake> bakeNow(const Plan& plan, const std::atomic<bool>* cancel, juce::String& error) {
+    // Past `mostSaved` bytes compressed they are too big to keep in the
+    // project: drawn all the same, and baked again when it's opened.
+    static std::shared_ptr<LuaClipBake> bakeNow(const Plan& plan, const std::atomic<bool>* cancel, juce::String& error, std::size_t mostSaved = BakedSourceArchive::maximumCompressedBytes) {
         auto frames = LuaBaker::bake(plan.name, plan.script, plan.settings, cancel, nullptr, [&plan](double seconds, double* values) {
             for (const auto& spec : luaSliderSpecs) {
                 const auto found = plan.sliders.find(std::string(spec.id));
@@ -46,17 +48,14 @@ public:
             error = juce::String(frames.error);
             return nullptr;
         }
-        auto archive = BakedSourceArchive::encode(*frames.source);
-        if (!archive) {
-            error = archive.error;
-            return nullptr;
-        }
+        auto archive = BakedSourceArchive::encode(*frames.source, {}, mostSaved);
         auto bake = std::make_shared<LuaClipBake>();
         bake->key = plan.key;
         bake->source = std::make_shared<const PreparedSource>(frames.source);
         bake->archive = std::move(archive.data);
         return bake;
     }
+    static juce::String couldNot(const Plan& plan, const juce::String& error) { return "Couldn't prepare the sliders of " + plan.name + ": " + error; }
     // Every Lua clip's slider frames baked now, in a project drawn where
     // nothing bakes in the background (the command line).
     static juce::Result bakeAll(Project& project, const std::atomic<bool>* cancel) {
@@ -71,7 +70,7 @@ public:
                     juce::String error;
                     auto bake = bakeNow(*plan, cancel, error);
                     if (bake == nullptr) {
-                        result = juce::Result::fail(plan->name + ": " + error);
+                        if (trackIsAudible(composition, track)) { result = juce::Result::fail(couldNot(*plan, error)); }
                         continue;
                     }
                     made[clip.id] = std::move(bake);
@@ -117,15 +116,15 @@ public:
         });
         for (const auto id : clear) { document.setLuaBake(id, nullptr); }
         // A failure is remembered only while its clip still wants a bake.
-        std::erase_if(failedKeys, [&](const auto& failed) { return !wanted.contains(failed.first); });
+        std::erase_if(failures, [&](const auto& failed) { return !wanted.contains(failed.first); });
         // Jobs whose clip no longer wants them (deleted, sliders removed)
         // stop, so they do not hold up the single worker.
         for (auto& [id, job] : jobs) {
             if (!wanted.contains(id)) { job->cancelled.store(true); }
         }
         for (auto& [id, plan] : wanted) {
-            const auto failed = failedKeys.find(id);
-            if (failed != failedKeys.end() && failed->second == plan.key) { continue; }
+            const auto failed = failures.find(id);
+            if (failed != failures.end() && failed->second.key == plan.key) { continue; }
             const auto running = jobs.find(id);
             if (running != jobs.end()) {
                 if (running->second->plan.key == plan.key && !running->second->cancelled.load()) { continue; }
@@ -135,6 +134,24 @@ public:
         }
     }
     bool busy() const { return !jobs.empty(); }
+    // Why a clip that would be drawn has no frames for its sliders as they
+    // are, or nothing: drawn anyway, they would all be at 0.
+    juce::String failure() const {
+        juce::String found;
+        forEachComposition(document.mainProject(), [&](const Composition& composition) {
+            for (const auto& track : composition.tracks) {
+                if (found.isNotEmpty() || !trackIsAudible(composition, track)) { continue; }
+                for (const auto& clip : track.clips) {
+                    const auto failed = failures.find(clip.id);
+                    if (failed != failures.end()) {
+                        found = failed->second.reason;
+                        break;
+                    }
+                }
+            }
+        });
+        return found;
+    }
 
 private:
     struct Job {
@@ -159,14 +176,15 @@ private:
                 if (job->cancelled.load()) { return; }
                 if (bake == nullptr) {
                     // Remembered, so a broken script is not re-run on every edit.
-                    failedKeys[job->plan.clip] = job->plan.key;
-                    if (onStatus) { onStatus("Lua slider bake failed: " + error, true); }
+                    auto& failed = failures[job->plan.clip];
+                    failed = {job->plan.key, couldNot(job->plan, error)};
+                    if (onStatus) { onStatus(failed.reason, true); }
                     return;
                 }
-                failedKeys.erase(job->plan.clip);
+                failures.erase(job->plan.clip);
                 if (!stillWanted(*job)) { update(); return; }
                 document.setLuaBake(job->plan.clip, bake);
-                if (onStatus && jobs.empty()) { onStatus("Lua sliders baked.", false); }
+                if (onStatus && jobs.empty() && failures.empty()) { onStatus("Lua sliders baked.", false); }
             });
         });
     }
@@ -198,7 +216,11 @@ private:
     }
 
     Document& document;
-    std::map<Id, std::string> failedKeys;
+    struct Failure {
+        std::string key;
+        juce::String reason;
+    };
+    std::map<Id, Failure> failures;
     juce::ThreadPool worker {1};
     std::map<Id, std::shared_ptr<Job>> jobs;
     std::shared_ptr<int> alive = std::make_shared<int>(0);

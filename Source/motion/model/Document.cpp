@@ -93,7 +93,8 @@ struct Document::Change : juce::UndoableAction {
             }
             return result;
         };
-        const auto bakeBytes = [](const LuaClipBake& bake) { return 3 * bake.archive.getSize(); };
+        // One too big to save has no archive, so its points are counted.
+        const auto bakeBytes = [](const LuaClipBake& bake) { return bake.archive.isEmpty() && bake.source != nullptr ? bake.source->pointBytes() : 3 * bake.archive.getSize(); };
         unique(bakes(before), bakes(after), bakeBytes);
         unique(bakes(after), bakes(before), bakeBytes);
         return static_cast<int>(std::clamp<std::size_t>(bytes / 1024, 1, static_cast<std::size_t>(std::numeric_limits<int>::max() / 4)));

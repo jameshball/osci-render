@@ -154,6 +154,7 @@ juce::File renderVideo(const juce::ArgumentList& args, const juce::File& project
     // The rate it rendered at, as the app said.
     for (const auto& line : juce::StringArray::fromLines(said)) {
         if (line.startsWith("osci-motion rendering")) { say(line.fromFirstOccurrenceOf(" at ", false, false).upToFirstOccurrenceOf(" to ", false, false).trim() + " in the app"); }
+        if (line.startsWith("osci-motion: leaving out")) { std::cerr << line << std::endl; }
     }
     say("Video " + destination.getFullPathName() + " in " + juce::String((juce::Time::getMillisecondCounterHiRes() - start) / 1000.0, 1) + " s");
     return destination;

@@ -416,6 +416,8 @@ void MotionEditor::continueCommandLineRender() {
     // would be drawn without them.
     sliderBakes.update();
     if (sliderBakes.busy()) { return; }
+    const auto slidersFailed = sliderBakes.failure();
+    if (slidersFailed.isNotEmpty()) { failCommandLineRender(slidersFailed); return; }
     commandLineRenderStarted = true;
     if (!processor.ensureFFmpegExists()) { failCommandLineRender("FFmpeg isn't installed. Open osci-motion and export a video once, and it will download it."); return; }
     std::shared_ptr<OfflineVisualiserParameters> beamSnapshot;
@@ -451,11 +453,13 @@ void MotionEditor::continueCommandLineRender() {
 }
 
 // An export drawn before the Lua sliders finish baking would leave them out,
-// so it waits for them.
+// so it waits for them, and stops, saying why, if they can't be baked.
 bool MotionEditor::waitsForSliderBakes(std::function<void()> resume) {
     sliderBakes.update();
     if (!sliderBakes.busy()) {
-        return false;
+        const auto failed = sliderBakes.failure();
+        if (failed.isNotEmpty()) { statusBar.show(failed, MotionStatusBar::Kind::error); }
+        return failed.isNotEmpty();
     }
     afterSliderBakes = std::move(resume);
     afterSliderBakesGeneration = processor.document.generation();

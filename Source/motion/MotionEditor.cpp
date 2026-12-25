@@ -122,11 +122,10 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     };
     sliderBakes.onStatus = [this](const juce::String& text, bool error) {
         statusBar.show(text, error ? MotionStatusBar::Kind::error : MotionStatusBar::Kind::notice);
-        // A failed bake abandons an export that waited for it.
-        if (error) { afterSliderBakes = nullptr; }
     };
     // An export asked for while they baked goes ahead once they're done,
-    // even when the last one was cancelled rather than finished.
+    // even when the last one was cancelled rather than finished; it stops
+    // there itself if one failed.
     sliderBakes.onIdle = [this] {
         if (afterSliderBakes == nullptr) { return; }
         auto resume = std::exchange(afterSliderBakes, nullptr);

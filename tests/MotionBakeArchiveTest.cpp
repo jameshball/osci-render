@@ -34,6 +34,8 @@ public:
             auto asked = 0;
             expect(!BakedSourceArchive::encode(*large.source, [&](double) { return ++asked < 3; }));
             expectEquals(asked, 3, "nothing more once stopped");
+            const auto tooBig = BakedSourceArchive::encode(*large.source, {}, 65536);
+            expect(!tooBig && tooBig.error.contains("too detailed to keep in a project"), tooBig.error);
         }
         beginTest("Every gzip truncation and malformed stream is rejected");
         for (std::size_t size = 0; size < encoded.data.getSize(); ++size) {

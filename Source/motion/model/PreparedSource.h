@@ -36,6 +36,8 @@ public:
     }
 
     std::size_t frameCount() const { return points != nullptr ? points->frameCount() : frames.size(); }
+    // What its points take in memory, or 0 for one made of drawings.
+    std::size_t pointBytes() const { return points != nullptr ? points->frameCount() * points->pointsPerFrame() * sizeof(PointSample) : 0; }
     // Whether any of its drawings has faces (a mesh, or a filled shape): a
     // surface for lines to be laid on and to reflect with.
     bool hasFaces() const { return faced; }

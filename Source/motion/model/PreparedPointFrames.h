@@ -57,7 +57,7 @@ public:
             return "Each point frame must contain 16-16384 samples.";
         }
         if (frames > (maximumBytes / sizeof(PointSample)) / pointsPerFrame) {
-            return "Decoded point frames exceed the 256 MiB payload limit.";
+            return "This has too many points to hold in memory, over 256 MB. Use fewer points per frame, or make it shorter.";
         }
         const auto seconds = static_cast<double>(frames) / frameRate;
         if (!std::isfinite(seconds) || seconds <= 0) { return "Point source duration must be finite and positive."; }

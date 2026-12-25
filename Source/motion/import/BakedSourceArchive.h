@@ -18,22 +18,23 @@ public:
         explicit operator bool() const { return data.getSize() != 0 && error.isEmpty(); }
     };
     // `said` is told how much of it is compressed, 0 to 1, and stops it by
-    // returning false.
-    static EncodeResult encode(const PreparedPointFrames& source, const std::function<bool(double)>& said = {}) {
+    // returning false. It fails past `most` bytes compressed.
+    static EncodeResult encode(const PreparedPointFrames& source, const std::function<bool(double)>& said = {}, std::size_t most = maximumCompressedBytes) {
         try {
             const auto raw = PointFrameCache::encode(source);
             if (!raw) { return { {}, juce::String(raw.error) }; }
-            BoundedOutput output;
+            BoundedOutput output(most);
+            const auto failure = [&output] { return output.failed ? "This source is too detailed to keep in a project, over 64 MB. Use fewer points per frame, or make it shorter." : "Couldn't compress the baked source."; };
             {
                 juce::GZIPCompressorOutputStream compressor(output, 6, 31);
                 constexpr std::size_t atOnce = 1024 * 1024;
                 for (std::size_t from = 0; from < raw.bytes.size(); from += atOnce) {
                     if (said && !said(static_cast<double>(from) / static_cast<double>(raw.bytes.size()))) { return { {}, "Source preparation cancelled." }; }
-                    if (!compressor.write(raw.bytes.data() + from, std::min(atOnce, raw.bytes.size() - from))) { return { {}, "Couldn't compress the baked source." }; }
+                    if (!compressor.write(raw.bytes.data() + from, std::min(atOnce, raw.bytes.size() - from))) { return { {}, failure() }; }
                 }
                 compressor.flush();
             }
-            if (output.failed || output.data.getSize() == 0) { return { {}, "Compressed baked source exceeds 64 MiB or couldn't be written." }; }
+            if (output.failed || output.data.getSize() == 0) { return { {}, failure() }; }
             return { std::move(output.data), {} };
         } catch (const std::bad_alloc&) {
             return { {}, "Not enough memory to compress baked source." };
@@ -93,10 +94,12 @@ private:
         ~Inflater() { if (valid) { inflateEnd(&stream); } }
     };
     struct BoundedOutput : juce::OutputStream {
+        explicit BoundedOutput(std::size_t most) : most(most) {}
+        const std::size_t most;
         juce::MemoryBlock data;
         bool failed = false;
         bool write(const void* source, std::size_t bytes) override {
-            if (failed || bytes > maximumCompressedBytes - data.getSize()) { failed = true; return false; }
+            if (failed || bytes > most - data.getSize()) { failed = true; return false; }
             data.append(source, bytes);
             return true;
         }
