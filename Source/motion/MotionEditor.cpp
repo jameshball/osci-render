@@ -1338,7 +1338,7 @@ void MotionEditor::refreshKeyPanel() {
     if (selection.count > 0) {
         keyPanel.setTimeGrid(processor.document.project().timeGrid());
         const auto spec = key.has_value() ? motion::specFor(processor.document.project(), curveTarget, key->property) : std::nullopt;
-        keyPanel.show(selection.count, selection.present, selection.editable, key.has_value() ? std::optional<std::pair<double, double>>({key->time, key->value}) : std::nullopt, spec.value_or(motion::ui::amountSpec));
+        keyPanel.show(selection.count, selection.present, selection.hops, selection.spring, selection.hop, selection.editable, key.has_value() ? std::optional<std::pair<double, double>>({key->time, key->value}) : std::nullopt, spec.value_or(motion::ui::amountSpec));
     }
     if (keyPanel.isVisible() != (selection.count > 0) || keyPanel.preferredHeight() != height) {
         keyPanel.setVisible(selection.count > 0);

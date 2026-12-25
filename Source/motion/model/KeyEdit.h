@@ -5,6 +5,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace motion {
@@ -62,22 +63,34 @@ inline bool keyTogether(const std::vector<Curve*>& curves, double time) {
 }
 
 // The slope the segment leaving key `from` has at key `at` (`from` or the
-// next one): a straight segment's own slope, a Bezier's handle, otherwise
+// next one): a straight segment's own slope, a Bezier's handle, a hop's
+// throw and landing, otherwise
 // the curve's automatic tangent. A Bezier with these slopes keeps the
 // segment's shape.
 inline double segmentSlope(const Curve& curve, std::size_t from, std::size_t at) {
     const auto& keys = curve.keyframes();
     const auto& start = keys[from];
     const auto& end = keys[from + 1];
-    if (start.interpolation == Interpolation::linear) { return (end.value - start.value) / (end.time - start.time); }
+    const auto span = end.time - start.time, straight = (end.value - start.value) / span;
+    if (start.interpolation == Interpolation::linear) { return straight; }
+    if (start.interpolation == Interpolation::hop) { return straight + (at == from ? 4.5 : -4.5) * start.height * span; }
     if (start.interpolation == Interpolation::cubic) { return at == from ? start.outgoingSlope : end.incomingSlope; }
     return curve.automaticSlope(at);
 }
 
+// The interpolation a choice gives a key of a property: only what goes up and
+// down hops, while sideways goes straight. Nothing where the choice isn't for
+// that property.
+inline std::optional<Interpolation> interpolationFor(std::string_view property, Interpolation choice) {
+    if (choice != Interpolation::hop || property == "position.y") { return choice; }
+    return property == "position.x" || property == "position.z" ? std::optional(Interpolation::linear) : std::nullopt;
+}
+
 // Sets the interpolation leaving the key at `time`; false when there is no
 // such key or it already has it. Switching to Bezier keeps the segment's
-// shape (see segmentSlope).
-inline bool setInterpolation(Curve& curve, double time, Interpolation next) {
+// shape (see segmentSlope). `whole`: a property that counts things, which
+// would step back and forth, so it springs without a wobble.
+inline bool setInterpolation(Curve& curve, double time, Interpolation next, bool whole = false) {
     const auto* found = curve.findKey(time);
     if (found == nullptr || found->interpolation == next) { return false; }
     auto updated = *found;
@@ -92,6 +105,7 @@ inline bool setInterpolation(Curve& curve, double time, Interpolation next) {
         curve.setKey(following);
     }
     updated.interpolation = next;
+    if (next == Interpolation::spring && whole) { updated.wobble = 0; }
     curve.setKey(updated);
     return true;
 }

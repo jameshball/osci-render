@@ -256,12 +256,10 @@ struct PreparedEffect {
     int mostCopies() const {
         if (!makesCopies() || count < 2) { return 1; }
         const auto& counted = curves[1];
-        // Keyed alone, the most its keys reach; linked or modulated, the most it may.
+        // Keyed alone, the most its keys take it to; linked or modulated, the most it may.
         auto top = maximum[1];
         if (!counted.linked() && (counted.drivers == nullptr || counted.drivers->routes.empty())) {
-            top = counted.base;
-            for (const auto& key : counted.keyframes()) { top = std::max(top, key.value); }
-            top = std::ceil(top - 1.0e-9);
+            top = std::ceil(std::min(top, counted.most()) - 1.0e-9);
         }
         return std::clamp(static_cast<int>(top), 1, maximumCopies);
     }

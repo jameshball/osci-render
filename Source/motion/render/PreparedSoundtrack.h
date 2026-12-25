@@ -77,7 +77,7 @@ public:
         };
         const auto addCurve = [&add](const Curve& curve) {
             add(curve.base, curve.keyframes().size());
-            for (const auto& key : curve.keyframes()) { add(key.time, key.value, static_cast<int>(key.interpolation), key.incomingSlope, key.outgoingSlope, key.incomingInfluence, key.outgoingInfluence); }
+            for (const auto& key : curve.keyframes()) { add(key.time, key.value, static_cast<int>(key.interpolation), key.incomingSlope, key.outgoingSlope, key.incomingInfluence, key.outgoingInfluence, key.wobble, key.settle, key.height); }
         };
         for (const auto& clip : clips) {
             addClock(clip.clock);

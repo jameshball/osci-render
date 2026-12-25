@@ -10,6 +10,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <vector>
@@ -30,7 +31,13 @@ inline bool sameTime(double a, double b) { return std::abs(a - b) <= timeToleran
 // cubic: the left key's outgoing and right key's incoming authored Bezier
 // handles, each a slope plus a time influence (fraction of the segment); an
 // influence of 1/3 on both is a plain Hermite segment.
-enum class Interpolation { hold, linear, smooth, cubic };
+// spring: the value before the key waits until its time, then goes to the
+// key's at once, a bit past it, and settles. hop: up and over to the next key,
+// as a thing thrown under gravity goes.
+enum class Interpolation { hold, linear, smooth, cubic, spring, hop };
+inline constexpr std::size_t interpolationCount = 6;
+// Whether the value stays where it is until the next key.
+inline bool waits(Interpolation interpolation) { return interpolation == Interpolation::hold || interpolation == Interpolation::spring; }
 
 struct Keyframe {
     static constexpr double defaultInfluence = 1.0 / 3.0;
@@ -41,15 +48,51 @@ struct Keyframe {
     double outgoingSlope = 0.0;
     double incomingInfluence = defaultInfluence;
     double outgoingInfluence = defaultInfluence;
+    // A spring: how far past the key it goes the first time, of the way it
+    // came (0 to .9), and the seconds until it's still.
+    static constexpr double mostWobble = .9, shortestSettle = .05, longestSettle = 5;
+    double wobble = .25, settle = .5;
+    // A hop: how high, 1 being what gravity makes of the time it has.
+    static constexpr double mostHeight = 4;
+    double height = 1;
 
     bool operator==(const Keyframe&) const = default;
+    // A spring's distance still to go `since` its key, of the way it came: 1
+    // at first, past 0 to -wobble, and within 1% once settled.
+    double springLeft(double since) const {
+        if (since > 3 * settle) { return 0; }
+        const auto fade = 4.6 / settle;
+        const auto turn = wobble > 0 ? fade * std::numbers::pi / std::log(1 / wobble) : 0.0;
+        return std::exp(-fade * since) * std::cos(turn * since);
+    }
+    // When a spring is furthest past its key, after it.
+    double springPeak() const { return settle * std::log(1 / std::max(wobble, leastPeak)) / 4.6; }
+    // A wobble under this has no peak to speak of.
+    static constexpr double leastPeak = .05;
+    // How far a hop over `span` seconds goes above the straight line, at `t`
+    // of the way (9 units a second squared, about a scene's gravity).
+    double hopRise(double span, double t) const { return height * 4.5 * span * span * t * (1 - t); }
     static bool validInfluence(double value) { return std::isfinite(value) && value > 0.0 && value <= 1.0; }
     bool valid() const {
         return std::isfinite(time) && std::isfinite(value) && std::isfinite(incomingSlope) && std::isfinite(outgoingSlope)
             && validInfluence(incomingInfluence) && validInfluence(outgoingInfluence)
-            && static_cast<int>(interpolation) >= 0 && static_cast<int>(interpolation) <= 3;
+            && std::isfinite(wobble) && wobble >= 0 && wobble <= mostWobble && std::isfinite(settle) && settle >= shortestSettle && settle <= longestSettle
+            && std::isfinite(height) && std::abs(height) <= mostHeight
+            && static_cast<int>(interpolation) >= 0 && static_cast<std::size_t>(interpolation) < interpolationCount;
     }
 };
+
+// Calls `take(key, left)` for the spring key at `index` and each one straight
+// before it, latest first, with the distance it still has to go at `time`: a
+// key that comes before the last has settled carries what's left of it.
+template <typename Take>
+void eachSpring(const std::vector<Keyframe>& keys, std::size_t index, double time, Take&& take) {
+    for (int count = 0; index > 0 && count < 64 && keys[index].interpolation == Interpolation::spring; ++count, --index) {
+        const auto since = time - keys[index].time;
+        if (since > 3 * Keyframe::longestSettle) { return; }
+        take(index, keys[index].springLeft(since));
+    }
+}
 
 // Drives a property from another property in the same composition:
 // value = source(time - delay) * scale + offset, replacing this property's
@@ -124,16 +167,22 @@ public:
         if (right == keys.begin()) {
             return right->value;
         }
-        if (right == keys.end()) {
-            return keys.back().value;
-        }
         const auto index = static_cast<std::size_t>(right - keys.begin()) - 1;
         const auto& left = keys[index];
+        if (left.interpolation == Interpolation::spring) {
+            auto value = left.value;
+            eachSpring(keys, index, time, [&](std::size_t key, double remaining) { value += (keys[key - 1].value - keys[key].value) * remaining; });
+            return value;
+        }
+        // A spring's own movement starts at its key: until then this waits.
+        if (right == keys.end() || right->interpolation == Interpolation::spring) { return left.value; }
         const auto span = right->time - left.time;
         const auto t = (time - left.time) / span;
         switch (left.interpolation) {
-            case Interpolation::hold: return left.value;
+            case Interpolation::hold:
+            case Interpolation::spring: return left.value;
             case Interpolation::linear: return left.value + (right->value - left.value) * t;
+            case Interpolation::hop: return left.value + (right->value - left.value) * t + left.hopRise(span, t);
             case Interpolation::smooth:
                 return hermite(left.value, right->value, span, t, autoSlopes[index], autoSlopes[index + 1]);
             case Interpolation::cubic: {
@@ -190,6 +239,23 @@ public:
             return false;
         }
         return std::all_of(keys.begin(), keys.end(), [](const Keyframe& key) { return key.valid(); });
+    }
+    // The highest its keys take it: a curve can pass them on the way.
+    double most() const {
+        if (keys.empty()) { return base; }
+        auto found = keys.front().value;
+        for (std::size_t index = 0; index < keys.size(); ++index) {
+            const auto& key = keys[index];
+            found = std::max(found, key.value);
+            const auto last = index + 1 == keys.size();
+            if (key.interpolation == Interpolation::spring) {
+                const auto peak = key.time + key.springPeak();
+                if (last || peak < keys[index + 1].time) { found = std::max(found, evaluateBase(peak)); }
+            }
+            const auto span = last ? key.settle : keys[index + 1].time - key.time;
+            for (int step = 1; step < 16; ++step) { found = std::max(found, evaluateBase(key.time + span * step / 16)); }
+        }
+        return found;
     }
     bool animated() const { return !keys.empty(); }
     // Whether it holds one value throughout: no keys, and no link or

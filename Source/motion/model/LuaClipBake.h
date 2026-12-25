@@ -37,6 +37,10 @@ inline void writeCurveKey(juce::MemoryOutputStream& key, const Curve& curve) {
     for (const auto& point : curve.keyframes()) {
         for (const auto value : {point.time, point.value, point.incomingSlope, point.outgoingSlope, point.incomingInfluence, point.outgoingInfluence}) { key.writeDouble(value); }
         key.writeInt(static_cast<int>(point.interpolation));
+        // Only where they matter, so bakes made before still match.
+        if (point.interpolation == Interpolation::spring || point.interpolation == Interpolation::hop) {
+            for (const auto value : {point.wobble, point.settle, point.height}) { key.writeDouble(value); }
+        }
     }
 }
 

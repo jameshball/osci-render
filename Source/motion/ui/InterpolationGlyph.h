@@ -34,7 +34,8 @@ inline void addHandle(SegmentGlyph& glyph, std::size_t key, float unit) {
 }
 
 // An interpolation's segment: Hold steps, Linear runs straight, Auto rises
-// and settles, Bezier is an S with its handles.
+// and settles, Bezier is an S with its handles, Spring overshoots and wobbles
+// to rest, and Hop goes up and over.
 inline SegmentGlyph interpolationGlyph(juce::Rectangle<float> box, motion::Interpolation interpolation) {
     auto glyph = detail::segmentGlyph(box);
     const auto unit = box.getWidth() / 14.0f;
@@ -51,6 +52,17 @@ inline SegmentGlyph interpolationGlyph(juce::Rectangle<float> box, motion::Inter
             glyph.segment.cubicTo(x1 - 2.0f * unit, y0, x0 + 2.0f * unit, y1, x1, y1);
             detail::addHandle(glyph, 0, unit);
             detail::addHandle(glyph, 1, unit);
+            break;
+        case motion::Interpolation::spring:
+            glyph.keys[1].y += 1.5f * unit;
+            glyph.segment.cubicTo(x0 + 1.4f * unit, y0 - 7.0f * unit, x0 + 2.0f * unit, y1 - 1.2f * unit, x0 + 3.7f * unit, y1 - 1.2f * unit);
+            glyph.segment.cubicTo(x0 + 5.6f * unit, y1 - 1.2f * unit, x0 + 5.8f * unit, y1 + 3.4f * unit, x0 + 7.6f * unit, y1 + 3.4f * unit);
+            glyph.segment.cubicTo(x0 + 9.2f * unit, y1 + 3.4f * unit, x0 + 9.6f * unit, y1 + .8f * unit, x0 + 11.2f * unit, y1 + .8f * unit);
+            glyph.segment.quadraticTo(x0 + 12.4f * unit, y1 + .8f * unit, x1, y1 + 1.5f * unit);
+            break;
+        case motion::Interpolation::hop:
+            glyph.keys[1].y = y0;
+            glyph.segment.cubicTo(x0 + .8f * unit, y1 - 4.0f * unit, x1 - .8f * unit, y1 - 4.0f * unit, x1, y0);
             break;
     }
     return glyph;

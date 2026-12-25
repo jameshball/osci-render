@@ -79,6 +79,10 @@ std::string motionOf(const PropertyMap& properties, const std::array<std::string
         hash.add(static_cast<double>(found->second.keyframes().size()));
         for (const auto& key : found->second.keyframes()) {
             for (const auto value : {key.time, key.value, static_cast<double>(key.interpolation), key.incomingSlope, key.outgoingSlope, key.incomingInfluence, key.outgoingInfluence}) { hash.add(value); }
+            // Only where they matter, so scenes brought in before still match.
+            if (key.interpolation == Interpolation::spring || key.interpolation == Interpolation::hop) {
+                for (const auto value : {key.wobble, key.settle, key.height}) { hash.add(value); }
+            }
         }
         if (const auto& link = found->second.link) {
             hash.add(static_cast<double>(link->source));

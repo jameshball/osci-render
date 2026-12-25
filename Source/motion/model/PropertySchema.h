@@ -3,6 +3,7 @@
 #include "PropertyTarget.h"
 #include "PropertySpecs.h"
 #include "Generators.h"
+#include "KeyEdit.h"
 #include <optional>
 #include <span>
 #include <string_view>
@@ -158,6 +159,17 @@ Curve* editableCurve(ProjectType& project, Id id, std::string_view property) {
     const auto spec = specFor(project, id, property);
     if (!target.has_value() || target->properties == nullptr || !spec.has_value()) { return nullptr; }
     return &target->properties->emplace(std::string(property), Curve(spec->defaultValue)).first->second;
+}
+
+// Gives a property's key the interpolation chosen, as far as it is for that
+// property (see keyedit::interpolationFor); false when nothing changed.
+template <typename ProjectType>
+bool setKeyInterpolation(ProjectType& project, Id id, std::string_view property, double time, Interpolation choice) {
+    const auto next = keyedit::interpolationFor(property, choice);
+    auto* curve = next.has_value() ? findPropertyCurve(project, id, property) : nullptr;
+    if (curve == nullptr) { return false; }
+    const auto spec = specFor(project, id, property);
+    return keyedit::setInterpolation(*curve, time, *next, spec.has_value() && spec->decimals == 0 && spec->unit.empty());
 }
 
 // A property's name as shown.

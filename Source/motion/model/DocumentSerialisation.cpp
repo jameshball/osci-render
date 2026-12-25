@@ -69,6 +69,10 @@ void saveProperty(juce::XmlElement& item, const std::string& name, const Curve& 
         if (key.outgoingSlope != 0) { point->setAttribute("out", exactNumber(key.outgoingSlope)); }
         if (key.incomingInfluence != Keyframe::defaultInfluence) { point->setAttribute("inInfluence", exactNumber(key.incomingInfluence)); }
         if (key.outgoingInfluence != Keyframe::defaultInfluence) { point->setAttribute("outInfluence", exactNumber(key.outgoingInfluence)); }
+        const Keyframe usual;
+        if (key.wobble != usual.wobble) { point->setAttribute("wobble", exactNumber(key.wobble)); }
+        if (key.settle != usual.settle) { point->setAttribute("settle", exactNumber(key.settle)); }
+        if (key.height != usual.height) { point->setAttribute("height", exactNumber(key.height)); }
     }
 }
 
@@ -95,16 +99,18 @@ bool loadProperty(const juce::XmlElement& property, Curve& curve, LoadNotes& not
         }
         curve.link = std::move(link);
     }
+    const Keyframe usual;
     for (auto* point : property.getChildWithTagNameIterator("key")) {
         auto interpolation = point->getIntAttribute("interpolation");
-        if (interpolation < 0 || interpolation > 3) {
+        if (interpolation < 0 || interpolation >= static_cast<int>(interpolationCount)) {
             notes.note("Key easing this version doesn't have, made smooth", name);
             interpolation = static_cast<int>(Interpolation::smooth);
         }
         try {
             curve.setKey({ point->getDoubleAttribute("time"), point->getDoubleAttribute("value"),
                 static_cast<Interpolation>(interpolation), point->getDoubleAttribute("in"), point->getDoubleAttribute("out"),
-                point->getDoubleAttribute("inInfluence", Keyframe::defaultInfluence), point->getDoubleAttribute("outInfluence", Keyframe::defaultInfluence) });
+                point->getDoubleAttribute("inInfluence", Keyframe::defaultInfluence), point->getDoubleAttribute("outInfluence", Keyframe::defaultInfluence),
+                point->getDoubleAttribute("wobble", usual.wobble), point->getDoubleAttribute("settle", usual.settle), point->getDoubleAttribute("height", usual.height) });
         } catch (const std::invalid_argument&) {
             notes.note("Key that isn't valid", name);
         }

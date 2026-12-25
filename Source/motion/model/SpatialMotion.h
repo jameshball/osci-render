@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 namespace motion {
@@ -22,29 +23,34 @@ inline bool keysAligned(const Curve& x, const Curve& y, const Curve& z) {
 }
 
 // Within a segment, progress follows the left key's interpolation: hold
-// waits, linear and smooth travel at constant speed along the path, and
-// cubic (Bezier) eases in and out.
+// waits, linear and smooth travel at constant speed along the path (as what
+// hops does, going up and down apart), and cubic (Bezier) eases in and out.
+// Springs are worked out apart (see eachSpring).
 inline double segmentProgress(Interpolation interpolation, double t) {
     t = std::clamp(t, 0.0, 1.0);
     switch (interpolation) {
-        case Interpolation::hold: return 0.0;
+        case Interpolation::hold:
+        case Interpolation::spring: return 0.0;
         case Interpolation::cubic: return t * t * (3.0 - 2.0 * t);
         case Interpolation::linear:
+        case Interpolation::hop:
         case Interpolation::smooth: return t;
     }
     return t;
 }
 
-// The key segment holding `time`, strictly between the first and last key
-// times, and the progress through it.
+// The key segment holding `time` (from the first key on), how far through it
+// that is, and the progress it makes: none before a spring, or past the last key.
 struct KeySegment {
     std::size_t index;
-    double progress;
+    double through, progress;
 };
-inline KeySegment keySegmentAt(const std::vector<double>& times, const std::vector<Interpolation>& interpolation, double time) {
-    const auto right = std::upper_bound(times.begin(), times.end(), time);
-    const auto index = static_cast<std::size_t>(right - times.begin()) - 1;
-    return {index, segmentProgress(interpolation[index], (time - times[index]) / (times[index + 1] - times[index]))};
+inline KeySegment keySegmentAt(const std::vector<Keyframe>& keys, double time) {
+    const auto right = std::upper_bound(keys.begin(), keys.end(), time, [](double value, const Keyframe& key) { return value < key.time; });
+    const auto index = static_cast<std::size_t>(right - keys.begin()) - 1;
+    if (right == keys.end()) { return {index, 0, 0}; }
+    const auto through = (time - keys[index].time) / (right->time - keys[index].time);
+    return {index, through, right->interpolation == Interpolation::spring ? 0 : segmentProgress(keys[index].interpolation, through)};
 }
 
 // Position keys as one curve through space: a Catmull-Rom spline through the
@@ -59,11 +65,11 @@ public:
         const auto& ky = y.keyframes();
         const auto& kz = z.keyframes();
         const auto count = kx.size();
-        std::vector<Vec3> points(count);
+        path->keys = kx;
+        auto& points = path->points;
+        points.resize(count);
         for (std::size_t index = 0; index < count; ++index) {
             points[index] = {kx[index].value, ky[index].value, kz[index].value};
-            path->times.push_back(kx[index].time);
-            path->interpolation.push_back(kx[index].interpolation);
         }
         std::vector<Vec3> tangents(count);
         for (std::size_t index = 0; index < count; ++index) {
@@ -82,16 +88,25 @@ public:
                 segment.lengths[sample] = segment.lengths[sample - 1] + (point - previous).length();
                 previous = point;
             }
+            if (ky[index].interpolation == Interpolation::hop && ky[index + 1].interpolation != Interpolation::spring) { segment.hop = ky[index]; }
             path->segments.push_back(segment);
         }
         return path;
     }
 
     Vec3 at(double time) const {
-        if (!std::isfinite(time) || time <= times.front()) { return segments.front().control[0]; }
-        if (time >= times.back()) { return segments.back().control[3]; }
-        const auto [index, progress] = keySegmentAt(times, interpolation, time);
-        return segments[index].at(segments[index].parameterAt(progress));
+        if (!std::isfinite(time) || time <= keys.front().time) { return points.front(); }
+        const auto [index, through, progress] = keySegmentAt(keys, time);
+        auto point = points[index];
+        if (keys[index].interpolation == Interpolation::spring) {
+            eachSpring(keys, index, time, [&](std::size_t key, double left) { point = point + (points[key - 1] - points[key]) * left; });
+        } else if (index < segments.size()) {
+            point = segments[index].at(segments[index].parameterAt(progress));
+        }
+        if (index < segments.size() && segments[index].hop.has_value()) {
+            point.y = std::lerp(points[index].y, points[index + 1].y, through) + segments[index].hop->hopRise(keys[index + 1].time - keys[index].time, through);
+        }
+        return point;
     }
 
 private:
@@ -99,6 +114,7 @@ private:
         static constexpr std::size_t samples = 25;
         std::array<Vec3, 4> control;
         std::array<double, samples> lengths {};
+        std::optional<Keyframe> hop; // Up and down by itself, while the rest follows the path.
         Vec3 at(double u) const {
             const auto v = 1.0 - u;
             return control[0] * (v * v * v) + control[1] * (3 * v * v * u) + control[2] * (3 * v * u * u) + control[3] * (u * u * u);
@@ -117,8 +133,8 @@ private:
             return (static_cast<double>(upper - 1) + within) / (samples - 1);
         }
     };
-    std::vector<double> times;
-    std::vector<Interpolation> interpolation;
+    std::vector<Keyframe> keys; // Position X's: when each point is reached, and how.
+    std::vector<Vec3> points;
     std::vector<Segment> segments;
 };
 
@@ -136,6 +152,7 @@ struct Quaternion {
         return {w * o.w - x * o.x - y * o.y - z * o.z, w * o.x + x * o.w + y * o.z - z * o.y,
                 w * o.y - x * o.z + y * o.w + z * o.x, w * o.z + x * o.y - y * o.x + z * o.w};
     }
+    Quaternion inverse() const { return {w, -x, -y, -z}; } // Of a unit one, as these all are.
     double dot(const Quaternion& o) const { return w * o.w + x * o.x + y * o.y + z * o.z; }
     Quaternion normalised() const {
         const auto length = std::sqrt(dot(*this));
@@ -169,24 +186,26 @@ public:
         if (!keysAligned(x, y, z)) { return nullptr; }
         auto result = std::shared_ptr<PreparedOrientation>(new PreparedOrientation());
         const auto& kx = x.keyframes();
+        result->keys = kx;
         for (std::size_t index = 0; index < kx.size(); ++index) {
-            result->times.push_back(kx[index].time);
-            result->interpolation.push_back(kx[index].interpolation);
-            result->keys.push_back(Quaternion::fromEulerDegrees(kx[index].value, y.keyframes()[index].value, z.keyframes()[index].value));
+            result->turns.push_back(Quaternion::fromEulerDegrees(kx[index].value, y.keyframes()[index].value, z.keyframes()[index].value));
         }
         return result;
     }
     Quaternion at(double time) const {
-        if (!std::isfinite(time) || time <= times.front()) { return keys.front(); }
-        if (time >= times.back()) { return keys.back(); }
-        const auto [index, progress] = keySegmentAt(times, interpolation, time);
-        return Quaternion::slerp(keys[index], keys[index + 1], progress);
+        if (!std::isfinite(time) || time <= keys.front().time) { return turns.front(); }
+        const auto [index, through, progress] = keySegmentAt(keys, time);
+        if (keys[index].interpolation == Interpolation::spring) {
+            auto turn = turns[index];
+            eachSpring(keys, index, time, [&](std::size_t key, double left) { turn = turn * Quaternion::slerp({}, turns[key].inverse() * turns[key - 1], left); });
+            return turn;
+        }
+        return index + 1 < turns.size() ? Quaternion::slerp(turns[index], turns[index + 1], progress) : turns[index];
     }
 
 private:
-    std::vector<double> times;
-    std::vector<Interpolation> interpolation;
-    std::vector<Quaternion> keys;
+    std::vector<Keyframe> keys; // Rotation X's: when each turn is reached, and how.
+    std::vector<Quaternion> turns;
 };
 
 // A clip's or group's prepared spatial motion; either part may be absent.

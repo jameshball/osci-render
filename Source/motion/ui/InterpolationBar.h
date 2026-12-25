@@ -9,14 +9,15 @@
 // The selected keys' interpolation in plain sight: one glyph button per
 // interpolation and Easy ease, in the Graph's Key panel. A button is lit when
 // every selected key uses its interpolation; with a mix, each one in use is
-// outlined.
+// outlined. Hop is there only for keys that can.
 class MotionInterpolationBar final : public juce::Component {
 public:
     MotionInterpolationBar() {
         setName("Key interpolation");
-        const std::array<const char*, 4> names {"Hold", "Linear", "Auto", "Bezier"};
-        const std::array<const char*, 4> tips {"Hold: keep the value until the next key", "Linear: a straight line to the next key",
-            "Auto: a smooth curve through the keys that never overshoots", "Bezier: a curve shaped by the key's handles"};
+        const std::array<const char*, motion::interpolationCount> names {"Hold", "Linear", "Auto", "Bezier", "Spring", "Hop"};
+        const std::array<const char*, motion::interpolationCount> tips {"Hold: keep the value until the next key", "Linear: a straight line to the next key",
+            "Auto: a smooth curve through the keys that never overshoots", "Bezier: a curve shaped by the key's handles",
+            "Spring: jump here from the last key, a bit too far, and settle", "Hop: up and over, landing on the next key"};
         for (std::size_t index = 0; index < buttons.size(); ++index) {
             auto& button = buttons[index];
             button.interpolation = static_cast<motion::Interpolation>(index);
@@ -37,7 +38,7 @@ public:
     std::function<void()> onEase;
 
     // `present` marks the interpolations the selected keys use.
-    void show(const std::array<bool, 4>& present, bool editable) {
+    void show(const std::array<bool, motion::interpolationCount>& present, bool hops, bool editable) {
         const auto kinds = std::count(present.begin(), present.end(), true);
         for (std::size_t index = 0; index < buttons.size(); ++index) {
             buttons[index].setToggleState(kinds == 1 && present[index], juce::dontSendNotification);
@@ -46,6 +47,11 @@ public:
             buttons[index].repaint();
         }
         ease.setEnabled(editable);
+        auto& hop = buttons[static_cast<std::size_t>(motion::Interpolation::hop)];
+        if (hop.isVisible() != hops) {
+            hop.setVisible(hops);
+            resized();
+        }
     }
 
     static constexpr int height = 26;
@@ -61,8 +67,10 @@ public:
         auto area = getLocalBounds().reduced(2);
         ease.setBounds(area.removeFromRight(easeWidth));
         area.removeFromRight(3);
-        const auto each = area.getWidth() / static_cast<int>(buttons.size());
-        for (auto& button : buttons) { button.setBounds(area.removeFromLeft(each)); }
+        const auto each = area.getWidth() / static_cast<int>(std::count_if(buttons.begin(), buttons.end(), [](const auto& button) { return button.isVisible(); }));
+        for (auto& button : buttons) {
+            if (button.isVisible()) { button.setBounds(area.removeFromLeft(each)); }
+        }
     }
 
 private:
@@ -100,6 +108,6 @@ private:
         }
     };
     static constexpr int easeWidth = 44;
-    std::array<InterpolationButton, 4> buttons;
+    std::array<InterpolationButton, motion::interpolationCount> buttons;
     EaseButton ease;
 };

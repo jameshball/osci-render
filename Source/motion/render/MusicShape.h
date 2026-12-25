@@ -279,17 +279,10 @@ private:
 // The most there are of it at once: along, and back. `room`: how many in all.
 inline std::array<int, 2> mostOf(const Shape& shape, int room = mostBars) {
     const auto most = [&](std::size_t index) {
-        double found = 1;
         const auto& curve = shape.parameters[index];
-        if (curve.steady()) { return static_cast<int>(std::lround(std::max(found, shape.value(index, 0)))); }
-        // Driven, it may be anything; keyed, a curve can pass its keys on the way.
-        if (curve.linked() || curve.drivers != nullptr) { return static_cast<int>(std::lround(shape.specs[index].maximum)); }
-        const auto& keys = curve.keyframes();
-        for (std::size_t key = 0; key < keys.size(); ++key) {
-            found = std::max(found, shape.value(index, keys[key].time));
-            for (int step = 1; step < 16 && key + 1 < keys.size(); ++step) { found = std::max(found, shape.value(index, keys[key].time + (keys[key + 1].time - keys[key].time) * step / 16)); }
-        }
-        return static_cast<int>(std::lround(found));
+        // Driven, it may be anything.
+        if (!curve.steady() && (curve.linked() || curve.drivers != nullptr)) { return static_cast<int>(std::lround(shape.specs[index].maximum)); }
+        return static_cast<int>(std::lround(std::max(1.0, shape.specs[index].clamp(curve.most()))));
     };
     if (shape.kind != GeneratorKind::bars) { return {1, std::clamp(most(0) + 1, 1, room)}; }
     const auto bars = std::min(most(0), room);

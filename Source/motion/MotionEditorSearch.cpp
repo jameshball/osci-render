@@ -1254,6 +1254,8 @@ void MotionEditor::indexSelection() {
              {"Linear interpolation", motion::Interpolation::linear, {"straight"}},
              {"Auto interpolation", motion::Interpolation::smooth, {"smooth", "auto bezier"}},
              {"Bezier interpolation", motion::Interpolation::cubic, {"handles", "curve"}},
+             {"Spring interpolation", motion::Interpolation::spring, {"bounce", "bouncy", "elastic", "overshoot", "wobble", "settle"}},
+             {"Hop interpolation", motion::Interpolation::hop, {"bounce", "throw", "jump", "gravity", "arc", "fall"}},
          }) {
         Entry entry {
             .id = "keys:" + juce::String(title),
@@ -1272,6 +1274,8 @@ void MotionEditor::indexSelection() {
         };
         if (!keysSelected) {
             entry.unavailable = [] { return juce::String("Select keys first"); };
+        } else if (shape == motion::Interpolation::hop && !(graphShown() ? curveEditor.keySelection().hops : timeline.canHop())) {
+            entry.unavailable = [] { return juce::String("Only keys on Position Y hop"); };
         }
         entries.push_back(std::move(entry));
     }

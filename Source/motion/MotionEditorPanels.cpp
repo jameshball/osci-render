@@ -740,6 +740,7 @@ void MotionEditor::setUpGraph() {
     keyPanel.onTime = [this](double time) { curveEditor.setActiveKeyTime(time); };
     keyPanel.onValue = [this](double value) { curveEditor.setActiveKeyValue(value); };
     keyPanel.onInterpolation = [this](motion::Interpolation interpolation) { curveEditor.setSelectedInterpolation(interpolation); };
+    keyPanel.onShape = [this](motion::Interpolation shape, const char* setting, const std::function<void(motion::Keyframe&)>& change) { curveEditor.shapeSelected(shape, setting, change); };
     keyPanel.onEase = [this] { curveEditor.easeSelected(true, true); };
     curveEditor.onSelectionChanged = [this] { refreshKeyPanel(); };
     graphSideViewport.setViewedComponent(&graphSide, false);

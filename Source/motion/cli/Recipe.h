@@ -49,7 +49,9 @@ inline juce::File appFFmpeg() {
 //   }
 //
 // Keys are [time, value] with an optional interpolation: hold, linear,
-// smooth (the default) or cubic; or a curve as an expression of t (seconds
+// smooth (the default), cubic, spring (with its wobble in % and the seconds
+// it settles in: [2, 30, "spring", 25, 0.5]) or, on position.y, hop (with its
+// height in %: [2, 0, "hop", 100]); or a curve as an expression of t (seconds
 // into the clip), keyed every so often with its slope:
 //   "keys": {"position.x": {"expression": "1.2 * cos(2 * pi * t / 8)", "every": 0.5}}
 // Expressions have + - * /, sin cos tan asin acos atan2 sqrt pow exp abs
@@ -728,8 +730,17 @@ private:
                 keyframe.value = (*parts)[1];
                 if (parts->size() > 2) {
                     const auto interpolation = interpolationNamed((*parts)[2].toString());
-                    if (!interpolation.has_value()) { return juce::Result::fail("Keys interpolate by hold, linear, smooth or cubic, not \"" + (*parts)[2].toString() + "\"."); }
+                    if (!interpolation.has_value()) { return juce::Result::fail("Keys interpolate by hold, linear, smooth, cubic, spring or hop, not \"" + (*parts)[2].toString() + "\"."); }
+                    if (*interpolation == Interpolation::hop && name.toString() != "position.y") { return juce::Result::fail("Only position.y hops, not " + name.toString() + "."); }
                     keyframe.interpolation = *interpolation;
+                    const auto setting = [parts](int index, double usual) { return parts->size() > index ? static_cast<double>((*parts)[index]) : usual; };
+                    if (*interpolation == Interpolation::spring) {
+                        keyframe.wobble = setting(3, keyframe.wobble * 100) / 100;
+                        keyframe.settle = setting(4, keyframe.settle);
+                    } else if (*interpolation == Interpolation::hop) {
+                        keyframe.height = setting(3, keyframe.height * 100) / 100;
+                    }
+                    if (!keyframe.valid()) { return juce::Result::fail(name.toString() + ": a spring wobbles 0 to 90% and settles in 0.05 to 5 s, and a hop is -400 to 400% high."); }
                 }
                 curve.setKey(keyframe);
             }
@@ -852,7 +863,7 @@ private:
         const std::map<juce::String, juce::Expression>& definitions;
     };
     static std::optional<Interpolation> interpolationNamed(const juce::String& name) {
-        const std::map<juce::String, Interpolation> names {{"hold", Interpolation::hold}, {"linear", Interpolation::linear}, {"smooth", Interpolation::smooth}, {"cubic", Interpolation::cubic}};
+        const std::map<juce::String, Interpolation> names {{"hold", Interpolation::hold}, {"linear", Interpolation::linear}, {"smooth", Interpolation::smooth}, {"cubic", Interpolation::cubic}, {"spring", Interpolation::spring}, {"hop", Interpolation::hop}};
         const auto found = names.find(name.toLowerCase());
         return found == names.end() ? std::nullopt : std::optional(found->second);
     }

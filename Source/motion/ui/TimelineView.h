@@ -117,6 +117,8 @@ public:
     void revealSelection();
 
     bool hasSelectedKeys() const { return !selectedKeys.empty(); }
+    // Whether any selected key goes up and down, and so can hop.
+    bool canHop() const { return std::any_of(selectedKeys.begin(), selectedKeys.end(), [](const auto& key) { return key.property == "position.y"; }); }
     bool hasSelectedClips() const { return !selectedClips.empty(); }
     // Deletes the selected clips and closes the gaps they leave on their tracks.
     void rippleDeleteSelection() { deleteSelectedClips(true); }

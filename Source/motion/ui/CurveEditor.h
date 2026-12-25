@@ -86,7 +86,7 @@ private:
     osci::SmoothWheel smoothWheel {*this};
     using KeyRef = motion::CurveKey;
     bool userView = false;
-    enum class DragMode { key, incoming, outgoing, scaleLeft, scaleRight };
+    enum class DragMode { key, incoming, outgoing, shape, scaleLeft, scaleRight };
 
     struct Drag {
         motion::PropertyMap originals; // Every curve of the group when the drag began.
@@ -184,7 +184,7 @@ private:
     // `minorStep`: the snap grid, when it is drawn (see TimeGrid::snapStep).
     void paintRuler(juce::Graphics& g, double step, std::optional<double> minorStep);
     void paintGrid(juce::Graphics& g, double step, std::optional<double> minorStep);
-    void paintReadout(juce::Graphics& g, juce::Point<float> anchor, const juce::String& text);
+    void paintReadout(juce::Graphics& g, juce::Point<float> anchor, const juce::String& text, std::optional<juce::Point<float>> clearOf = {});
     // The curve between project times `from` and `to`, sampled `perPixel` times
     // a pixel and exactly at each of `keys` (and just before), so holds jump
     // and corners turn on their keys.
@@ -201,7 +201,7 @@ private:
     // A value as the readouts show it, to a tenth of the value ticks.
     juce::String valueText(double value) const;
     // Where a readout beside `anchor` goes.
-    juce::Rectangle<float> readoutBounds(juce::Point<float> anchor, const juce::String& text) const;
+    juce::Rectangle<float> readoutBounds(juce::Point<float> anchor, const juce::String& text, std::optional<juce::Point<float>> clearOf = {}) const;
     // The ghost key on a hovered curve, where a double-click would add one,
     // and its readout; none unless the pointer is on the curve.
     std::optional<std::pair<juce::Point<float>, juce::String>> ghostKey() const;
@@ -238,6 +238,13 @@ private:
     static double segmentSpan(const motion::Curve& curve, const motion::Keyframe& key, DragMode mode);
     // Handles sit on the true Bezier control points of cubic segments.
     std::optional<juce::Point<float>> tangentPoint(const motion::PropertyTarget& clip, const motion::Curve& curve, const motion::Keyframe& key, DragMode mode) const;
+    // The dot that shapes a spring (its first peak: up is Wobble, along is
+    // Settles in) or a hop (its top: Height), and where its line comes from.
+    // None where there is nothing to shape: a spring from the same value.
+    struct ShapePoint { juce::Point<float> dot, from; };
+    std::optional<ShapePoint> shapePoint(const motion::PropertyTarget& clip, const motion::Curve& curve, const motion::Keyframe& key) const;
+    // The key as the dot dragged to `point` makes it.
+    motion::Keyframe shapedBy(const motion::PropertyTarget& clip, const motion::Curve& curve, motion::Keyframe key, juce::Point<float> point) const;
     // The range a property's values keep to, as specified; none when it has no spec.
     std::optional<std::pair<double, double>> valueRange(const motion::PropertyTarget& target, const std::string& property) const;
     double constrainedValue(const motion::PropertyTarget& target, double value, const std::string& property) const;
@@ -274,11 +281,17 @@ public:
     // they use, and whether they can be edited.
     struct KeySelection {
         std::size_t count = 0;
-        std::array<bool, 4> present {};
+        std::array<bool, motion::interpolationCount> present {};
+        bool hops = false; // Whether any goes up and down, and so can hop.
+        // The last selected of those that spring, and of those that hop.
+        std::optional<motion::Keyframe> spring, hop;
         bool editable = false;
     };
     KeySelection keySelection() const;
     void setSelectedInterpolation(motion::Interpolation interpolation);
+    // Changes a setting of every selected key of `shape` (spring or hop);
+    // steps of the same `setting` within a second are one undo step.
+    void shapeSelected(motion::Interpolation shape, const char* setting, const std::function<void(motion::Keyframe&)>& change);
     // The one selected key, for typing its time and value: its property,
     // project time and value.
     struct ActiveKey {

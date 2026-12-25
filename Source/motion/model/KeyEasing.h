@@ -23,7 +23,7 @@ inline bool easeKey(Curve& curve, double time, bool in, bool out) {
     const auto index = static_cast<std::size_t>(found - curve.keyframes().data());
     auto key = keys[index];
     std::vector<Keyframe> changed;
-    if (in && index > 0 && keys[index - 1].interpolation != Interpolation::hold) {
+    if (in && index > 0 && !waits(keys[index - 1].interpolation) && keys[index].interpolation != Interpolation::spring) {
         auto previous = keys[index - 1];
         if (previous.interpolation != Interpolation::cubic) {
             previous.outgoingSlope = keyedit::segmentSlope(curve, index - 1, index - 1);
