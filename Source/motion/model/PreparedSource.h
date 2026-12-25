@@ -61,7 +61,7 @@ public:
         if (seconds <= 0.0) {
             return 0;
         }
-        const auto index = std::floor(wrapTime(localSeconds, seconds) * framesPerSecond);
+        const auto index = frameNumber(localSeconds, seconds, framesPerSecond);
         if (!std::isfinite(index) || index < 0.0) {
             return 0;
         }

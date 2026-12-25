@@ -202,7 +202,7 @@ public:
     // Negative local times wrap into the final source frame, matching PreparedSource.
     std::size_t frameIndex(double seconds) const {
         if (frames == 1 || !std::isfinite(seconds)) { return 0; }
-        const auto index = std::floor(wrapTime(seconds, duration()) * rate);
+        const auto index = frameNumber(seconds, duration(), rate);
         return index >= static_cast<double>(frames) ? frames - 1 : static_cast<std::size_t>(index);
     }
 

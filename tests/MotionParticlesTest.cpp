@@ -209,6 +209,44 @@ public:
             expect(particles::handlesFor({Way::burst, Look::dot, 9}, std::vector<double>(motion::generator_specs::particles.size(), 1), {0, -1, 0}).points.empty(), "none for what comes out of others");
         }
 
+        beginTest("A ring is round, and a burst shows on the frame it goes off");
+        {
+            auto dials = particles::startOf(Way::burst);
+            dials.many = 40;
+            dials.wide = 180;
+            dials.hollow = 100;
+            dials.weight = 0;
+            const auto swarm = particles::Swarm::made(emitter(dials, 5));
+            double least = 100, most = 0;
+            for (const auto& flight : swarm.flights) {
+                const auto away = flight.where(.4).length();
+                least = std::min(least, away);
+                most = std::max(most, away);
+            }
+            expect(swarm.flights.size() == 40 && most - least < most * .002, juce::String(least) + " to " + juce::String(most));
+            const auto drawn = particles::drawnFrom(swarm, 5, 60);
+            expect(drawn->source->drawingAt(0) != nullptr && !drawn->source->drawingAt(0)->empty(), "there from the first frame");
+        }
+
+        beginTest("Every frame shows once, wherever the clip that shows it starts");
+        {
+            std::vector<std::shared_ptr<const motion::PreparedDrawing>> frames(600);
+            const motion::PreparedSource even(std::move(frames), 60);
+            std::vector<double> ends;
+            for (int frame = 1; frame <= 600; ++frame) { ends.push_back(frame / 60.0); }
+            const motion::PreparedSource timed(std::vector<std::shared_ptr<const motion::PreparedDrawing>>(600), motion::FrameTiming::createFromEndSeconds(ends).timing);
+            for (const auto start : {0, 1, 7, 133, 617, 1021, 3599}) {
+                // A piece split off at a frame plays on from it.
+                const motion::ClipTiming clock(start / 60.0, 10, (start % 97) / 60.0);
+                for (int frame = 0; frame < 400; ++frame) {
+                    const auto local = clock.localTime((start + frame) / 60.0);
+                    expectEquals(static_cast<int>(even.frameIndex(local)), start % 97 + frame);
+                    expectEquals(static_cast<int>(timed.frameIndex(local)), start % 97 + frame);
+                }
+            }
+            expect(even.frameIndex(-1.0e-12) == 0 && even.frameIndex(-.01) == 599 && even.frameIndex(10.005) == 0);
+        }
+
         beginTest("A few are no brighter than they are among many");
         {
             const auto brightest = [&](double many) {

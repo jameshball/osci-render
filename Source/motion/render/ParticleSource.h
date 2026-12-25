@@ -144,7 +144,8 @@ inline std::shared_ptr<const Drawn> drawnFrom(const Swarm& swarm, double until, 
     // A firework just as it is added takes about what any other object does.
     constexpr double usual = 600;
     for (std::size_t frame = 0; frame < count; ++frame) {
-        const auto strokes = strokesAt(swarm, static_cast<double>(frame) / rate);
+        // As they are half way through it: a burst shows on the frame it goes off.
+        const auto strokes = strokesAt(swarm, (static_cast<double>(frame) + .5) / rate);
         double beam = 0;
         for (const auto& stroke : strokes) { beam += stroke.beam; }
         frames.push_back(strokes.empty() ? nothing : drawingOf(strokes, inScene ? .012f : 1.0e-3f));

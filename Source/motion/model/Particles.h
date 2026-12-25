@@ -400,7 +400,10 @@ inline Swarm Swarm::made(const Emitter& emitter) {
         flight.axes = at.axes;
         flight.sized = scale;
         flight.life = numbers.life * (1 + .6 * vary * (2 * chance(id, 3 + emitter.seed) - 1));
-        const auto speed = numbers.speed * about(4);
+        // One of a burst with nothing in its middle goes as far as the next, so
+        // a ring is round.
+        const auto uneven = numbers.burst > 0 ? 1 - numbers.hollow / 100 : 1.0;
+        const auto speed = numbers.speed * (1 + uneven * (about(4) - 1));
         const auto half = numbers.spread / 2 * std::numbers::pi / 180;
         const auto rise = mix(std::cos(half * numbers.hollow / 100), std::cos(half), share), out = std::sqrt(std::max(0.0, 1 - rise * rise));
         Vec3 way {out * std::cos(turn), rise, out * std::sin(turn)};
