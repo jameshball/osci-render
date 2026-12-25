@@ -1132,7 +1132,8 @@ void MotionEditor::showDrawingEditor(motion::Id asset) {
 void MotionEditor::showTextEditor(SourceRequest request) {
     if (request.replacement == nullptr || sceneEditorOpen()) { return; }
     const auto& asset = *request.replacement;
-    auto draft = request.editedText.value_or(asset.data.toString());
+    // With one sort of line ending, as the text box has them.
+    auto draft = request.editedText.value_or(asset.data.toString()).replace("\r\n", "\n").replaceCharacter('\r', '\n');
     auto settings = request.textSettings.value_or(asset.textSettings);
     // Lyrics say how their words are set among them; here it shows instead.
     if (asset.lyrics != nullptr) {
@@ -1166,6 +1167,7 @@ void MotionEditor::showTextEditor(SourceRequest request) {
             settings.alignment = chosen.alignment;
             settings.lineSpacing = chosen.lineSpacing;
             settings.tracking = chosen.tracking;
+            settings.wrap = chosen.wrap;
             settings.parts = found->lyrics != nullptr ? motion::StyledParts() : chosen.parts;
             next.replacement = found;
             next.editedText = found->lyrics != nullptr ? motion::timedtext::plainFrom({text, chosen.parts}) : text;

@@ -216,15 +216,20 @@ inline float offset(const juce::GlyphArrangement& glyphs, int alignment) {
 // first letter.
 inline juce::GlyphArrangement row(const TextSettings& settings, float height, const juce::String& text, const StyledParts& parts, juce::String* missing = nullptr) {
     if (parts.empty()) { return row(settings.font(height), text, missing); }
+    std::vector<std::pair<juce::Range<int>, LetterStyle>> stretches;
+    styled::eachStretch(parts, 0, text.length(), [&](int from, int to, const LetterStyle& look) { stretches.push_back({{from, to}, look}); });
+    // What is read from the right has its first words there.
+    const auto* letters = text.toUTF32().getAddress();
+    if (std::any_of(letters, letters + text.length(), [](auto letter) { return leftwards(static_cast<juce::juce_wchar>(letter)); })) { std::reverse(stretches.begin(), stretches.end()); }
     juce::GlyphArrangement all;
     float x = 0;
-    styled::eachStretch(parts, 0, text.length(), [&](int from, int to, const LetterStyle& look) {
-        auto glyphs = row(settings.font(height, look), text.substring(from, to), missing);
-        if (glyphs.getNumGlyphs() == 0) { return; }
+    for (const auto& [range, look] : stretches) {
+        auto glyphs = row(settings.font(height, look), text.substring(range.getStart(), range.getEnd()), missing);
+        if (glyphs.getNumGlyphs() == 0) { continue; }
         glyphs.moveRangeOfGlyphs(0, glyphs.getNumGlyphs(), x, 0);
         x = glyphs.getBoundingBox(0, glyphs.getNumGlyphs(), true).getRight();
         all.addGlyphArrangement(glyphs);
-    });
+    }
     return all;
 }
 

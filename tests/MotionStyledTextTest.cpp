@@ -172,6 +172,82 @@ public:
             expect(again.text.lines[0].text == "a b < c" && again.text.lines[0].sung.size() == 1, inside);
         }
 
+        beginTest("Words that look like marks stay words, and marks inside marks keep to their sizes");
+        {
+            const juce::String odd = "[0:01.000 - 0:02.000] <i am here\n[0:02.000 - 0:03.000] <0:02.000>then <3 <i am there>";
+            const auto words = timedtext::wordsOf(odd);
+            expectEquals(words.text, odd);
+            expect(words.parts.empty());
+            const auto nested = timedtext::readPlain("[0:01.000 - 0:02.000] <font size=\"400%\"><font size=\"400%\">Hi</font></font> <font size=\"25%\"><font size=\"25%\">lo</font></font>");
+            const auto& parts = nested.text.lines[0].parts;
+            expect(parts.size() == 2 && parts[0].look.size == 4 && parts[1].look.size == .25);
+        }
+
+        beginTest("A film's subtitles open, and are typed in, without waiting");
+        {
+            juce::MemoryOutputStream film;
+            constexpr int lineCount = 2000;
+            for (int line = 0; line < lineCount; ++line) { film << "[" << timedtext::timeText(line) << " - " << timedtext::timeText(line + .9) << "] Something said, and " << (line % 9 == 0 ? "<font style=\"bold\">something</font>" : "something") << " more of it\n"; }
+            const auto plain = film.toUTF8();
+            const auto took = [](const auto& work) {
+                const auto start = juce::Time::getMillisecondCounterHiRes();
+                work();
+                return juce::Time::getMillisecondCounterHiRes() - start;
+            };
+            timedtext::Words words;
+            const auto opening = took([&] { words = timedtext::wordsOf(plain); });
+            const auto finding = took([&] { expectEquals(static_cast<int>(timedtext::timesIn(words.text).size()), lineCount); });
+            const auto closing = took([&] { expect(timedtext::plainFrom(words) == plain); });
+            const auto reading = took([&] { expect(timedtext::writePlain(timedtext::readPlain(plain).text) == plain); });
+            ui::StyledTextBox box;
+            box.setMultiLine(true);
+            box.setSize(400, 300);
+            box.findAside = timedtext::timesIn;
+            TextSettings settings;
+            settings.parts = words.parts;
+            // JUCE shapes every row of letters once, whatever is done.
+            juce::TextEditor plainBox;
+            plainBox.setMultiLine(true);
+            plainBox.setSize(400, 300);
+            plainBox.applyFontToAllText(settings.font(21));
+            const auto least = took([&] { plainBox.setText(words.text, false); });
+            const auto showing = took([&] { box.setContent(words.text, settings); });
+            box.setCaretPosition(box.getTotalNumChars());
+            const auto typing = took([&] { box.insertTextAtCaret("s"); });
+            logMessage("opening " + juce::String(opening, 1) + ", times " + juce::String(finding, 1) + ", closing " + juce::String(closing, 1) + ", reading " + juce::String(reading, 1) + ", showing " + juce::String(showing, 1) + " (a plain box " + juce::String(least, 1) + ")" + ", typing " + juce::String(typing, 1) + " ms");
+            // Generous: this is a debug build.
+            expect(opening < 1500 && finding < 800 && closing < 3000 && reading < 4000 && showing < 3 * least + 500 && typing < 3000, "slow");
+            // A long song, every other line styled.
+            juce::String song;
+            StyledParts parts;
+            for (int line = 0; line < 120; ++line) {
+                song << "[" << timedtext::timeText(line) << " - " << timedtext::timeText(line + .9) << "] ";
+                if (line % 2 == 0) { parts.push_back({song.length(), 9, heavy}); }
+                song << "Something sung, and on it goes\n";
+            }
+            settings.parts = parts;
+            const auto singing = took([&] { box.setContent(song, settings); });
+            logMessage("a song " + juce::String(singing, 1) + " ms");
+            expect(singing < 1500, "slow");
+        }
+
+        beginTest("What is read from the right keeps its order when a word of it is styled");
+        {
+            const auto text = juce::String::fromUTF8("\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d \xd7\xa2\xd7\x95\xd7\x9c\xd7\x9d");
+            const auto glyphs = textlayout::row({}, 30, text, {{5, 4, heavy}});
+            // The first word's letters are right of the second's.
+            float first = 0, second = 0;
+            int from = 0;
+            const auto places = textlayout::placesOf(glyphs, text, text, from);
+            std::vector<float> across;
+            for (int index = 0; index < glyphs.getNumGlyphs(); ++index) {
+                if (!glyphs.getGlyph(index).isWhitespace()) { across.push_back(glyphs.getGlyph(index).getLeft()); }
+            }
+            expectEquals(static_cast<int>(places.size()), static_cast<int>(across.size()));
+            for (std::size_t index = 0; index < std::min(places.size(), across.size()); ++index) { (places[index].word == 0 ? first : second) += across[index] / 4; }
+            expect(first > second, juce::String(first) + " and " + juce::String(second));
+        }
+
         beginTest("Subtitle files' bold and italic come with them, and an .ass file's sizes");
         {
             const auto read = [](const juce::String& content, const char* kind) { return timedtext::read({content.toRawUTF8(), content.getNumBytesAsUTF8()}, kind); };

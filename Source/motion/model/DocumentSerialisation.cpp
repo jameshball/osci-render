@@ -987,7 +987,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
                     if (words->hasAttribute("style")) { part.look.style = words->getIntAttribute("style", -1); }
                     part.look.size = words->getDoubleAttribute("size", 1);
                     // One that can't be used is left plain.
-                    if (part.start >= 0 && part.length > 0 && part.look.valid()) { parts.push_back(std::move(part)); }
+                    if (styled::valid({part})) { parts.push_back(std::move(part)); }
                 }
                 parts = styled::tidied(std::move(parts));
                 if (styled::valid(parts)) { asset->textSettings.parts = std::move(parts); }

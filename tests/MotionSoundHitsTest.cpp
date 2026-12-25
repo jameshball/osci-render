@@ -59,6 +59,20 @@ public:
             expect(at(.99) == 0 && at(1) > .98f && at(1.05) < at(1) && at(1.1) == .5f && at(1.35) == 0, "the higher of two that overlap");
         }
 
+        beginTest("A kick over a held, buzzing bass note is found when it hits, in order and once");
+        {
+            // Every wave of it clicks, up where a kick's own click is.
+            auto mono = hiss(4, .001f);
+            for (std::size_t index = 0; index < mono.size(); ++index) { mono[index] += static_cast<float>(.12 * (2 * std::fmod(55.0 * static_cast<double>(index) / sound::analysisRate, 1.0) - 1)); }
+            for (int beat = 0; beat < 7; ++beat) { addKick(mono, .5 + beat * .5); }
+            const auto found = sound::findHits(sound::spectrumOf(mono), motion::soundRange(ModulationBand::bass), 50);
+            for (int beat = 0; beat < 7; ++beat) {
+                const auto wanted = .5 + beat * .5;
+                expect(std::any_of(found.begin(), found.end(), [wanted](const auto& hit) { return std::abs(hit.time - wanted) < .0167; }), "the one at " + juce::String(wanted));
+            }
+            for (std::size_t index = 1; index < found.size(); ++index) { expect(found[index].time > found[index - 1].time); }
+        }
+
         beginTest("A Music modulator on hits drives a property, is saved, and an old one is as it was");
         {
             auto mono = hiss(4, .002f);

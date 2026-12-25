@@ -87,14 +87,27 @@ public:
             field->onCancel = [this] { readFields(); };
             addAndMakeVisible(*field);
         }
+        wrap.setSpec(wrapSpec);
+        wrap.setName("Text wrap");
+        wrap.setTooltip("The most letters in a row before it goes on to the next. 0 for as many as there are");
+        wrap.setNotation({[](double letters) { return letters < 1 ? juce::String("Off") : juce::String(juce::roundToInt(letters)); },
+            [](const juce::String& typed) -> std::optional<double> { return typed.trim().equalsIgnoreCase("off") ? 0.0 : typed.containsAnyOf("0123456789") ? std::optional(typed.getDoubleValue()) : std::nullopt; }});
+        wrap.onChange = [this](double) { readFields(); };
+        wrap.onCommit = wrap.onChange;
+        wrap.onCancel = [this] { readFields(); };
+        // Only lyrics have rows to break: a title's are where it is typed.
+        const auto rows = aside != nullptr;
+        addChildComponent(wrap);
+        wrap.setVisible(rows);
         lineSpacing.setName("Text line spacing");
         tracking.setName("Text tracking");
-        for (auto* caption : {&sizeCaption, &lineCaption, &trackingCaption}) {
+        for (auto* caption : {&sizeCaption, &lineCaption, &trackingCaption, &wrapCaption}) {
             caption->setFont(motion::style::caption());
             caption->setColour(juce::Label::textColourId, osci::Colours::textMuted());
             caption->setJustificationType(juce::Justification::centredRight);
             addAndMakeVisible(*caption);
         }
+        wrapCaption.setVisible(rows);
         for (auto* button : std::initializer_list<juce::Component*> {&family, &bold, &italic, &alignLeft, &alignCentre, &alignRight}) { addAndMakeVisible(button); }
 
         text.setName("Source text");
@@ -160,9 +173,10 @@ public:
         // style, alignment, then spacing. A narrow Scene folds it onto two
         // lines.
         constexpr int cell = motion::icons::ToolStrip::cell, groupGap = motion::icons::ToolStrip::groupGap;
-        constexpr int fieldsWidth = 34 + 58 + 8 + 56 + 58, styleWidth = 2 * cell, alignWidth = 3 * cell;
+        const int fieldsWidth = 34 + 58 + 8 + 56 + 58 + (wrap.isVisible() ? 8 + 38 + 46 : 0);
+        constexpr int styleWidth = 2 * cell, alignWidth = 3 * cell;
         constexpr int sizeWidth = 34 + 58;
-        constexpr int oneLine = 150 + sizeWidth + groupGap + styleWidth + groupGap + alignWidth + groupGap + fieldsWidth;
+        const int oneLine = 150 + sizeWidth + groupGap + styleWidth + groupGap + alignWidth + groupGap + fieldsWidth;
         const auto room = page.getWidth() - 2 * motion::style::sceneEditor::inset;
         twoLines = room < oneLine;
         bar = page.removeFromTop((twoLines ? 2 : 1) * cell + 2 * barInset);
@@ -177,6 +191,10 @@ public:
             line.removeFromLeft(8);
             trackingCaption.setBounds(line.removeFromLeft(56).withTrimmedRight(4));
             tracking.setBounds(line.removeFromLeft(58).reduced(0, 3));
+            if (!wrap.isVisible()) { return; }
+            line.removeFromLeft(8);
+            wrapCaption.setBounds(line.removeFromLeft(38).withTrimmedRight(4));
+            wrap.setBounds(line.removeFromLeft(46).reduced(0, 3));
         };
         constexpr auto inset = motion::style::sceneEditor::inset;
         auto inner = bar.reduced(inset, barInset);
@@ -299,6 +317,7 @@ private:
         text.restyle("spacing", [&](motion::TextSettings& settings) {
             settings.lineSpacing = spacing;
             settings.tracking = apart;
+            settings.wrap = juce::roundToInt(wrap.getValue());
         });
     }
     void refreshControls() {
@@ -338,6 +357,7 @@ private:
         alignCentre.setToggleState(settings.alignment == 1, juce::dontSendNotification);
         alignRight.setToggleState(settings.alignment == 2, juce::dontSendNotification);
         lineSpacing.setValue(settings.lineSpacing);
+        wrap.setValue(settings.wrap);
         tracking.setValue(std::abs(settings.tracking) < 1.0e-9 ? 0.0 : settings.tracking);
         showStatus();
     }
@@ -370,6 +390,7 @@ private:
     static constexpr motion::PropertySpec lineSpacingSpec {"text.lineSpacing", "Line spacing", "Text", "", 0.5, 4.0, 1.2, .05, 2, "\u00d7"};
     static constexpr motion::PropertySpec trackingSpec {"text.tracking", "Tracking", "Text", "", -0.2, 1.0, 0.0, .01, 2, " em"};
 
+    static constexpr motion::PropertySpec wrapSpec {"text.wrap", "Wrap", "Text", "", 0, motion::TextSettings::longestWrap, 24, 1, 0, ""};
     static constexpr motion::PropertySpec sizeSpec {"text.size", "Size", "Text", "", motion::LetterStyle::smallest * 100, motion::LetterStyle::largest * 100, 100, 1, 0, "%"};
 
     const juce::String original;
@@ -383,13 +404,13 @@ private:
     juce::Rectangle<int> bar, footer, titleArea;
     std::vector<juce::Rectangle<float>> separators;
     bool twoLines = false;
-    juce::Label status, sizeCaption {{}, "Size"}, lineCaption {{}, "Line"}, trackingCaption {{}, "Tracking"};
+    juce::Label status, sizeCaption {{}, "Size"}, lineCaption {{}, "Line"}, trackingCaption {{}, "Tracking"}, wrapCaption {{}, "Wrap"};
     juce::TextButton cancelButton, doneButton;
     juce::ComboBox family;
     using Tool = motion::icons::Button;
     Tool bold {"Bold", motion::icons::Icon::bold}, italic {"Italic", motion::icons::Icon::italic};
     Tool alignLeft {"Align left", motion::icons::Icon::alignLeft}, alignCentre {"Align centre", motion::icons::Icon::alignCentre}, alignRight {"Align right", motion::icons::Icon::alignRight};
-    motion::ui::ScrubField size, lineSpacing, tracking;
+    motion::ui::ScrubField size, lineSpacing, tracking, wrap;
     ClearButton clear;
     motion::ui::StyledTextBox text;
 };

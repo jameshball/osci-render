@@ -152,8 +152,12 @@ try:
     press("its whole row", "command + shift + right")
     step("bigger", "set-value", "--component-name", "Text size", "--exact", "200")
     shot("a-bigger-lyric")
+    step("wrap", "set-value", "--component-name", "Text wrap", "--exact", "10")
+    shot("wrapped")
     apply("Edit lyrics")
     shot("lyrics-applied")
+    kinds = [asset.find("typography").get("wrap") for asset in ET.fromstring((lambda data: data[8:8 + struct.unpack("<I", data[4:8])[0]])((saved_asset(), project.read_bytes())[1])).findall("./composition/asset") if asset.find("typography") is not None]
+    check("wraps", kinds, [None, "10"])
     session.hover_selected_source()
     step("open them again", "click", "--name", "Edit lyrics...", "--exact")
     command("wait-for-locator", "--name", "Source text", "--class", "motion::ui::StyledTextBox", "--exact")

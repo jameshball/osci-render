@@ -14,7 +14,9 @@ public:
     std::function<void()> onEdited, onMoved;
 
     // Letters that are no part of the words, such as a lyric's times: shown
-    // small and quiet, and never styled. Set before the content.
+    // small and in green, and never styled. With it the page is a list, from
+    // the left whatever the alignment, with the caret's row lit. Set before
+    // the content.
     std::function<std::vector<juce::Range<int>>(const juce::String&)> findAside;
 
     void setContent(const juce::String& text, const TextSettings& how) {
@@ -72,7 +74,7 @@ public:
         const auto deleting = text.isEmpty() && over.getLength() == 1;
         const auto follows = typing ? over.getStart() == lastCaret : over.getEnd() == lastCaret;
         remember((typing || deleting) && (follows || joined.isEmpty()) ? juce::String(typing ? "typing" : "deleting") : juce::String());
-        setFont(settings.font(height, styled::lookForNew(settings.parts, over.getStart(), over.getLength())));
+        setFont(settings.font(height(), styled::lookForNew(settings.parts, over.getStart(), over.getLength())));
         juce::TextEditor::insertTextAtCaret(text);
         const auto inserted = getTotalNumChars() - before + over.getLength();
         settings.parts = styled::edited(settings.parts, over.getStart(), over.getLength(), inserted);
@@ -94,6 +96,21 @@ public:
 
     bool undoEdit() { return step(done, undone); }
     bool redoEdit() { return step(undone, done); }
+
+    void paint(juce::Graphics& g) override {
+        juce::TextEditor::paint(g);
+        if (!findAside) { return; }
+        // From the start of the row the caret is in to its end, however many
+        // lines that takes here.
+        const auto caret = getCaretPosition();
+        const auto start = words.substring(0, caret).lastIndexOfChar('\n') + 1;
+        const auto next = words.indexOfChar(caret, '\n');
+        const auto row = getTextBounds({start, next >= 0 ? next : words.length()}).getBounds();
+        if (row.isEmpty()) { return; }
+        const auto band = row.withX(0).withWidth(getWidth()).expanded(0, 3);
+        g.setColour(juce::Colours::white.withAlpha(.05f));
+        g.fillRoundedRectangle(band.toFloat(), motion::style::radiusControl);
+    }
 
     bool keyPressed(const juce::KeyPress& key) override {
         const auto letter = osci::shortcutKey(key);
@@ -149,12 +166,13 @@ public:
     void catchUp() {
         const auto now = getText();
         if (rendering || now == words) { return; }
+        const auto was = words.toUTF32(), is = now.toUTF32();
+        const auto before = words.length(), after = now.length(), shorter = std::min(before, after);
         int start = 0, end = 0;
-        const auto shorter = std::min(now.length(), words.length());
-        while (start < shorter && now[start] == words[start]) { ++start; }
-        while (end < shorter - start && now[now.length() - 1 - end] == words[words.length() - 1 - end]) { ++end; }
+        while (start < shorter && is[start] == was[start]) { ++start; }
+        while (end < shorter - start && is[after - 1 - end] == was[before - 1 - end]) { ++end; }
         remember({});
-        settings.parts = styled::edited(settings.parts, start, words.length() - start - end, now.length() - start - end);
+        settings.parts = styled::edited(settings.parts, start, before - start - end, after - start - end);
         words = now;
         lookAside();
         settings.parts = wordsOnly(std::move(settings.parts));
@@ -169,8 +187,9 @@ private:
         TextSettings settings;
         juce::Range<int> chosen;
     };
-    // The page shows letters at this height, and bigger ones bigger.
-    static constexpr float height = 28;
+    // How tall the page shows plain letters: a list's smaller, so that more of
+    // it is seen.
+    float height() const { return findAside ? 21.0f : 28.0f; }
     static constexpr std::size_t mostSteps = 200;
 
     void remember(const juce::String& joining) {
@@ -212,37 +231,45 @@ private:
         const auto chosen = getHighlightedRegion();
         if (chosen == shown) { return; }
         shown = chosen;
+        if (findAside) { repaint(); }
         if (onMoved) { onMoved(); }
     }
     // The words as they are set, the view and what is chosen left where they
     // were. `again`: the words themselves are others.
     void render(bool again) {
-        const auto horizontal = settings.alignment == 1 ? juce::Justification::horizontallyCentred : settings.alignment == 2 ? juce::Justification::right : juce::Justification::left;
+        const auto horizontal = findAside ? juce::Justification::left : settings.alignment == 1 ? juce::Justification::horizontallyCentred : settings.alignment == 2 ? juce::Justification::right : juce::Justification::left;
         setJustification(juce::Justification::top | horizontal);
         setLineSpacing(static_cast<float>(std::max(1.0, settings.lineSpacing)));
         const juce::ScopedValueSetter<bool> busy(rendering, true);
-        if (settings.parts.empty() && aside.empty() && !styledBefore && !again) {
-            applyFontToAllText(settings.font(height));
+        // Each stretch set apart is put in by itself, and JUCE goes over every
+        // row again for each: a song is nothing, but a film's subtitles would
+        // take a minute. Those show their times as they do their words.
+        const auto rowCount = static_cast<std::size_t>(std::count(words.toRawUTF8(), words.toRawUTF8() + words.getNumBytesAsUTF8(), '\n')) + 1;
+        const auto quick = [rowCount](std::size_t stretches) { return stretches * rowCount < 100000; };
+        const auto apart = quick(2 * (aside.size() + settings.parts.size())) ? aside : std::vector<juce::Range<int>> {};
+        const auto parts = quick(2 * settings.parts.size()) ? settings.parts : StyledParts {};
+        if (parts.empty() && apart.empty() && !styledBefore && !again) {
+            applyFontToAllText(settings.font(height()));
             return;
         }
-        styledBefore = !settings.parts.empty() || !aside.empty();
+        styledBefore = !parts.empty() || !apart.empty();
         const auto chosen = getHighlightedRegion();
         auto* view = findView();
         const auto looking = view != nullptr ? view->getViewPosition() : juce::Point<int>();
         setText({}, false);
         int at = 0;
         const auto write = [&](int end) {
-            styled::eachStretch(settings.parts, at, end, [this](int from, int to, const LetterStyle& style) {
-                setFont(settings.font(height, style));
+            styled::eachStretch(parts, at, end, [this](int from, int to, const LetterStyle& style) {
+                setFont(settings.font(height(), style));
                 juce::TextEditor::insertTextAtCaret(words.substring(from, to));
             });
             at = end;
         };
         const auto ink = findColour(textColourId);
-        for (const auto& range : aside) {
+        for (const auto& range : apart) {
             write(range.getStart());
-            setColour(textColourId, osci::Colours::textMuted());
-            setFont(settings.font(height * .5f));
+            setColour(textColourId, motion::style::key().withMultipliedAlpha(.85f));
+            setFont(settings.font(height() * .62f));
             juce::TextEditor::insertTextAtCaret(words.substring(range.getStart(), range.getEnd()));
             setColour(textColourId, ink);
             at = range.getEnd();
