@@ -6,6 +6,7 @@
 #include "../model/ColourSpace.h"
 #include "../live/LiveSourceFrames.h"
 #include "ClipBlends.h"
+#include "MusicShape.h"
 #include "ParticleSource.h"
 #include "PreparedEffects.h"
 #include "TimeCache.h"
@@ -343,6 +344,9 @@ struct PreparedClip : PreparedClipStage {
     // Particles' frames, and how much of the beam each wants.
     std::shared_ptr<const particles::Drawn> particles;
 
+    // Which block or ridge of a shape made from the soundtrack it is.
+    std::optional<music::Part> music;
+
     // Where each letter of the lyrics it draws is, in the source's own space.
     std::shared_ptr<const std::vector<juce::Rectangle<float>>> letters;
 
@@ -430,7 +434,7 @@ struct PreparedClip : PreparedClipStage {
     // Whether the beam draws it at all: opacity dims a clip through its
     // colour, and only a fully transparent one gives up its beam time.
     bool visible(double time) const {
-        bool shown = (!hasCopies || copyShows(time)) && brightness(time) > 0;
+        bool shown = (!hasCopies || copyShows(time)) && brightness(time) > 0 && (!music.has_value() || music->at(drawnAt(time)).shown);
         eachLayer(drawnAt(time), [&](const auto& layer, double at) { shown = shown && TransformPose::opacityAt(layer, at) > 0 && TransformPose::beamAt(layer, at) > 0; });
         return shown;
     }
@@ -464,6 +468,8 @@ struct PreparedClip : PreparedClipStage {
         time = drawnAt(time);
         LineStyle style;
         style.detail = TransformPose::detailAt(curves, PreparedClipStage::localTime(time));
+        // Lines as far apart up every block, so a taller one has more floors.
+        if (music.has_value()) { style.detail = std::round(style.detail * music->at(time).tall); }
         eachLayer(time, [&](const auto& layer, double at) { style.include(TransformPose::linesAt(layer, at)); });
         if (style.patterns[LineStyle::noisePattern] > 0) {
             addNoiseTurns(time, style.noiseTurn);
@@ -518,6 +524,7 @@ struct PreparedClip : PreparedClipStage {
     // A point of its content as it is drawn at main time `time`.
     osci::Point processPoint(osci::Point point, double time) const {
         const auto at = drawnAt(time);
+        if (music.has_value()) { point = music->put(point, at); }
         point = processStage(point, at);
         for (const auto& ancestor : ancestors) { point = ancestor.processStage(point, at); }
         point = applyEffects(rootEffects, point, at);

@@ -135,6 +135,8 @@ public:
     const motion::PreparedComposition* preparedComposition() const { return prepared.get(); }
     std::function<void()> onPrepared;
     void preview(const motion::Project& project);
+    // The song has been listened to: shapes made from it can stand up.
+    void soundHeard();
 
     void paint(juce::Graphics& g) override;
     // Output cameras as small pyramids, Blender style. The camera on the

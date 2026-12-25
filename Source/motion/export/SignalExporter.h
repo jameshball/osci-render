@@ -5,6 +5,7 @@
 #include "../BeamOutput.h"
 #include "Stretches.h"
 #include "WavExporter.h"
+#include <optional>
 
 namespace motion {
 // Synchronous worker export of the beam, as an output mode plays it (XY,
@@ -32,13 +33,15 @@ public:
             if (clip.liveIdentity != nullptr) { return juce::Result::fail("Capture live sources before exporting the signal."); }
         }
         if (composition.preparationError.isNotEmpty()) { return juce::Result::fail(composition.preparationError); }
-        // Every frame's hidden lines are removed before the signal is drawn.
+        // Every frame's hidden lines are removed before it is drawn.
+        std::optional<hidden::Baker::Ahead> ahead;
         if (composition.hiddenLines != nullptr) {
             if (baked != nullptr) { composition.hiddenLines->inherit(*baked); }
             if (stretches != nullptr) {
                 hidden::Baker::bakeFrames(*composition.hiddenLines, sampleRate, stretches->frameTimes(composition.hiddenLines->frameRate()), cancel);
             } else {
-                hidden::Baker::bakeAll(*composition.hiddenLines, sampleRate, cancel);
+                ahead.emplace(*composition.hiddenLines, sampleRate, cancel);
+                ahead->reach(0);
             }
             if (cancel.load()) { return juce::Result::fail("Export cancelled."); }
         }
@@ -49,6 +52,8 @@ public:
             if (stretches != nullptr) {
                 time = stretches->timeAt(time);
                 index = std::round(time * sampleRate);
+            } else if (ahead.has_value()) {
+                ahead->reach(time);
             }
             const auto point = beam.sample(composition, time, static_cast<std::int64_t>(index), sampleRate, true, 1);
             return beamSample(mode, point.x, point.y, point.r, point.g, point.b);

@@ -323,7 +323,7 @@ private:
         planned = true; planFirst = first; planEnd = end; planRate = rate; planTime = time; planSimplified = false;
         ++planCount;
         segmentCount = 0; layerCount = 0; lastSegment = 0;
-        const auto* baked = composition.hiddenLines != nullptr ? composition.hiddenLines->at(time) : nullptr;
+        const auto* baked = composition.hiddenLines != nullptr ? composition.hiddenLines->readFrame(time) : nullptr;
         for (const auto& clip : composition.clips) {
             if (layerCount == maximumLayers) { break; }
             const auto shown = visible(composition, baked, clip, time, liveFrames);

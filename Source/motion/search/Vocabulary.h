@@ -159,6 +159,8 @@ inline juce::StringArray generatorKeywords(const juce::String& name) {
         {"Box", {"cube", "block", "3d"}},
         {"Sphere", {"ball", "globe", "planet", "3d"}},
         {"Particles", {"firework", "fireworks", "snow", "rain", "fountain", "sparks", "stars", "confetti", "dust", "embers", "smoke", "bubbles", "emitter", "explosion"}},
+        {"Bars", {"equaliser", "equalizer", "eq", "spectrum", "visualiser", "visualizer", "audio bars", "music bars", "levels", "city", "react to music"}},
+        {"Landscape", {"unknown pleasures", "ridges", "ridgeline", "terrain", "mountains", "waterfall", "visualiser", "visualizer", "spectrum", "react to music"}},
         {"Torus", {"donut", "ring", "3d"}},
         {"Cylinder", {"tube", "pipe", "can", "3d"}},
         {"Cone", {"pyramid", "3d"}},

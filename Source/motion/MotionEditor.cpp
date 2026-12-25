@@ -712,6 +712,7 @@ void MotionEditor::timerCallback() {
     // The Graph draws a loudness modulator's Result from what playback prepared.
     if (processor.soundtrackLoudnessRevision() != shownLoudnessRevision) {
         shownLoudnessRevision = processor.soundtrackLoudnessRevision();
+        composition.soundHeard();
         if (curveEditor.isVisible()) { curveEditor.repaint(); }
     }
     processor.followPlayhead();

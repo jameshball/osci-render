@@ -343,6 +343,12 @@ juce::PopupMenu MotionEditor::addSourceMenu() {
     for (std::size_t index = 0; index < motion::generatorDefinitions.size(); ++index) {
         if (motion::generatorDefinitions[index].category == motion::GeneratorCategory::particles) { menu.addItem(generatorItem(index)); }
     }
+    // Shapes made from the song.
+    juce::PopupMenu music;
+    for (std::size_t index = 0; index < motion::generatorDefinitions.size(); ++index) {
+        if (motion::generatorDefinitions[index].category == motion::GeneratorCategory::music) { music.addItem(generatorItem(index)); }
+    }
+    menu.addSubMenu("Music", music, true, icons::filled(icons::fitted(motion::icons::path(motion::icons::Icon::note)), icons::ink()));
     // Lights: what the Scope draws, lit by them.
     juce::PopupMenu lights;
     for (std::size_t index = 0; index < motion::generatorDefinitions.size(); ++index) {

@@ -248,6 +248,8 @@ private:
     // The panel's header: what is edited (renamed by double-click for a
     // camera), and its kind at the right; "Properties" with nothing to edit.
     juce::Label title, kind;
+    // Why a shape made from the soundtrack lies flat, when there is none.
+    juce::Label noSong;
     static constexpr int headerHeight = osci::PanelHeader::height;
     void layoutHeader();
     std::vector<std::unique_ptr<Row>> rows;

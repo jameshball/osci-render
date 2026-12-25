@@ -37,6 +37,7 @@ public:
         stop();
         if (bake == nullptr || bake->project == nullptr || bake->complete()) { return; }
         bake->focusOn(firstFrame);
+        bake->goOn();
         const auto cores = std::thread::hardware_concurrency();
         const auto pool = std::clamp<unsigned>(cores > 2 ? cores - 2 : 1u, 1u, 8u);
         while (workers.size() < pool) {
@@ -55,6 +56,11 @@ public:
         }
         wake.notify_all();
     }
+    // Whether its workers have all done what they could.
+    bool idle() const {
+        const std::lock_guard<std::mutex> lock(mutex);
+        return current == nullptr || current->ended.load() >= current->threads;
+    }
     // Stops the bake without waiting: its workers finish the step they are
     // on, so an edit never waits for a frame.
     void stop() {
@@ -64,8 +70,10 @@ public:
     }
 
     // Every frame, on this thread and helpers, before an export renders.
-    static void bakeAll(Bake& bake, double sampleRate, const std::atomic<bool>& cancel) {
-        bake.focusOn(0);
+    static void bakeAll(Bake& bake, double sampleRate, const std::atomic<bool>& cancel) { bakeRange(bake, sampleRate, 0, bake.frameCount(), cancel); }
+    // The frames from `first` to `last`.
+    static void bakeRange(Bake& bake, double sampleRate, std::size_t first, std::size_t last, const std::atomic<bool>& cancel) {
+        bake.focusOn(first);
         // A few in a row to each worker: what one frame needed worked out (a
         // mesh that lasts for several of them), and often its lines, the next
         // needs too.
@@ -76,10 +84,10 @@ public:
             run(bake, sampleRate, [&]() -> std::optional<std::size_t> {
                 for (;;) {
                     if (frame == end) {
-                        frame = rows.fetch_add(1, std::memory_order_relaxed) * inARow;
+                        frame = first + rows.fetch_add(1, std::memory_order_relaxed) * inARow;
                         end = frame + inARow;
                     }
-                    if (frame >= bake.frameCount()) { return std::nullopt; }
+                    if (frame >= std::min(last, bake.frameCount())) { return std::nullopt; }
                     if (bake.claim(frame++)) { return frame - 1; }
                 }
             }, cancel);
@@ -100,6 +108,39 @@ public:
         onThreads(static_cast<unsigned>(std::min<std::size_t>(frames.size(), std::thread::hardware_concurrency())), [&] { run(bake, sampleRate, next, cancel); });
     }
 
+    // Bakes a composition as it is drawn from start to end, for an export: all
+    // of a short one at once, and a long one a stretch at a time, letting go
+    // of what has been drawn, so its frames are never all in memory.
+    class Ahead {
+    public:
+        Ahead(Bake& bake, double sampleRate, const std::atomic<bool>& cancel) : bake(bake), sampleRate(sampleRate), cancel(cancel) {}
+        static bool inStretches(const Bake& bake) { return static_cast<double>(bake.frameCount()) > 2 * stretch * bake.frameRate(); }
+        // Before anything at `time` is drawn, each no earlier than the last.
+        void reach(double time) {
+            if (time < until) { return; }
+            const auto frame = bake.frameOf(time), count = bake.frameCount();
+            const auto each = static_cast<std::size_t>(stretch * bake.frameRate());
+            // The beam may still be drawing one from a moment ago.
+            const auto lately = static_cast<std::size_t>(std::ceil(bake.frameRate()));
+            if (frame > lately) {
+                bake.forget(forgotten, frame - lately);
+                forgotten = frame - lately;
+            }
+            const auto last = inStretches(bake) ? std::min(count, std::max(baked, frame) + each) : count;
+            bakeRange(bake, sampleRate, baked, last, cancel);
+            baked = last;
+            until = baked >= count ? std::numeric_limits<double>::infinity() : bake.timeOf(baked - 1);
+        }
+
+    private:
+        static constexpr double stretch = 30;
+        Bake& bake;
+        const double sampleRate;
+        const std::atomic<bool>& cancel;
+        std::size_t baked = 0, forgotten = 0;
+        double until = -std::numeric_limits<double>::infinity();
+    };
+
 private:
     // One bake, shared by the workers it asks for.
     struct Job {
@@ -109,6 +150,7 @@ private:
         std::uint64_t generation = 0;
         std::atomic<bool> cancel {false};
         std::atomic<std::size_t> left {0};
+        std::atomic<unsigned> ended {0};
     };
     class Worker final : public juce::Thread {
     public:
@@ -131,6 +173,7 @@ private:
                     } while (!job->left.compare_exchange_weak(count, count - 1, std::memory_order_relaxed));
                     return job->bake->claim();
                 }, job->cancel);
+                ++job->ended;
             }
         }
 
@@ -193,6 +236,7 @@ private:
                     bake.release(*frame);
                     return;
                 }
+                result->measure();
                 last = result;
                 std::swap(lastPrint, print);
                 bake.publish(*frame, std::move(result), hash);
@@ -205,7 +249,7 @@ private:
     }
 
     // Guards the current job, for the workers' waits.
-    std::mutex mutex;
+    mutable std::mutex mutex;
     std::condition_variable wake;
     std::shared_ptr<Job> current;
     std::uint64_t generation = 0;

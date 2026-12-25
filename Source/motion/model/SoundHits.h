@@ -1,11 +1,13 @@
 #pragma once
 
+#include "../../../modules/osci_file_import/third_party/chinese_postman/ParallelWork.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <numbers>
 #include <numeric>
 #include <optional>
@@ -20,16 +22,18 @@ inline constexpr std::size_t hop = 100, bandCount = 51;
 // Six bands to an octave, from 30 Hz.
 inline double bandFrequency(std::size_t band) { return 30 * std::pow(2.0, static_cast<double>(band) / 6); }
 
-// How loud each band is at each moment.
+// How loud each band is at each moment, in dB: kept in 65536ths of `span`, as an
+// hour of it is 44 million.
 struct Spectrum {
     static constexpr double lows = 180, middles = 1400;
+    static constexpr float span = 100;
     std::size_t frames = 0;
-    std::vector<float> levels;
+    std::vector<std::uint16_t> levels;
     // The most the lows, middles and highs swing in each frame: rougher than
     // the bands, but exact about when, which a look long enough to tell low
     // notes apart can't be.
     std::vector<std::array<float, 3>> sizes;
-    float at(std::size_t frame, std::size_t band) const { return levels[frame * bandCount + band]; }
+    float at(std::size_t frame, std::size_t band) const { return levels[frame * bandCount + band] * (span / 65535); }
     bool empty() const { return frames == 0; }
 };
 
@@ -119,7 +123,9 @@ inline std::vector<Weights> weightsFor(std::size_t size, double from, double to)
     return made;
 }
 
-inline double percentile(std::vector<float>& values, double share) {
+// What `share` of the values are no more than.
+template <typename Value>
+double percentile(std::vector<Value>& values, double share) {
     if (values.empty()) { return 0; }
     const auto place = share * static_cast<double>(values.size() - 1);
     const auto below = static_cast<std::size_t>(place);
@@ -129,76 +135,114 @@ inline double percentile(std::vector<float>& values, double share) {
     const double high = *std::min_element(values.begin() + static_cast<std::ptrdiff_t>(below) + 1, values.end());
     return low + (high - low) * (place - static_cast<double>(below));
 }
-}
 
-// The spectrum of a sound, mono at analysisRate. Empty if cancelled.
-// Long looks for the lows, which need them, and short ones for the highs, which
-// come and go quickly.
-inline Spectrum spectrumOf(const std::vector<float>& mono, const std::atomic<bool>* cancel = nullptr) {
-    const auto count = mono.size();
-    Spectrum spectrum;
-    spectrum.frames = count / hop + 1;
-    spectrum.levels.assign(spectrum.frames * bandCount, 0.0f);
-    spectrum.sizes.assign(spectrum.frames, {});
+// One look at the sound: how many samples of it, for bands between two pitches.
+struct Look {
+    std::size_t size;
+    double from, to;
+};
+inline constexpr std::array<Look, 3> looks {{{2048, 0, Spectrum::lows}, {1024, Spectrum::lows, Spectrum::middles}, {512, Spectrum::middles, 1.0e9}}};
+
+// A band's size as a level that fits: 0 for 160 dB under a full wave.
+inline constexpr double quietest = -160, loudestLevel = 40;
+inline std::uint16_t packed(double size) { return static_cast<std::uint16_t>(std::lround(std::clamp((20 * std::log10(std::max(size, 1.0e-12)) - quietest) / (loudestLevel - quietest), 0.0, 1.0) * 65535)); }
+inline double unpacked(double level) { return std::pow(10.0, (level / 65535 * (loudestLevel - quietest) + quietest) / 20); }
+
+// The frames from `first` to `last` of a spectrum, from `mono`, which starts at
+// sample `starts`.
+inline void hear(Spectrum& spectrum, std::size_t first, std::size_t last, const std::vector<float>& mono, std::ptrdiff_t starts) {
+    const auto sampleAt = [&](std::ptrdiff_t index) {
+        const auto at = index - starts;
+        return at >= 0 && at < static_cast<std::ptrdiff_t>(mono.size()) ? static_cast<double>(mono[static_cast<std::size_t>(at)]) : 0.0;
+    };
     {
         // Two gentle filters, one after the other, at each edge.
         const auto turn = [](double frequency) { return 1 - std::exp(-2 * std::numbers::pi * frequency / analysisRate); };
         const auto low = turn(Spectrum::lows), middle = turn(Spectrum::middles);
         std::array<double, 4> held {};
-        for (std::size_t index = 0; index < count; ++index) {
-            const double value = mono[index];
+        const auto from = static_cast<std::ptrdiff_t>(first * hop), until = static_cast<std::ptrdiff_t>(last * hop);
+        for (auto index = starts; index < until; ++index) {
+            const auto value = sampleAt(index);
             held[0] += low * (value - held[0]);
             held[1] += low * (held[0] - held[1]);
             held[2] += middle * (value - held[2]);
             held[3] += middle * (held[2] - held[3]);
-            auto& sizes = spectrum.sizes[index / hop];
+            if (index < from) { continue; }
+            auto& sizes = spectrum.sizes[static_cast<std::size_t>(index) / hop];
             const std::array<double, 3> parts {held[1], held[3] - held[1], value - held[3]};
             for (std::size_t part = 0; part < parts.size(); ++part) { sizes[part] = std::max(sizes[part], static_cast<float>(std::abs(parts[part]))); }
         }
     }
-    struct Look {
-        std::size_t size;
-        double from, to;
-    };
-    for (const auto& look : {Look {2048, 0, Spectrum::lows}, Look {1024, Spectrum::lows, Spectrum::middles}, Look {512, Spectrum::middles, 1.0e9}}) {
-        detail::Transform transform(look.size);
-        const auto weights = detail::weightsFor(look.size, look.from, look.to);
+    for (const auto& look : looks) {
+        Transform transform(look.size);
+        const auto weights = weightsFor(look.size, look.from, look.to);
         std::vector<double> squares;
-        for (std::size_t frame = 0; frame < spectrum.frames; ++frame) {
-            if ((frame & 1023) == 0 && cancel != nullptr && cancel->load(std::memory_order_relaxed)) { return {}; }
-            const auto first = static_cast<std::ptrdiff_t>(frame * hop) - static_cast<std::ptrdiff_t>(look.size / 2);
-            transform.run([&](std::size_t index) {
-                const auto at = first + static_cast<std::ptrdiff_t>(index);
-                return at >= 0 && at < static_cast<std::ptrdiff_t>(count) ? static_cast<double>(mono[static_cast<std::size_t>(at)]) : 0.0;
-            }, squares);
+        for (auto frame = first; frame < last; ++frame) {
+            const auto begins = static_cast<std::ptrdiff_t>(frame * hop) - static_cast<std::ptrdiff_t>(look.size / 2);
+            transform.run([&](std::size_t index) { return sampleAt(begins + static_cast<std::ptrdiff_t>(index)); }, squares);
             for (const auto& band : weights) {
                 double sum = 0;
                 for (const auto& [bin, weight] : band.parts) { sum += squares[bin] * weight; }
-                spectrum.levels[frame * bandCount + band.band] = static_cast<float>(std::sqrt(sum));
+                spectrum.levels[frame * bandCount + band.band] = packed(std::sqrt(sum));
             }
         }
     }
+}
+}
+
+// The spectrum of `count` samples of sound at analysisRate, mono: `read` gives
+// each, from several threads at once. Empty if cancelled. Long looks for the
+// lows, which need them, and short ones for the highs, which come and go
+// quickly.
+template <typename Read>
+Spectrum spectrumOf(std::size_t count, const Read& read, const std::atomic<bool>* cancel = nullptr, int threads = 1) {
+    Spectrum spectrum;
+    spectrum.frames = count / hop + 1;
+    spectrum.levels.assign(spectrum.frames * bandCount, 0);
+    spectrum.sizes.assign(spectrum.frames, {});
+    const auto stopped = [cancel] { return cancel != nullptr && cancel->load(std::memory_order_relaxed); };
+    // Ten seconds or so at a time, each with enough before it to settle its
+    // filters and enough either side for the longest look.
+    constexpr std::size_t stretch = 2400, before = 2400, after = 1024;
+    ParallelWork work(threads);
+    work.forEach((spectrum.frames + stretch - 1) / stretch, [&](std::size_t number) {
+        if (stopped()) { return; }
+        const auto first = number * stretch, last = std::min(spectrum.frames, first + stretch);
+        const auto from = first * hop > before ? first * hop - before : 0, until = std::min(count, last * hop + after);
+        std::vector<float> mono(until > from ? until - from : 0);
+        for (std::size_t index = 0; index < mono.size(); ++index) { mono[index] = read(from + index); }
+        detail::hear(spectrum, first, last, mono, static_cast<std::ptrdiff_t>(from));
+    });
+    if (stopped()) { return {}; }
     // In dB above a floor 55 below each band's own loudest, so that quiet
     // highs count for as much as the bass.
     std::array<double, bandCount> loudest {};
-    std::vector<float> column(spectrum.frames);
-    for (std::size_t band = 0; band < bandCount; ++band) {
-        for (std::size_t frame = 0; frame < spectrum.frames; ++frame) { column[frame] = spectrum.at(frame, band); }
-        loudest[band] = detail::percentile(column, .997);
-    }
+    work.forEach(bandCount, [&](std::size_t band) {
+        std::vector<std::uint16_t> column(spectrum.frames);
+        for (std::size_t frame = 0; frame < spectrum.frames; ++frame) { column[frame] = spectrum.levels[frame * bandCount + band]; }
+        loudest[band] = detail::unpacked(detail::percentile(column, .997));
+    });
     const auto top = *std::max_element(loudest.begin(), loudest.end());
     if (!(top > 1.0e-6)) {
-        std::fill(spectrum.levels.begin(), spectrum.levels.end(), 0.0f);
+        std::fill(spectrum.levels.begin(), spectrum.levels.end(), std::uint16_t {0});
         return spectrum;
     }
-    for (std::size_t band = 0; band < bandCount; ++band) {
+    work.forEach(bandCount, [&](std::size_t band) {
         const auto floor = std::max(loudest[band], top * .02) * std::pow(10.0, -55.0 / 20);
+        // The same few levels come up again and again.
+        std::vector<std::uint16_t> becomes(65536);
+        for (std::size_t level = 0; level < becomes.size(); ++level) {
+            becomes[level] = static_cast<std::uint16_t>(std::lround(std::clamp(20 * std::log10(detail::unpacked(static_cast<double>(level)) / floor + 1) / Spectrum::span, 0.0, 1.0) * 65535));
+        }
         for (std::size_t frame = 0; frame < spectrum.frames; ++frame) {
             auto& level = spectrum.levels[frame * bandCount + band];
-            level = static_cast<float>(20 * std::log10(level / floor + 1));
+            level = becomes[level];
         }
-    }
-    return spectrum;
+    });
+    return stopped() ? Spectrum {} : spectrum;
+}
+inline Spectrum spectrumOf(const std::vector<float>& mono, const std::atomic<bool>* cancel = nullptr, int threads = 1) {
+    return spectrumOf(mono.size(), [&mono](std::size_t index) { return mono[index]; }, cancel, threads);
 }
 
 namespace detail {

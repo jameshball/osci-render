@@ -62,6 +62,12 @@ public:
             // A copy Delay makes is posed as the clip was a moment before.
             const auto drawn = clip.drawnAt(time);
             add(clip.brightness(time));
+            if (clip.music.has_value()) {
+                const auto& place = clip.music->at(drawn);
+                add(place.at.x, place.at.y, place.at.z, place.turn, place.size.x, place.size.y, place.size.z, place.angle);
+                // A ridge's heights are looked up as it is drawn.
+                if (clip.music->whole().kind == GeneratorKind::landscape) { add(place.heard, place.back, place.gain, clip.music->whole().heights != nullptr ? static_cast<double>(clip.music->whole().heights->serial) : 0.0); }
+            }
             addStage(clip, drawn);
             for (const auto& ancestor : clip.ancestors) { addStage(ancestor, drawn); }
             addEffects(clip.rootEffects, drawn);

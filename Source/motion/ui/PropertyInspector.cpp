@@ -623,6 +623,12 @@ void MotionPropertyInspector::build() {
         content.unfold.after();
     };
     content.addChildComponent(advanced);
+    noSong.setText("It lies flat until there's a song to follow. Import one, and it stands up.", juce::dontSendNotification);
+    noSong.setFont(motion::style::caption());
+    noSong.setColour(juce::Label::textColourId, osci::Colours::textMuted());
+    noSong.setBorderSize({});
+    noSong.setMinimumHorizontalScale(1);
+    content.addChildComponent(noSong);
     surfaceTiles.reset();
     solidTiles.reset();
     presetTiles.reset();
@@ -779,6 +785,16 @@ bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, 
         presetTiles->setState(0, !current.has_value());
         for (std::size_t index = 0; index < motion::lightPresets.size(); ++index) { presetTiles->setState(index + 1, current == motion::lightPresets[index]); }
         presetTiles->setLocked(found.locked);
+    }
+    {
+        const auto* generator = targetGenerator();
+        const auto& song = processor.document.project();
+        const auto silent = generator != nullptr && generator->category == motion::GeneratorCategory::music && song.definitions.empty()
+            && std::none_of(song.tracks.begin(), song.tracks.end(), [](const auto& track) { return track.kind == motion::TrackKind::audio && !track.clips.empty(); });
+        if (noSong.isVisible() != silent) {
+            noSong.setVisible(silent);
+            changed = true;
+        }
     }
     if (lineTiles != nullptr) {
         const auto* clip = motion::findClip(project, target);
@@ -1032,6 +1048,10 @@ void MotionPropertyInspector::layoutContent() {
     // What makes it opens the page under the panel's header, which already
     // names it (Sphere, Point light), so with no heading of its own.
     if (first > 0) { y = motion::style::padding; }
+    if (noSong.isVisible()) {
+        noSong.setBounds(motion::style::padding, y, inner, 32);
+        y += 32 + motion::style::padding;
+    }
     for (auto* tiles : {wayTiles.get(), outTiles.get()}) {
         if (tiles == nullptr || !tiles->isVisible()) { continue; }
         const auto height = tiles->heightFor(inner);

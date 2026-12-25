@@ -165,14 +165,14 @@ private:
         const juce::Component::SafePointer<SoundPicture> owner(this);
         const auto started = juce::Thread::launch([owner, stop = cancel, project = heardProject] {
             const PreparedSoundtrack soundtrack(*project, stop.get());
-            auto made = std::make_shared<SoundtrackEnvelopes>(everythingHeard(project->duration, [&soundtrack](double time) { return soundtrack.sample(time); }, stop.get()));
+            auto made = std::make_shared<SoundtrackEnvelopes>(everythingHeard(soundtrack, project->duration, stop.get()));
             // All but its loudest hundredth: one crash would dim the rest.
             float loud = 0;
             if (made->spectrum != nullptr && !made->spectrum->empty()) {
                 auto levels = made->spectrum->levels;
                 const auto at = levels.begin() + static_cast<std::ptrdiff_t>(levels.size() * 99 / 100);
                 std::nth_element(levels.begin(), at, levels.end());
-                loud = *at;
+                loud = *at * (sound::Spectrum::span / 65535);
             }
             juce::MessageManager::callAsync([owner, stop, made, loud] {
                 if (*stop || owner == nullptr) { return; }

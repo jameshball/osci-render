@@ -166,10 +166,13 @@ public:
     // The current composition's bake of its hidden lines, when it has one,
     // and how many of its frames are still to bake; message thread.
     std::shared_ptr<const motion::hidden::Bake> hiddenLineBake() const { return publishedBake; }
-    std::optional<std::size_t> hiddenLinesRemaining() const { return publishedBake != nullptr && !publishedBake->complete() ? std::optional(publishedBake->remaining()) : std::nullopt; }
+    std::optional<std::size_t> hiddenLinesRemaining() const { return publishedBake != nullptr && !publishedBake->complete() && !publishedBake->full() ? std::optional(publishedBake->remaining()) : std::nullopt; }
     // Bakes from the playhead's frame on, wherever it goes; message thread.
     void followPlayhead() {
-        if (publishedBake != nullptr) { publishedBake->focusOn(publishedBake->frameOf(position.load())); }
+        if (publishedBake == nullptr) { return; }
+        publishedBake->focusOn(publishedBake->frameOf(position.load()));
+        // A long composition's workers stop once enough is ready ahead.
+        if (publishedBake->full() && !fullBake.isTimerRunning() && hiddenLineBaker.idle() && publishedBake->wantsMore()) { fullBake.start(); }
     }
     bool hidesHiddenLines() const { return publishedBake != nullptr && publishedBake->settings.hides; }
     bool lightsFrames() const { return publishedBake != nullptr && publishedBake->settings.lights; }

@@ -278,6 +278,7 @@ struct PreparedComposition {
             // parameters, keyed, modulated and linked like any property.
             const auto* generator = generatorOf(*asset);
             std::vector<Curve> parameters;
+            std::shared_ptr<const music::Shape> played;
             if (generator != nullptr) {
                 parameters.resize(generator->parameters.size());
                 drivers.driveAll(parameters, clip.properties, generator->parameters, scopeOf(stages, stages.size() - 1), leaf.scopeClock, clip.id);
@@ -293,6 +294,14 @@ struct PreparedComposition {
                         if (index < 9 || (index >= colourIndex && index < colourIndex + 3) || (index >= anchorIndex && index < anchorIndex + 3)) { item.curves[index] = Curve(objectPropertySpecs[index].defaultValue); }
                     }
                     item.spatial.reset();
+                } else if (generator->category == GeneratorCategory::music) {
+                    // The editor's shapes stand still until what plays has listened to the song.
+                    const auto wait = purpose != CompositionPurpose::editorGeometry;
+                    if (loudness.spectrum == nullptr) { loudness.spectrum = Heard::all().spectrum(soundtrack, duration, cancel, wait); }
+                    const auto fall = parameters.size() - 1;
+                    auto heights = music::heightsOf(loudness.spectrum, parameters[fall], generator->parameters[fall], item.clock, wait);
+                    played = std::make_shared<const music::Shape>(music::Shape {generator->kind, generator->parameters, parameters, item.clock, std::move(heights)});
+                    item.source = generator->kind == GeneratorKind::bars ? music::block() : music::ridge();
                 } else {
                     item.source = generator::clipSource(*generator, steady ? 0.0 : contentEnd, project.frameRate, [&](double seconds) {
                     for (std::size_t index = 0; index < parameters.size(); ++index) { values[index] = parameters[index].evaluate(seconds); }
@@ -415,6 +424,21 @@ struct PreparedComposition {
                     addWhole(std::move(line));
                 }
             };
+            // A shape made from the soundtrack is a clip for each block or ridge.
+            const auto addParts = [&](PreparedClip&& made) {
+                if (played == nullptr) {
+                    addClip(std::move(made));
+                    return;
+                }
+                const auto most = music::mostOf(*played, made.localTime(made.start), made.localTime(made.end));
+                for (int row = 0; row < most[1]; ++row) {
+                    for (int index = 0; index < most[0]; ++index) {
+                        auto part = made;
+                        part.music.emplace(played, index, row);
+                        addClip(std::move(part));
+                    }
+                }
+            };
             // One clip for each copy the effects on it make together, the
             // first (copy 0 of each) first: a clip with none is one.
             std::vector<int> counts;
@@ -427,7 +451,7 @@ struct PreparedComposition {
                 total *= count;
             }
             if (total <= 1) {
-                addClip(std::move(item));
+                addParts(std::move(item));
                 return;
             }
             for (int copy = 0; copy < total; ++copy) {
@@ -442,7 +466,7 @@ struct PreparedComposition {
                     ++which;
                     made.delayed = made.delayed || (effect.kind == EffectKind::delay && effect.copy > 0);
                 });
-                addClip(std::move(made));
+                addParts(std::move(made));
             }
         }, cancel);
         for (auto& [key, blend] : blendsByKey) {
@@ -673,38 +697,18 @@ public:
     PreparedBeam beam;
 
 private:
-    // Loudness at 240 Hz: rectified peak per bin, then a fast-attack /
-    // slow-release follower, normalised to the loudest moment of the piece.
-    // The bands are built together, the first time one is asked for.
-    std::shared_ptr<const SoundtrackEnvelope> loudnessEnvelope(ModulationBand band, const std::atomic<bool>* cancel) {
-        const auto index = static_cast<std::size_t>(band);
-        if (loudness[index] != nullptr) { return loudness[index]; }
-        if (band != ModulationBand::all) {
-            if (bandsBuilt) { return nullptr; }
-            bandsBuilt = true;
-            const auto bands = soundtrackBandEnvelopes(duration, [this](double time) { return soundtrack.sample(time); }, cancel);
-            for (std::size_t each = 1; each < bands.bands.size(); ++each) {
-                if (loudness[each] == nullptr) { loudness[each] = bands[each]; }
-            }
-            return loudness[index];
-        }
-        if (loudnessBuilt) { return nullptr; }
-        loudnessBuilt = true;
-        loudness[index] = motion::soundtrackLoudness(duration, [this](double time) { return soundtrack.sample(time); }, cancel);
-        return loudness[index];
-    }
     // What a Music modulator gives: how loud its part of the soundtrack is, or
     // a jump at each hit in it.
     std::shared_ptr<const SoundtrackEnvelope> musicFor(const Modulation& shape, const std::atomic<bool>* cancel) {
-        if (!shape.hits) { return loudnessEnvelope(shape.band, cancel); }
-        if (loudness.spectrum == nullptr && !spectrumBuilt) {
-            spectrumBuilt = true;
-            loudness.spectrum = soundtrackSpectrum(duration, [this](double time) { return soundtrack.sample(time); }, cancel);
+        const auto band = static_cast<std::size_t>(shape.band);
+        if (shape.hits) {
+            if (loudness.spectrum == nullptr) { loudness.spectrum = Heard::all().spectrum(soundtrack, duration, cancel); }
+        } else if (loudness[band] == nullptr) {
+            loudness[band] = Heard::all().loudness(soundtrack, duration, shape.band, cancel);
         }
         return musicEnvelope(loudness, shape);
     }
     SoundtrackEnvelopes loudness;
-    bool loudnessBuilt = false, bandsBuilt = false, spectrumBuilt = false;
     struct PreparedCameraCut {
         double start, end;
         std::size_t cameraIndex;

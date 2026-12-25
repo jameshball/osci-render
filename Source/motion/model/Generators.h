@@ -19,11 +19,12 @@ enum class GeneratorKind {
     grid, polarGrid, hexGrid,
     box, sphere, torus, cylinder, cone,
     particles,
+    bars, landscape,
     ambientLight, directionalLight, pointLight, spotLight,
 };
 
 // How generators are grouped where they are chosen.
-enum class GeneratorCategory { shape, curve, grid, solid, particles, light };
+enum class GeneratorCategory { shape, curve, grid, solid, particles, music, light };
 
 struct GeneratorDefinition {
     GeneratorKind kind;
@@ -156,6 +157,27 @@ inline constexpr auto particles = std::to_array<PropertySpec>({
     {"particles.floor", "Floor", "Floor", "", noFloor, 10, noFloor, .01, 2, ""},
     {"particles.bounce", "Bounce", "Bounce", "", 0, 100, 0, 1, 0, "%"},
 });
+// Shapes made from the soundtrack (see MusicShape.h). Bend: how far round a
+// circle a row goes, 360 all the way. Fall: how long a bar takes to go most of
+// the way down.
+inline constexpr auto bars = std::to_array<PropertySpec>({
+    {"generator.bars", "Number of bars", "Number of bars", "", 1, 48, 12, 1, 0, ""},
+    {"generator.width", "Width", "Width", "", 0, 20, 1.7, .01, 3, ""},
+    {"generator.height", "Height", "Height", "", 0, 20, .7, .01, 3, ""},
+    {"generator.depth", "Depth", "Depth", "", 0, 4, .095, .005, 3, ""},
+    {"generator.gap", "Gap", "Gap", "", 0, 95, 35, 1, 0, "%"},
+    {"generator.bend", "Bend", "Bend", "", -360, 360, 0, 1, 0, "°"},
+    {"generator.rows", "Rows", "Rows", "", 1, 12, 4, 1, 0, ""},
+    {"generator.fall", "Fall", "Fall", "", .02, 5, .16, .01, 2, "s"},
+});
+inline constexpr auto landscape = std::to_array<PropertySpec>({
+    {"generator.lines", "Lines", "Lines", "", 2, 80, 30, 1, 0, ""},
+    {"generator.width", "Width", "Width", "", 0, 20, 1.9, .01, 3, ""},
+    {"generator.depth", "Depth", "Depth", "", 0, 20, 1.7, .01, 3, ""},
+    {"generator.height", "Height", "Height", "", 0, 20, .38, .01, 3, ""},
+    {"generator.bend", "Bend", "Bend", "", -360, 360, 0, 1, 0, "°"},
+    {"generator.fall", "Fall", "Fall", "", .02, 5, .12, .01, 2, "s"},
+});
 // A light's colour is its clip's Colour, dimmed by its Opacity. Intensity
 // scales it; Range is how far a point or spot light reaches, fading to
 // nothing there; Cone is a spot light's full angle, and Edge softness how much
@@ -197,7 +219,7 @@ inline double spotRim(double degrees) { return spotLength * std::tan(degrees * s
 inline double spotReach(double intensity) { return spotLength + .06 + .06 * intensity; }
 }
 
-inline constexpr std::array<GeneratorDefinition, 24> generatorDefinitions {{
+inline constexpr std::array<GeneratorDefinition, 26> generatorDefinitions {{
     {GeneratorKind::rectangle, "rectangle", "Rectangle", GeneratorCategory::shape, generator_specs::rectangle},
     {GeneratorKind::ellipse, "ellipse", "Ellipse", GeneratorCategory::shape, generator_specs::ellipse},
     {GeneratorKind::polygon, "polygon", "Polygon", GeneratorCategory::shape, generator_specs::polygon},
@@ -218,6 +240,8 @@ inline constexpr std::array<GeneratorDefinition, 24> generatorDefinitions {{
     {GeneratorKind::cylinder, "cylinder", "Cylinder", GeneratorCategory::solid, generator_specs::cylinder},
     {GeneratorKind::cone, "cone", "Cone", GeneratorCategory::solid, generator_specs::cone},
     {GeneratorKind::particles, "particles", "Particles", GeneratorCategory::particles, generator_specs::particles},
+    {GeneratorKind::bars, "bars", "Bars", GeneratorCategory::music, generator_specs::bars},
+    {GeneratorKind::landscape, "landscape", "Landscape", GeneratorCategory::music, generator_specs::landscape},
     {GeneratorKind::pointLight, "pointLight", "Point light", GeneratorCategory::light, generator_specs::pointLight},
     {GeneratorKind::spotLight, "spotLight", "Spot light", GeneratorCategory::light, generator_specs::spotLight},
     {GeneratorKind::directionalLight, "directionalLight", "Directional light", GeneratorCategory::light, generator_specs::directionalLight},
@@ -268,6 +292,7 @@ inline std::string_view generatorCategoryName(GeneratorCategory category) {
         case GeneratorCategory::grid: return "Grids";
         case GeneratorCategory::solid: return "3D";
         case GeneratorCategory::particles: return "Particles";
+        case GeneratorCategory::music: return "Music";
         case GeneratorCategory::light: return "Lights";
     }
     return "";
@@ -281,6 +306,7 @@ inline std::string_view generatorCategoryLabel(GeneratorCategory category) {
         case GeneratorCategory::grid: return "Grid";
         case GeneratorCategory::solid: return "3D shape";
         case GeneratorCategory::particles: return "Particles";
+        case GeneratorCategory::music: return "Music shape";
         case GeneratorCategory::light: return "Light";
     }
     return "";

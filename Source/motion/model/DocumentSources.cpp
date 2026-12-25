@@ -368,6 +368,16 @@ Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
             clip.properties["rotation.x"] = Curve(25);
             clip.properties["rotation.y"] = Curve(-35);
         }
+        // Seen from a little above, so the rows behind show.
+        if (generator->category == GeneratorCategory::music) {
+            clip.properties["rotation.x"] = Curve(generator->kind == GeneratorKind::bars ? 14 : 24);
+            clip.properties["rotation.y"] = Curve(generator->kind == GeneratorKind::bars ? -24 : 0);
+            if (generator->kind == GeneratorKind::bars) {
+                // Lit windows up each side.
+                clip.properties["slices"] = Curve(100);
+                clip.properties["fillDetail"] = Curve(11);
+            }
+        }
         // A light starts white, above and to the left of the middle of the
         // scene, in front (clear of the Scene's axes in its corner); one that
         // shines one way shines at the middle.

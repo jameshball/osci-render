@@ -458,7 +458,7 @@ void MotionTimelineView::editTempoChange(double time) {
 void MotionTimelineView::updateBake() {
     const auto bake = processor.hiddenLineBake();
     const auto now = juce::Time::getMillisecondCounterHiRes();
-    const auto finished = bake == nullptr || bake->complete();
+    const auto finished = bake == nullptr || bake->complete() || bake->full();
     const auto wasShown = bakeShown;
     if (bake.get() != bakeSeen) {
         // A new bake goes on from what the strip showed of the last one,

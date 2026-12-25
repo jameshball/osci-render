@@ -241,7 +241,9 @@ void render(const juce::ArgumentList& args) {
         writePreviews(source, times, [&](std::size_t index) { return whole ? times[index] + halfFrame : stretches.exportTime(index, times[index]) + halfFrame; }, folder, sceneName(project), args.containsOption("--sheet"));
         if (out.isEmpty()) { return; }
     }
-    composition.bakeAll();
+    // A long one's are removed as it is drawn.
+    const auto* lines = composition.prepared->hiddenLines.get();
+    if (lines == nullptr || !motion::hidden::Baker::Ahead::inStretches(*lines)) { composition.bakeAll(); }
     say("Prepared in " + juce::String(composition.prepareMilliseconds, 1) + " ms, hidden lines in " + juce::String(composition.bakeMilliseconds, 1) + " ms");
     const auto destination = out.isNotEmpty() ? fileArgument(out) : project.getSiblingFile(sceneName(project) + ".wav");
     const std::atomic<bool> cancel {false};

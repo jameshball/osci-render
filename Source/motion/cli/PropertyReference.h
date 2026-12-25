@@ -15,7 +15,7 @@ public:
     static juce::String list() {
         juce::String text = "What a recipe can use. \"osci-motion properties <name>\" lists what one has: its range, what it starts at, and what the app calls it.\n";
         text << "\nObjects (\"generator\")\n";
-        for (const auto category : {GeneratorCategory::shape, GeneratorCategory::curve, GeneratorCategory::grid, GeneratorCategory::solid, GeneratorCategory::particles, GeneratorCategory::light}) {
+        for (const auto category : {GeneratorCategory::shape, GeneratorCategory::curve, GeneratorCategory::grid, GeneratorCategory::solid, GeneratorCategory::particles, GeneratorCategory::music, GeneratorCategory::light}) {
             juce::StringArray names;
             for (const auto& generator : generatorDefinitions) {
                 if (generator.category == category) { names.add(string(generator.id)); }

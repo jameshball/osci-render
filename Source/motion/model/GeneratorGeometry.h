@@ -442,6 +442,31 @@ inline Geometry build(const GeneratorDefinition& definition, std::span<const dou
             }
             break;
         }
+        // Pictures for where they are chosen: clips of them draw their own.
+        case GeneratorKind::bars: {
+            std::vector<std::pair<Vec3, Vec3>> edges;
+            constexpr std::array heights {.45, 1.0, .7, .3, .55};
+            for (std::size_t bar = 0; bar < heights.size(); ++bar) {
+                const auto x = static_cast<double>(bar) * .26 - .62, h = heights[bar];
+                const auto at = [&](int corner, double y) { return Vec3 {x + (corner == 1 || corner == 2 ? .17 : 0), y - .5, corner < 2 ? .085 : -.085}; };
+                for (int corner = 0; corner < 4; ++corner) {
+                    edges.emplace_back(at(corner, 0), at((corner + 1) % 4, 0));
+                    edges.emplace_back(at(corner, h), at((corner + 1) % 4, h));
+                    edges.emplace_back(at(corner, 0), at(corner, h));
+                }
+            }
+            geometry.paths = chained(edges);
+            break;
+        }
+        case GeneratorKind::landscape: {
+            for (int ridge = 0; ridge < 6; ++ridge) {
+                geometry.paths.push_back(polyline(sampled(24, [&](double t) {
+                    const auto hump = [&](double middle, double wide) { return std::exp(-(t - middle) * (t - middle) / (wide * wide)); };
+                    return Vec3 {1.3 * t - .65, .42 * hump(.5, .12 + .015 * ridge) + .2 * hump(.24 + .02 * ridge, .07) + .16 * hump(.77 - .015 * ridge, .06), .5 - ridge * .22};
+                }), false));
+            }
+            break;
+        }
         // Lights: pictures for the Scene, never drawn on the Scope.
         case GeneratorKind::particles: {
             // Its picture where it is chosen: a burst. A clip of them draws

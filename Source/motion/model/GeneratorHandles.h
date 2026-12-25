@@ -197,6 +197,14 @@ inline std::vector<Handle> handles(const GeneratorDefinition& definition, std::s
             result.push_back(point({0, value(1) / 2, 0}, {1}, name(1), std::nullopt, Vec3 {0, 1, 0}));
             result.push_back(point({0, 0, value(2) / 2}, {2}, name(2), std::nullopt, Vec3 {0, 0, 1}));
             break;
+        case GeneratorKind::bars:
+        case GeneratorKind::landscape: {
+            const std::size_t height = definition.kind == GeneratorKind::bars ? 2 : 3;
+            // A bent one's ends aren't where its width would say.
+            if (value(definition.kind == GeneratorKind::bars ? 5 : 4) == 0) { result.push_back(point({-value(1) / 2, 0, 0}, {1}, name(1), std::nullopt, Vec3 {1, 0, 0})); }
+            result.push_back(point({0, value(height) / 2, 0}, {height}, name(height), std::nullopt, Vec3 {0, 1, 0}));
+            break;
+        }
         case GeneratorKind::sphere:
             result.push_back(point({-value(0), 0, 0}, {0}, name(0), 1, Vec3 {1, 0, 0}));
             result.push_back(counter({0, value(0), 0}, 2, name(2)));
@@ -362,6 +370,10 @@ inline std::vector<double> drag(const GeneratorDefinition& definition, std::size
         }
         case GeneratorKind::box:
             values[index] = 2 * std::abs(index == 0 ? to.x : index == 1 ? to.y : to.z);
+            break;
+        case GeneratorKind::bars:
+        case GeneratorKind::landscape:
+            values[index] = 2 * std::abs(index == 1 ? to.x : to.y);
             break;
         case GeneratorKind::sphere:
             values[0] = std::abs(to.x);

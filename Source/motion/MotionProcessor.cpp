@@ -147,7 +147,11 @@ void MotionProcessor::handleAsyncUpdate() {
         }
         // What the edit left as it was is already baked.
         const auto previous = std::exchange(publishedBake, result->composition->hiddenLines);
-        if (publishedBake != nullptr && previous != nullptr) { publishedBake->inherit(*previous); }
+        if (publishedBake != nullptr) {
+            // Enough for minutes of a busy scene, and the computer stays usable.
+            publishedBake->budget = std::clamp<std::int64_t>(static_cast<std::int64_t>(juce::SystemStats::getMemorySizeInMegabytes()) / 8, 512, 4096) << 20;
+            if (previous != nullptr) { publishedBake->inherit(*previous); }
+        }
         composition.publish(std::move(result->composition));
         if (publishedBake != nullptr) {
             // Only the frame being shown bakes at once; the rest waits for

@@ -65,6 +65,24 @@ inline juce::Path generatorPicture(const GeneratorDefinition& definition, float 
         path.applyTransform(juce::AffineTransform::scale((size - 2 * margin) / 2).translated(size / 2, size / 2));
         return path;
     }
+    // Too fine for a menu as they are: three bars, and three ridges.
+    if (definition.category == GeneratorCategory::music) {
+        juce::Path path;
+        if (definition.kind == GeneratorKind::bars) {
+            path.addRectangle(0.0f, 5.0f, 3.4f, 7.0f);
+            path.addRectangle(5.3f, 0.0f, 3.4f, 12.0f);
+            path.addRectangle(10.6f, 7.5f, 3.4f, 4.5f);
+        } else {
+            for (int ridge = 0; ridge < 3; ++ridge) {
+                const auto y = 4.0f * static_cast<float>(ridge), high = 6.5f - 1.4f * static_cast<float>(ridge), peak = ridge == 1 ? 5.5f : 8.0f;
+                path.startNewSubPath(0, y);
+                path.cubicTo(peak - 2, y, peak - 2, y - high, peak, y - high);
+                path.cubicTo(peak + 2, y - high, peak + 2, y, 14, y);
+            }
+        }
+        path.applyTransform(path.getTransformToScaleToFit(juce::Rectangle<float>(margin, margin, size - 2 * margin, size - 2 * margin), true));
+        return path;
+    }
     std::vector<double> defaults;
     for (const auto& spec : definition.parameters) { defaults.push_back(spec.defaultValue); }
     // Fewer cells and segments read better this small.
