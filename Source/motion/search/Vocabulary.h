@@ -230,6 +230,7 @@ inline juce::StringArray effectAliases(const juce::String& id) {
         {"duplicator", {"copies", "clone", "repeat", "array", "radial array", "duplicate shape"}},
         {"delay", {"echo", "echoes", "echo trail", "motion trail", "ghosting", "onion skin"}},
         {"glitch", {"tear", "vhs", "datamosh", "rgb split", "chromatic aberration", "static", "corrupt", "broken", "interference"}},
+        {"jelly", {"wobble", "jiggle", "squash", "stretch", "squash and stretch", "soft", "soft body", "bounce", "bouncy", "elastic", "rubber", "gelatine"}},
         {"colour", {"hue shift", "tint"}},
         {"ripple", {"distort", "water"}},
         {"swirl", {"distort", "twirl"}},

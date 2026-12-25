@@ -29,7 +29,7 @@ struct EffectParameterDefinition {
 // Kaleidoscope, Duplicator and Delay draw what they are on more than once:
 // copies, each placed differently, or for Delay as it was a moment before
 // (new kinds go at the end, as baked frames are fingerprinted by them).
-enum class EffectKind { skew, swirl, bulge, ripple, vortex, colour, bitCrush, twist, polygon, spiralCrush, kaleidoscope, duplicator, delay, glitch };
+enum class EffectKind { skew, swirl, bulge, ripple, vortex, colour, bitCrush, twist, polygon, spiralCrush, kaleidoscope, duplicator, delay, glitch, jelly };
 
 inline bool makesCopies(EffectKind kind) { return kind == EffectKind::kaleidoscope || kind == EffectKind::duplicator || kind == EffectKind::delay; }
 
@@ -67,7 +67,12 @@ inline const std::vector<EffectDefinition>& effectCatalog() {
         // Bands across the picture torn sideways, each by its own amount and
         // differently Rate times a second, its lines parted into red, green
         // and blue. Torn is how many of the bands go.
-        { EffectKind::glitch, "glitch", "Glitch", {{"strength", "Strength", 1, 0, 1}, {"slide", "Slide", 0.35, 0, 1}, {"torn", "Torn", 0.6, 0, 1}, {"split", "Colour split", 0.8, 0, 1}, {"bands", "Bands", 10, 2, 64, 0}, {"rate", "Rate", 12, 0, 60, 0, "/s"}} }
+        { EffectKind::glitch, "glitch", "Glitch", {{"strength", "Strength", 1, 0, 1}, {"slide", "Slide", 0.35, 0, 1}, {"torn", "Torn", 0.6, 0, 1}, {"split", "Colour split", 0.8, 0, 1}, {"bands", "Bands", 10, 2, 64, 0}, {"rate", "Rate", 12, 0, 60, 0, "/s"}} },
+        // What it's on is soft: flattened as it lands, stretched as it flies,
+        // leaning as it sets off and stops, wound as it turns. It answers how
+        // the object moves, so one that stays put stays as it is. Wobble and
+        // Settles in are a Spring key's.
+        { EffectKind::jelly, "jelly", "Jelly", {{"strength", "Strength", 1, 0, 1}, {"wobble", "Wobble", 65, 0, 90, 0, "%"}, {"settle", "Settles in", 1, 0.05, 5, 2, " s"}} }
     };
     return catalog;
 }

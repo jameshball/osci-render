@@ -34,6 +34,9 @@ inline bool bends(const PreparedEffect& effect) {
         case EffectKind::duplicator:
         case EffectKind::delay:
             return false;
+        // Only what moves.
+        case EffectKind::jelly:
+            return effect.body != nullptr;
         default:
             return true;
     }

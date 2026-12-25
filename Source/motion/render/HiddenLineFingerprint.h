@@ -105,6 +105,17 @@ private:
             add(static_cast<double>(effect.kind), static_cast<double>(effect.copy));
             for (std::size_t index = 0; index < effect.count; ++index) { add(parameters.values[index]); }
             if (effect.kind == EffectKind::glitch) { add(static_cast<double>(parameters.tear)); }
+            if (effect.kind == EffectKind::jelly) { addJelly(effect.jellyAt(time)); }
+        }
+    }
+    // How it moved before, not where it is now, is what shapes it.
+    void addJelly(const jelly::Shape& shape) {
+        add(shape.active ? 1.0 : 0.0);
+        if (!shape.active) { return; }
+        add(shape.foot, shape.top, shape.drop.x, shape.drop.y, shape.drop.z);
+        for (std::size_t layer = 0; layer < jelly::layerCount; ++layer) {
+            add(shape.tall[layer], shape.lean[layer].x, shape.lean[layer].y, shape.lean[layer].z);
+            for (const auto& column : shape.turn[layer].columns) { add(column.x, column.y, column.z); }
         }
     }
     void addStage(const PreparedClipStage& stage, double time) {

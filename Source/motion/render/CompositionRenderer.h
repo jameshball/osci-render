@@ -22,6 +22,7 @@
 #include "SungWords.h"
 #include "ParticleSource.h"
 #include "PreparedClip.h"
+#include "PreparedJelly.h"
 #include "PreparedCamera.h"
 #include <array>
 #include <span>
@@ -583,6 +584,7 @@ struct PreparedComposition {
             lights.clear();
             blends.clear();
         }
+        jelly::giveBodies(clips);
         // Frames in which something solid hides lines, that lights light, in
         // which something reflects, a surface draws itself other than by its
         // edges, a camera hatches, a clip turns into another, or there are more

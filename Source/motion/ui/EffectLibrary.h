@@ -145,7 +145,7 @@ private:
             // over a faint grid as it was.
             using Kind = motion::EffectKind;
             const auto kind = definition.kind;
-            const auto moves = kind == Kind::skew;
+            const auto moves = kind == Kind::skew || kind == Kind::jelly;
             const auto rows = kind == Kind::ripple;
             const auto rings = kind == Kind::polygon || kind == Kind::spiralCrush || kind == Kind::bitCrush;
             // Copies show best of a small shape whose turns and mirrorings
@@ -190,10 +190,21 @@ private:
                     }
                 }
             }
+            // Jelly answers how something moves: here, a grid just landed on
+            // its way across.
+            std::shared_ptr<const motion::jelly::Body> landed;
+            if (kind == Kind::jelly) {
+                motion::jelly::Extent room;
+                room.include({-.6, -.6, 0});
+                room.include({.6, .6, 0});
+                const auto falling = [](double time) { return motion::jelly::Place {{}, {std::min(0.0, 4 * (time - .46)), std::max(0.0, 4 * (.46 - time)), 0}, {}}; };
+                landed = std::make_shared<const motion::jelly::Body>(falling, falling, room, 0, 1);
+            }
             for (int copy = 0; copy < copies; ++copy) {
                 // Its own: one keeps what it worked out for a moment.
                 auto each = motion::prepareEffects({instance});
                 each.front().copy = copy;
+                each.front().body = landed;
                 auto& path = kind == Kind::delay && copy > 0 ? echoes.emplace_back() : thumbnail;
                 for (const auto& line : lines) {
                     for (std::size_t index = 0; index < line.size(); ++index) {

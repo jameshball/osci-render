@@ -35,6 +35,7 @@ public:
     std::function<void(motion::Id, const std::string&)> onModulate;
     std::function<void(motion::Id)> onShowOwner;
     std::function<void()> onHeightChanged;
+    std::function<void(const juce::String&)> onNotice;
     // A newly added effect asks to be scrolled into view.
     std::function<void(juce::Component&)> onReveal;
 

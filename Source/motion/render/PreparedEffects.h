@@ -1,12 +1,15 @@
 #pragma once
 
+#include "../model/ClipTiming.h"
 #include "../model/Effects.h"
+#include "Jelly.h"
 #include "TimeCache.h"
 #include "../../../modules/osci_render_core/effects/osci_PointEffectKernels.h"
 #include <array>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <numbers>
 
 namespace motion {
@@ -142,6 +145,12 @@ struct PreparedEffect {
     static constexpr std::size_t maximumParameters = 6;
     // Which copy of what it is on this is, for an effect that makes copies.
     int copy = 0;
+    // For Jelly, how what it's on moves (null where nothing does), whether it
+    // comes after that has been placed, and what takes the effect's own time
+    // to the main one's (see PreparedJelly.h).
+    std::shared_ptr<const jelly::Body> body;
+    bool outside = false;
+    std::optional<ClipTiming> clock;
     std::array<Curve, maximumParameters> curves;
     std::array<double, maximumParameters> minimum {}, maximum {};
     std::size_t count = 0;
@@ -218,6 +227,7 @@ struct PreparedEffect {
             case Kind::kaleidoscope: output = copies::kaleidoscope(input, copy, parameters.segment, values[2], values[3], values[4]); break;
             case Kind::duplicator: output = copies::duplicate(input, parameters.place, values[2]); break;
             case Kind::glitch: return glitch::tear(input, strength, values[1], values[2], values[3], std::round(values[4]), parameters.tear);
+            case Kind::jelly: return shapes.at(time, [&] { return jellyAt(time); }).apply(input);
             // Its copies differ in time, not place (see lagAt).
             case Kind::delay: break;
         }
@@ -227,6 +237,14 @@ struct PreparedEffect {
             return { 0, 0, 0, 0, 0, 0 };
         }
         return output;
+    }
+
+    // What Jelly makes of what it's on at a time.
+    jelly::Shape jellyAt(double time) const {
+        const auto parameters = parametersAt(time);
+        if (kind != Kind::jelly || body == nullptr || !parameters.active) { return {}; }
+        const auto& values = parameters.values;
+        return body->shapeAt(clock.has_value() ? clock->projectTime(time) : time, values[0], values[1] / 100, values[2], outside);
     }
 
     bool makesCopies() const { return motion::makesCopies(kind); }
@@ -266,6 +284,7 @@ struct PreparedEffect {
 
 private:
     TimeCache<Parameters> cached;
+    TimeCache<jelly::Shape> shapes;
 };
 
 inline std::vector<PreparedEffect> prepareEffects(const std::vector<EffectInstance>& effects) {

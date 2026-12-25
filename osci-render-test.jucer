@@ -74,6 +74,8 @@
             resource="0" file="tests/MotionStyledTextTest.cpp"/>
       <FILE id="MotionSpringHop" name="MotionSpringHopTest.cpp" compile="1"
             resource="0" file="tests/MotionSpringHopTest.cpp"/>
+      <FILE id="MotionJelly" name="MotionJellyTest.cpp" compile="1" resource="0"
+            file="tests/MotionJellyTest.cpp"/>
       <FILE id="MotionMusicShape" name="MotionMusicShapeTest.cpp" compile="1"
             resource="0" file="tests/MotionMusicShapeTest.cpp"/>
       <FILE id="MotionSoundHits" name="MotionSoundHitsTest.cpp" compile="1"

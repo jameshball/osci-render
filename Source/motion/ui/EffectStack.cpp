@@ -171,6 +171,11 @@ void MotionEffectStack::addEffect(const std::string& type, int index) {
         effects->insert(effects->begin() + static_cast<std::ptrdiff_t>(at), effect);
     });
     refresh();
+    // On something still it does nothing yet, so say what it's waiting for.
+    if (definition->kind == motion::EffectKind::jelly && onNotice) {
+        onNotice(target == 0 ? "Jelly wobbles when what it's on moves. The whole composition never does: put it on an object, a track or a group."
+                             : "Jelly wobbles when what it's on moves: key or modulate its Position or Rotation.");
+    }
 }
 
 MotionEffectStack::Card::Card(MotionEffectStack& owner, motion::Id effectId) : stack(owner), id(effectId) {

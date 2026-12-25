@@ -112,6 +112,15 @@ try:
     wait_undo("Add Delay")
     command("wait-for-locator", "--component-name", "Effect spacing", "--exact")
     step("delay screenshot", "screenshot", "--file", session.artifact_dir / "delay.png")
+    # Jelly, found by what it does, says what it waits for.
+    step("search wobble", "fill", "--component-name", "Search effects", "--exact", "wobble")
+    command("wait-for-locator", "--name", "Jelly effect", "--exact", "--timeout-ms", 5000)
+    step("jelly screenshot", "screenshot", "--file", session.artifact_dir / "jelly-tile.png", "--scale", "2")
+    step("add jelly", "click", tile("Jelly")["ref"], "--click-count", 2)
+    wait_undo("Add Jelly")
+    command("wait-for-locator", "--component-name", "Effect wobble", "--exact")
+    command("wait-for-locator", "--component-name", "Effect settle", "--exact")
+    step("jelly added screenshot", "screenshot", "--file", session.artifact_dir / "jelly-added.png", "--scale", "2")
     print("Motion scoped effects smoke passed", flush=True)
 finally:
     session.stop_app()
