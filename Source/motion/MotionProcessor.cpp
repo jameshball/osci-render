@@ -149,7 +149,7 @@ void MotionProcessor::handleAsyncUpdate() {
         const auto previous = std::exchange(publishedBake, result->composition->hiddenLines);
         if (publishedBake != nullptr) {
             // Enough for minutes of a busy scene, and the computer stays usable.
-            publishedBake->budget = std::clamp<std::int64_t>(static_cast<std::int64_t>(juce::SystemStats::getMemorySizeInMegabytes()) / 8, 512, 4096) << 20;
+            publishedBake->budget = static_cast<std::size_t>(std::clamp(juce::SystemStats::getMemorySizeInMegabytes() / 8, 512, 4096)) << 20;
             if (previous != nullptr) { publishedBake->inherit(*previous); }
         }
         composition.publish(std::move(result->composition));

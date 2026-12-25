@@ -68,7 +68,13 @@ public:
                 result ^= result >> 29;
             }
         };
-        const auto addClock = [&add](const ClipTiming& clock) { add(clock.start, clock.end(), clock.localTime(clock.start), clock.localTime(clock.start + 1), clock.localTime(clock.end())); };
+        const auto addClock = [&add](const ClipTiming& clock) {
+            add(clock.start, clock.end(), clock.offset, clock.rate);
+            if (!clock.warp.has_value()) { return; }
+            // In beats: as it falls all the way along, whatever the tempo does.
+            add(clock.warp->inputOffset, clock.warp->inputScale, clock.warp->startBeat, clock.warp->secondsPerBeat);
+            for (int step = 0; step <= 256; ++step) { add(clock.localTime(clock.start + clock.duration() * step / 256)); }
+        };
         const auto addCurve = [&add](const Curve& curve) {
             add(curve.base, curve.keyframes().size());
             for (const auto& key : curve.keyframes()) { add(key.time, key.value, static_cast<int>(key.interpolation), key.incomingSlope, key.outgoingSlope, key.incomingInfluence, key.outgoingInfluence); }

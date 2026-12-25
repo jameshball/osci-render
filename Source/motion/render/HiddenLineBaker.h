@@ -236,7 +236,6 @@ private:
                     bake.release(*frame);
                     return;
                 }
-                result->measure();
                 last = result;
                 std::swap(lastPrint, print);
                 bake.publish(*frame, std::move(result), hash);

@@ -59,6 +59,31 @@ public:
             }
         }
 
+        beginTest("Another Fall stands in until its own is worked out, and a count is made room for however it moves");
+        {
+            auto project = made("bars", 4, [&](double time) { return std::fmod(time, .5) < .1 ? tone(100, time) : 0.0f; });
+            const motion::PreparedComposition played(project);
+            auto& clip = project.tracks.changeById(2)->clips[0];
+            clip.properties["generator.fall"] = motion::Curve(.7);
+            const auto scene = [&] { return motion::PreparedComposition(project, 48000, nullptr, motion::CompositionPurpose::editorGeometry); };
+            {
+                const auto shown = scene();
+                expect(shown.clips[0].music->whole().standsIn && shown.clips[0].music->whole().heights == played.clips[0].music->whole().heights, "not flat meanwhile");
+            }
+            const motion::PreparedComposition again(project);
+            {
+                const auto shown = scene();
+                expect(!shown.clips[0].music->whole().standsIn && shown.clips[0].music->whole().heights == again.clips[0].music->whole().heights);
+            }
+            // A quick peak in the count between two keys.
+            motion::Curve count(4);
+            count.setKey({1, 4, motion::Interpolation::linear});
+            count.setKey({1.01, 20, motion::Interpolation::linear});
+            count.setKey({1.02, 4, motion::Interpolation::linear});
+            clip.properties["generator.bars"] = count;
+            expectEquals(static_cast<int>(motion::PreparedComposition(project).clips.size()), 80);
+        }
+
         beginTest("A row bends into a ring that closes, with its middle where it was");
         {
             auto project = made("bars", 2, [&](double time) { return tone(100, time); });
@@ -117,8 +142,7 @@ public:
             const auto project = made("bars", 20, [&](double time) { return std::fmod(time, .5) < .1 ? tone(100, time) + tone(2000, time) / 3 : 0.0f; });
             const motion::PreparedComposition prepared(project);
             auto& bake = *prepared.hiddenLines;
-            const auto before = motion::hidden::FrameMemory::used();
-            bake.budget = before + (std::int64_t {6} << 20);
+            bake.budget = std::size_t {6} << 20;
             motion::hidden::Baker baker;
             const auto settle = [&] {
                 for (int waits = 0; waits < 6000 && !baker.idle(); ++waits) { juce::Thread::sleep(10); }
@@ -128,8 +152,7 @@ public:
             settle();
             expect(bake.full() && !bake.complete() && !bake.wantsMore());
             expect(baked(0) && baked(.5) && !baked(19));
-            // Let go of only once nothing can be looking at it, so a little over for a while.
-            expect(motion::hidden::FrameMemory::used() - before < 9 << 20, juce::String(motion::hidden::FrameMemory::used() - before));
+            expect(bake.bytes() > std::size_t {4} << 20 && bake.bytes() < std::size_t {7} << 20, juce::String(static_cast<juce::int64>(bake.bytes())));
             const auto* held = bake.readFrame(0);
             bake.focusOn(bake.frameOf(15));
             expect(bake.wantsMore());
@@ -142,6 +165,20 @@ public:
             settle();
             expect(baked(8) && !baked(0), "what was left behind goes");
             expect(held != nullptr && held->drawings.size() > 0 && held->drawings.front().clip < prepared.clips.size(), "but not one still being drawn");
+            // An edit that changes nothing drawn takes over what is baked, though that fills it.
+            const motion::PreparedComposition edited(project);
+            edited.hiddenLines->budget = bake.budget;
+            const auto* was = bake.at(8);
+            edited.hiddenLines->inherit(bake);
+            baker.start(edited.hiddenLines, 48000, bake.frameOf(8));
+            settle();
+            expect(was != nullptr && edited.hiddenLines->at(8) == was);
+            // With no room at all, what is looked at is still baked.
+            const motion::PreparedComposition tight(project);
+            tight.hiddenLines->budget = 1;
+            baker.start(tight.hiddenLines, 48000, tight.hiddenLines->frameOf(3));
+            settle();
+            expect(tight.hiddenLines->at(3) != nullptr && !tight.hiddenLines->wantsMore());
         }
 
         beginTest("A long export, a stretch at a time, is the same as one worked out whole");

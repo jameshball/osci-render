@@ -135,7 +135,8 @@ public:
     const motion::PreparedComposition* preparedComposition() const { return prepared.get(); }
     std::function<void()> onPrepared;
     void preview(const motion::Project& project);
-    // The song has been listened to: shapes made from it can stand up.
+    // More of the song may be worked out: shapes made from it that were waiting
+    // for it can stand up.
     void soundHeard();
 
     void paint(juce::Graphics& g) override;

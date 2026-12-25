@@ -797,7 +797,7 @@ private:
     // while one runs.
     juce::String exportTask;
     juce::String lastPreparationError;
-    std::uint64_t shownLoudnessRevision = 0;
+    std::uint64_t shownLoudnessRevision = 0, shownPlayingRevision = 0;
 
     MainMenuBarModel menus;
     osci::PanelHeader viewportHeader;

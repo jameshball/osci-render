@@ -701,7 +701,8 @@ void MotionEditor::timerCallback() {
                 line.add("baking");
                 details.add("Baking " + juce::String(static_cast<juce::int64>(*remaining)) + (*remaining == 1 ? " frame" : " frames") + " (" + baked.joinIntoString(", ") + "), from the playhead on; a frame not yet baked draws every line");
             } else {
-                details.add("Every frame baked: " + baked.joinIntoString(", "));
+                const auto bake = processor.hiddenLineBake();
+                details.add((bake != nullptr && bake->full() ? "The frames around the playhead are baked: " : "Every frame baked: ") + baked.joinIntoString(", "));
             }
         }
         statusBar.setWebcamsOn(static_cast<int>(processor.textureInputs().webcamsOn().size()));
@@ -712,9 +713,10 @@ void MotionEditor::timerCallback() {
     // The Graph draws a loudness modulator's Result from what playback prepared.
     if (processor.soundtrackLoudnessRevision() != shownLoudnessRevision) {
         shownLoudnessRevision = processor.soundtrackLoudnessRevision();
-        composition.soundHeard();
         if (curveEditor.isVisible()) { curveEditor.repaint(); }
     }
+    // Making it worked out how high shapes made from the song stand.
+    if (std::exchange(shownPlayingRevision, processor.playingRevision()) != processor.playingRevision()) { composition.soundHeard(); }
     processor.followPlayhead();
     assetLibrary.updateLiveStatus();
     const auto restoreError = processor.takeRestoreError();

@@ -80,8 +80,10 @@ inline Heights heightsFrom(const sound::Spectrum& spectrum, const std::vector<fl
 
 // The last few worked out are kept: every edit asks again. `fall`: how long one
 // takes to go most of the way down, at a clip's own time, which `clock` finds.
-// With `wait` false, null when they have yet to be.
-inline std::shared_ptr<const Heights> heightsOf(const std::shared_ptr<const sound::Spectrum>& spectrum, const Curve& fall, const PropertySpec& spec, const ClipTiming& clock, bool wait) {
+// With `wait` false, others of the same song when they have yet to be, if any
+// are, and `exact` is false.
+inline std::shared_ptr<const Heights> heightsOf(const std::shared_ptr<const sound::Spectrum>& spectrum, const Curve& fall, const PropertySpec& spec, const ClipTiming& clock, bool wait, bool* exact = nullptr) {
+    if (exact != nullptr) { *exact = true; }
     if (spectrum == nullptr) { return nullptr; }
     const auto frames = spectrum->frames / static_cast<std::size_t>(sound::rate / Heights::rate);
     const auto keepsAt = [&](double time) { return static_cast<float>(std::exp(-1 / Heights::rate / std::max(.01, spec.clamp(fall.evaluate(clock.localTime(time)))))); };
@@ -107,17 +109,24 @@ inline std::shared_ptr<const Heights> heightsOf(const std::shared_ptr<const soun
     static std::atomic<std::uint64_t> serials {0};
     {
         const juce::SpinLock::ScopedLockType lock(guard);
-        for (const auto& made : kept) {
-            if (made.key == key && made.from.lock() == spectrum) { return made.heights; }
+        const auto found = std::find_if(kept.begin(), kept.end(), [&](const auto& made) { return made.key == key && made.from.lock() == spectrum; });
+        if (found != kept.end()) {
+            // The last used go last.
+            std::rotate(found, found + 1, kept.end());
+            return kept.back().heights;
+        }
+        if (!wait) {
+            if (exact != nullptr) { *exact = false; }
+            const auto other = std::find_if(kept.rbegin(), kept.rend(), [&](const auto& made) { return made.from.lock() == spectrum; });
+            return other != kept.rend() ? other->heights : nullptr;
         }
     }
-    if (!wait) { return nullptr; }
     if (steady) { keeps.assign(frames, keepsAt(0)); }
     auto heights = std::make_shared<Heights>(heightsFrom(*spectrum, keeps, std::max(1, juce::SystemStats::getNumCpus() - 2)));
     heights->serial = ++serials;
     Made released;
     const juce::SpinLock::ScopedLockType lock(guard);
-    if (kept.size() >= 6) {
+    if (kept.size() >= 24) {
         released = std::move(kept.front());
         kept.erase(kept.begin());
     }
@@ -147,6 +156,8 @@ struct Shape {
     // Song seconds to its clip's own, where its parameters are.
     ClipTiming clock;
     std::shared_ptr<const Heights> heights;
+    // Heights for another Fall, until these are worked out.
+    bool standsIn = false;
 
     double value(std::size_t index, double local) const { return specs[index].clamp(parameters[index].evaluate(local)); }
     double height(double time, double pitch) const { return heights != nullptr ? heights->at(time, pitch) : 0.0; }
@@ -265,18 +276,24 @@ private:
     TimeCache<Place> places;
 };
 
-// The most there are of it at once: along, and back.
-inline std::array<int, 2> mostOf(const Shape& shape, double from, double to) {
+// The most there are of it at once: along, and back. `room`: how many in all.
+inline std::array<int, 2> mostOf(const Shape& shape, int room = mostBars) {
     const auto most = [&](std::size_t index) {
         double found = 1;
         const auto& curve = shape.parameters[index];
-        const auto steps = curve.steady() ? 0 : static_cast<int>(std::min(4000.0, std::ceil((to - from) * 30)));
-        for (int step = 0; step <= steps; ++step) { found = std::max(found, shape.value(index, steps == 0 ? from : from + (to - from) * step / steps)); }
+        if (curve.steady()) { return static_cast<int>(std::lround(std::max(found, shape.value(index, 0)))); }
+        // Driven, it may be anything; keyed, a curve can pass its keys on the way.
+        if (curve.linked() || curve.drivers != nullptr) { return static_cast<int>(std::lround(shape.specs[index].maximum)); }
+        const auto& keys = curve.keyframes();
+        for (std::size_t key = 0; key < keys.size(); ++key) {
+            found = std::max(found, shape.value(index, keys[key].time));
+            for (int step = 1; step < 16 && key + 1 < keys.size(); ++step) { found = std::max(found, shape.value(index, keys[key].time + (keys[key + 1].time - keys[key].time) * step / 16)); }
+        }
         return static_cast<int>(std::lround(found));
     };
-    if (shape.kind != GeneratorKind::bars) { return {1, most(0) + 1}; }
-    const auto bars = most(0);
-    return {bars, std::clamp(most(6), 1, std::max(1, mostBars / bars))};
+    if (shape.kind != GeneratorKind::bars) { return {1, std::clamp(most(0) + 1, 1, room)}; }
+    const auto bars = std::min(most(0), room);
+    return {bars, std::clamp(most(6), 1, std::max(1, room / bars))};
 }
 
 // What every block is drawn as: 1 each way, standing on the ground.

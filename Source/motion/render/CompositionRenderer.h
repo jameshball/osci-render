@@ -299,8 +299,9 @@ struct PreparedComposition {
                     const auto wait = purpose != CompositionPurpose::editorGeometry;
                     if (loudness.spectrum == nullptr) { loudness.spectrum = Heard::all().spectrum(soundtrack, duration, cancel, wait); }
                     const auto fall = parameters.size() - 1;
-                    auto heights = music::heightsOf(loudness.spectrum, parameters[fall], generator->parameters[fall], item.clock, wait);
-                    played = std::make_shared<const music::Shape>(music::Shape {generator->kind, generator->parameters, parameters, item.clock, std::move(heights)});
+                    bool exact = true;
+                    auto heights = music::heightsOf(loudness.spectrum, parameters[fall], generator->parameters[fall], item.clock, wait, &exact);
+                    played = std::make_shared<const music::Shape>(music::Shape {generator->kind, generator->parameters, parameters, item.clock, std::move(heights), !exact || loudness.spectrum == nullptr});
                     item.source = generator->kind == GeneratorKind::bars ? music::block() : music::ridge();
                 } else {
                     item.source = generator::clipSource(*generator, steady ? 0.0 : contentEnd, project.frameRate, [&](double seconds) {
@@ -424,21 +425,6 @@ struct PreparedComposition {
                     addWhole(std::move(line));
                 }
             };
-            // A shape made from the soundtrack is a clip for each block or ridge.
-            const auto addParts = [&](PreparedClip&& made) {
-                if (played == nullptr) {
-                    addClip(std::move(made));
-                    return;
-                }
-                const auto most = music::mostOf(*played, made.localTime(made.start), made.localTime(made.end));
-                for (int row = 0; row < most[1]; ++row) {
-                    for (int index = 0; index < most[0]; ++index) {
-                        auto part = made;
-                        part.music.emplace(played, index, row);
-                        addClip(std::move(part));
-                    }
-                }
-            };
             // One clip for each copy the effects on it make together, the
             // first (copy 0 of each) first: a clip with none is one.
             std::vector<int> counts;
@@ -450,6 +436,22 @@ struct PreparedComposition {
                 count = std::max(1, std::min(count, maximumCopiesOfClip / total));
                 total *= count;
             }
+            // A shape made from the soundtrack is a clip for each block or ridge.
+            const auto addParts = [&](PreparedClip&& made) {
+                if (played == nullptr) {
+                    addClip(std::move(made));
+                    return;
+                }
+                // Fewer rows of each, the more copies there are.
+                const auto most = music::mostOf(*played, std::max(1, music::mostBars / std::max(1, total)));
+                for (int row = 0; row < most[1]; ++row) {
+                    for (int index = 0; index < most[0]; ++index) {
+                        auto part = made;
+                        part.music.emplace(played, index, row);
+                        addClip(std::move(part));
+                    }
+                }
+            };
             if (total <= 1) {
                 addParts(std::move(item));
                 return;

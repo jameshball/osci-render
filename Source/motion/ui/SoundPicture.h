@@ -128,21 +128,6 @@ private:
         return trace;
     }
 
-    // Whether two versions of a project share everything that makes its sound:
-    // an edit copies only the tracks it changes.
-    static bool soundsTheSame(const Project& a, const Project& b) {
-        if (a.duration != b.duration || a.bpm != b.bpm || a.tempoChanges != b.tempoChanges || a.definitions != b.definitions || a.assets != b.assets) { return false; }
-        const auto heardIn = [](const Project& project) {
-            std::vector<const Track*> tracks;
-            for (const auto& track : project.tracks) {
-                // A clip of another composition brings its sound with it.
-                if (track.kind == TrackKind::audio || !project.definitions.empty()) { tracks.push_back(&track); }
-            }
-            return tracks;
-        };
-        return heardIn(a) == heardIn(b);
-    }
-
     // Hears the soundtrack again once the project has changed, and then only
     // if its sound has: off the message thread, one at a time.
     void listen() {
@@ -151,9 +136,10 @@ private:
         if (revision == heardRevision) { return; }
         heardRevision = revision;
         const auto& project = processor.document.project();
-        if (heardProject != nullptr && soundsTheSame(*heardProject, project)) { return; }
-        // Kept, so what an edit left as it was can be told by where it is.
-        heardProject = std::make_shared<const Project>(project);
+        const PreparedSoundtrack playing(project);
+        const auto sounds = std::pair(playing.fingerprint(), project.duration);
+        if (sounds == heardSound) { return; }
+        heardSound = sounds;
         const auto hasSound = std::any_of(project.tracks.begin(), project.tracks.end(), [](const auto& track) { return track.kind == TrackKind::audio && !track.clips.empty(); });
         if (!hasSound && project.definitions.empty()) {
             heard.reset();
@@ -163,7 +149,7 @@ private:
         }
         listening = true;
         const juce::Component::SafePointer<SoundPicture> owner(this);
-        const auto started = juce::Thread::launch([owner, stop = cancel, project = heardProject] {
+        const auto started = juce::Thread::launch([owner, stop = cancel, project = std::make_shared<const Project>(project)] {
             const PreparedSoundtrack soundtrack(*project, stop.get());
             auto made = std::make_shared<SoundtrackEnvelopes>(everythingHeard(soundtrack, project->duration, stop.get()));
             // All but its loudest hundredth: one crash would dim the rest.
@@ -189,7 +175,7 @@ private:
     MotionProcessor& processor;
     Modulation shape;
     std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
-    std::shared_ptr<const Project> heardProject;
+    std::pair<std::uint64_t, double> heardSound {0, -1};
     std::shared_ptr<const SoundtrackEnvelopes> heard;
     std::shared_ptr<const SoundtrackEnvelope> trace;
     std::pair<std::uint64_t, std::uint64_t> heardRevision {~std::uint64_t {0}, 0};

@@ -103,6 +103,8 @@ public:
     // composition built it, for the Graph; the count moves when it changes.
     const motion::SoundtrackEnvelopes& soundtrackLoudness() const { return loudness; }
     std::uint64_t soundtrackLoudnessRevision() const { return loudnessRevision; }
+    // Goes up with each version of the project that is ready to play.
+    std::uint64_t playingRevision() const { return acceptedPreparationRevision; }
     // Message thread: prepares `project` for playback off the audio thread.
     // Editors pass transient previews this way too; saved state is untouched.
     void prepareComposition(const motion::Project& project);
