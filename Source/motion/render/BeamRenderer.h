@@ -94,7 +94,7 @@ public:
     // Allocates once; sampling and planning never allocate.
     BeamRenderer() : segments(std::make_unique<std::array<Segment, maximumSegments>>()), layers(std::make_unique<std::array<Layer, maximumLayers>>()) {}
 
-    void reset() { planned = false; }
+    void reset() { visitedCount = 0; planned = false; }
     // Before the render thread uses it: a streamed frame that isn't in memory
     // is never waited for, nor memory for one asked for.
     void playLive() {
@@ -426,8 +426,10 @@ private:
         }
         const auto timing = timingFor(composition.scope, rate);
         const auto dwell = timing.dwell, settle = timing.settle;
-        order();
-        improveOrder();
+        const auto follows = keepOrder(composition);
+        if (!follows) { order(); }
+        improveOrder(follows ? steadiness : 1.0e-9);
+        rememberOrder(composition);
         // Each layer's floor: the samples its complete strokes need. When the
         // floors do not all fit, the layer needing the most makes do with its
         // strokes' ends alone, and so on until the rest fit; past that, the
@@ -651,6 +653,68 @@ private:
         hold(entryOf(0), end - cursor, 0);
     }
 
+    // What is drawn last in a frame has faded least, so looks brightest. Were
+    // the order worked out afresh for each, layers that move would change places
+    // whenever two ways round were about as long, and flicker. So a plan that
+    // follows on from the last keeps its order, unless another is shorter by
+    // more than this (the frame spans 2). A plan that doesn't is a function of
+    // its moment alone.
+    static constexpr double steadiness = .1;
+    struct Visited {
+        const PreparedClip* clip = nullptr;
+        bool world = false, yields = false, reversed = false;
+    };
+    // Puts the layers in the last plan's order, and those new to it where they
+    // are nearest. False when this doesn't follow on from it.
+    bool keepOrder(const PreparedComposition& composition) {
+        const auto since = planTime - visitedTime;
+        if (visitedCount < 2 || visitedComposition != composition.publicationRevision || visitedClips != composition.clips.data() || !(since > 0 && since < .1)) { return false; }
+        auto& items = *layers;
+        reversedFlags.fill(false);
+        std::size_t placed = 0;
+        for (std::size_t index = 0; index < visitedCount && placed < layerCount; ++index) {
+            const auto& last = visited[index];
+            for (auto candidate = placed; candidate < layerCount; ++candidate) {
+                const auto& item = items[candidate];
+                if (item.clip != last.clip || item.world != last.world || item.yields != last.yields) { continue; }
+                std::swap(items[placed], items[candidate]);
+                reversedFlags[placed++] = last.reversed;
+                break;
+            }
+        }
+        if (placed == 0) { return false; }
+        for (; placed < layerCount; ++placed) {
+            const auto fresh = items[placed];
+            auto best = placed;
+            auto least = std::numeric_limits<double>::infinity();
+            for (std::size_t before = 1; before <= placed; ++before) {
+                const auto from = exitOf(before - 1), to = before < placed ? entryOf(before) : entryOf(0);
+                const auto longer = distance(from, fresh.start) + distance(fresh.end, to) - distance(from, to);
+                if (longer < least) {
+                    least = longer;
+                    best = before;
+                }
+            }
+            for (auto index = placed; index > best; --index) {
+                items[index] = items[index - 1];
+                reversedFlags[index] = reversedFlags[index - 1];
+            }
+            items[best] = fresh;
+            reversedFlags[best] = false;
+        }
+        return true;
+    }
+    void rememberOrder(const PreparedComposition& composition) {
+        visitedCount = layerCount;
+        visitedTime = planTime;
+        visitedComposition = composition.publicationRevision;
+        visitedClips = composition.clips.data();
+        for (std::size_t index = 0; index < layerCount; ++index) {
+            const auto& item = (*layers)[index];
+            visited[index] = {item.clip, item.world, item.yields, reversedFlags[index]};
+        }
+    }
+
     // Greedy nearest-neighbour order from the first layer, allowing either
     // traversal direction. Deterministic for a given plan.
     void order() {
@@ -687,7 +751,8 @@ private:
     // layer. The first layer stays first, improving moves are taken in scan
     // order and work is capped, so the tour is a deterministic function of the
     // greedy order, never longer than it, at bounded cost. Allocates nothing.
-    void improveOrder() {
+    // `least`: how much shorter a move must make it to be worth it.
+    void improveOrder(double least) {
         if (!improving || layerCount < 2) { return; }
         for (std::size_t i = 0; i < layerCount; ++i) {
             const auto entry = entryOf(i), exit = exitOf(i);
@@ -707,7 +772,7 @@ private:
                     const auto& after = ends[j + 1 == layerCount ? 0 : j + 1];
                     const auto change = distance(before.exitX, before.exitY, last.exitX, last.exitY) + distance(first.entryX, first.entryY, after.entryX, after.entryY)
                         - removed - distance(last.exitX, last.exitY, after.entryX, after.entryY);
-                    if (change < -1.0e-9) {
+                    if (change < -least) {
                         reverse(i, j);
                         work += static_cast<std::int64_t>(j - i + 1);
                         improved = true;
@@ -848,6 +913,12 @@ private:
     std::unique_ptr<std::array<Segment, maximumSegments>> segments;
     std::unique_ptr<std::array<Layer, maximumLayers>> layers;
     std::array<bool, maximumLayers> reversedFlags{};
+    // The last plan's order.
+    std::array<Visited, maximumLayers> visited {};
+    std::size_t visitedCount = 0;
+    double visitedTime = 0;
+    std::uint64_t visitedComposition = 0;
+    const PreparedClip* visitedClips = nullptr;
     // Entry and exit of each ordered layer while the tour is improved.
     struct Ends { double entryX, entryY, exitX, exitY; };
     std::array<Ends, maximumLayers> ends{};

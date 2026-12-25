@@ -764,6 +764,63 @@ public:
             logMessage("20 animated layers, 1 s at 192 kHz: " + juce::String(seconds * 1000, 1) + " ms (" + juce::String(seconds * 100, 2) + "% of realtime)");
         }
 
+        beginTest("Things that move are drawn in the same order from frame to frame, so none flickers");
+        {
+            // Two dozen short lines drifting past each other.
+            std::mt19937 random(11);
+            const auto uniform = [&random] { return static_cast<double>(random() % 20001) / 10000.0 - 1.0; };
+            std::vector<Layer> layers;
+            for (int i = 0; i < 24; ++i) { layers.push_back({polygon(static_cast<motion::Id>(i + 1), {{0, 0}, {.05f, .02f}}, false), 0, 0}); }
+            auto moving = project(layers);
+            for (std::size_t track = 0; track < moving.tracks.size(); ++track) {
+                for (auto& clip : moving.tracks.change(track).clips) {
+                    for (const auto* axis : {"position.x", "position.y"}) {
+                        motion::Curve curve(0);
+                        const auto from = uniform() * .8;
+                        curve.setKey({0, from, motion::Interpolation::linear});
+                        curve.setKey({1, from + uniform() * .5, motion::Interpolation::linear});
+                        clip.properties[axis] = curve;
+                    }
+                }
+            }
+            const double rate = 192000;
+            const motion::PreparedComposition composition(moving, rate);
+            // How often one is drawn at quite another point of the frame than of the last.
+            const auto jumps = [&](bool afresh) {
+                motion::BeamRenderer beam;
+                std::vector<double> last(composition.clips.size(), -1);
+                int found = 0;
+                for (int cycle = 0; cycle < 50; ++cycle) {
+                    if (afresh) { beam.reset(); }
+                    const auto first = motion::BeamRenderer::cycleStart(cycle, rate, composition.beamRate), end = motion::BeamRenderer::cycleStart(cycle + 1, rate, composition.beamRate);
+                    std::vector<double> when(composition.clips.size(), -1);
+                    for (auto index = first; index < end; ++index) {
+                        const auto point = beam.sample(composition, static_cast<double>(index) / rate, index, rate, true, 1);
+                        if (!(point.g > .2f)) { continue; }
+                        std::size_t nearest = 0;
+                        auto least = 100.0;
+                        for (std::size_t clip = 0; clip < composition.clips.size(); ++clip) {
+                            const auto at = composition.projectPoint(composition.clips[clip].processPoint(osci::Point(.025f, .01f, 0), static_cast<double>(first) / rate), static_cast<double>(first) / rate);
+                            const auto away = std::hypot(at.x - point.x, at.y - point.y);
+                            if (away < least) {
+                                least = away;
+                                nearest = clip;
+                            }
+                        }
+                        if (when[nearest] < 0) { when[nearest] = static_cast<double>(index - first) / static_cast<double>(end - first); }
+                    }
+                    for (std::size_t clip = 0; clip < when.size(); ++clip) {
+                        if (last[clip] >= 0 && when[clip] >= 0 && std::abs(when[clip] - last[clip]) > .2) { ++found; }
+                    }
+                    last = when;
+                }
+                return found;
+            };
+            const auto afresh = jumps(true), kept = jumps(false);
+            logMessage("Drawn at another point of the frame: " + juce::String(afresh) + " times worked out afresh, " + juce::String(kept) + " kept");
+            expect(afresh > 40 && kept < afresh / 4);
+        }
+
         beginTest("Planning cost at the layer limit stays a small share of a cycle");
         {
             std::mt19937 random(5);
