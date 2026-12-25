@@ -560,8 +560,11 @@ juce::Result Document::makeCompositionUnique(Id clipId, Id& definitionId) {
     for (const auto& track : copy->tracks) {
         if (track.group != 0 && !groups.contains(track.group)) { return juce::Result::fail("Invalid composition group reference."); }
     }
+    std::map<Id, Id> tracks;
     copy->tracks.changeAll([&](Track& track) {
+        const auto old = track.id;
         track.id = ++highest;
+        tracks.emplace(old, track.id);
         renumber(track.effects, highest, owners);
         if (track.group != 0) { track.group = groups.at(track.group); }
         for (auto& clip : track.clips) {
@@ -587,6 +590,7 @@ juce::Result Document::makeCompositionUnique(Id clipId, Id& definitionId) {
         const auto old = modulator.id;
         modulator.id = ++highest;
         modulators.emplace(old, modulator.id);
+        listenInstead(modulator, tracks);
     }
     for (auto& route : copy->routes) {
         route.id = ++highest;
@@ -789,8 +793,11 @@ juce::Result Document::createComposition(const std::vector<Id>& clipIds, juce::S
         definition->groups.push_back(std::move(copy));
     }
     for (auto& group : definition->groups) { if (group.parent != 0) { group.parent = groupIds.at(group.parent); } }
+    std::map<Id, Id> tracks;
     definition->tracks.changeAll([&](Track& track) {
+        const auto old = track.id;
         track.id = ++highest;
+        tracks.emplace(old, track.id);
         if (track.group != 0) { track.group = groupIds.at(track.group); }
         renumber(track.effects, highest, copies);
     });
@@ -854,6 +861,11 @@ juce::Result Document::createComposition(const std::vector<Id>& clipIds, juce::S
         if (track.clips.empty()) { emptiedTracks.insert(track.id); }
     });
     candidate.tracks.eraseIf([&](const Track& track) { return emptiedTracks.contains(track.id); });
+    // What listens to a track that moved inside whole follows it there.
+    std::erase_if(tracks, [&](const auto& moved) { return !emptiedTracks.contains(moved.first); });
+    for (auto* modulators : {&candidate.modulators, &definition->modulators}) {
+        for (auto& modulator : *modulators) { listenInstead(modulator, tracks); }
+    }
     // Prune only ancestors emptied by this operation, retaining unrelated empty
     // tracks/groups and any partial group still containing unselected material.
     for (;;) {

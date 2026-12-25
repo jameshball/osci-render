@@ -21,6 +21,8 @@ public:
 
     void show(const Modulation& next) {
         const auto changed = shape != next;
+        // Another track is another sound to hear, in the same project.
+        if (shape.track != next.track) { heardRevision = notHeard; }
         shape = next;
         if (changed) { trace.reset(); }
         listen();
@@ -140,7 +142,7 @@ private:
         if (revision == heardRevision) { return; }
         heardRevision = revision;
         const auto& project = processor.document.project();
-        const PreparedSoundtrack playing(project);
+        const PreparedSoundtrack playing(project, nullptr, shape.track);
         const auto sounds = std::pair(playing.fingerprint(), project.duration);
         if (sounds == heardSound) { return; }
         heardSound = sounds;
@@ -153,8 +155,8 @@ private:
         }
         listening = true;
         const juce::Component::SafePointer<SoundPicture> owner(this);
-        const auto started = juce::Thread::launch([owner, stop = cancel, project = std::make_shared<const Project>(project)] {
-            const PreparedSoundtrack soundtrack(*project, stop.get());
+        const auto started = juce::Thread::launch([owner, stop = cancel, project = std::make_shared<const Project>(project), track = shape.track] {
+            const PreparedSoundtrack soundtrack(*project, stop.get(), track);
             auto made = std::make_shared<SoundtrackEnvelopes>(everythingHeard(soundtrack, project->duration, stop.get()));
             // All but its loudest hundredth: one crash would dim the rest.
             float loud = 0;
@@ -182,7 +184,8 @@ private:
     std::pair<std::uint64_t, double> heardSound {0, -1};
     std::shared_ptr<const SoundtrackEnvelopes> heard;
     std::shared_ptr<const SoundtrackEnvelope> trace;
-    std::pair<std::uint64_t, std::uint64_t> heardRevision {~std::uint64_t {0}, 0};
+    static constexpr std::pair<std::uint64_t, std::uint64_t> notHeard {~std::uint64_t {0}, 0};
+    std::pair<std::uint64_t, std::uint64_t> heardRevision = notHeard;
     bool listening = false, nothingHits = false;
     float loudest = 0;
     double shownAt = -1;

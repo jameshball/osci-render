@@ -90,8 +90,8 @@ struct PreparedComposition {
         // Editor geometry is rebuilt during drags; loudness modulation only
         // matters to the signal (and what bakes it), so the envelope is built
         // there alone.
-        PreparedDrivers drivers([this, cancel, purpose](const Modulation& shape) -> std::shared_ptr<const SoundtrackEnvelope> {
-            return purpose != CompositionPurpose::editorGeometry ? musicFor(shape, cancel) : nullptr;
+        PreparedDrivers drivers([this, &project, cancel, purpose](const Modulation& shape) -> std::shared_ptr<const SoundtrackEnvelope> {
+            return purpose != CompositionPurpose::editorGeometry ? musicFor(shape, project, cancel) : nullptr;
         });
         const ClipTiming mainClock(0, project.duration);
         drivers.driveEffects(effects, project.effects, project, mainClock);
@@ -199,13 +199,14 @@ struct PreparedComposition {
         };
         // What the music's hits give, in the editor's shapes only once the song
         // has been listened to.
-        const auto hitsOf = [this, cancel, purpose](const Modulation& shape) -> std::shared_ptr<const SoundtrackEnvelope> {
+        const auto hitsOf = [this, &project, cancel, purpose](const Modulation& shape) -> std::shared_ptr<const SoundtrackEnvelope> {
             if (purpose == CompositionPurpose::editorGeometry) {
                 if (shape.follows == MusicFollows::loudness) { return nullptr; }
-                if (loudness.spectrum == nullptr) { loudness.spectrum = Heard::all().spectrum(soundtrack, duration, cancel, false); }
-                if (loudness.spectrum == nullptr) { return nullptr; }
+                auto [sound, heard] = listeningTo(shape.track, project, cancel);
+                if (heard.spectrum == nullptr) { heard.spectrum = Heard::all().spectrum(sound, duration, cancel, false); }
+                if (heard.spectrum == nullptr) { return nullptr; }
             }
-            return musicFor(shape, cancel);
+            return musicFor(shape, project, cancel);
         };
         // Particles are as many as the hits make them wherever they are drawn.
         PreparedDrivers born(hitsOf);
@@ -220,7 +221,7 @@ struct PreparedComposition {
             for (const auto* modulator : modulators) {
                 const auto music = hitsOf(modulator->shape);
                 if (music == nullptr) {
-                    if (heard != nullptr) { *heard = soundtrack.silent(); }
+                    if (heard != nullptr) { *heard = listeningTo(modulator->shape.track, project, cancel).sound.silent(); }
                     continue;
                 }
                 for (const auto hit : music->hits) {
@@ -802,16 +803,29 @@ public:
 private:
     // What a Music modulator gives: how loud its part of the soundtrack is, or
     // a jump at each hit in it.
-    std::shared_ptr<const SoundtrackEnvelope> musicFor(const Modulation& shape, const std::atomic<bool>* cancel) {
+    std::shared_ptr<const SoundtrackEnvelope> musicFor(const Modulation& shape, const Project& project, const std::atomic<bool>* cancel) {
         const auto band = static_cast<std::size_t>(shape.band);
+        auto [sound, heard] = listeningTo(shape.track, project, cancel);
         if (shape.follows != MusicFollows::loudness) {
-            if (loudness.spectrum == nullptr) { loudness.spectrum = Heard::all().spectrum(soundtrack, duration, cancel); }
-        } else if (loudness[band] == nullptr) {
-            loudness[band] = Heard::all().loudness(soundtrack, duration, shape.band, cancel);
+            if (heard.spectrum == nullptr) { heard.spectrum = Heard::all().spectrum(sound, duration, cancel); }
+        } else if (heard[band] == nullptr) {
+            heard[band] = Heard::all().loudness(sound, duration, shape.band, cancel);
         }
-        return musicEnvelope(loudness, shape);
+        return musicEnvelope(heard, shape);
+    }
+    // All that plays, or one track by itself, and what has been heard of it.
+    struct Listening {
+        const PreparedSoundtrack& sound;
+        SoundtrackEnvelopes& heard;
+    };
+    Listening listeningTo(Id track, const Project& project, const std::atomic<bool>* cancel) {
+        if (track == 0) { return {soundtrack, loudness}; }
+        const auto found = byThemselves.find(track);
+        auto& alone = found != byThemselves.end() ? found->second : byThemselves.emplace(track, std::pair(PreparedSoundtrack(project, cancel, track), SoundtrackEnvelopes {})).first->second;
+        return {alone.first, alone.second};
     }
     SoundtrackEnvelopes loudness;
+    std::map<Id, std::pair<PreparedSoundtrack, SoundtrackEnvelopes>> byThemselves;
     struct PreparedCameraCut {
         double start, end;
         std::size_t cameraIndex;

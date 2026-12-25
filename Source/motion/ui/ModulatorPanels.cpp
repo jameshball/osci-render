@@ -161,6 +161,20 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
         content.addAndMakeVisible(chip);
     }
     beatsChip.setTooltip("Beats per cycle, following the tempo");
+    listensTitle.setText("Listens to", juce::dontSendNotification);
+    listensTitle.setFont(motion::style::caption());
+    listensTitle.setColour(juce::Label::textColourId, osci::Colours::textMuted());
+    content.addAndMakeVisible(listensTitle);
+    listensTo.setName("Listens to");
+    listensTo.setTitle("Listens to");
+    listensTo.setJustificationType(juce::Justification::centredRight);
+    listensTo.setTooltip("Everything you hear, or one track by itself. A track you've muted still counts");
+    listensTo.onChange = [this] {
+        const auto index = listensTo.getSelectedId() - 2;
+        const auto track = index >= 0 && index < static_cast<int>(listed.size()) ? listed[static_cast<std::size_t>(index)].first : motion::Id(0);
+        reshape([track](auto& modulator) { modulator.shape.track = track; });
+    };
+    content.addAndMakeVisible(listensTo);
     follows.setTooltip("Loudness: how loud it is, moment to moment. Hits: a jump each time something hits, falling away after it. Steps: on by the amount at each hit, and staying there");
     follows.onChange = [this](int index) { reshape([index](auto& modulator) { modulator.shape.follows = static_cast<motion::MusicFollows>(index); }); };
     content.addAndMakeVisible(follows);
@@ -238,6 +252,22 @@ void MotionModulatorLibrary::refresh() {
     rate.setVisible(oscillator);
     phase.setVisible(oscillator && showMore);
     seed.setVisible(noise && showMore);
+    // With one song there's nothing to choose between.
+    const auto tracks = soundtrack ? motion::audioTracks(project) : decltype(listed)();
+    const auto choice = soundtrack && (tracks.size() > 1 || modulator->shape.track != 0);
+    listensTitle.setVisible(choice);
+    listensTo.setVisible(choice);
+    if (choice) {
+        if (tracks != listed || listensTo.getNumItems() == 0) {
+            listed = tracks;
+            listensTo.clear(juce::dontSendNotification);
+            listensTo.addItem("All the music", 1);
+            listensTo.addSeparator();
+            for (std::size_t index = 0; index < listed.size(); ++index) { listensTo.addItem(juce::String(listed[index].second), static_cast<int>(index) + 2); }
+        }
+        const auto at = std::find_if(listed.begin(), listed.end(), [modulator](const auto& item) { return item.first == modulator->shape.track; });
+        listensTo.setSelectedId(at == listed.end() ? 1 : static_cast<int>(at - listed.begin()) + 2, juce::dontSendNotification);
+    }
     follows.setVisible(soundtrack);
     sound.setVisible(soundtrack);
     sensitivity.setVisible(soundtrack && modulator->shape.follows != motion::MusicFollows::loudness);
@@ -291,6 +321,12 @@ void MotionModulatorLibrary::resized() {
                 shapes[index]->setBounds(area.getX() + column * each, area.getY() + line * 30, index + 1 == shapes.size() ? 2 * each - 2 : each - 2, 28);
             }
             area.removeFromTop(60);
+            area.removeFromTop(motion::style::gap);
+        }
+        if (listensTo.isVisible()) {
+            auto row = area.removeFromTop(motion::style::controlHeight);
+            listensTitle.setBounds(row.removeFromLeft(62));
+            listensTo.setBounds(row);
             area.removeFromTop(motion::style::gap);
         }
         if (follows.isVisible()) {
@@ -423,12 +459,17 @@ void MotionModulatorLibrary::setKind(std::size_t index) {
 void MotionModulatorLibrary::reshape(const std::function<void(motion::Modulator&)>& update) {
     const auto* modulator = current();
     if (modulator == nullptr) { return; }
+    const auto& project = processor.document.project();
     const auto oldBase = motion::ui::modulatorKindName(*modulator).toStdString();
+    const auto unnamed = motion::ui::hasStartingName(project, *modulator);
+    const auto track = modulator->shape.track;
     const auto untouched = modulator->shape.waveform != motion::ModulationWaveform::soundtrack || modulator->shape.fall == motion::ui::startingFall(modulator->shape.follows);
     change([&](auto& edited) {
         update(edited);
         if (untouched) { edited.shape.fall = motion::ui::startingFall(edited.shape.follows); }
-        if (edited.name.rfind(oldBase + " ", 0) == 0) { edited.name = motion::ui::modulatorKindName(edited).toStdString() + edited.name.substr(oldBase.size()); }
+        if (unnamed && (track != 0 || edited.shape.track != 0)) {
+            edited.name = motion::ui::startingName(project, edited);
+        } else if (edited.name.rfind(oldBase + " ", 0) == 0) { edited.name = motion::ui::modulatorKindName(edited).toStdString() + edited.name.substr(oldBase.size()); }
     });
 }
 

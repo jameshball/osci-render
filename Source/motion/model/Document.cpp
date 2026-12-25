@@ -294,7 +294,9 @@ void Document::apply(Project value, bool revises) {
 Project Document::finished(Project view) const {
     pruneReferences(view);
     view.clampLoop();
-    return mergeScope(std::move(view));
+    auto whole = mergeScope(std::move(view));
+    pruneListening(whole);
+    return whole;
 }
 
 void Document::record(const juce::String& label, Project view, bool joinPrevious) {
@@ -339,6 +341,7 @@ void Document::editProject(juce::String label, std::function<void(Project&)> ope
     auto after = state;
     operation(after);
     after.clampLoop();
+    pruneListening(after);
     undo.beginNewTransaction(label);
     if (onUndoStep) { onUndoStep(); }
     auto from = previewBase.has_value() ? std::move(*previewBase) : state;

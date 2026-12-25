@@ -136,22 +136,50 @@ inline juce::String modulatorKindName(const Modulator& modulator) {
     return "LFO";
 }
 
+// The name of the one track of sound it listens to, or nothing for all of it.
+// One named for its file goes without its ".wav".
+inline juce::String trackListenedTo(const Project& project, const Modulation& shape) {
+    if (shape.waveform != ModulationWaveform::soundtrack || shape.track == 0) { return {}; }
+    const auto tracks = audioTracks(project);
+    const auto found = std::find_if(tracks.begin(), tracks.end(), [&shape](const auto& item) { return item.first == shape.track; });
+    if (found == tracks.end()) { return {}; }
+    const juce::String named(found->second);
+    const auto dot = named.lastIndexOfChar('.');
+    return (dot > 0 && osci::files::isAudio(named.substring(dot)) ? named.substring(0, dot) : named).substring(0, 40);
+}
+
 // How long what follows the music takes to fall to begin with: loudness
 // gently, so what it moves doesn't tremble; a hit quickly.
 inline double startingFall(MusicFollows follows) { return follows == MusicFollows::loudness ? .6 : .28; }
 
 // A new modulator of `waveform`, named for its kind and numbered past the
 // project's others ("LFO 2").
+// The name a modulator starts with, numbered after the first of it; one that
+// listens to one track is named for that.
+inline std::string startingName(const Project& project, const Modulator& modulator) {
+    const auto taken = [&](const std::string& name) { return std::any_of(project.modulators.begin(), project.modulators.end(), [&](const auto& item) { return item.id != modulator.id && item.name == name; }); };
+    const auto track = trackListenedTo(project, modulator.shape);
+    const auto base = track.isNotEmpty() ? track.toStdString() : modulatorKindName(modulator).toStdString();
+    if (track.isNotEmpty() && !taken(base)) { return base; }
+    for (int number = track.isNotEmpty() ? 2 : 1;; ++number) {
+        const auto name = base + " " + std::to_string(number);
+        if (!taken(name)) { return name; }
+    }
+}
+// Whether it still has such a name, rather than one it was given.
+inline bool hasStartingName(const Project& project, const Modulator& modulator) {
+    const auto track = trackListenedTo(project, modulator.shape);
+    const juce::String name(modulator.name), base = track.isNotEmpty() ? track : modulatorKindName(modulator);
+    return (track.isNotEmpty() && name == base) || (name.startsWith(base + " ") && name.substring(base.length() + 1).containsOnly("0123456789"));
+}
+
 inline Modulator newModulator(const Project& project, ModulationWaveform waveform, MusicFollows follows = MusicFollows::loudness) {
     Modulator modulator;
     modulator.shape.waveform = waveform;
     modulator.shape.follows = follows;
     modulator.shape.fall = startingFall(follows);
-    const auto base = modulatorKindName(modulator).toStdString();
-    for (int number = 1;; ++number) {
-        modulator.name = base + " " + std::to_string(number);
-        if (std::none_of(project.modulators.begin(), project.modulators.end(), [&modulator](const auto& item) { return item.name == modulator.name; })) { return modulator; }
-    }
+    modulator.name = startingName(project, modulator);
+    return modulator;
 }
 }
 
@@ -281,6 +309,10 @@ private:
     motion::ui::Chip hertz {"Hz"}, beatsChip {"Beats"};
     // How loud the music is, or where it hits; which part of it; and what
     // that part sounds like.
+    // Which track of sound it listens to, once there is a choice.
+    juce::Label listensTitle;
+    juce::ComboBox listensTo;
+    std::vector<std::pair<motion::Id, std::string>> listed;
     motion::ui::SegmentedControl follows {"Music follows", {"Loudness", "Hits", "Steps"}};
     motion::ui::SoundPicture sound {processor};
     motion::ui::SegmentedControl band {"Soundtrack band", juce::StringArray(motion::modulationBandNames.data(), static_cast<int>(motion::modulationBandNames.size()))};

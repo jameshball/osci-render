@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Id.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -66,6 +67,9 @@ struct Modulation {
     // `sensitivity`, in percent: at 0 only the strongest hits count, at 100
     // nearly everything. `fall`: the seconds loudness or a hit takes to go.
     double sensitivity = 50, fall = .28;
+    // The one audio track it listens to, heard by itself and even when muted; 0
+    // is everything that plays.
+    Id track = 0;
 
     bool operator==(const Modulation&) const = default;
     bool valid() const {

@@ -340,6 +340,7 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
         if (modulator.shape.follows == MusicFollows::steps) { item->setAttribute("steps", true); }
         if (modulator.shape.sensitivity != Modulation {}.sensitivity) { item->setAttribute("sensitivity", exactNumber(modulator.shape.sensitivity)); }
         if (modulator.shape.fall != Modulation {}.fall) { item->setAttribute("fall", exactNumber(modulator.shape.fall)); }
+        if (modulator.shape.track != 0) { item->setAttribute("track", juce::String(modulator.shape.track)); }
     }
     for (const auto& route : state.routes) {
         auto* item = xml.createNewChildElement("route");
@@ -718,6 +719,7 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         modulator.shape.follows = item->getBoolAttribute("steps", false) ? MusicFollows::steps : item->getBoolAttribute("hits", false) ? MusicFollows::hits : MusicFollows::loudness;
         modulator.shape.sensitivity = std::clamp(item->getDoubleAttribute("sensitivity", Modulation {}.sensitivity), 0.0, 100.0);
         modulator.shape.fall = std::clamp(item->getDoubleAttribute("fall", Modulation {}.fall), .02, 10.0);
+        modulator.shape.track = readId(*item, "track").value_or(0);
         if (!identity.has_value() || tempoSync < 0 || tempoSync > 1 || !modulator.valid()) {
             notes.note("Modulator that isn't valid", juce::String(modulator.name));
             continue;
@@ -1094,6 +1096,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
     const auto graph = validateCompositionGraph(project);
     if (!graph) { return juce::Result::fail(graph.error); }
     if (cancelled(cancel)) { return juce::Result::fail("Project loading cancelled."); }
+    if (pruneListening(project)) { notes.note("Music modulator listening to a track that's missing, made all the music"); }
     // New identities count up from the highest, so they never reach the Scope's.
     if (highestProjectIdentity(project) > Document::highestLoadedId) { return juce::Result::fail("A project identity is out of range."); }
     output = std::move(project);

@@ -7,6 +7,7 @@
 #include "../import/SceneFile.h"
 #include "../model/ProjectFile.h"
 #include "../model/LightPresets.h"
+#include "../model/ModulationGraph.h"
 #include "../model/PropertySchema.h"
 #include "../model/Vec3.h"
 #include <map>
@@ -70,7 +71,8 @@ inline juce::File appFFmpeg() {
 // (0 to 1), or with "band": "bass", "mids" or "highs" that band's; with
 // "hits": true it jumps to 1 at each drum or stab instead ("sensitivity" 0 to
 // 100, "fall" in seconds), or with "steps": true goes on by 1 at each and
-// stays; and "scope" drives the Scope's beam (intensity, glow...). A route
+// stays; with "track": "Drums" it listens to that track of sound by itself,
+// even muted; and "scope" drives the Scope's beam (intensity, glow...). A route
 // with an "effect" ("Ripple") drives that effect on what it's to, and one
 // with no "amount" has the one the app would give it.
 // More, object by object:
@@ -615,7 +617,7 @@ private:
     }
 
     juce::Result addModulator(const juce::var& settings) {
-        const auto known = onlyHas(settings, {"name", "waveform", "rate", "beats", "phase", "band", "hits", "steps", "sensitivity", "fall", "routes"});
+        const auto known = onlyHas(settings, {"name", "waveform", "rate", "beats", "phase", "band", "hits", "steps", "sensitivity", "fall", "track", "routes"});
         if (known.failed()) { return known; }
         Modulator modulator;
         modulator.id = next++;
@@ -644,6 +646,14 @@ private:
         modulator.shape.sensitivity = number(settings, "sensitivity", modulator.shape.sensitivity);
         modulator.shape.fall = number(settings, "fall", modulator.shape.fall);
         if (modulator.shape.follows != MusicFollows::loudness && modulator.shape.waveform != ModulationWaveform::soundtrack) { return juce::Result::fail("Only a \"soundtrack\" modulator has \"hits\" or \"steps\"."); }
+        const auto track = settings["track"].toString();
+        if (track.isNotEmpty()) {
+            if (modulator.shape.waveform != ModulationWaveform::soundtrack) { return juce::Result::fail("Only a \"soundtrack\" modulator listens to a \"track\"."); }
+            const auto tracks = audioTracks(project);
+            const auto named = std::find_if(tracks.begin(), tracks.end(), [&track](const auto& item) { return track == juce::String(item.second); });
+            if (named == tracks.end()) { return juce::Result::fail("There is no track of sound called \"" + track + "\" to listen to."); }
+            modulator.shape.track = named->first;
+        }
         if (!modulator.shape.valid()) { return juce::Result::fail("Its rate is 0.001-1000 Hz, or a cycle every 0.0625-64 \"beats\", and its phase 0-1 of a cycle."); }
         const auto* routes = settings["routes"].getArray();
         if (routes == nullptr || routes->isEmpty()) { return juce::Result::fail("A modulator needs \"routes\" to drive."); }

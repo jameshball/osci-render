@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Shared modulators, routing, property links and spatial motion modes through the real workspace."""
 import json
+import math
 import struct
 import subprocess
+import wave
 import xml.etree.ElementTree as ET
 from jucewright_osci_browser.cli import parse_args
 from jucewright_osci_browser.session import BrowserSession
@@ -213,6 +215,30 @@ try:
     step("steps screenshot", "screenshot", "--file", session.artifact_dir / "steps.png", "--scale", "2")
     steps = next(m for m in saved().iter("modulator") if m.get("name") == "Bass steps 1")
     assert steps.get("hits") == "1" and steps.get("steps") == "1", ET.tostring(steps)
+    # With one sound there is nothing to choose; with two, it can listen to
+    # either by itself, and is named for it.
+    for name, pitch in (("Drums", 60), ("Voice", 330)):
+        with wave.open(str(session.artifact_dir / f"{name}.wav"), "wb") as sound:
+            sound.setparams((1, 2, 24000, 48000, "NONE", ""))
+            sound.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * pitch * n / 24000))) for n in range(48000)))
+    listens = lambda: first(json.loads(command("snapshot", "--json", "--full")), lambda node: node.get("componentName") == "Listens to" and node.get("visible", True))
+    step("one sound", "drop-files", "--file", session.artifact_dir / "Drums.wav", "--class", "MotionEditor", "--exact")
+    wait_undo("Import audio")
+    step("back to modulators", "click", "--name", "Modulators")
+    assert not listens(), "One sound leaves nothing to choose"
+    step("two sounds", "drop-files", "--file", session.artifact_dir / "Voice.wav", "--class", "MotionEditor", "--exact")
+    wait_undo("Import audio")
+    step("modulators again", "click", "--name", "Modulators")
+    command("wait-for-locator", "--component-name", "Listens to", "--exact", "--timeout-ms", 5000)
+    voice = next(t for t in saved().iter("track") if t.get("kind") == "audio" and "Voice" in t.find("clip").get("name"))
+    step("listen to the voice", "select-option", "--name", "Listens to", "--class", "juce::ComboBox", "--exact", "--text", voice.get("name"))
+    command("wait-for-locator", "--name", "Voice", "--exact", "--timeout-ms", 5000)
+    step("listening screenshot", "screenshot", "--file", session.artifact_dir / "listening.png", "--scale", "2")
+    listening = next(m for m in saved().iter("modulator") if m.get("track"))
+    assert listening.get("track") == voice.get("id") and listening.get("name") == "Voice", ET.tostring(listening)
+    step("listen to everything", "select-option", "--name", "Listens to", "--class", "juce::ComboBox", "--exact", "--text", "All the music")
+    command("wait-for-locator", "--name", "Bass steps 1", "--exact", "--timeout-ms", 5000)
+    assert not any(m.get("track") for m in saved().iter("modulator"))
     print("Shared modulators, routing, links and spatial path passed.", flush=True)
 finally:
     session.stop_app()

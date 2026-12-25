@@ -246,7 +246,7 @@ inline juce::StringArray modulatorKeywords(const juce::String& kind) {
     static const detail::Table words {
         {"Music hits", {"hit", "hits", "beat", "beat detection", "onset", "transient", "trigger", "drum", "drums", "kick", "snare", "hi-hat", "on every beat", "jump to the music"}},
         {"Music steps", {"step", "steps", "each hit", "every hit", "advance", "notch", "turn on the beat", "next on the beat", "count", "ratchet", "repeat"}},
-        {"Music", {"loudness", "volume", "audio reactive", "sidechain", "envelope follower", "react to music", "beat", "beat sync", "pulse to music", "kick", "bass", "drums", "hi-hat", "treble", "mids", "vocals", "frequency band"}},
+        {"Music", {"loudness", "volume", "audio reactive", "sidechain", "envelope follower", "react to music", "beat", "beat sync", "pulse to music", "kick", "bass", "drums", "hi-hat", "treble", "mids", "vocals", "frequency band", "one track", "stems", "listen to a track"}},
         {"Smooth random", {"wiggle", "drift", "noise", "shake", "camera shake", "sway", "handheld"}},
         {"Random steps", {"sample and hold", "random", "jitter"}},
         {"Saw", {"ramp", "sawtooth", "spin forever", "constant rotation"}},

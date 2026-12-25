@@ -119,6 +119,44 @@ void cloneDrivers(CompositionType& composition, const std::map<Id, Id>& owners, 
     });
 }
 
+// The audio tracks a Music modulator can listen to by themselves, by name, in
+// the timeline's order: the project's, then those inside its compositions.
+template <typename ProjectType>
+std::vector<std::pair<Id, std::string>> audioTracks(const ProjectType& project) {
+    std::vector<std::pair<Id, std::string>> found;
+    const auto collect = [&found](const auto& composition, const std::string& inside) {
+        for (const auto& track : composition.tracks) {
+            if (track.kind == TrackKind::audio && !track.clips.empty()) { found.emplace_back(track.id, inside + track.name); }
+        }
+    };
+    collect(project, "");
+    for (const auto& definition : project.definitions) {
+        if (definition != nullptr) { collect(*definition, definition->name.toStdString() + ": "); }
+    }
+    return found;
+}
+
+// A Music modulator whose track has gone listens to everything again. Over the
+// whole project: one inside a composition may listen to a track outside it.
+template <typename ProjectType>
+bool pruneListening(ProjectType& project) {
+    std::set<Id> tracks;
+    forEachComposition(project, [&tracks](const auto& composition) {
+        for (const auto& track : composition.tracks) {
+            if (track.kind == TrackKind::audio) { tracks.insert(track.id); }
+        }
+    });
+    const auto lost = [&tracks](const auto& modulator) { return modulator.shape.track != 0 && !tracks.contains(modulator.shape.track); };
+    bool any = false;
+    changeEachComposition(project, [&lost](const auto& composition) { return std::any_of(composition.modulators.begin(), composition.modulators.end(), lost); }, [&](auto& composition) {
+        any = true;
+        for (auto& modulator : composition.modulators) {
+            if (lost(modulator)) { modulator.shape.track = 0; }
+        }
+    });
+    return any;
+}
+
 // Hears of nothing pruneReferences drops.
 struct NoDrop {
     void operator()(const char*, const std::string&) const {}

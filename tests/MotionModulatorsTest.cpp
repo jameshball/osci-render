@@ -169,6 +169,81 @@ public:
             expect(fork.routes[0].target != f.first && fork.routes[0].modulator == fork.modulators[0].id);
             expect(motion::findPropertyCurve(fork, fork.routes[0].target, "position.y") != nullptr);
         }
+        beginTest("A Music modulator listens to one track by itself, muted or not, and to everything once it's gone");
+        {
+            Fixture f; f.initialise();
+            // Drums from 1 to 2 s, then a voice from 3 to 4 s.
+            motion::Id drums = 0, voice = 0, id = 0, route = 0;
+            f.document.edit("Add sounds", [&](motion::Project& project) {
+                for (const auto& [name, at, track] : {std::tuple {"Drums", 1.0, &drums}, std::tuple {"Voice", 3.0, &voice}}) {
+                    auto sound = std::make_shared<motion::Asset>();
+                    sound->id = f.document.newId(); sound->name = name; sound->extension = ".wav";
+                    std::vector<float> samples(10 * 24000);
+                    for (auto index = static_cast<std::size_t>(at * 24000); index < static_cast<std::size_t>((at + 1) * 24000); ++index) { samples[index] = .5f * static_cast<float>(std::sin(static_cast<double>(index) * .06)); }
+                    const std::array<std::span<const float>, 1> channels {samples};
+                    sound->audio = motion::PreparedAudio::fromPlanar(24000, channels).audio;
+                    motion::Track heard;
+                    heard.id = f.document.newId(); heard.name = name; heard.kind = motion::TrackKind::audio;
+                    heard.clips.push_back(motion::Document::makeClip(f.document.newId(), *sound, 0, 10));
+                    *track = heard.id;
+                    project.assets.push_back(sound);
+                    project.tracks.push_back(heard);
+                }
+            });
+            motion::Modulator music;
+            music.name = "Music";
+            music.shape.waveform = motion::ModulationWaveform::soundtrack;
+            expect(f.document.addModulator(music, id).wasOk());
+            expect(f.document.addRoute({0, id, f.first, "position.y", 1, motion::ModulationMode::add}, route).wasOk());
+            // How far it is moved in the middle of the drums, and of the voice.
+            const auto moved = [&](const motion::Project& project) {
+                const motion::PreparedComposition composition(project, 48000);
+                const auto* clip = f.prepared(composition, f.first);
+                return clip == nullptr ? std::pair(-1.0, -1.0) : std::pair(clip->curves[1].evaluate(clip->localTime(1.5)), clip->curves[1].evaluate(clip->localTime(3.5)));
+            };
+            const auto listen = [&](motion::Id track) { f.document.edit("Listen", [track](motion::Project& project) { project.modulators[0].shape.track = track; }); };
+            const auto check = [&](bool onDrums, bool onVoice, const juce::String& what) {
+                const auto [first, second] = moved(f.document.project());
+                expect((first > .5) == onDrums && (second > .5) == onVoice, what + ": " + juce::String(first) + ", " + juce::String(second));
+            };
+            check(true, true, "everything");
+            listen(drums);
+            check(true, false, "the drums");
+            listen(voice);
+            check(false, true, "the voice");
+            f.document.edit("Mute", [](motion::Project& project) { project.tracks.changeEach([](const auto& track) { return track.name == "Voice"; }, [](auto& track) { track.muted = true; }); });
+            check(false, true, "the voice, muted");
+            listen(0);
+            check(true, false, "everything that isn't muted");
+            f.document.edit("Solo", [](motion::Project& project) { project.tracks.changeEach([](const auto& track) { return track.name == "Drums" || track.name == "One"; }, [](auto& track) { track.solo = true; }); });
+            listen(voice);
+            check(false, true, "the voice, with the drums soloed");
+
+            const auto tracks = motion::audioTracks(f.document.project());
+            expect(tracks == std::vector<std::pair<motion::Id, std::string>> {{drums, "Drums"}, {voice, "Voice"}});
+            motion::Project opened;
+            expect(motion::Document::prepareLoad(f.document.save(), opened).wasOk() && opened.modulators == f.document.project().modulators && opened.modulators[0].shape.track == voice);
+
+            // Gone, it hears everything; undone, the track is back and so is this.
+            f.document.edit("Delete track", [voice](motion::Project& project) { project.tracks.eraseIf([voice](const auto& track) { return track.id == voice; }); });
+            expect(f.document.project().modulators[0].shape.track == 0);
+            check(true, false, "everything left");
+            expect(f.undo.undo() && f.document.project().modulators[0].shape.track == voice);
+            // One saved with a track that isn't there.
+            auto xml = f.document.save();
+            xml.getChildByName("modulator")->setAttribute("track", "987654");
+            expect(motion::Document::prepareLoad(xml, opened).wasOk() && opened.modulators[0].shape.track == 0);
+
+            // Moved inside a composition, the track is still the one it hears.
+            motion::Id sound = 0, instance = 0;
+            for (const auto& track : f.document.project().tracks) { if (track.id == voice) { sound = track.clips[0].id; } }
+            f.document.edit("No solo", [](motion::Project& project) { project.tracks.changeEach([](const auto& track) { return track.solo || track.muted; }, [](auto& track) { track.solo = track.muted = false; }); });
+            const auto made = f.document.createComposition({sound}, "Words", instance);
+            expect(made.wasOk(), made.getErrorMessage());
+            const auto inside = motion::audioTracks(f.document.project());
+            expect(inside.size() == 2 && inside[1].second == "Words: Voice" && f.document.project().modulators[0].shape.track == inside[1].first);
+            check(false, true, "the voice, in a composition");
+        }
         beginTest("Audio properties refuse routes and links; duplicates keep internal links");
         {
             Fixture f; f.initialise();

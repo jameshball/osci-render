@@ -23,14 +23,15 @@ public:
     // in dB. Its floor is silence.
     static double decibelsToGain(double decibels) { return decibels <= gainSpec.minimum ? 0.0 : std::pow(10.0, decibels / 20.0); }
 
+    // `only`: one audio track by itself, muted or not, rather than all that plays.
     template <typename ProjectType>
-    explicit PreparedSoundtrack(const ProjectType& project, const std::atomic<bool>* cancel = nullptr) {
+    explicit PreparedSoundtrack(const ProjectType& project, const std::atomic<bool>* cancel = nullptr, Id only = 0) {
         // A concrete stages type and a plain loop: clang 18 (Ubuntu 24.04's
         // default compiler) crashes instantiating this generic visitor when it
         // takes generic stages or nests a lambda.
         const auto expanded = expandComposition(project, [&](const auto&, const std::vector<CompositionStage>& stages) {
             const auto& leaf = stages.back();
-            if (leaf.track->kind != TrackKind::audio) { return; }
+            if (leaf.track->kind != TrackKind::audio || (only != 0 && leaf.track->id != only)) { return; }
             // Generic over the project type, so not findAsset.
             const typename decltype(project.assets)::value_type* found = nullptr;
             for (const auto& candidate : project.assets) {
@@ -52,7 +53,7 @@ public:
                     pan == stage.clip->properties.end() ? Curve(panSpec.defaultValue) : pan->second});
             }
             clips.push_back(std::move(source));
-        }, cancel);
+        }, cancel, only);
         preparationError = expanded.error;
         if (!expanded) { clips.clear(); }
     }
@@ -314,7 +315,7 @@ private:
         const juce::SpinLock::ScopedLockType lock(guard);
         auto found = std::find_if(kept.begin(), kept.end(), [key](const auto& entry) { return entry.first == key; });
         if (found == kept.end()) {
-            if (kept.size() >= 3) {
+            if (kept.size() >= mostKept) {
                 released = std::move(kept.front().second);
                 kept.erase(kept.begin());
             }
@@ -326,6 +327,8 @@ private:
         if (found->second.spectrum == nullptr) { found->second.spectrum = made.spectrum; }
         return found->second;
     }
+    // Enough for a song and the tracks it's made of, each heard by itself.
+    static constexpr std::size_t mostKept = 8;
     juce::SpinLock guard;
     std::vector<std::pair<std::uint64_t, SoundtrackEnvelopes>> kept;
 };

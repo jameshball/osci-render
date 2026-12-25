@@ -23,4 +23,9 @@ template <typename Item>
 void renumber(std::vector<Item>& items, Id& highest, std::map<Id, Id>& owners) {
     for (auto& item : items) { renumber(item, highest, owners); }
 }
+// A modulator that listens to a track that is now another listens to that one.
+inline void listenInstead(Modulator& modulator, const std::map<Id, Id>& tracks) {
+    const auto found = tracks.find(modulator.shape.track);
+    if (found != tracks.end()) { modulator.shape.track = found->second; }
+}
 }
