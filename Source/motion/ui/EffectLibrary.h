@@ -191,11 +191,13 @@ private:
                 }
             }
             for (int copy = 0; copy < copies; ++copy) {
-                effects.front().copy = copy;
+                // Its own: one keeps what it worked out for a moment.
+                auto each = motion::prepareEffects({instance});
+                each.front().copy = copy;
                 auto& path = kind == Kind::delay && copy > 0 ? echoes.emplace_back() : thumbnail;
                 for (const auto& line : lines) {
                     for (std::size_t index = 0; index < line.size(); ++index) {
-                        auto point = motion::applyEffects(effects, line[index], .5);
+                        auto point = motion::applyEffects(each, line[index], .5);
                         if (rows) { point.y += point.z * .8f; }
                         // Delay's copies are the ball moments before, further left.
                         if (kind == Kind::delay) { point.x += .4f - .26f * static_cast<float>(copy); }
