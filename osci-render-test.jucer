@@ -70,6 +70,8 @@
             resource="0" file="tests/MotionParticlesTest.cpp"/>
       <FILE id="MotionStartingRoute" name="MotionStartingRouteTest.cpp" compile="1"
             resource="0" file="tests/MotionStartingRouteTest.cpp"/>
+      <FILE id="MotionStyledText" name="MotionStyledTextTest.cpp" compile="1"
+            resource="0" file="tests/MotionStyledTextTest.cpp"/>
       <FILE id="MotionSpringHop" name="MotionSpringHopTest.cpp" compile="1"
             resource="0" file="tests/MotionSpringHopTest.cpp"/>
       <FILE id="MotionMusicShape" name="MotionMusicShapeTest.cpp" compile="1"

@@ -212,17 +212,75 @@ inline float offset(const juce::GlyphArrangement& glyphs, int alignment) {
     return alignment == 1 ? -0.5f * width : alignment == 2 ? -width : 0.0f;
 }
 
-// A text's rows, one under another.
-inline juce::GlyphArrangement rows(const TextSettings& settings, const juce::StringArray& lines, float height, juce::String* missing = nullptr) {
-    const auto font = settings.font(height);
+// A row whose words may each be set their own way, `parts` counted from its
+// first letter.
+inline juce::GlyphArrangement row(const TextSettings& settings, float height, const juce::String& text, const StyledParts& parts, juce::String* missing = nullptr) {
+    if (parts.empty()) { return row(settings.font(height), text, missing); }
     juce::GlyphArrangement all;
-    float baseline = 0;
+    float x = 0;
+    styled::eachStretch(parts, 0, text.length(), [&](int from, int to, const LetterStyle& look) {
+        auto glyphs = row(settings.font(height, look), text.substring(from, to), missing);
+        if (glyphs.getNumGlyphs() == 0) { return; }
+        glyphs.moveRangeOfGlyphs(0, glyphs.getNumGlyphs(), x, 0);
+        x = glyphs.getBoundingBox(0, glyphs.getNumGlyphs(), true).getRight();
+        all.addGlyphArrangement(glyphs);
+    });
+    return all;
+}
+
+// How tall a row is beside a plain one: as its biggest letters.
+inline float tallness(const juce::String& text, const StyledParts& parts) {
+    double most = 0;
+    styled::eachStretch(parts, 0, text.length(), [&](int from, int to, const LetterStyle& look) {
+        if (text.substring(from, to).trim().isNotEmpty()) { most = std::max(most, look.size); }
+    });
+    return most > 0 ? static_cast<float>(most) : 1.0f;
+}
+
+// `wrap` for a line whose words may be bigger or smaller: bigger, it breaks
+// sooner, and is about as wide.
+inline int wrapFor(int wrap, const juce::String& line, const StyledParts& parts) {
+    if (wrap <= 0 || parts.empty() || line.isEmpty()) { return wrap; }
+    double sizes = 0;
+    styled::eachStretch(parts, 0, line.length(), [&](int from, int to, const LetterStyle& look) { sizes += look.size * (to - from); });
+    return std::max(1, static_cast<int>(std::floor(wrap * line.length() / sizes + 1.0e-6)));
+}
+
+// Calls `each(row, parts)` for each row of `written` as `wrap` breaks it, with
+// how its words are set. `parts` is counted from the first letter of `written`.
+template <typename Break, typename Each>
+void eachRow(const juce::String& written, const StyledParts& parts, int wrap, Break&& broken, Each&& each) {
+    juce::StringArray lines;
+    lines.addLines(written);
+    int from = 0;
     for (const auto& line : lines) {
-        auto glyphs = row(font, line, missing);
+        const auto start = parts.empty() || line.isEmpty() ? from : std::max(from, written.indexOf(from, line));
+        const auto own = styled::within(parts, start, start + line.length());
+        from = start + line.length();
+        int at = 0;
+        for (const auto& text : broken(line, wrapFor(wrap, line, own))) {
+            const auto first = own.empty() || text.isEmpty() ? at : std::max(at, line.indexOf(at, text));
+            at = first + text.length();
+            each(text, styled::within(own, first, at));
+        }
+    }
+}
+
+// A text's rows, one under another, each as tall as its biggest letters.
+inline juce::GlyphArrangement rows(const TextSettings& settings, const juce::String& written, float height, juce::String* missing = nullptr) {
+    const auto font = settings.font(height);
+    const auto above = font.getAscent() / font.getHeight();
+    juce::GlyphArrangement all;
+    float baseline = 0, last = 0;
+    eachRow(written, settings.parts, settings.wrap, [](const juce::String& line, int wrap) { return wrapped({line}, wrap); }, [&](const juce::String& text, const StyledParts& parts) {
+        const auto tall = tallness(text, parts);
+        // What is under the last row's letters, and over this one's.
+        if (last > 0) { baseline += font.getHeight() * static_cast<float>(settings.lineSpacing) * (last * (1 - above) + tall * above); }
+        last = tall;
+        auto glyphs = row(settings, height, text, parts, missing);
         glyphs.moveRangeOfGlyphs(0, glyphs.getNumGlyphs(), offset(glyphs, settings.alignment), baseline);
         all.addGlyphArrangement(glyphs);
-        baseline += font.getHeight() * static_cast<float>(settings.lineSpacing);
-    }
+    });
     return all;
 }
 

@@ -46,6 +46,13 @@ public:
         if (value != next) { value = next; repaint(); }
     }
     double getValue() const { return value; }
+    // It is about several things that differ: it says so until it is set.
+    void setMixed(bool differ) {
+        if (mixed != differ) {
+            mixed = differ;
+            repaint();
+        }
+    }
     // Fields recess into the panel they sit on; sheets sit on a darker one.
     void setFill(juce::Colour colour) { fill = colour; editor.setColour(juce::TextEditor::backgroundColourId, colour); repaint(); }
     // A tint over the field: lilac when something drives the value.
@@ -87,8 +94,8 @@ public:
             g.drawText(prefix, text.removeFromLeft(prefix.length() > 1 ? juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(g.getCurrentFont(), prefix))) + 2 : 9), juce::Justification::centredLeft);
         }
         g.setFont(motion::style::body());
-        g.setColour(osci::Colours::text().withAlpha(isEnabled() ? 1.0f : .4f));
-        g.drawText(format(value), text, juce::Justification::centredRight);
+        g.setColour(mixed ? osci::Colours::textMuted() : osci::Colours::text().withAlpha(isEnabled() ? 1.0f : .4f));
+        g.drawText(mixed ? juce::String("Mixed") : format(value), text, juce::Justification::centredRight);
     }
     void resized() override { editor.setBounds(getLocalBounds()); }
 
@@ -118,6 +125,7 @@ public:
         const auto next = spec.clamp(round(startValue + accumulated));
         if (next != value) {
             value = next;
+            mixed = false;
             repaint();
             if (onChange) { onChange(value); }
         }
@@ -177,7 +185,7 @@ public:
         struct Value final : juce::AccessibilityTextValueInterface {
             explicit Value(ScrubField& owner) : owner(owner) {}
             bool isReadOnly() const override { return !owner.isEnabled(); }
-            juce::String getCurrentValueAsString() const override { return owner.format(owner.value, false); }
+            juce::String getCurrentValueAsString() const override { return owner.mixed ? juce::String("Mixed") : owner.format(owner.value, false); }
             void setValueAsString(const juce::String& text) override { owner.type(text); }
             ScrubField& owner;
         };
@@ -186,7 +194,7 @@ public:
     }
     void beginTyping() {
         if (!isEnabled()) { return; }
-        editor.setText(format(value, false), juce::dontSendNotification);
+        editor.setText(mixed ? juce::String() : format(value, false), juce::dontSendNotification);
         editor.setVisible(true);
         editor.grabKeyboardFocus();
         editor.selectAll();
@@ -208,6 +216,7 @@ private:
     }
     void commit(double next) {
         value = next;
+        mixed = false;
         repaint();
         if (onCommit) { onCommit(next); }
     }
@@ -227,6 +236,6 @@ private:
     std::optional<juce::Colour> accent;
     double value = 0, startValue = 0, accumulated = 0;
     float lastX = 0;
-    bool hovered = false, dragging = false, moved = false, dragCancelled = false;
+    bool hovered = false, dragging = false, moved = false, dragCancelled = false, mixed = false;
 };
 }

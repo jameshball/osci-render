@@ -830,6 +830,14 @@ juce::XmlElement Document::save(const Project& project) {
                     text->setAttribute("hold", exactNumber(asset->textSettings.hold));
                     text->setAttribute("amount", exactNumber(asset->textSettings.amount));
                 }
+                for (const auto& part : asset->textSettings.parts) {
+                    auto* words = text->createNewChildElement("words");
+                    words->setAttribute("start", part.start);
+                    words->setAttribute("length", part.length);
+                    if (part.look.family.has_value()) { words->setAttribute("family", *part.look.family); }
+                    if (part.look.style.has_value()) { words->setAttribute("style", *part.look.style); }
+                    if (part.look.size != 1) { words->setAttribute("size", exactNumber(part.look.size)); }
+                }
             }
             // Keep mixed-content payloads last. JUCE's single-line binary XML
             // writer can attempt a null newline when wrapping attributes on an
@@ -972,6 +980,17 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
                 asset->textSettings.characterDuration = text->getDoubleAttribute("characterDuration", defaults.characterDuration);
                 asset->textSettings.hold = text->getDoubleAttribute("hold", defaults.hold);
                 asset->textSettings.amount = text->getDoubleAttribute("amount", defaults.amount);
+                StyledParts parts;
+                for (const auto* words : text->getChildWithTagNameIterator("words")) {
+                    StyledPart part {words->getIntAttribute("start", -1), words->getIntAttribute("length"), {}};
+                    if (words->hasAttribute("family")) { part.look.family = words->getStringAttribute("family"); }
+                    if (words->hasAttribute("style")) { part.look.style = words->getIntAttribute("style", -1); }
+                    part.look.size = words->getDoubleAttribute("size", 1);
+                    // One that can't be used is left plain.
+                    if (part.start >= 0 && part.length > 0 && part.look.valid()) { parts.push_back(std::move(part)); }
+                }
+                parts = styled::tidied(std::move(parts));
+                if (styled::valid(parts)) { asset->textSettings.parts = std::move(parts); }
             }
         }
         const bool luaSource = asset->extension.equalsIgnoreCase(".lua");

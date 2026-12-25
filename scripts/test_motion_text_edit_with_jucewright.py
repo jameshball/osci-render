@@ -66,8 +66,8 @@ try:
     assert len(clips) == 2 and clips[0].get("asset") == clips[1].get("asset")
     session.hover_selected_source()
     step("open shared text", "click", "--name", "Edit text...", "--exact")
-    command("wait-for-locator", "--name", "Source text", "--class", "juce::TextEditor", "--exact")
-    step("edit multiline text", "fill", "--name", "Source text", "--class", "juce::TextEditor", "--exact", "RETURN\nTOGETHER")
+    command("wait-for-locator", "--name", "Source text", "--class", "motion::ui::StyledTextBox", "--exact")
+    step("edit multiline text", "fill", "--name", "Source text", "--class", "motion::ui::StyledTextBox", "--exact", "RETURN\nTOGETHER")
     step("choose font", "select-option", "--name", "Text font family", "--class", "juce::ComboBox", "--exact", "--text", FONT)
     step("choose bold", "click", "--name", "Bold", "--exact")
     step("centre title", "click", "--name", "Align centre", "--exact")
@@ -84,7 +84,7 @@ try:
     session.hover_selected_source()
     step("open text for preparation failure", "click", "--name", "Edit text...", "--exact")
     oversized_geometry = "MW" * 8000
-    step("draft exceeding geometry budget", "fill", "--name", "Source text", "--class", "juce::TextEditor", "--exact", oversized_geometry)
+    step("draft exceeding geometry budget", "fill", "--name", "Source text", "--class", "motion::ui::StyledTextBox", "--exact", oversized_geometry)
     step("apply excessive geometry", "click", "--name", "Apply text", "--exact")
     command("wait-for-value", "--component-name", "Text status", "--value", "Too detailed to prepare: try a simpler font or shorter text.", "--timeout-ms", 60000)
     state = json.loads(command("snapshot", "--json", "--full"))
@@ -100,7 +100,7 @@ try:
     assert any(node.get("componentName") == "Source text" and node.get("value") == oversized_geometry for node in fields)
     assert any(node.get("componentName") == "Text font family" and node.get("value") == FONT for node in fields)
     assert any(node.get("componentName") == "Text status" and "too detailed" in str(node.get("value")).lower() for node in fields)
-    step("recover shorter title", "fill", "--name", "Source text", "--class", "juce::TextEditor", "--exact", "RECOVERED\nTITLE")
+    step("recover shorter title", "fill", "--name", "Source text", "--class", "motion::ui::StyledTextBox", "--exact", "RECOVERED\nTITLE")
     step("retained formatting and error", "screenshot", "--file", session.artifact_dir / "text-recovery.png")
     step("apply recovered title", "click", "--name", "Apply text", "--exact")
     session.hover_selected_source()
@@ -116,7 +116,7 @@ try:
     assert saved_asset() == after
     session.hover_selected_source()
     step("open text to cancel", "click", "--name", "Edit text...", "--exact")
-    step("unapplied edit", "fill", "--name", "Source text", "--class", "juce::TextEditor", "--exact", "DO NOT APPLY")
+    step("unapplied edit", "fill", "--name", "Source text", "--class", "motion::ui::StyledTextBox", "--exact", "DO NOT APPLY")
     step("dismiss edit", "click", "--name", "Cancel", "--class", "juce::TextButton", "--exact")
     assert saved_asset() == after
     # Launch a fresh process so this verifies persisted source content.
@@ -143,7 +143,7 @@ try:
     assert len(isolated_clips) == 2 and isolated_clips[0].get("asset") != isolated_clips[1].get("asset")
     session.hover_selected_source()
     step("edit isolated text", "click", "--name", "Edit text...", "--exact")
-    step("replace isolated text", "fill", "--name", "Source text", "--class", "juce::TextEditor", "--exact", "ONLY THIS CLIP")
+    step("replace isolated text", "fill", "--name", "Source text", "--class", "motion::ui::StyledTextBox", "--exact", "ONLY THIS CLIP")
     step("apply isolated text", "click", "--name", "Apply text", "--exact")
     session.wait_for_undo("Edit text source")
     assert saved_asset() == shared

@@ -34,7 +34,11 @@ struct LyricSheet {
         std::vector<juce::GlyphArrangement> rows;
         // Each letter drawn, in order.
         std::vector<textlayout::Place> places;
+        // How tall each row is, beside a plain one; and how wide and how many
+        // they would be with every word plain, which the size of all is by.
+        std::vector<float> heights;
         float widest = 0;
+        std::size_t plainRows = 0;
     };
     std::vector<std::shared_ptr<const Line>> lines;
     float scale = 0, widest = 0;
@@ -407,7 +411,7 @@ juce::Result drawLyrics(Asset& asset, TimedText text, LyricSheet sheet, const st
             pictures[moment].lines.push_back(index);
         }
     }
-    const auto rowsIn = [](const auto& shown) { return std::accumulate(shown.begin(), shown.end(), std::size_t {0}, [](auto sum, const auto* line) { return sum + line->rows.size(); }); };
+    const auto rowsIn = [](const auto& shown) { return std::accumulate(shown.begin(), shown.end(), std::size_t {0}, [](auto sum, const auto* line) { return sum + line->plainRows; }); };
     for (const auto& shown : showing) { tallest = std::max(tallest, rowsIn(shown)); }
     const auto scale = 1.8f / std::max(widest, rowHeight * static_cast<float>(tallest));
     if (scale != sheet.scale || widest != sheet.widest) { sheet.drawings.clear(); }
@@ -423,15 +427,19 @@ juce::Result drawLyrics(Asset& asset, TimedText text, LyricSheet sheet, const st
         ends.push_back(moment + 1 < moments.size() ? moments[moment + 1] : 86400.0);
         auto& made = sheet.drawings[showing[moment]];
         if (made.drawing == nullptr) {
-            const auto count = rowsIn(showing[moment]);
-            std::size_t at = 0;
+            // Down from the first row's top, all of them about the middle.
+            float down = 0;
+            for (const auto* line : showing[moment]) { down -= std::accumulate(line->heights.begin(), line->heights.end(), 0.0f) / 2; }
             juce::Path path;
             std::vector<juce::Rectangle<float>> letters;
             for (const auto* line : showing[moment]) {
-                for (auto glyphs : line->rows) {
+                for (std::size_t index = 0; index < line->rows.size(); ++index) {
+                    auto glyphs = line->rows[index];
+                    const auto height = line->heights[index];
                     const auto side = settings.alignment == 0 ? -widest / 2 : settings.alignment == 2 ? widest / 2 : 0.0f;
                     // Capitals' middles about the middle.
-                    const auto baseline = (static_cast<float>(at++) - static_cast<float>(count - 1) / 2) * rowHeight + font.getAscent() * .36f;
+                    const auto baseline = (down + height / 2) * rowHeight + font.getAscent() * .36f * height;
+                    down += height;
                     glyphs.moveRangeOfGlyphs(0, glyphs.getNumGlyphs(), side + textlayout::offset(glyphs, settings.alignment), baseline);
                     for (int letter = 0; letter < glyphs.getNumGlyphs(); ++letter) {
                         juce::Path outline;
@@ -445,7 +453,7 @@ juce::Result drawLyrics(Asset& asset, TimedText text, LyricSheet sheet, const st
                 }
             }
             ImportShapes shapes;
-            if (count > 0) { SvgParser::pathToShapes(path, shapes, false); }
+            if (!showing[moment].empty()) { SvgParser::pathToShapes(path, shapes, false); }
             shapesMade += shapes.size();
             if (shapesMade > maximumSourceShapes) { return juce::Result::fail("This is more lettering than one source can hold. Split it into shorter files."); }
             for (auto& shape : shapes) { shape->scale(scale, scale, 1); }
@@ -495,15 +503,23 @@ juce::Result prepareLyrics(Asset& asset, const std::atomic<bool>* cancel, std::a
     for (const auto& line : read.text.lines) {
         if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }
         auto set = std::make_shared<LyricSheet::Line>();
-        int from = 0;
-        for (const auto& written : juce::StringArray::fromLines(line.text)) {
-            for (const auto& row : textlayout::balanced(written, asset.textSettings.wrap)) {
-                auto glyphs = textlayout::row(font, row, &asset.missingLetters);
-                if (glyphs.getNumGlyphs() > 0) { set->widest = std::max(set->widest, glyphs.getBoundingBox(0, glyphs.getNumGlyphs(), true).getWidth()); }
-                for (const auto& place : textlayout::placesOf(glyphs, row, line.text, from)) { set->places.push_back(place); }
-                set->rows.push_back(std::move(glyphs));
-            }
+        // The lyrics are sized as if every word were plain, so a bigger one
+        // is, and no other line changes.
+        const auto measure = [&](const juce::GlyphArrangement& glyphs) {
+            ++set->plainRows;
+            if (glyphs.getNumGlyphs() > 0) { set->widest = std::max(set->widest, glyphs.getBoundingBox(0, glyphs.getNumGlyphs(), true).getWidth()); }
+        };
+        if (!line.parts.empty()) {
+            textlayout::eachRow(line.text, {}, asset.textSettings.wrap, textlayout::balanced, [&](const juce::String& row, const StyledParts&) { measure(textlayout::row(font, row)); });
         }
+        int from = 0;
+        textlayout::eachRow(line.text, line.parts, asset.textSettings.wrap, textlayout::balanced, [&](const juce::String& row, const StyledParts& parts) {
+            auto glyphs = textlayout::row(asset.textSettings, 30, row, parts, &asset.missingLetters);
+            if (line.parts.empty()) { measure(glyphs); }
+            for (const auto& place : textlayout::placesOf(glyphs, row, line.text, from)) { set->places.push_back(place); }
+            set->heights.push_back(textlayout::tallness(row, parts));
+            set->rows.push_back(std::move(glyphs));
+        });
         sheet.lines.push_back(std::move(set));
     }
     return drawLyrics(asset, std::move(read.text), std::move(sheet), cancel, progress);
@@ -984,11 +1000,8 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         // Motion titles retain their natural proportions and explicit line breaks.
         // The synth's fitted two-line text box is unsuitable for composition work.
         constexpr float height = 30;
-        juce::StringArray lines;
-        lines.addLines(content);
-        lines = textlayout::wrapped(lines, asset.textSettings.wrap);
         asset.missingLetters.clear();
-        const auto glyphs = textlayout::rows(asset.textSettings, lines, height, &asset.missingLetters);
+        const auto glyphs = textlayout::rows(asset.textSettings, content, height, &asset.missingLetters);
         if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }
         if (glyphs.getNumGlyphs() == 0 && asset.missingLetters.isNotEmpty()) { return juce::Result::fail(textlayout::missingMessage(asset.missingLetters)); }
         if (asset.textSettings.animated()) { return prepareAnimatedText(asset, glyphs, asset.textSettings.font(height).getHeight(), cancel, progress); }

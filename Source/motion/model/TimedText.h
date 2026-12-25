@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TextStyles.h"
 #include <JuceHeader.h>
 #include <algorithm>
 #include <cmath>
@@ -23,6 +24,8 @@ struct TimedLine {
         bool operator==(const Sung&) const = default;
     };
     std::vector<Sung> sung;
+    // Words of it with a font, style or size of their own.
+    StyledParts parts;
     // When a letter of a word is: as the file says, or with no times in it, as
     // if the words took as long as they are, one after another. `letters`: how
     // long `text` is.

@@ -49,7 +49,7 @@ public:
         beginTest("Rows are spaced and aligned as they are set");
         {
             motion::TextSettings settings;
-            const juce::StringArray lines {"Wide row of words", "i"};
+            const juce::String lines = "Wide row of words\ni";
             for (const auto alignment : {0, 1, 2}) {
                 settings.alignment = alignment;
                 const auto all = motion::textlayout::rows(settings, lines, 30);

@@ -6,10 +6,11 @@
 // with times; and the plain form a project keeps, which is .lrc with ends:
 //
 //   [0:11.600 - 0:15.000] <0:11.600>I <0:12.100>wrote you
-//   a second row of the same line
+//   a <font size="160%" style="bold">second</font> row of the same line
 //
 // Read forgivingly: a comma or a dot, any line ending, a missing blank line,
-// times out of order. Styles, places on the screen and comments are left.
+// times out of order. Bold, italic and, in .ass, sizes are kept; fonts,
+// colours, places on the screen and comments are left.
 namespace motion::timedtext {
 
 inline const juce::String extension = ".lyrics";
@@ -28,6 +29,19 @@ struct Read {
 Read read(const juce::MemoryBlock& data, const juce::String& extension);
 Read readPlain(const juce::String& text);
 juce::String writePlain(const TimedText& text);
+
+// The plain form as it is edited: the marks that style words taken out, and
+// which letters they were about; and put back. A line's times are never
+// styled.
+struct Words {
+    juce::String text;
+    StyledParts parts;
+};
+Words wordsOf(const juce::String& plain);
+juce::String plainFrom(const Words& words);
+// Where the times are in words as they are edited: a line's, and when each
+// word is sung.
+std::vector<juce::Range<int>> timesIn(const juce::String& words);
 
 // A new source's own settings: centred, and rows no longer than reads well.
 inline constexpr int usualWrap = 24;

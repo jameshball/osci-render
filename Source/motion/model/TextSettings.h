@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TextStyles.h"
 #include <JuceHeader.h>
 #include <cmath>
 #include <numbers>
@@ -9,6 +10,7 @@ struct TextSettings {
     juce::String family;
     // Style bits: bold and italic combine.
     static constexpr int bold = juce::Font::bold, italic = juce::Font::italic;
+    static_assert(LetterStyle::bold == bold && LetterStyle::italic == italic);
     int style = juce::Font::plain;
     int alignment = 0; // Left, centre, right; explicit line breaks are preserved.
     double lineSpacing = 1.2;
@@ -17,6 +19,9 @@ struct TextSettings {
     // many as there are.
     int wrap = 0;
     static constexpr int longestWrap = 200;
+    // Words with a font, style or size of their own. Lyrics have theirs in
+    // their words instead (see TimedLine), so that they go where those do.
+    StyledParts parts;
     // Per-character animation, baked into frames at 60 fps. Each visible
     // character starts `characterDelay` seconds after the previous one and
     // takes `characterDuration`; the last pose then holds for `hold` seconds
@@ -34,6 +39,7 @@ struct TextSettings {
         if (!std::isfinite(lineSpacing) || lineSpacing < 0.5 || lineSpacing > 4) { return "Line spacing must be between 0.5 and 4 times the line height."; }
         if (!std::isfinite(tracking) || tracking < -0.2 || tracking > 1) { return "Tracking must be between -0.2 and 1 em."; }
         if (wrap < 0 || wrap > longestWrap) { return "Rows wrap at 1 to 200 letters, or 0 not to."; }
+        if (!styled::valid(parts)) { return "Some of the words are styled in a way that can't be used."; }
         if (static_cast<int>(animation) < 0 || static_cast<int>(animation) > 5) { return "Unknown text animation."; }
         const auto seconds = [](double value) { return std::isfinite(value) && value >= 0 && value <= 30; };
         if (!seconds(characterDelay) || !seconds(hold) || !std::isfinite(characterDuration) || characterDuration < 0.01 || characterDuration > 30) {
@@ -93,6 +99,14 @@ struct TextSettings {
         auto options = juce::FontOptions(height, style);
         if (family.isNotEmpty()) { options = options.withName(family); }
         return juce::Font(options).withExtraKerningFactor(static_cast<float>(tracking));
+    }
+    // The font of letters that are set their own way.
+    juce::Font font(float height, const LetterStyle& look) const {
+        if (look.plain()) { return font(height); }
+        auto set = *this;
+        set.family = look.family.value_or(family);
+        set.style = look.style.value_or(style);
+        return set.font(height * static_cast<float>(look.size));
     }
 };
 }

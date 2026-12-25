@@ -75,7 +75,8 @@ inline juce::File appFFmpeg() {
 // with no "amount" has the one the app would give it.
 // More, object by object:
 //   {"name": "Title", "text": "Title", "typography": {"family": "", "bold": true, "align": "centre",
-//    "tracking": 0.05, "animation": "rise", "characterDelay": 0.05, "characterDuration": 0.4, "hold": 30}}
+//    "tracking": 0.05, "animation": "rise", "characterDelay": 0.05, "characterDuration": 0.4, "hold": 30,
+//    "words": [{"text": "Title", "family": "Georgia", "bold": true, "size": 160}]}}   (words of it set their own way; size in percent)
 //   {"name": "Song", "file": "song.wav"}                      (an audio file: a soundtrack track)
 //   {"name": "Words", "file": "song.lrc", "typography": {"align": "centre", "wrap": 24}}   (lyrics or subtitles: .lrc, .srt, .vtt, .ass;
 //    "lines": "cut", "type", "draw", "morph" or "fade" is how one gives way to the next;
@@ -418,6 +419,8 @@ private:
             asset->extension = ".txt";
             const auto typed = typography(object["typography"], asset->textSettings);
             if (typed.failed()) { return typed; }
+            const auto styled = styledWords(object["typography"]["words"], text, asset->textSettings);
+            if (styled.failed()) { return styled; }
         } else if (generator.isNotEmpty()) {
             const auto* definition = findGenerator(generator.toStdString());
             if (definition == nullptr) { return juce::Result::fail("There is no generator \"" + generator + "\"."); }
@@ -687,12 +690,30 @@ private:
         }
         return juce::Result::ok();
     }
+    // Words of a text set their own way: each wherever it first is.
+    static juce::Result styledWords(const juce::var& list, const juce::String& text, TextSettings& settings) {
+        const auto* items = list.getArray();
+        if (items == nullptr) { return juce::Result::ok(); }
+        for (const auto& item : *items) {
+            const auto known = onlyHas(item, {"text", "family", "bold", "italic", "size"});
+            if (known.failed()) { return juce::Result::fail("words: " + known.getErrorMessage()); }
+            const auto words = item["text"].toString();
+            const auto start = words.isEmpty() ? -1 : text.indexOf(words);
+            if (start < 0) { return juce::Result::fail("The text hasn't got the words \"" + words + "\"."); }
+            settings.parts = styled::restyled(settings.parts, start, start + words.length(), [&](LetterStyle& look) {
+                if (item.hasProperty("family")) { look.family = item["family"].toString(); }
+                if (item.hasProperty("bold") || item.hasProperty("italic")) { look.style = (static_cast<bool>(item["bold"]) ? TextSettings::bold : 0) | (static_cast<bool>(item["italic"]) ? TextSettings::italic : 0); }
+                look.size = number(item, "size", look.size * 100) / 100;
+            });
+        }
+        return styled::valid(settings.parts) ? juce::Result::ok() : juce::Result::fail("Words are 25 to 400% of the size of the rest.");
+    }
     // A text's type: its font, style, alignment and how it animates in.
     static juce::Result typography(const juce::var& given, TextSettings& settings) {
         if (!given.isObject()) {
             return juce::Result::ok();
         }
-        const auto known = onlyHas(given, {"family", "bold", "italic", "align", "lineSpacing", "tracking", "wrap", "animation", "characterDelay", "characterDuration", "hold", "amount"});
+        const auto known = onlyHas(given, {"family", "bold", "italic", "align", "lineSpacing", "tracking", "wrap", "animation", "characterDelay", "characterDuration", "hold", "amount", "words"});
         if (known.failed()) { return juce::Result::fail("typography: " + known.getErrorMessage()); }
         settings.family = given["family"].toString();
         settings.style = (static_cast<bool>(given["bold"]) ? TextSettings::bold : 0) | (static_cast<bool>(given["italic"]) ? TextSettings::italic : 0);

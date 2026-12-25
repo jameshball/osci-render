@@ -1132,12 +1132,19 @@ void MotionEditor::showDrawingEditor(motion::Id asset) {
 void MotionEditor::showTextEditor(SourceRequest request) {
     if (request.replacement == nullptr || sceneEditorOpen()) { return; }
     const auto& asset = *request.replacement;
-    const auto draft = request.editedText.value_or(asset.data.toString());
-    const auto settings = request.textSettings.value_or(asset.textSettings);
+    auto draft = request.editedText.value_or(asset.data.toString());
+    auto settings = request.textSettings.value_or(asset.textSettings);
+    // Lyrics say how their words are set among them; here it shows instead.
+    if (asset.lyrics != nullptr) {
+        auto words = motion::timedtext::wordsOf(draft);
+        draft = std::move(words.text);
+        settings.parts = std::move(words.parts);
+    }
     textRequest = request;
     // Other queued sources wait until the text is saved or cancelled.
     preparationSettingsOpen = true;
-    auto& editor = openSceneEditor(std::make_unique<MotionTextSourceEditor>(draft, asset.name.upToLastOccurrenceOf(".", false, false), settings, request.preparationError));
+    auto& editor = openSceneEditor(std::make_unique<MotionTextSourceEditor>(draft, asset.name.upToLastOccurrenceOf(".", false, false), settings, request.preparationError, false,
+        asset.lyrics != nullptr ? motion::timedtext::timesIn : std::function<std::vector<juce::Range<int>>(const juce::String&)>()));
     if (asset.lyrics != nullptr) { editor.setFileKind(asset.name.fromLastOccurrenceOf(".", true, false)); }
     editor.onChanged = [this] { textPreviewDue = juce::Time::getMillisecondCounterHiRes() + 120; };
     editor.onDone = [this, opened = &editor](const juce::String& text, const motion::TextSettings& chosen) {
@@ -1159,8 +1166,9 @@ void MotionEditor::showTextEditor(SourceRequest request) {
             settings.alignment = chosen.alignment;
             settings.lineSpacing = chosen.lineSpacing;
             settings.tracking = chosen.tracking;
+            settings.parts = found->lyrics != nullptr ? motion::StyledParts() : chosen.parts;
             next.replacement = found;
-            next.editedText = text;
+            next.editedText = found->lyrics != nullptr ? motion::timedtext::plainFrom({text, chosen.parts}) : text;
             next.textSettings = settings;
             next.preparationError.clear();
             owner->beginSourceImport(next);
@@ -1280,10 +1288,14 @@ void MotionEditor::previewText() {
     const auto* editor = sceneEditorAs<MotionTextSourceEditor>();
     if (editor == nullptr || textRequest.replacement == nullptr) { return; }
     auto asset = std::make_shared<motion::Asset>(*textRequest.replacement);
-    const auto text = editor->currentText();
+    auto text = editor->currentText();
+    asset->textSettings = editor->currentSettings();
+    if (asset->lyrics != nullptr) {
+        text = motion::timedtext::plainFrom({text, asset->textSettings.parts});
+        asset->textSettings.parts.clear();
+    }
     asset->data.reset();
     asset->data.append(text.toRawUTF8(), text.getNumBytesAsUTF8());
-    asset->textSettings = editor->currentSettings();
     asset->textSettings.animation = motion::TextSettings::Animation::none;
     if (text.trim().isEmpty() || text.length() > 16384 || motion::decodeAsset(*asset).failed()) {
         processor.prepareComposition(processor.document.project());

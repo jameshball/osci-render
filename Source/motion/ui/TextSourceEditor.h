@@ -2,19 +2,23 @@
 
 #include "MotionIcons.h"
 #include "ScrubField.h"
+#include "StyledTextBox.h"
 #include "../model/TextSettings.h"
 
 // Edits a text source inside the Scene, like the drawing editor: a type bar
-// under the header (font, style, alignment, spacing), the words in their
-// font on the dark page, and the count or a problem in a strip at the foot.
+// under the header (font, size, style, alignment, spacing), the words in their
+// fonts on the dark page, and the count or a problem in a strip at the foot.
+// The bar's font, size, bold and italic are about the words selected, when
+// some are; the rest of it is always about the whole text.
 // The Scope shows the beam as you type. Per-character animation lives in the
 // clip's Properties.
 class MotionTextSourceEditor final : public juce::Component {
 public:
+    // `aside`: which of the letters aren't words (see StyledTextBox).
     // `creating`: a new text, in the project from its first letter (as a
     // drawing is from its first stroke); Done ends the typing.
-    MotionTextSourceEditor(const juce::String& initial, const juce::String& title, motion::TextSettings initialSettings, const juce::String& preparationError, bool creating = false)
-        : settings(initialSettings), original(initial), originalSettings(initialSettings), creating(creating) {
+    MotionTextSourceEditor(const juce::String& initial, const juce::String& title, motion::TextSettings initialSettings, const juce::String& preparationError, bool creating = false, std::function<std::vector<juce::Range<int>>(const juce::String&)> aside = {})
+        : original(initial), originalSettings(initialSettings), creating(creating) {
         setName("Text editor");
         setWantsKeyboardFocus(true);
         cancelButton.setButtonText("Cancel");
@@ -32,30 +36,47 @@ public:
         family.setName("Text font family");
         family.addItem("Default font", 1);
         for (int i = 0; i < families.size(); ++i) { family.addItem(families[i], i + 2); }
-        if (settings.family.isNotEmpty() && !families.contains(settings.family)) {
-            families.add(settings.family);
-            family.addItem(settings.family + " (not installed)", families.size() + 1);
-        }
-        family.setSelectedId(settings.family.isEmpty() ? 1 : families.indexOf(settings.family) + 2, juce::dontSendNotification);
+        const auto known = [this](const juce::String& name) {
+            if (name.isEmpty() || families.contains(name)) { return; }
+            families.add(name);
+            family.addItem(name + " (not installed)", families.size() + 1);
+        };
+        known(initialSettings.family);
+        for (const auto& part : initialSettings.parts) { known(part.look.family.value_or(juce::String())); }
         family.setColour(juce::ComboBox::backgroundColourId, osci::Colours::veryDark());
         sourceName = title;
         family.setColour(juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
         family.onChange = [this] {
-            const auto index = family.getSelectedId() - 2;
-            settings.family = index >= 0 && index < families.size() ? families[index] : juce::String();
-            changed();
+            const auto id = family.getSelectedId();
+            if (id == 0) { return; }
+            const auto name = id >= 2 && id - 2 < families.size() ? families[id - 2] : juce::String();
+            text.restyle({}, [this, name](motion::TextSettings& settings) {
+                if (chosen().isEmpty()) {
+                    settings.family = name;
+                } else {
+                    restyleChosen(settings, [&](motion::LetterStyle& look) { look.family = name; });
+                }
+            });
+            text.grabKeyboardFocus();
         };
+        size.setSpec(sizeSpec);
+        size.setName("Text size");
+        size.onChange = [this](double percent) { setSize(percent); };
+        size.onCommit = [this](double percent) {
+            setSize(percent);
+            text.endJoining();
+        };
+        size.onEnd = [this] { text.endJoining(); };
+        size.onCancel = [this] { if (!chosen().isEmpty()) { setSize(size.getValue()); } };
+        addAndMakeVisible(size);
         for (auto [button, flag] : {std::pair {&bold, motion::TextSettings::bold}, std::pair {&italic, motion::TextSettings::italic}}) {
             button->setClickingTogglesState(true);
-            button->onClick = [this, button, flag] {
-                settings.style = button->getToggleState() ? (settings.style | flag) : (settings.style & ~flag);
-                changed();
-            };
+            button->onClick = [this, button, flag] { setFlag(flag, button->getToggleState()); };
         }
         for (auto [button, value] : {std::pair {&alignLeft, 0}, std::pair {&alignCentre, 1}, std::pair {&alignRight, 2}}) {
             button->setRadioGroupId(71);
             button->setClickingTogglesState(true);
-            button->onClick = [this, value] { settings.alignment = value; changed(); };
+            button->onClick = [this, value] { text.restyle({}, [value](motion::TextSettings& settings) { settings.alignment = value; }); };
         }
         for (auto [field, spec, tip] : {std::tuple {&lineSpacing, &lineSpacingSpec, "Line spacing, in line heights"}, std::tuple {&tracking, &trackingSpec, "Extra space between letters"}}) {
             field->setSpec(*spec);
@@ -68,7 +89,7 @@ public:
         }
         lineSpacing.setName("Text line spacing");
         tracking.setName("Text tracking");
-        for (auto* caption : {&lineCaption, &trackingCaption}) {
+        for (auto* caption : {&sizeCaption, &lineCaption, &trackingCaption}) {
             caption->setFont(motion::style::caption());
             caption->setColour(juce::Label::textColourId, osci::Colours::textMuted());
             caption->setJustificationType(juce::Justification::centredRight);
@@ -86,23 +107,30 @@ public:
         text.setColour(juce::TextEditor::textColourId, osci::Colours::text());
         // The words start on the page's inset, like the type bar above.
         text.setIndents(0, 4);
-        text.setText(initial, false);
         if (creating) { text.setTextToShowWhenEmpty("Type your text", osci::Colours::textMuted()); }
-        text.onTextChange = [this] { changed(); };
+        text.onTextChange = [this] { text.catchUp(); };
+        text.onEdited = [this] { changed(); };
+        text.onMoved = [this] { refreshControls(); };
         addAndMakeVisible(text);
+        text.findAside = std::move(aside);
+        text.setContent(initial, initialSettings);
+        clear.setName("Clear style");
+        clear.setTitle(clear.getName());
+        clear.setTooltip("Set these words like the rest");
+        clear.onClick = [this] { clearStyle(); };
+        addChildComponent(clear);
         status.setName("Text status");
         status.setFont(motion::style::caption());
         status.setJustificationType(juce::Justification::centredRight);
         addAndMakeVisible(status);
         error = preparationError.contains("geometry budget") ? "Too detailed to prepare: try a simpler font or shorter text." : preparationError;
-        refreshControls();
         changed(false);
     }
 
     std::function<void(const juce::String&, const motion::TextSettings&)> onDone;
     std::function<void()> onCancel, onChanged;
     juce::String currentText() const { return text.getText(); }
-    const motion::TextSettings& currentSettings() const { return settings; }
+    const motion::TextSettings& currentSettings() const { return text.current(); }
     // The name the header shows (a new text's follows its first line).
     // What its name ends in: .txt, or a lyric file's own.
     void setFileKind(const juce::String& extension) {
@@ -133,7 +161,8 @@ public:
         // lines.
         constexpr int cell = motion::icons::ToolStrip::cell, groupGap = motion::icons::ToolStrip::groupGap;
         constexpr int fieldsWidth = 34 + 58 + 8 + 56 + 58, styleWidth = 2 * cell, alignWidth = 3 * cell;
-        constexpr int oneLine = 150 + groupGap + styleWidth + groupGap + alignWidth + groupGap + fieldsWidth;
+        constexpr int sizeWidth = 34 + 58;
+        constexpr int oneLine = 150 + sizeWidth + groupGap + styleWidth + groupGap + alignWidth + groupGap + fieldsWidth;
         const auto room = page.getWidth() - 2 * motion::style::sceneEditor::inset;
         twoLines = room < oneLine;
         bar = page.removeFromTop((twoLines ? 2 : 1) * cell + 2 * barInset);
@@ -152,7 +181,9 @@ public:
         constexpr auto inset = motion::style::sceneEditor::inset;
         auto inner = bar.reduced(inset, barInset);
         auto first = inner.removeFromTop(cell);
-        family.setBounds(first.removeFromLeft(twoLines ? first.getWidth() - groupGap - styleWidth : std::min(200, room - (oneLine - 150))).reduced(0, 3));
+        family.setBounds(first.removeFromLeft(twoLines ? first.getWidth() - sizeWidth - groupGap - styleWidth : std::min(200, room - (oneLine - 150))).reduced(0, 3));
+        sizeCaption.setBounds(first.removeFromLeft(34).withTrimmedRight(4));
+        size.setBounds(first.removeFromLeft(58).reduced(0, 3));
         separate(first);
         bold.setBounds(first.removeFromLeft(cell));
         italic.setBounds(first.removeFromLeft(cell));
@@ -162,7 +193,9 @@ public:
         separate(second);
         spacing(second);
         footer = page.removeFromBottom(footerHeight);
-        status.setBounds(footer.reduced(inset, 0));
+        auto foot = footer.reduced(inset, 0);
+        clear.setBounds(foot.removeFromLeft(clear.idealWidth()));
+        status.setBounds(foot);
         text.setBounds(page.reduced(inset, motion::style::padding));
     }
 
@@ -189,61 +222,156 @@ public:
         if (key == juce::KeyPress::escapeKey) {
             if (creating && text.getText().trim().isNotEmpty()) {
                 finish();
-            } else if (text.getText() == original && settings == originalSettings && onCancel) {
+            } else if (text.getText() == original && currentSettings() == originalSettings && onCancel) {
                 onCancel();
             }
             return true;
         }
+        if (command && styleKey(key)) { return true; }
         // Other shortcuts would act on the timeline behind the editor.
         const auto letter = osci::shortcutKey(key);
         return command && letter != 'S' && letter != 'Z' && letter != 'C' && letter != 'V' && letter != 'X' && letter != 'A';
     }
 
 private:
+    // Takes the selected words' own style away: green words, with their keys.
+    struct ClearButton final : juce::Button {
+        ClearButton() : juce::Button({}) { setWantsKeyboardFocus(false); setMouseCursor(juce::MouseCursor::PointingHandCursor); }
+        const juce::String keys = motion::style::shortcutText("Cmd+\\");
+        int wordsWidth() const { return juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(motion::style::caption(), "Clear style"))); }
+        int idealWidth() const { return wordsWidth() + 10 + juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(motion::style::caption(), keys))) + 2; }
+        void paintButton(juce::Graphics& g, bool over, bool down) override {
+            auto area = getLocalBounds();
+            g.setFont(motion::style::caption());
+            g.setColour(motion::style::accent().brighter(down ? .35f : over ? .2f : 0.0f));
+            g.drawText("Clear style", area.removeFromLeft(wordsWidth() + 10), juce::Justification::centredLeft, false);
+            g.setColour(osci::Colours::textMuted());
+            g.drawText(keys, area, juce::Justification::centredLeft, false);
+        }
+    };
+
+    juce::Range<int> chosen() const { return text.getHighlightedRegion(); }
+    // Changes the selected words' look; what is then the text's own isn't
+    // theirs, so it goes on following it.
+    template <typename Change>
+    void restyleChosen(motion::TextSettings& settings, Change&& change) const {
+        settings.parts = motion::styled::restyled(settings.parts, chosen().getStart(), chosen().getEnd(), [&](motion::LetterStyle& look) {
+            change(look);
+            if (look.family == settings.family) { look.family.reset(); }
+            if (look.style == settings.style) { look.style.reset(); }
+        });
+    }
+    void setSize(double percent) {
+        if (chosen().isEmpty()) { return; }
+        text.restyle("size", [&](motion::TextSettings& settings) { restyleChosen(settings, [&](motion::LetterStyle& look) { look.size = std::clamp(percent / 100, motion::LetterStyle::smallest, motion::LetterStyle::largest); }); });
+    }
+    void setFlag(int flag, bool on) {
+        text.restyle({}, [&](motion::TextSettings& settings) {
+            const auto set = [&](int style) { return on ? style | flag : style & ~flag; };
+            if (chosen().isEmpty()) {
+                settings.style = set(settings.style);
+            } else {
+                restyleChosen(settings, [&](motion::LetterStyle& look) { look.style = set(look.style.value_or(settings.style)); });
+            }
+        });
+    }
+    void clearStyle() {
+        text.restyle({}, [&](motion::TextSettings& settings) { restyleChosen(settings, [](motion::LetterStyle& look) { look = {}; }); });
+    }
+    // Bold, italic, bigger, smaller and cleared, by their keys.
+    bool styleKey(const juce::KeyPress& key) {
+        const auto letter = osci::shortcutKey(key);
+        const auto shift = key.getModifiers().isShiftDown();
+        if (letter == 'B') { setFlag(motion::TextSettings::bold, !bold.getToggleState()); return true; }
+        if (letter == 'I') { setFlag(motion::TextSettings::italic, !italic.getToggleState()); return true; }
+        if (letter == '\\') { clearStyle(); return true; }
+        const auto bigger = letter == '>' || (shift && letter == '.'), smaller = letter == '<' || (shift && letter == ',');
+        if (!bigger && !smaller) { return false; }
+        const auto step = bigger ? .1 : -.1;
+        text.restyle({}, [&](motion::TextSettings& settings) {
+            restyleChosen(settings, [&](motion::LetterStyle& look) { look.size = std::clamp(std::round((look.size + step) * 100) / 100, motion::LetterStyle::smallest, motion::LetterStyle::largest); });
+        });
+        return true;
+    }
     void readFields() {
-        settings.lineSpacing = std::round(std::clamp(lineSpacing.getValue(), lineSpacingSpec.minimum, lineSpacingSpec.maximum) * 20.0) / 20.0;
-        settings.tracking = std::round(std::clamp(tracking.getValue(), trackingSpec.minimum, trackingSpec.maximum) * 100.0) / 100.0;
-        changed();
+        const auto spacing = std::round(std::clamp(lineSpacing.getValue(), lineSpacingSpec.minimum, lineSpacingSpec.maximum) * 20.0) / 20.0;
+        const auto apart = std::round(std::clamp(tracking.getValue(), trackingSpec.minimum, trackingSpec.maximum) * 100.0) / 100.0;
+        text.restyle("spacing", [&](motion::TextSettings& settings) {
+            settings.lineSpacing = spacing;
+            settings.tracking = apart;
+        });
     }
     void refreshControls() {
-        bold.setToggleState((settings.style & motion::TextSettings::bold) != 0, juce::dontSendNotification);
-        italic.setToggleState((settings.style & motion::TextSettings::italic) != 0, juce::dontSendNotification);
+        const auto& settings = currentSettings();
+        // How the selected words are set, and whether they all are.
+        const auto words = chosen();
+        std::optional<juce::String> name;
+        std::optional<double> tall;
+        auto style = motion::TextSettings::bold | motion::TextSettings::italic;
+        bool names = false, sizes = false;
+        text.eachChosen([&](const motion::LetterStyle& look) {
+            const auto own = look.family.value_or(settings.family);
+            names = names || (name.has_value() && *name != own);
+            sizes = sizes || (tall.has_value() && *tall != look.size);
+            name = name.value_or(own);
+            tall = tall.value_or(look.size);
+            style &= look.style.value_or(settings.style);
+        });
+        const auto any = name.has_value();
+        if (!any) { style = settings.style; }
+        const auto shown = name.value_or(settings.family);
+        if (names) {
+            family.setText("Mixed", juce::dontSendNotification);
+        } else {
+            family.setSelectedId(shown.isEmpty() ? 1 : families.indexOf(shown) + 2, juce::dontSendNotification);
+        }
+        size.setEnabled(any);
+        sizeCaption.setAlpha(any ? 1.0f : .5f);
+        size.setTooltip(any ? "How big these words are beside the rest of the text" : "Select some words to make them bigger or smaller than the rest. For the whole text, use Scale in Properties");
+        size.setValue(tall.value_or(1) * 100);
+        size.setMixed(sizes);
+        const auto own = std::any_of(settings.parts.begin(), settings.parts.end(), [&](const auto& part) { return part.start < words.getEnd() && part.end() > words.getStart(); });
+        clear.setVisible(own && !words.isEmpty());
+        bold.setToggleState((style & motion::TextSettings::bold) != 0, juce::dontSendNotification);
+        italic.setToggleState((style & motion::TextSettings::italic) != 0, juce::dontSendNotification);
         alignLeft.setToggleState(settings.alignment == 0, juce::dontSendNotification);
         alignCentre.setToggleState(settings.alignment == 1, juce::dontSendNotification);
         alignRight.setToggleState(settings.alignment == 2, juce::dontSendNotification);
         lineSpacing.setValue(settings.lineSpacing);
         tracking.setValue(std::abs(settings.tracking) < 1.0e-9 ? 0.0 : settings.tracking);
+        showStatus();
     }
-    // The page shows the words in their font, aligned as they will be drawn.
+    void showStatus() {
+        const auto length = text.getTotalNumChars();
+        const auto message = length > 16384 ? juce::String("Maximum 16,384 characters") : error;
+        const auto count = chosen().isEmpty() ? juce::String() : juce::String(chosen().getLength()) + " of ";
+        status.setColour(juce::Label::textColourId, message.isNotEmpty() ? osci::Colours::danger() : osci::Colours::textMuted());
+        status.setText(message.isNotEmpty() ? message : count + juce::String(length) + (length == 1 ? " character" : " characters"), juce::dontSendNotification);
+    }
     void changed(bool notify = true) {
-        const auto horizontal = settings.alignment == 1 ? juce::Justification::horizontallyCentred : settings.alignment == 2 ? juce::Justification::right : juce::Justification::left;
-        text.setJustification(juce::Justification::top | horizontal);
-        text.setLineSpacing(static_cast<float>(std::max(1.0, settings.lineSpacing)));
-        text.applyFontToAllText(settings.font(28));
         const auto content = text.getText();
         const auto tooLong = content.length() > 16384;
         // A new text is in the project already: Done keeps whatever is there.
-        doneButton.setEnabled(content.trim().isNotEmpty() && !tooLong && (creating || content != original || settings != originalSettings));
-        const auto message = tooLong ? juce::String("Maximum 16,384 characters") : error;
-        status.setColour(juce::Label::textColourId, message.isNotEmpty() ? osci::Colours::danger() : osci::Colours::textMuted());
-        status.setText(message.isNotEmpty() ? message : juce::String(content.length()) + (content.length() == 1 ? " character" : " characters"), juce::dontSendNotification);
+        doneButton.setEnabled(content.trim().isNotEmpty() && !tooLong && (creating || content != original || currentSettings() != originalSettings));
+        if (notify) { error.clear(); }
+        refreshControls();
         if (notify) {
-            error.clear();
             if (onChanged) { onChanged(); }
         }
     }
     void finish() {
         if (!doneButton.isEnabled()) {
-            if (text.getText() == original && settings == originalSettings && onCancel) { onCancel(); }
+            if (text.getText() == original && currentSettings() == originalSettings && onCancel) { onCancel(); }
             return;
         }
-        if (onDone) { onDone(text.getText(), settings); }
+        if (onDone) { onDone(text.getText(), currentSettings()); }
     }
 
     static constexpr motion::PropertySpec lineSpacingSpec {"text.lineSpacing", "Line spacing", "Text", "", 0.5, 4.0, 1.2, .05, 2, "\u00d7"};
     static constexpr motion::PropertySpec trackingSpec {"text.tracking", "Tracking", "Text", "", -0.2, 1.0, 0.0, .01, 2, " em"};
 
-    motion::TextSettings settings;
+    static constexpr motion::PropertySpec sizeSpec {"text.size", "Size", "Text", "", motion::LetterStyle::smallest * 100, motion::LetterStyle::largest * 100, 100, 1, 0, "%"};
+
     const juce::String original;
     const motion::TextSettings originalSettings;
     const bool creating;
@@ -255,12 +383,13 @@ private:
     juce::Rectangle<int> bar, footer, titleArea;
     std::vector<juce::Rectangle<float>> separators;
     bool twoLines = false;
-    juce::Label status, lineCaption {{}, "Line"}, trackingCaption {{}, "Tracking"};
+    juce::Label status, sizeCaption {{}, "Size"}, lineCaption {{}, "Line"}, trackingCaption {{}, "Tracking"};
     juce::TextButton cancelButton, doneButton;
     juce::ComboBox family;
     using Tool = motion::icons::Button;
     Tool bold {"Bold", motion::icons::Icon::bold}, italic {"Italic", motion::icons::Icon::italic};
     Tool alignLeft {"Align left", motion::icons::Icon::alignLeft}, alignCentre {"Align centre", motion::icons::Icon::alignCentre}, alignRight {"Align right", motion::icons::Icon::alignRight};
-    motion::ui::ScrubField lineSpacing, tracking;
-    juce::TextEditor text;
+    motion::ui::ScrubField size, lineSpacing, tracking;
+    ClearButton clear;
+    motion::ui::StyledTextBox text;
 };

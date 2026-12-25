@@ -1,4 +1,5 @@
 #include "TimedTextFiles.h"
+#include <map>
 
 namespace motion::timedtext {
 namespace {
@@ -14,10 +15,84 @@ juce::StringArray linesOf(const juce::String& text) {
     return lines;
 }
 
-// Rows trimmed, blank ones gone, the sung words' letters moved with them.
+// The mark that starts words set as `look`: <font face="Georgia" size="160%" style="bold">.
+juce::String markFor(const LetterStyle& look) {
+    juce::String mark = "<font";
+    if (look.family.has_value()) { mark << " face=\"" << look.family->removeCharacters("\"<>") << "\""; }
+    if (look.size != 1) { mark << " size=\"" << juce::String(std::round(look.size * 1000) / 10) << "%\""; }
+    if (look.style.has_value()) {
+        juce::StringArray names;
+        if ((*look.style & LetterStyle::bold) != 0) { names.add("bold"); }
+        if ((*look.style & LetterStyle::italic) != 0) { names.add("italic"); }
+        mark << " style=\"" << (names.isEmpty() ? juce::String("plain") : names.joinIntoString(" ")) << "\"";
+    }
+    return mark + ">";
+}
+const juce::String markEnd = "</font>";
+
+// What such a mark says. `fonts`: whether its font is wanted (subtitle files
+// name ones meant for a television).
+LetterStyle lookFrom(const juce::String& mark, bool fonts) {
+    LetterStyle look;
+    const auto value = [&mark](const char* name) {
+        const auto after = mark.fromFirstOccurrenceOf(juce::String(" ") + name + "=", false, true);
+        return after.startsWithChar('"') ? after.substring(1).upToFirstOccurrenceOf("\"", false, false) : after.upToFirstOccurrenceOf(" ", false, false);
+    };
+    if (fonts && mark.containsIgnoreCase(" face=")) { look.family = value("face").substring(0, 256); }
+    const auto size = value("size");
+    if (size.endsWithChar('%') && size.getDoubleValue() > 0) { look.size = std::clamp(size.getDoubleValue() / 100, LetterStyle::smallest, LetterStyle::largest); }
+    const auto style = value("style");
+    if (style.isNotEmpty()) { look.style = (style.containsIgnoreCase("bold") ? LetterStyle::bold : 0) | (style.containsIgnoreCase("italic") ? LetterStyle::italic : 0); }
+    return look;
+}
+
+// The styles marks open and close as a line is read, one inside another.
+class Marks {
+public:
+    explicit Marks(bool fonts) : fonts(fonts) {}
+    // Takes a mark at letter `at` of `parts`' text; false when it isn't one.
+    bool take(const juce::String& mark, int at, StyledParts& parts) {
+        const auto name = mark.trim().upToFirstOccurrenceOf(" ", false, false).toLowerCase();
+        const auto closing = name.startsWithChar('/');
+        const auto kind = closing ? name.substring(1) : name;
+        if (kind != "b" && kind != "i" && kind != "font") { return false; }
+        finish(at, parts);
+        if (closing) {
+            const auto found = std::find_if(open.rbegin(), open.rend(), [&kind](const auto& each) { return each.first == kind; });
+            if (found != open.rend()) { open.erase(std::next(found).base()); }
+        } else {
+            auto look = current();
+            if (kind == "font") {
+                const auto own = lookFrom(mark, fonts);
+                if (own.family.has_value()) { look.family = own.family; }
+                if (own.style.has_value()) { look.style = own.style; }
+                look.size = own.size * look.size;
+            } else {
+                look.style = look.style.value_or(0) | (kind == "b" ? LetterStyle::bold : LetterStyle::italic);
+            }
+            open.emplace_back(kind, look);
+        }
+        from = at;
+        return true;
+    }
+    void finish(int at, StyledParts& parts) {
+        if (!open.empty() && at > from) { parts.push_back({from, at - from, current()}); }
+        from = at;
+    }
+
+private:
+    LetterStyle current() const { return open.empty() ? LetterStyle {} : open.back().second; }
+    bool fonts;
+    int from = 0;
+    std::vector<std::pair<juce::String, LetterStyle>> open;
+};
+
+// Rows trimmed, blank ones gone, the sung words' letters moved with them, and
+// the styled ones'.
 void tidy(TimedLine& line) {
     juce::String text;
     std::vector<TimedLine::Sung> sung;
+    StyledParts parts;
     int at = 0;
     for (const auto& row : juce::StringArray::fromTokens(line.text, "\n", "")) {
         const auto lead = row.length() - row.trimStart().length();
@@ -25,6 +100,10 @@ void tidy(TimedLine& line) {
         const auto before = text.isEmpty() ? 0 : text.length() + 1;
         for (const auto& word : line.sung) {
             if (word.letter >= at && word.letter <= at + row.length() && kept.isNotEmpty()) { sung.push_back({before + std::clamp(word.letter - at - lead, 0, kept.length() - 1), word.time}); }
+        }
+        for (auto part : styled::within(line.parts, at + lead, at + lead + kept.length())) {
+            part.start += before;
+            parts.push_back(std::move(part));
         }
         if (kept.isNotEmpty()) { text << (text.isEmpty() ? "" : "\n") << kept; }
         at += row.length() + 1;
@@ -34,6 +113,7 @@ void tidy(TimedLine& line) {
     sung.erase(std::unique(sung.begin(), sung.end(), [](const auto& a, const auto& b) { return a.letter == b.letter; }), sung.end());
     line.text = text;
     line.sung = std::move(sung);
+    line.parts = styled::tidied(std::move(parts));
 }
 
 // The lines in order and usable, or why there are none.
@@ -49,9 +129,12 @@ Read finished(TimedText text, int unread, const juce::String& kind) {
     return {std::move(text), unread, {}};
 }
 
-// Tags such as <i> and {\an8} gone, and the few letters HTML spells out; a
-// tag that is a time says when the word after it is sung.
+// Tags such as <v Ann> and {\an8} gone, and the few letters HTML spells out; a
+// tag that is a time says when the word after it is sung, and <b>, <i> and
+// <font> how words are set.
 void readMarked(const juce::String& marked, TimedLine& line, bool braces) {
+    Marks marks(!braces);
+    marks.finish(line.text.length(), line.parts);
     for (int index = 0; index < marked.length();) {
         const auto letter = marked[index];
         const auto closing = letter == '<' ? '>' : braces && letter == '{' ? '}' : 0;
@@ -62,7 +145,11 @@ void readMarked(const juce::String& marked, TimedLine& line, bool braces) {
             const auto inside = marked.substring(index + 1, close);
             const auto time = letter == '<' && digit(next) ? parseTime(inside) : std::nullopt;
             if (time.has_value() || !digit(next) || letter == '{') {
-                if (time.has_value()) { line.sung.push_back({line.text.length(), *time}); }
+                if (time.has_value()) {
+                    line.sung.push_back({line.text.length(), *time});
+                } else if (letter == '<') {
+                    marks.take(inside, line.text.length(), line.parts);
+                }
                 index = close + 1;
                 continue;
             }
@@ -82,6 +169,7 @@ void readMarked(const juce::String& marked, TimedLine& line, bool braces) {
         line.text << juce::String::charToString(letter);
         ++index;
     }
+    marks.finish(line.text.length(), line.parts);
 }
 
 Read readLrc(const juce::String& content) {
@@ -126,6 +214,10 @@ Read readLrc(const juce::String& content) {
             if (same != text.lines.end() && line.text.isNotEmpty()) {
                 const auto before = same->text.length() + 1;
                 for (const auto& word : line.sung) { same->sung.push_back({before + word.letter, word.time}); }
+                for (auto part : line.parts) {
+                    part.start += before;
+                    same->parts.push_back(std::move(part));
+                }
                 same->text << "\n" << line.text;
             } else {
                 text.lines.push_back(line);
@@ -195,9 +287,23 @@ Read readCues(const juce::String& content, const juce::String& kind) {
 
 // The words of an .ass line: \N a new row, \k how long each syllable is
 // sung for, in hundredths; drawings (\p) aren't words.
-void readAssText(const juce::String& marked, TimedLine& line) {
+//
+// How its words are set, beside most of the file's: `size` is what \fs
+// counts from, 0 where it isn't known.
+struct AssStyle {
+    LetterStyle look;
+    double size = 0;
+};
+void readAssText(const juce::String& marked, TimedLine& line, const AssStyle& style, double usual) {
     auto time = line.start;
     bool drawing = false, sings = false;
+    auto look = style.look;
+    int from = 0;
+    const auto finish = [&] {
+        if (line.text.length() > from) { line.parts.push_back({from, line.text.length() - from, look}); }
+        from = line.text.length();
+    };
+    const auto flag = [&](int bit, bool on) { look.style = on ? look.style.value_or(0) | bit : look.style.value_or(0) & ~bit; };
     for (int index = 0; index < marked.length();) {
         const auto letter = marked[index];
         const auto next = index + 1 < marked.length() ? marked[index + 1] : juce::juce_wchar {0};
@@ -213,6 +319,17 @@ void readAssText(const juce::String& marked, TimedLine& line) {
                     time += hundredths / 100;
                 } else if (tag.startsWithChar('p') && tag.length() > 1 && digit(tag[1])) {
                     drawing = tag.substring(1).getIntValue() > 0;
+                } else if (tag.length() > 1 && (tag[0] == 'b' || tag[0] == 'i') && digit(tag[1])) {
+                    // \b700 is a weight.
+                    finish();
+                    const auto amount = tag.substring(1).getIntValue();
+                    flag(tag[0] == 'b' ? LetterStyle::bold : LetterStyle::italic, amount == 1 || amount >= 600);
+                } else if (tag.startsWith("fs") && tag.length() > 2 && digit(tag[2]) && usual > 0) {
+                    finish();
+                    look.size = std::clamp(tag.substring(2).getDoubleValue() / usual, LetterStyle::smallest, LetterStyle::largest);
+                } else if (tag == "r") {
+                    finish();
+                    look = style.look;
                 }
             }
             index = close + 1;
@@ -226,6 +343,71 @@ void readAssText(const juce::String& marked, TimedLine& line) {
         if (!drawing) { line.text << juce::String::charToString(letter); }
         ++index;
     }
+    finish();
+    // Not bold and not italic is how the rest are, too.
+    for (auto& part : line.parts) {
+        if (part.look.style == 0) { part.look.style.reset(); }
+    }
+}
+
+// A file's named styles, and each beside the one most of its lines are in.
+struct AssStyles {
+    struct Named {
+        double size = 0;
+        int style = 0;
+    };
+    std::map<juce::String, Named> named;
+    juce::String usual;
+    double usualSize() const {
+        const auto found = named.find(usual);
+        return found != named.end() ? found->second.size : 0;
+    }
+    AssStyle of(const juce::String& name) const {
+        const auto found = named.find(name), most = named.find(usual);
+        if (found == named.end() || most == named.end()) { return {}; }
+        AssStyle made;
+        if (found->second.style != most->second.style) { made.look.style = found->second.style; }
+        if (found->second.size > 0 && most->second.size > 0) { made.look.size = std::clamp(found->second.size / most->second.size, LetterStyle::smallest, LetterStyle::largest); }
+        made.size = most->second.size;
+        return made;
+    }
+};
+AssStyles readAssStyles(const juce::StringArray& rows) {
+    AssStyles styles;
+    std::map<juce::String, int> uses;
+    int nameAt = 0, sizeAt = 2, boldAt = 7, italicAt = 8, styleAt = 3, most = 0;
+    juce::String section;
+    for (const auto& raw : rows) {
+        const auto row = raw.trim();
+        if (row.startsWithChar('[')) {
+            section = row.toLowerCase();
+            continue;
+        }
+        auto columns = juce::StringArray::fromTokens(row.fromFirstOccurrenceOf(":", false, false), ",", "");
+        columns.trim();
+        const auto column = [&columns](const char* name, int otherwise) { return columns.contains(name, true) ? columns.indexOf(name, true) : otherwise; };
+        if (section.contains("styles")) {
+            if (row.startsWithIgnoreCase("Format:")) {
+                nameAt = column("Name", nameAt);
+                sizeAt = column("Fontsize", sizeAt);
+                boldAt = column("Bold", boldAt);
+                italicAt = column("Italic", italicAt);
+            } else if (row.startsWithIgnoreCase("Style:")) {
+                styles.named[columns[nameAt].trimCharactersAtStart("*")] = {columns[sizeAt].getDoubleValue(), (columns[boldAt].getIntValue() != 0 ? LetterStyle::bold : 0) | (columns[italicAt].getIntValue() != 0 ? LetterStyle::italic : 0)};
+            }
+        } else if (section == "[events]") {
+            if (row.startsWithIgnoreCase("Format:")) {
+                styleAt = column("Style", styleAt);
+            } else if (row.startsWithIgnoreCase("Dialogue:")) {
+                const auto name = columns[styleAt].trimCharactersAtStart("*");
+                if (++uses[name] > most) {
+                    most = uses[name];
+                    styles.usual = name;
+                }
+            }
+        }
+    }
+    return styles;
 }
 
 Read readAss(const juce::String& content) {
@@ -233,7 +415,8 @@ Read readAss(const juce::String& content) {
     int unread = 0;
     bool events = false;
     // Where a line's columns are, as its own Format says; the usual otherwise.
-    int startAt = 1, endAt = 2, textAt = 9;
+    int startAt = 1, endAt = 2, styleAt = 3, textAt = 9;
+    const auto styles = readAssStyles(linesOf(content));
     for (const auto& raw : linesOf(content)) {
         const auto row = raw.trim();
         if (row.startsWithChar('[')) {
@@ -247,6 +430,7 @@ Read readAss(const juce::String& content) {
             columns.trim();
             startAt = std::max(0, columns.indexOf("Start", true));
             endAt = std::max(0, columns.indexOf("End", true));
+            styleAt = std::max(0, columns.indexOf("Style", true));
             textAt = columns.contains("Text", true) ? columns.indexOf("Text", true) : columns.size() - 1;
             continue;
         }
@@ -266,7 +450,7 @@ Read readAss(const juce::String& content) {
         TimedLine line;
         line.start = *from;
         line.end = *to;
-        readAssText(words, line);
+        readAssText(words, line, styles.of(columns[styleAt].trimCharactersAtStart("*")), styles.usualSize());
         tidy(line);
         text.lines.push_back(std::move(line));
     }
@@ -311,7 +495,7 @@ Read readPlain(const juce::String& content) {
         const auto times = close > 0 ? row.substring(1, close) : juce::String();
         const auto from = parseTime(times.upToFirstOccurrenceOf("-", false, false)), to = parseTime(times.fromFirstOccurrenceOf("-", false, false));
         if (from.has_value() && to.has_value()) {
-            text.lines.push_back({*from, *to, {}, {}});
+            text.lines.push_back({*from, *to, {}, {}, {}});
             readMarked(row.substring(close + 1).trimStart().replace("\\[", "["), text.lines.back(), false);
         } else if (row.isNotEmpty() && !text.empty() && close < 0) {
             text.lines.back().text << "\n";
@@ -330,12 +514,29 @@ juce::String writePlain(const TimedText& text) {
         written << "[" << timeText(line.start) << " - " << timeText(line.end) << "] ";
         std::size_t word = 0;
         bool rowStart = false;
+        auto part = line.parts.begin();
+        bool open = false;
         for (int index = 0; index < line.text.length(); ++index) {
-            for (; word < line.sung.size() && line.sung[word].letter <= index; ++word) { written << "<" << timeText(line.sung[word].time) << ">"; }
+            // Closed at the end of a row and opened again on the next, so each
+            // row says all there is to say of it.
+            if (open && (index >= part->end() || line.text[index] == '\n')) {
+                written << markEnd;
+                open = false;
+                if (index >= part->end()) { ++part; }
+            }
+            bool marked = false;
+            for (; word < line.sung.size() && line.sung[word].letter <= index; ++word) {
+                written << "<" << timeText(line.sung[word].time) << ">";
+                marked = true;
+            }
             const auto letter = line.text[index];
             // Read back as itself: a bracket that would start a line's times,
             // an ampersand or arrow that would start a mark.
-            if (letter == '[' && rowStart) { written << "\\"; }
+            if (!open && part != line.parts.end() && index >= part->start && letter != '\n') {
+                written << markFor(part->look);
+                open = marked = true;
+            }
+            if (letter == '[' && rowStart && !marked) { written << "\\"; }
             if (letter == '&') {
                 written << "&amp;";
             } else if (letter == '<') {
@@ -345,9 +546,95 @@ juce::String writePlain(const TimedText& text) {
             }
             rowStart = letter == '\n';
         }
-        written << "\n";
+        written << (open ? markEnd : juce::String()) << "\n";
     }
     return written;
+}
+
+Words wordsOf(const juce::String& plain) {
+    Words words;
+    Marks marks(true);
+    for (int index = 0; index < plain.length();) {
+        const auto letter = plain[index];
+        // What a row left open doesn't go on to the next.
+        if (letter == '\n') {
+            marks.finish(words.text.length(), words.parts);
+            marks = Marks(true);
+            marks.finish(words.text.length() + 1, words.parts);
+        }
+        const auto close = letter == '<' ? plain.indexOfChar(index, '>') : -1;
+        if (close > index && marks.take(plain.substring(index + 1, close), words.text.length(), words.parts)) {
+            index = close + 1;
+            continue;
+        }
+        words.text << juce::String::charToString(letter);
+        ++index;
+    }
+    marks.finish(words.text.length(), words.parts);
+    words.parts = styled::tidied(std::move(words.parts));
+    return words;
+}
+
+juce::String plainFrom(const Words& words) {
+    if (words.parts.empty()) { return words.text; }
+    juce::String plain;
+    int at = 0;
+    juce::StringArray rows;
+    rows.addTokens(words.text, "\n", "");
+    for (int number = 0; number < rows.size(); ++number) {
+        const auto& row = rows[number];
+        // Past its times.
+        int first = 0;
+        if (row.trimStart().startsWithChar('[')) {
+            const auto close = row.indexOfChar(']');
+            const auto times = row.fromFirstOccurrenceOf("[", false, false).upToFirstOccurrenceOf("]", false, false);
+            if (close > 0 && parseTime(times.upToFirstOccurrenceOf("-", false, false)).has_value()) { first = close + 1; }
+        }
+        while (first < row.length() && juce::CharacterFunctions::isWhitespace(row[first])) { ++first; }
+        // Neither end of a style inside a mark such as <0:12.100> or &lt;.
+        const auto outside = [&row](int place, bool start) {
+            for (const auto& [opens, closes] : {std::pair {'<', '>'}, std::pair {'&', ';'}}) {
+                const auto from = row.substring(0, place).lastIndexOfChar(static_cast<juce::juce_wchar>(opens));
+                const auto to = from >= 0 ? row.indexOfChar(from, static_cast<juce::juce_wchar>(closes)) : -1;
+                const auto inside = from >= 0 && to >= place && !row.substring(from, to).containsAnyOf(" \t") && to - from < 16;
+                if (inside) { return start ? from : to + 1; }
+            }
+            return place;
+        };
+        plain << row.substring(0, first);
+        auto done = first;
+        for (const auto& part : styled::within(words.parts, at, at + row.length())) {
+            const auto from = std::max(done, outside(part.start, true)), to = std::max(from, outside(part.end(), false));
+            if (row.substring(from, to).trim().isEmpty()) { continue; }
+            // A bracket that starts a row needs no slash after a mark.
+            const auto slash = from == 0 && row.startsWith("\\[") ? 1 : 0;
+            plain << row.substring(done, from) << markFor(part.look) << row.substring(from + slash, to) << markEnd;
+            done = to;
+        }
+        plain << row.substring(done);
+        if (number + 1 < rows.size()) { plain << "\n"; }
+        at += row.length() + 1;
+    }
+    return plain;
+}
+
+std::vector<juce::Range<int>> timesIn(const juce::String& words) {
+    std::vector<juce::Range<int>> found;
+    bool rowStart = true;
+    for (int index = 0; index < words.length(); ++index) {
+        const auto letter = words[index];
+        const auto close = letter == '[' && rowStart ? words.indexOfChar(index, ']') : letter == '<' ? words.indexOfChar(index, '>') : -1;
+        if (close > index && close - index < 40) {
+            const auto inside = words.substring(index + 1, close);
+            const auto times = letter == '<' ? parseTime(inside).has_value() : parseTime(inside.upToFirstOccurrenceOf("-", false, false)).has_value() && parseTime(inside.fromFirstOccurrenceOf("-", false, false)).has_value();
+            if (times) {
+                found.push_back({index, close + 1});
+                index = close;
+            }
+        }
+        rowStart = letter == '\n' || (rowStart && juce::CharacterFunctions::isWhitespace(letter));
+    }
+    return found;
 }
 
 Read read(const juce::MemoryBlock& data, const juce::String& kind) {
