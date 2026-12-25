@@ -69,8 +69,8 @@ inline std::vector<ListedProperty> propertiesOf(const Project& project, Id id, b
         listed.push_back({depth, "Fractal", true});
     }
     if (asset != nullptr && asset->lyrics != nullptr) {
-        // They do nothing where one line cuts to the next.
-        for (const auto& spec : lyricPropertySpecs) { listed.push_back({spec, "Lyrics", true, clip->lines != LineChange::cut}); }
+        // The times do nothing where one line cuts to the next.
+        for (const auto& spec : lyricPropertySpecs) { listed.push_back({spec, "Lyrics", true, clip->lines != LineChange::cut || spec.id == "lyrics.unsung"}); }
     }
     const auto particles = generator != nullptr && generator->category == GeneratorCategory::particles;
     if (generator != nullptr) {

@@ -72,6 +72,8 @@ public:
     // Vector frame for exact traversal; null for point-frame sources.
     const motion::PreparedDrawing* drawingAt(std::size_t frame) const { return frame < frames.size() ? frames[frame].get() : nullptr; }
 
+    std::shared_ptr<const motion::PreparedDrawing> sharedDrawingAt(std::size_t frame) const { return frame < frames.size() ? frames[frame] : nullptr; }
+
     // Samples one latched frame. phaseSpan blanks drawing discontinuities and
     // point-source travel exactly as sample() does, without frame guards.
     osci::Point sampleFrame(std::size_t frame, double phase, double phaseSpan = 0) const {

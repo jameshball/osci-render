@@ -19,6 +19,7 @@
 #include "SampleClock.h"
 #include "TimeCache.h"
 #include "LyricParts.h"
+#include "SungWords.h"
 #include "ParticleSource.h"
 #include "PreparedClip.h"
 #include "PreparedCamera.h"
@@ -332,9 +333,11 @@ struct PreparedComposition {
             const auto turning = stageBlends(stages);
             // Lyrics are a clip for each few lines that show at once, so each can
             // come and go; the editor's shapes are the whole of them.
-            const auto lined = asset->lyrics != nullptr && clip.lines != LineChange::cut && purpose != CompositionPurpose::editorGeometry;
+            auto lined = false;
             LyricPlan plan;
-            if (lined) {
+            // How bright each picture's words are before they are sung.
+            std::vector<float> unsung;
+            if (asset->lyrics != nullptr && purpose != CompositionPurpose::editorGeometry) {
                 const auto timeOf = [&](const PropertySpec& spec) {
                     const std::string id(spec.id);
                     const auto stored = clip.properties.find(id);
@@ -342,7 +345,12 @@ struct PreparedComposition {
                     drivers.drive(curve, scopeOf(stages, stages.size() - 1), leaf.scopeClock, clip.id, spec.id);
                     return [curve = std::move(curve), spec](double time) { return spec.clamp(curve.evaluate(time)); };
                 };
-                plan = planLyrics(asset->lyricPictures, clip.lines, timeOf(lyricPropertySpecs[0]), timeOf(lyricPropertySpecs[1]));
+                const auto waiting = timeOf(lyricPropertySpecs[2]);
+                for (const auto& picture : asset->lyricPictures) { unsung.push_back(static_cast<float>(waiting(picture.start) / 100)); }
+                const auto cuts = clip.lines == LineChange::cut;
+                lined = !cuts || std::any_of(unsung.begin(), unsung.end(), [](float level) { return level < 1; });
+                const std::function<double(double)> atOnce = [](double) { return 0.0; };
+                if (lined) { plan = planLyrics(asset->lyricPictures, clip.lines, cuts ? atOnce : timeOf(lyricPropertySpecs[0]), cuts ? atOnce : timeOf(lyricPropertySpecs[1])); }
             }
             const auto addWhole = [&](PreparedClip&& made) {
                 // A glitch tears the lines as they are drawn: which are hidden,
@@ -380,7 +388,7 @@ struct PreparedComposition {
                     line.start = std::max(made.start, mainTime(part.start));
                     line.end = std::min(made.end, mainTime(part.end));
                     if (!(line.end > line.start)) { continue; }
-                    line.source = asset->lyricPictures[part.picture].source;
+                    line.source = sungSource(asset->lyricPictures[part.picture], unsung[part.picture], project.scope.xyOnly);
                     line.letters = asset->lyricPictures[part.picture].letters;
                     for (std::size_t turn = 0; turn < plan.turns.size(); ++turn) {
                         const auto& each = plan.turns[turn];

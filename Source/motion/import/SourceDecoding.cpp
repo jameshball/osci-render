@@ -32,6 +32,8 @@ namespace motion {
 struct LyricSheet {
     struct Line {
         std::vector<juce::GlyphArrangement> rows;
+        // Each letter drawn, in order.
+        std::vector<textlayout::Place> places;
         float widest = 0;
     };
     std::vector<std::shared_ptr<const Line>> lines;
@@ -460,6 +462,13 @@ juce::Result drawLyrics(Asset& asset, TimedText text, LyricSheet sheet, const st
         picture.end = ends.back();
         picture.source = made.alone;
         picture.letters = made.letters;
+        auto sung = std::make_shared<std::vector<double>>();
+        for (const auto line : picture.lines) {
+            const auto& timed = lines[line];
+            const auto letters = timed.text.length();
+            for (const auto& place : sheet.lines[line]->places) { sung->push_back(timed.sungAt(place.letter, place.word, letters)); }
+        }
+        picture.sung = std::move(sung);
         if (progress != nullptr) { progress->store(static_cast<double>(moment + 1) / static_cast<double>(moments.size() + 1)); }
     }
     auto timing = FrameTiming::createFromEndSeconds(std::move(ends));
@@ -486,10 +495,12 @@ juce::Result prepareLyrics(Asset& asset, const std::atomic<bool>* cancel, std::a
     for (const auto& line : read.text.lines) {
         if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }
         auto set = std::make_shared<LyricSheet::Line>();
+        int from = 0;
         for (const auto& written : juce::StringArray::fromLines(line.text)) {
             for (const auto& row : textlayout::balanced(written, asset.textSettings.wrap)) {
                 auto glyphs = textlayout::row(font, row, &asset.missingLetters);
                 if (glyphs.getNumGlyphs() > 0) { set->widest = std::max(set->widest, glyphs.getBoundingBox(0, glyphs.getNumGlyphs(), true).getWidth()); }
+                for (const auto& place : textlayout::placesOf(glyphs, row, line.text, from)) { set->places.push_back(place); }
                 set->rows.push_back(std::move(glyphs));
             }
         }

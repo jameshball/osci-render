@@ -23,6 +23,14 @@ struct TimedLine {
         bool operator==(const Sung&) const = default;
     };
     std::vector<Sung> sung;
+    // When a letter of a word is: as the file says, or with no times in it, as
+    // if the words took as long as they are, one after another. `letters`: how
+    // long `text` is.
+    double sungAt(int letter, int word, int letters) const {
+        if (sung.empty()) { return start + (end - start) * word / std::max(1, letters); }
+        const auto after = std::upper_bound(sung.begin(), sung.end(), letter, [](int value, const Sung& each) { return value < each.letter; });
+        return after == sung.begin() ? start : after[-1].time;
+    }
     bool operator==(const TimedLine&) const = default;
 };
 
@@ -65,6 +73,8 @@ struct LyricPicture {
     std::shared_ptr<const PreparedSource> source;
     // Where each letter is in it, in the order they are read.
     std::shared_ptr<const std::vector<juce::Rectangle<float>>> letters;
+    // When each is sung.
+    std::shared_ptr<const std::vector<double>> sung;
 };
 
 enum class LinePart { whole, start, end };

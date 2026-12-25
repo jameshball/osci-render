@@ -73,6 +73,18 @@ try:
     session.wait_for_undo("Change how lines come and go")
     step("undo", "click", "--name", "Undo", "--exact")
     command("wait-for-locator", "--component-name", "lyrics.out", "--exact")
+    # Words not sung yet are dimmer: the second line's last, soon after it starts.
+    step("cut, to see it alone", "click", "--name", "Lines: Cut", "--exact")
+    step("just into the second line", "click-xy", 187 + round(3.2 * 70), 635)
+    time.sleep(1.5)
+    whole = lit(save("all-as-bright"))
+    step("words wait", "set-value", "--component-name", "lyrics.unsung", "--exact", "25")
+    session.wait_for_undo("Change Unsung words")
+    time.sleep(1.5)
+    waiting = lit(save("one-word-sung"))
+    print(whole, waiting)
+    if not waiting < whole * .8:
+        raise RuntimeError(f"Unsung words should be dimmer: {waiting} of {whole}")
     print("Motion lyric changes smoke passed")
 except Exception:
     save("failed")

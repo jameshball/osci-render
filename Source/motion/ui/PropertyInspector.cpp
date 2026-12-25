@@ -787,7 +787,7 @@ bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, 
         lineTiles->setLocked(found.locked);
         for (auto& row : rows) {
             const auto shown = change != motion::LineChange::cut;
-            if (row->section != "Lyrics" || row->isVisible() == shown) { continue; }
+            if (row->section != "Lyrics" || row->fields.front()->spec.id == "lyrics.unsung" || row->isVisible() == shown) { continue; }
             row->setVisible(shown);
             changed = true;
         }

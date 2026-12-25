@@ -330,6 +330,66 @@ public:
             expect(kept.lines == LineChange::draw && kept.properties.at("lyrics.in").evaluate(0) == 1.5);
         }
 
+        beginTest("Words light up as they are sung, by the file's times or by how long they are");
+        {
+            const auto made = [this](const juce::String& plain) {
+                motion::Asset asset;
+                asset.id = 1;
+                asset.extension = ".lyrics";
+                asset.data.replaceAll(plain.toRawUTF8(), plain.getNumBytesAsUTF8());
+                expect(motion::decodeAsset(asset).wasOk());
+                return asset;
+            };
+            // Four letters, a second each word: the second at 2.5 s by the file.
+            const auto timed = made("[0:01.000 - 0:03.000] <0:01.000>Ab <0:02.500>cd\n"), plain = made("[0:01.000 - 0:03.000] Ab cd\n");
+            using Times = std::vector<double>;
+            expect(*timed.lyricPictures.at(0).sung == Times {1, 1, 2.5, 2.5});
+            expect(*plain.lyricPictures.at(0).sung == Times {1, 1, 2.2, 2.2});
+            // The rows it is broken into, one after the other.
+            auto broken = plain;
+            broken.textSettings.wrap = 3;
+            expect(motion::decodeAsset(broken).wasOk() && *broken.lyricPictures.at(0).sung == Times {1, 1, 2.2, 2.2});
+            // Right to left: the word on the right is sung first.
+            const auto hebrew = made(juce::String::fromUTF8("[0:01.000 - 0:03.000] <0:01.000>\xd7\x90\xd7\x91 <0:02.500>\xd7\x92\xd7\x93\n"));
+            if (hebrew.lyricPictures.at(0).letters->size() == 4) {
+                const auto& picture = hebrew.lyricPictures[0];
+                for (std::size_t index = 0; index < 4; ++index) { expectEquals((*picture.sung)[index], (*picture.letters)[index].getCentreX() > 0 ? 1.0 : 2.5); }
+            }
+
+            const auto levels = [](const motion::PreparedSource& source, double time) {
+                std::map<int, int> found;
+                const auto* drawing = source.drawingAt(source.frameIndex(time));
+                for (std::size_t index = 0; index < drawing->shapeCount(); ++index) { ++found[juce::roundToInt(100 * std::abs(drawing->shape(index)->nextVector(.5f).r))]; }
+                return found;
+            };
+            const auto& picture = timed.lyricPictures[0];
+            const auto quarter = motion::sungSource(picture, .25f, false);
+            expect(levels(*quarter, 1.5).size() == 2 && levels(*quarter, 1.5).contains(25), "one word lit and one waiting");
+            expect(levels(*quarter, 2.6).size() == 1 && levels(*quarter, 2.6).contains(100));
+            expect(quarter->drawingAt(0)->beamLength() == picture.source->drawingAt(0)->beamLength(), "all of it drawn all along");
+            expect(motion::sungSource(picture, .25f, false) == quarter, "made once");
+            expect(motion::sungSource(picture, 1, false) == picture.source);
+            const auto bare = motion::sungSource(picture, .25f, true);
+            expect(bare->drawingAt(0)->shapeCount() < bare->drawingAt(1)->shapeCount() && bare->drawingAt(1)->shapeCount() == picture.source->drawingAt(0)->shapeCount(), "left out where nothing can dim");
+
+            // Karaoke files start that way, others don't; and it works with any change.
+            for (const auto& [asset, starts] : {std::pair {timed, 25.0}, std::pair {plain, 100.0}}) {
+                motion::Project project;
+                project.duration = 10;
+                project.assets.push_back(std::make_shared<motion::Asset>(asset));
+                motion::Track track;
+                track.id = 3;
+                track.clips.push_back(motion::Document::makeClip(2, asset, 0));
+                const auto stored = track.clips[0].properties.find("lyrics.unsung");
+                expectEquals(stored == track.clips[0].properties.end() ? 100.0 : stored->second.evaluate(0), starts);
+                track.clips[0].lines = motion::LineChange::cut;
+                project.tracks.push_back(track);
+                const motion::PreparedComposition prepared(project);
+                expectEquals(static_cast<int>(prepared.clips.size()), 1);
+                expectEquals(static_cast<int>(prepared.clips[0].source->frameCount()), 2 + (starts < 100 ? 0 : 1));
+            }
+        }
+
         beginTest("A film's worth is read quickly, and too much is refused");
         {
             juce::String film;

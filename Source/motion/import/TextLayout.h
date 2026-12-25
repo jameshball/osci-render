@@ -107,11 +107,69 @@ inline juce::GlyphArrangement row(const juce::Font& font, const juce::String& te
     return glyphs;
 }
 
+// Letters written without spaces between words.
+inline bool unspaced(juce::juce_wchar letter) {
+    return (letter >= 0x3040 && letter <= 0x30ff) || (letter >= 0x3400 && letter <= 0x9fff) || (letter >= 0xf900 && letter <= 0xfaff) || (letter >= 0x20000 && letter <= 0x3ffff);
+}
+// Written from right to left: Hebrew, Arabic and the like.
+inline bool leftwards(juce::juce_wchar letter) { return (letter >= 0x590 && letter <= 0x8ff) || (letter >= 0xfb1d && letter <= 0xfdff) || (letter >= 0xfe70 && letter <= 0xfeff); }
+
+// Which letter of a line each one drawn is, and which its word starts at.
+struct Place {
+    int letter = 0, word = 0;
+};
+// The places of `row`'s letters, set as `glyphs`, which starts at or after
+// `from` in `line`; `from` is then where it ends.
+inline std::vector<Place> placesOf(const juce::GlyphArrangement& glyphs, const juce::String& row, const juce::String& line, int& from) {
+    struct Word {
+        int start = 0;
+        juce::String text;
+    };
+    std::vector<Word> words;
+    auto right = false;
+    for (const auto& text : juce::StringArray::fromTokens(row, " \t", "")) {
+        if (text.isEmpty()) { continue; }
+        const auto found = line.indexOf(from, text);
+        const auto start = found >= 0 ? found : from;
+        from = std::min(line.length(), start + text.length());
+        right = right || leftwards(text[0]);
+        words.push_back({start, text});
+    }
+    // The letters drawn between one space and the next.
+    std::vector<std::vector<bool>> drawn;
+    auto apart = true;
+    for (int index = 0; index < glyphs.getNumGlyphs(); ++index) {
+        const auto& glyph = glyphs.getGlyph(index);
+        if (glyph.isWhitespace()) {
+            apart = true;
+            continue;
+        }
+        if (apart) { drawn.emplace_back(); }
+        apart = false;
+        juce::Path outline;
+        glyph.createPath(outline);
+        drawn.back().push_back(!outline.isEmpty());
+    }
+    std::vector<Place> places;
+    for (std::size_t group = 0; group < drawn.size(); ++group) {
+        // As many as there are words, unless some couldn't be drawn.
+        const auto nth = right ? drawn.size() - 1 - group : group;
+        const auto* word = words.empty() ? nullptr : &words[std::min(nth, words.size() - 1)];
+        const auto count = static_cast<int>(drawn[group].size());
+        for (int index = 0; index < count; ++index) {
+            if (!drawn[group][static_cast<std::size_t>(index)]) { continue; }
+            const auto along = right ? count - 1 - index : index;
+            const auto letter = word == nullptr ? 0 : word->start + along * word->text.length() / count;
+            places.push_back({letter, word == nullptr ? 0 : unspaced(line[letter]) ? letter : word->start});
+        }
+    }
+    return places;
+}
+
 // Rows broken so none has over `wrap` letters where it can be helped: between
 // words, or anywhere among letters written without spaces.
 inline juce::StringArray wrapped(const juce::StringArray& lines, int wrap) {
     if (wrap <= 0) { return lines; }
-    const auto unspaced = [](juce::juce_wchar letter) { return (letter >= 0x3040 && letter <= 0x30ff) || (letter >= 0x3400 && letter <= 0x9fff) || (letter >= 0xf900 && letter <= 0xfaff) || (letter >= 0x20000 && letter <= 0x3ffff); };
     juce::StringArray rows;
     for (const auto& line : lines) {
         auto rest = line.trimEnd();

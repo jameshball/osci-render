@@ -74,7 +74,8 @@ inline juce::File appFFmpeg() {
 //    "tracking": 0.05, "animation": "rise", "characterDelay": 0.05, "characterDuration": 0.4, "hold": 30}}
 //   {"name": "Song", "file": "song.wav"}                      (an audio file: a soundtrack track)
 //   {"name": "Words", "file": "song.lrc", "typography": {"align": "centre", "wrap": 24}}   (lyrics or subtitles: .lrc, .srt, .vtt, .ass;
-//    "lines": "cut", "type", "draw", "morph" or "fade" is how one gives way to the next)
+//    "lines": "cut", "type", "draw", "morph" or "fade" is how one gives way to the next;
+//    "lyrics.unsung" is how bright words are before they are sung, in percent)
 //   {"name": "Willow", "generator": "particles", "particles": {"way": "burst", "look": "dot", "from": "Another", "seed": 3}, "properties": {"particles.weight": 22}}
 //    ("way" is "burst", "jet", "fall" or "drift"; "look" "dot", "glitter", "snowflake", "circle" or "ripple"; "from" an object of particles before it)
 //   {"name": "Sketch", "file": "sketch.lua", "bake": {"duration": 4, "pointsPerFrame": 2048}}

@@ -164,11 +164,13 @@ inline constexpr auto fractalPropertySpecs = std::to_array<PropertySpec>({
     {"fractal.depth", "Depth", "Depth", "", 0, 15, 3, .05, 2, ""},
 });
 
-// How long a line of lyrics takes to come and to go, in its clip's own time:
-// each line as set where it starts.
+// How long a line of lyrics takes to come and to go, in its clip's own time,
+// and how its words wait to be sung: each line as set where it starts.
 inline constexpr auto lyricPropertySpecs = std::to_array<PropertySpec>({
     {"lyrics.in", "In time", "In", "", 0, 10, .4, .01, 2, "s"},
     {"lyrics.out", "Out time", "Out", "", 0, 10, .2, .01, 2, "s"},
+    // How bright words are before they are sung.
+    {"lyrics.unsung", "Unsung words", "Unsung words", "", 0, 100, 100, 1, 0, "%"},
 });
 
 // Hatching: the scene shaded by a Hilbert curve over the frame, denser where

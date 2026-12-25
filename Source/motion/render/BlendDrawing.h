@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SungWords.h"
 #include "CompositionRenderer.h"
 #include "HiddenLineScene.h"
 #include "HiddenLineShapes.h"
@@ -147,22 +148,6 @@ private:
         finish();
     }
 
-    // The letter a point is on, or the one nearest it.
-    static std::size_t letterAt(const std::vector<juce::Rectangle<float>>& letters, const osci::Point& point) {
-        std::size_t nearest = 0;
-        auto least = std::numeric_limits<float>::infinity();
-        for (std::size_t index = 0; index < letters.size(); ++index) {
-            const auto& box = letters[index];
-            const auto outside = std::hypot(std::max({box.getX() - point.x, 0.0f, point.x - box.getRight()}), std::max({box.getY() - point.y, 0.0f, point.y - box.getBottom()}));
-            // Inside two, the one it is more in the middle of.
-            const auto away = outside * 1000 + std::abs(point.x - box.getCentreX());
-            if (away < least) {
-                least = away;
-                nearest = index;
-            }
-        }
-        return nearest;
-    }
     // The lit runs of a frame of points.
     template <typename Place>
     static void addPoints(std::vector<Stroke>& strokes, const PreparedPointFrames& frames, std::size_t frame, Place&& place) {

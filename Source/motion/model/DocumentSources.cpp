@@ -340,6 +340,8 @@ Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
         clip.duration = spanUntil(time, until);
     }
     clip.properties = defaultProperties(objectPropertySpecs);
+    // A file that says when each word is sung is for singing along to.
+    if (asset.lyrics != nullptr && asset.lyrics->hasSungWords()) { clip.properties["lyrics.unsung"] = Curve(25.0); }
     // What has depth (a solid, a grid, a model) starts solid, hiding what is
     // behind it; a flat drawing (a shape, text, an SVG's fill) starts a
     // wireframe, so flat designs laid over each other all show.

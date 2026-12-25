@@ -178,6 +178,7 @@ inline juce::StringArray propertyKeywords(const juce::String& group) {
         {"Scale", {"size", "resize", "bigger", "smaller", "flip", "stretch", "squash"}},
         {"Anchor", {"pivot", "origin", "centre"}},
         {"Colour", {"color", "hue", "saturation", "brightness", "hsb", "tint", "rgb", "red", "green", "blue"}},
+        {"Unsung words", {"karaoke", "sing along", "sung", "word by word", "highlight words", "light up words", "one word at a time"}},
         {"Opacity", {"fade", "fade in", "fade out", "transparency", "transparent", "visible", "visibility", "alpha", "see through"}},
         {"Beam share", {"beam time", "brightness", "weight", "dwell", "flicker"}},
         {"Lit by lights", {"lighting", "shading", "shade"}},
