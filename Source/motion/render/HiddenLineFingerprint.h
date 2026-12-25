@@ -59,6 +59,7 @@ public:
             const auto* drawing = clip.source != nullptr ? clip.source->drawingAt(frame) : nullptr;
             const auto* points = clip.source != nullptr ? clip.source->pointFrames() : nullptr;
             add(drawing != nullptr ? static_cast<double>(drawing->serial()) : -2.0 - static_cast<double>(frame), points != nullptr ? static_cast<double>(points->serial()) : 0.0);
+            if (clip.particles != nullptr && clip.particles->swarm != nullptr) { add(static_cast<double>(clip.particles->source->sharedDrawingAt(0)->serial()), static_cast<double>(clip.particles->frameAt(clip.localTime(time)))); }
             // A copy Delay makes is posed as the clip was a moment before.
             const auto drawn = clip.drawnAt(time);
             add(clip.brightness(time));

@@ -2,10 +2,12 @@
 
 #include "../model/Particles.h"
 #include "../model/PreparedSource.h"
+#include <atomic>
 #include <bit>
 #include <functional>
 #include <map>
 #include <memory>
+#include <thread>
 #include <vector>
 
 // Particles as the beam draws them: a drawing for each frame.
@@ -239,11 +241,33 @@ inline std::shared_ptr<const Figure> figureOf(const PreparedSource& source, std:
 // at their brightest.
 inline constexpr double enough = .59;
 
-// Every frame of a clip's particles, and how much of the beam's time each
-// wants beside an ordinary object's.
+// A clip's particles as they are drawn. A drawing for every frame of a long
+// clip would fill the memory: then `source` holds only some of them, to stand
+// in for the rest until each is made (see PreparedClip::exactDrawing).
 struct Drawn {
     std::shared_ptr<const PreparedSource> source;
+    // How much of the beam's time each frame wants beside an ordinary
+    // object's; none in the editor's shapes, which the beam doesn't draw.
     std::vector<float> shares;
+    double rate = 60;
+    std::size_t count = 1;
+    // Every one of them there will be, when `source` hasn't a drawing of each frame.
+    std::shared_ptr<const Swarm> swarm;
+    // How long the line a dot is drawn as.
+    float dot = 1.0e-3f;
+
+    std::size_t frameAt(double seconds) const {
+        if (count <= 1 || !std::isfinite(seconds)) { return 0; }
+        return std::min(count - 1, static_cast<std::size_t>(std::max(0.0, frameNumber(seconds, static_cast<double>(count) / rate, rate))));
+    }
+    double shareAt(double seconds) const { return shares.empty() ? 1.0 : shares[std::min(frameAt(seconds), shares.size() - 1)]; }
+    // The drawing of the frame `seconds` falls in, made now where it isn't kept.
+    // Not for the audio thread.
+    std::shared_ptr<const PreparedDrawing> drawingAt(double seconds) const {
+        if (swarm == nullptr) { return source->sharedDrawingAt(source->frameIndex(seconds)); }
+        // As they are half way through it: a burst shows on the frame it goes off.
+        return drawingOf(strokesAt(*swarm, (static_cast<double>(frameAt(seconds)) + .5) / rate), dot);
+    }
 };
 
 inline std::uint64_t fingerprint(const Swarm& swarm, double until, double frameRate) {
@@ -274,10 +298,11 @@ inline std::uint64_t fingerprint(const Swarm& swarm, double until, double frameR
     return result;
 }
 
-// The frames up to `until`, at `frameRate`; those still in use somewhere
-// aren't made again. Not for the audio thread.
-// `inScene`: as lines to be seen in the editor, where a dot has to have a size.
-inline std::shared_ptr<const Drawn> drawnFrom(const Swarm& swarm, double until, double frameRate, bool inScene = false) {
+// The frames up to `until`, at `frameRate`; what is still in use somewhere
+// isn't made again. Not for the audio thread.
+// `inScene`: as lines to be seen in the editor, where a dot has to have a size
+// and each frame is made as it is looked at.
+inline std::shared_ptr<const Drawn> drawnFrom(Swarm swarm, double until, double frameRate, bool inScene = false) {
     static juce::SpinLock guard;
     static std::map<std::uint64_t, std::weak_ptr<const Drawn>> known;
     const auto key = fingerprint(swarm, until, frameRate) ^ (inScene ? 1 : 0);
@@ -287,23 +312,50 @@ inline std::shared_ptr<const Drawn> drawnFrom(const Swarm& swarm, double until, 
         const auto kept = found != known.end() ? found->second.lock() : nullptr;
         if (kept != nullptr) { return kept; }
     }
-    const auto [rate, count] = contentFrames(until, frameRate);
     auto drawn = std::make_shared<Drawn>();
-    std::vector<std::shared_ptr<const PreparedDrawing>> frames;
-    frames.reserve(count);
-    drawn->shares.reserve(count);
-    const auto nothing = std::make_shared<const PreparedDrawing>(std::vector<std::unique_ptr<osci::Shape>> {});
-    // A firework just as it is added takes about what any other object does.
-    constexpr double usual = 600;
-    for (std::size_t frame = 0; frame < count; ++frame) {
-        // As they are half way through it: a burst shows on the frame it goes off.
-        const auto strokes = strokesAt(swarm, (static_cast<double>(frame) + .5) / rate);
-        double beam = 0;
-        for (const auto& stroke : strokes) { beam += stroke.beam; }
-        frames.push_back(strokes.empty() ? nothing : drawingOf(strokes, inScene ? .012f : 1.0e-3f));
-        drawn->shares.push_back(static_cast<float>(std::clamp(beam / usual, 0.0, 8.0)));
+    const auto span = std::isfinite(until) && until > 0 ? until : 0.0;
+    drawn->rate = std::isfinite(frameRate) && frameRate > 0 ? frameRate : 60.0;
+    drawn->count = static_cast<std::size_t>(std::floor(span * drawn->rate)) + 1;
+    drawn->swarm = std::make_shared<const Swarm>(std::move(swarm));
+    drawn->dot = inScene ? .012f : 1.0e-3f;
+    std::size_t kept = std::min<std::size_t>(drawn->count, 2);
+    if (!inScene) {
+        drawn->shares.resize(drawn->count);
+        // A firework just as it is added takes about what any other object does.
+        constexpr double usual = 600;
+        std::atomic<std::size_t> next {0}, points {0};
+        const auto weigh = [&] {
+            constexpr std::size_t inARow = 64;
+            for (auto from = next.fetch_add(inARow); from < drawn->count; from = next.fetch_add(inARow)) {
+                std::size_t found = 0;
+                for (auto frame = from; frame < std::min(drawn->count, from + inARow); ++frame) {
+                    double beam = 0;
+                    for (const auto& stroke : strokesAt(*drawn->swarm, (static_cast<double>(frame) + .5) / drawn->rate)) {
+                        beam += stroke.beam;
+                        found += stroke.points.size();
+                    }
+                    drawn->shares[frame] = static_cast<float>(std::clamp(beam / usual, 0.0, 8.0));
+                }
+                points += found;
+            }
+        };
+        std::vector<std::thread> helpers;
+        for (std::size_t helper = 0; helper < std::min<std::size_t>(5, drawn->count / 1000); ++helper) { helpers.emplace_back(weigh); }
+        weigh();
+        for (auto& helper : helpers) { helper.join(); }
+        // About what they would all take, and as many as there is room for.
+        constexpr double room = 128 << 20, each = 120;
+        const auto whole = static_cast<double>(points.load()) * each;
+        const auto most = whole > room ? static_cast<double>(drawn->count) * room / whole : static_cast<double>(drawn->count);
+        kept = std::clamp<std::size_t>(static_cast<std::size_t>(most), std::min<std::size_t>(drawn->count, 60), std::min(drawn->count, maximumSourceFrames));
     }
+    const auto all = kept == drawn->count && !inScene;
+    const auto rate = kept == drawn->count ? drawn->rate : static_cast<double>(kept - 1) / span;
+    std::vector<std::shared_ptr<const PreparedDrawing>> frames;
+    frames.reserve(kept);
+    for (std::size_t frame = 0; frame < kept; ++frame) { frames.push_back(drawn->drawingAt((static_cast<double>(frame) + 1.0e-3) / rate)); }
     drawn->source = std::make_shared<const PreparedSource>(std::move(frames), rate);
+    if (all) { drawn->swarm.reset(); }
     const juce::SpinLock::ScopedLockType lock(guard);
     std::erase_if(known, [](const auto& entry) { return entry.second.expired(); });
     known[key] = drawn;

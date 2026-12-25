@@ -252,7 +252,8 @@ void MotionCompositionView::forEachPiece(const motion::PreparedClip& clip, doubl
     if (source == nullptr || !view.has_value()) { return; }
     const auto lit = [](const osci::Point& point) { return point.r != 0 || point.g != 0 || point.b != 0; };
     const auto colourOf = [](const osci::Point& point) { return juce::Colour::fromFloatRGBA(point.r, point.g, point.b, 1.0f); };
-    const auto* drawing = litDrawing != nullptr ? litDrawing : source->drawingAt(source->frameIndex(clip.localTime(time)));
+    const auto exact = litDrawing == nullptr ? clip.exactDrawing(time) : nullptr;
+    const auto* drawing = litDrawing != nullptr ? litDrawing : exact != nullptr ? exact.get() : source->drawingAt(source->frameIndex(clip.localTime(time)));
     if (drawing == nullptr) {
         // Traced sources walk their stored points at native density, so
         // short lit runs stay visible. Output uses its audio rate.

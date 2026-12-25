@@ -4,6 +4,7 @@
 #include "../Source/motion/model/ParticleHandles.h"
 #include "../Source/motion/render/BeamRenderer.h"
 #include "../Source/motion/render/CompositionRenderer.h"
+#include "../Source/motion/render/HiddenLineBaker.h"
 
 // Particles: where each one goes, what comes out of what, and a clip of them.
 class MotionParticlesTest : public juce::UnitTest {
@@ -247,6 +248,42 @@ public:
             expect(even.frameIndex(-1.0e-12) == 0 && even.frameIndex(-.01) == 599 && even.frameIndex(10.005) == 0);
         }
 
+        beginTest("A clip as long as a song shows every frame, without filling the memory");
+        {
+            motion::Project project;
+            project.duration = 240;
+            project.frameRate = 60;
+            project.assets.push_back(generator());
+            auto clip = motion::Document::makeClip(11, *project.assets[0], 0, 240);
+            motion::Document::startParticles(clip, particles::startOf(Way::fall));
+            clip.particles.look = Look::snowflake;
+            motion::Track track;
+            track.id = 2;
+            track.clips.push_back(clip);
+            project.tracks.push_back(track);
+            const motion::PreparedComposition prepared(project, 48000);
+            const auto& drawn = *prepared.clips.at(0).particles;
+            std::size_t bytes = 0;
+            for (std::size_t frame = 0; frame < drawn.source->frameCount(); ++frame) { bytes += drawn.source->drawingAt(frame)->bytes(); }
+            expect(bytes < (std::size_t {300} << 20) && drawn.swarm != nullptr && drawn.count == 14401, juce::String(static_cast<double>(bytes) / (1 << 20)) + " MB");
+            // Two frames next to each other late in it are not the same, and
+            // each is what the bake gives the beam.
+            expect(prepared.hiddenLines != nullptr && prepared.hiddenLines->settings.particles && !prepared.hiddenLines->settings.hides);
+            const std::vector<double> times {200, 200 + 1.0 / 60};
+            motion::hidden::Baker::bakeFrames(*prepared.hiddenLines, 48000, times, std::atomic<bool> {false});
+            std::vector<float> heights;
+            for (const auto time : times) {
+                const auto* frame = prepared.hiddenLines->at(time);
+                const auto* baked = frame != nullptr ? frame->drawing(0) : nullptr;
+                const auto exact = prepared.clips[0].exactDrawing(time);
+                expect(baked != nullptr && exact != nullptr && baked->shapeCount() == exact->shapeCount());
+                if (baked == nullptr || baked->empty()) { continue; }
+                expect(juce::exactlyEqual(baked->shape(0)->nextVector(0).y, exact->shape(0)->nextVector(0).y));
+                heights.push_back(baked->shape(0)->nextVector(0).y);
+            }
+            expect(heights.size() == 2 && heights[1] < heights[0], "it falls from one to the next");
+        }
+
         beginTest("A few are no brighter than they are among many");
         {
             const auto brightest = [&](double many) {
@@ -424,11 +461,12 @@ public:
                 const motion::PreparedComposition prepared(given, 48000, nullptr, purpose);
                 std::vector<int> frames;
                 // The first frame of its content each burst shows on.
-                const auto& source = *prepared.clips.at(0).particles->source;
-                for (std::size_t frame = 0; frame < source.frameCount(); ++frame) {
-                    const auto shows = source.drawingAt(frame) != nullptr && !source.drawingAt(frame)->empty();
-                    const auto before = frame > 0 && source.drawingAt(frame - 1) != nullptr && !source.drawingAt(frame - 1)->empty();
+                const auto& drawn = *prepared.clips.at(0).particles;
+                auto before = false;
+                for (std::size_t frame = 0; frame < drawn.count; ++frame) {
+                    const auto shows = !drawn.drawingAt(static_cast<double>(frame) / drawn.rate)->empty();
                     if (shows && !before) { frames.push_back(static_cast<int>(frame)); }
+                    before = shows;
                 }
                 return frames;
             };
@@ -449,7 +487,8 @@ public:
             expect(motion::PreparedComposition(unheard, 48000, nullptr, motion::CompositionPurpose::editorGeometry).clips.at(0).awaitsSound);
             expect(!motion::PreparedComposition(unheard, 48000).clips.at(0).awaitsSound);
             const motion::PreparedComposition scene(unheard, 48000, nullptr, motion::CompositionPurpose::editorGeometry);
-            expect(!scene.clips.at(0).awaitsSound && scene.clips.at(0).particles->shares == motion::PreparedComposition(unheard, 48000).clips.at(0).particles->shares);
+            expect(!scene.clips.at(0).awaitsSound);
+            expect(births(unheard, motion::CompositionPurpose::editorGeometry) == births(unheard) && !births(unheard).empty(), "the same bursts in both");
             // With no song, there is nothing to wait for.
             auto quiet = unheard;
             quiet.tracks.change(1).clips.clear();

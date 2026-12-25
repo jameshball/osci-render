@@ -584,18 +584,19 @@ struct PreparedComposition {
         }
         // Frames in which something solid hides lines, that lights light, in
         // which something reflects, a surface draws itself other than by its
-        // edges, a camera hatches, or a clip turns into another, are baked off
-        // the render thread.
+        // edges, a camera hatches, a clip turns into another, or there are more
+        // particles than there is room to keep, are baked off the render thread.
         const auto hides = std::any_of(clips.begin(), clips.end(), [](const auto& clip) { return !clip.light && clip.mayBeSolid(); });
         const auto reflective = std::any_of(clips.begin(), clips.end(), [](const auto& clip) { return !clip.light && clip.mayReflect(); });
         const auto restyled = std::any_of(clips.begin(), clips.end(), [](const auto& clip) { return !clip.light && clip.mayRestyle(); });
         const auto hatches = std::any_of(cameras.begin(), cameras.end(), [](const auto& camera) { return camera.mayHatch(); });
-        if (purpose == CompositionPurpose::signal && preparationError.isEmpty() && (hides || !lights.empty() || reflective || restyled || hatches || !blends.empty())) {
+        const auto streams = std::any_of(clips.begin(), clips.end(), [](const auto& clip) { return clip.particles != nullptr && clip.particles->swarm != nullptr; });
+        if (purpose == CompositionPurpose::signal && preparationError.isEmpty() && (hides || !lights.empty() || reflective || restyled || hatches || !blends.empty() || streams)) {
             hiddenLines = std::make_shared<hidden::Bake>(std::make_shared<const Project>(project), project.frameRate, project.duration, reach, sampleRate);
             // The beam's rate sizes hatching, and what simplifying leaves for
             // it to draw: without them, any rate bakes the same.
             const auto simplifies = std::any_of(clips.begin(), clips.end(), [](const auto& clip) { return !clip.light && clip.maySimplify(); });
-            hiddenLines->settings = {.hides = hides, .lights = !lights.empty(), .reflects = reflective, .restyles = restyled, .hatches = hatches, .blends = !blends.empty(), .beamRate = hatches || simplifies ? beamRate : 0.0, .scope = project.scope};
+            hiddenLines->settings = {.hides = hides, .lights = !lights.empty(), .reflects = reflective, .restyles = restyled, .hatches = hatches, .blends = !blends.empty(), .particles = streams, .beamRate = hatches || simplifies ? beamRate : 0.0, .scope = project.scope};
             hiddenLines->loudness = loudness;
         }
     }

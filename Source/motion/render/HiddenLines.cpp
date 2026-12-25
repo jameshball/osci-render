@@ -21,7 +21,8 @@ public:
         workspace.laid.nextFrame();
         auto frame = std::make_unique<Frame>();
         look();
-        if (!hides && !lit && !reflecting && !restyling && !(frameHatching > 0)) { return frame; }
+        findExact();
+        if (!hides && !lit && !reflecting && !restyling && !(frameHatching > 0)) { return withExact(std::move(frame)); }
         gather();
         placeCorners();
         keepShadows = lit && sameShadows();
@@ -35,7 +36,7 @@ public:
         }
         // Hiding lines, a view of no solid surface hides nothing.
         hiding = hides && !depth.isEmpty();
-        if (!hiding && !lit && !reflecting && !restyling) { return frame; }
+        if (!hiding && !lit && !reflecting && !restyling) { return withExact(std::move(frame)); }
         findFaceNormals();
         if (!keepOwnLines() || !keepCrossings() || !simplifyKept() || !lightKept()) { return nullptr; }
         frame->drawings = assemble();
@@ -44,7 +45,7 @@ public:
             if (!shown.has_value()) { return nullptr; }
             frame->reflections = std::move(*shown);
         }
-        return frame;
+        return withExact(std::move(frame));
     }
 
 private:
@@ -83,6 +84,31 @@ private:
         frameHatching = other == nullptr && camera != nullptr && view.has_value() ? camera->hatching(time) : 0.0;
     }
 
+    // The drawings made for this frame alone, of clips whose sources only have
+    // some near it, in the clips' order.
+    void findExact() {
+        for (std::size_t index = 0; index < composition.clips.size(); ++index) {
+            if (without != nullptr && (*without)[index] != 0) { continue; }
+            const auto& clip = composition.clips[index];
+            if (!clip.active(time) || !clip.visible(time)) { continue; }
+            auto drawing = clip.exactDrawing(time);
+            if (drawing != nullptr) { exact.push_back({index, std::move(drawing)}); }
+        }
+    }
+    const PreparedDrawing* exactOf(std::size_t clip) const {
+        const auto found = std::find_if(exact.begin(), exact.end(), [clip](const auto& entry) { return entry.clip == clip; });
+        return found != exact.end() ? found->drawing.get() : nullptr;
+    }
+    // Those that lost no lines are whole in the frame.
+    std::unique_ptr<Frame> withExact(std::unique_ptr<Frame> frame) {
+        for (auto& entry : exact) {
+            if (frame->entry(entry.clip) != nullptr) { continue; }
+            const auto after = std::lower_bound(frame->drawings.begin(), frame->drawings.end(), entry.clip, [](const auto& item, std::size_t clip) { return item.clip < clip; });
+            frame->drawings.insert(after, std::move(entry));
+        }
+        return frame;
+    }
+
     // Every clip shown with a drawing or points at this time, and the eyes it
     // is seen through.
     void gather() {
@@ -91,7 +117,8 @@ private:
             const auto& clip = composition.clips[index];
             if (!clip.active(time) || !clip.visible(time) || clip.liveIdentity != nullptr || clip.source == nullptr) { continue; }
             const auto sourceFrame = clip.source->frameIndex(clip.localTime(time));
-            const auto* drawing = clip.source->drawingAt(sourceFrame);
+            const auto* own = exactOf(index);
+            const auto* drawing = own != nullptr ? own : clip.source->drawingAt(sourceFrame);
             const auto* points = clip.source->pointFrames();
             if (drawing == nullptr && points == nullptr) { continue; }
             const auto bent = bends(clip) || std::any_of(clip.ancestors.begin(), clip.ancestors.end(), [](const auto& stage) { return bends(stage); }) || bends(clip.rootEffects);
@@ -1248,6 +1275,7 @@ private:
     double frameHatching = 0;
     // What the camera's hatching finds surfaces in: every one it sees.
     const DepthBuffer* hatchSees = nullptr;
+    std::vector<Frame::Entry> exact;
     // The clips seen, and the eyes that see them.
     std::vector<SceneItem> items;
     Eye cameraEye, otherEye;

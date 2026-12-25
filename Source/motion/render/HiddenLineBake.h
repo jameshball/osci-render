@@ -99,8 +99,8 @@ public:
     struct Settings {
         // What it bakes: lines a camera hides, light from lights, reflections,
         // surfaces drawn other than by their edges, hatching, clips turning
-        // into others, or any of them.
-        bool hides = true, lights = false, reflects = false, restyles = false, hatches = false, blends = false;
+        // into others, frames of particles too many to keep, or any of them.
+        bool hides = true, lights = false, reflects = false, restyles = false, hatches = false, blends = false, particles = false;
         // The beam's cycles a second, which size the hatching drawn in one.
         double beamRate = 60;
         // How the Scope draws, which shapes how lines are cut.

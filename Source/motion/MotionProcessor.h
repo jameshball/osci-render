@@ -181,6 +181,7 @@ public:
     bool reflectsFrames() const { return publishedBake != nullptr && publishedBake->settings.reflects; }
     bool restylesFrames() const { return publishedBake != nullptr && publishedBake->settings.restyles; }
     bool hatchesFrames() const { return publishedBake != nullptr && publishedBake->settings.hatches; }
+    bool streamsParticles() const { return publishedBake != nullptr && publishedBake->settings.particles; }
 private:
     // Removes the lines cameras can't see, off the audio thread, from the
     // playhead out. Last, so its workers stop before the rest is destroyed.

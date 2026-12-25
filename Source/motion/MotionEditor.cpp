@@ -695,6 +695,7 @@ void MotionEditor::timerCallback() {
         if (processor.reflectsFrames()) { baked.add("reflections"); }
         if (processor.restylesFrames()) { baked.add("lines drawn on surfaces"); }
         if (processor.hatchesFrames()) { baked.add("hatched"); }
+        if (processor.streamsParticles()) { baked.add("particles"); }
         const auto remaining = processor.hiddenLinesRemaining();
         if (!baked.isEmpty()) {
             if (remaining.has_value()) {

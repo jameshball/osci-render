@@ -927,7 +927,8 @@ juce::String MotionCompositionView::centreAnchor(motion::Id id) {
         high = {std::max(high.x, static_cast<double>(point.x)), std::max(high.y, static_cast<double>(point.y)), std::max(high.z, static_cast<double>(point.z))};
         any = true;
     };
-    const auto* drawing = source->drawingAt(frame);
+    const auto exact = clip->exactDrawing(clipTime(*clip, time));
+    const auto* drawing = exact != nullptr ? exact.get() : source->drawingAt(frame);
     if (drawing != nullptr) {
         for (std::size_t index = 0; index < drawing->shapeCount(); ++index) {
             auto* shape = drawing->shape(index);
