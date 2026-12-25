@@ -761,6 +761,10 @@
               file="Source/motion/model/ParticleChoice.h"/>
         <FILE id="MotParticleHnd" name="ParticleHandles.h" compile="0" resource="0"
               file="Source/motion/model/ParticleHandles.h"/>
+        <FILE id="MotSoundHits" name="SoundHits.h" compile="0" resource="0"
+              file="Source/motion/model/SoundHits.h"/>
+        <FILE id="MotSoundPic" name="SoundPicture.h" compile="0" resource="0"
+              file="Source/motion/ui/SoundPicture.h"/>
         <FILE id="MotParticleSrc" name="ParticleSource.h" compile="0" resource="0"
               file="Source/motion/render/ParticleSource.h"/>
         <FILE id="MotLyricParts" name="LyricParts.h" compile="0" resource="0"

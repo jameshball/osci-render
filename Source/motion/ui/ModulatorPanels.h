@@ -7,12 +7,15 @@
 #include "MotionIcons.h"
 #include "ScrubField.h"
 #include "FormControls.h"
+#include "SoundPicture.h"
 #include "LibraryCard.h"
 
 namespace motion::ui {
 inline constexpr PropertySpec rateHzSpec {"rate", "Rate", "", "", 0.001, 1000, 1, .01, 3, " Hz"};
 inline constexpr PropertySpec beatsSpec {"beats", "Beats", "", "", 0.0625, 64, 1, .25, 3, " beats"};
 inline constexpr PropertySpec phaseSpec {"phase", "Phase", "", "", 0, 360, 0, 1, 1, "\xc2\xb0"};
+inline constexpr PropertySpec sensitivitySpec {"sensitivity", "Sensitivity", "", "", 0, 100, 50, 1, 0, "%"};
+inline constexpr PropertySpec fallSpec {"fall", "Fall", "", "", .02, 10, .28, .01, 2, "s"};
 inline constexpr PropertySpec seedSpec {"seed", "Seed", "", "", 0, 4294967295.0, 0, 1, 0, ""};
 inline constexpr PropertySpec amountSpec {"amount", "Amount", "", "", -unbounded, unbounded, 1, .01, 3, ""};
 // An angle's amount, in degrees each way.
@@ -67,7 +70,18 @@ namespace motion::ui {
 inline void paintModulatorShape(juce::Graphics& g, const Modulator& modulator, juce::Rectangle<float> area, juce::Colour colour, float stroke = 1.4f) {
     juce::Path path;
     const auto point = [&](double x, double y) { return juce::Point<float>(area.getX() + static_cast<float>(x) * area.getWidth(), area.getCentreY() - static_cast<float>(y) * area.getHeight() * .5f); };
-    if (modulator.shape.waveform == ModulationWaveform::soundtrack) {
+    if (modulator.shape.waveform == ModulationWaveform::soundtrack && modulator.shape.hits) {
+        // Hits: up at once, and away.
+        path.startNewSubPath(point(0, -.9));
+        for (const auto at : {.12, .42, .74}) {
+            path.lineTo(point(at, -.9));
+            for (int step = 0; step <= 8; ++step) {
+                const auto gone = step / 8.0;
+                path.lineTo(point(at + .22 * gone, -.9 + 1.8 * (1 - gone) * (1 - gone)));
+            }
+        }
+        path.lineTo(point(1, -.9));
+    } else if (modulator.shape.waveform == ModulationWaveform::soundtrack) {
         // Loudness: a level that follows the music, slower for the bass and
         // quicker for the highs.
         Modulation shape;
@@ -105,7 +119,10 @@ inline void paintModulatorShape(juce::Graphics& g, const Modulator& modulator, j
 
 inline juce::String modulatorKindName(const Modulator& modulator) {
     if (modulator.shape.waveform == ModulationWaveform::soundtrack) {
-        return modulator.shape.band == ModulationBand::all ? juce::String("Loudness") : juce::String(modulationBandNames[static_cast<std::size_t>(modulator.shape.band)]);
+        const juce::String band(modulationBandNames[static_cast<std::size_t>(modulator.shape.band)]);
+        const auto all = modulator.shape.band == ModulationBand::all;
+        if (modulator.shape.hits) { return all ? juce::String("Hits") : band + " hits"; }
+        return all ? juce::String("Loudness") : band;
     }
     if (modulator.shape.waveform == ModulationWaveform::noiseSmooth || modulator.shape.waveform == ModulationWaveform::noiseHold) { return "Random"; }
     return "LFO";
@@ -113,9 +130,10 @@ inline juce::String modulatorKindName(const Modulator& modulator) {
 
 // A new modulator of `waveform`, named for its kind and numbered past the
 // project's others ("LFO 2").
-inline Modulator newModulator(const Project& project, ModulationWaveform waveform) {
+inline Modulator newModulator(const Project& project, ModulationWaveform waveform, bool hits = false) {
     Modulator modulator;
     modulator.shape.waveform = waveform;
+    modulator.shape.hits = hits;
     const auto base = modulatorKindName(modulator).toStdString();
     for (int number = 1;; ++number) {
         modulator.name = base + " " + std::to_string(number);
@@ -144,7 +162,9 @@ public:
 
     void refresh();
     // Adds a modulator of a kind (a sine unless asked), selected and named for it.
-    void add(motion::ModulationWaveform waveform = motion::ModulationWaveform::sine);
+    void add(motion::ModulationWaveform waveform = motion::ModulationWaveform::sine, bool hits = false);
+    // LFO, Random or Music, under its button.
+    void showAddMenu();
     // Its kinds as the shape buttons name them.
     struct Kind { const char* name; motion::ModulationWaveform waveform; };
     static const std::array<Kind, 7>& kinds();
@@ -177,6 +197,12 @@ private:
             if (pointed && onHover) { onHover(*this, true); }
         }
         void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+        // Music's picture: its loudness, or its hits.
+        void showHits(bool hits) {
+            if (shape.shape.hits == hits) { return; }
+            shape.shape.hits = hits;
+            repaint();
+        }
         std::function<void(ShapeButton&, bool)> onHover;
     private:
         bool pointed = false;
@@ -240,10 +266,13 @@ private:
     motion::style::Disclosure more {"More modulator settings"};
     bool showMore = false;
     motion::ui::Chip hertz {"Hz"}, beatsChip {"Beats"};
-    // Which part of the soundtrack a loudness modulator follows.
+    // How loud the music is, or where it hits; which part of it; and what
+    // that part sounds like.
+    motion::ui::SegmentedControl follows {"Music follows", {"Loudness", "Hits"}};
+    motion::ui::SoundPicture sound {processor};
     motion::ui::SegmentedControl band {"Soundtrack band", juce::StringArray(motion::modulationBandNames.data(), static_cast<int>(motion::modulationBandNames.size()))};
-    juce::Label name, routesTitle, routesHint, bandLabel;
-    motion::ui::LabelledScrub rate, phase, seed;
+    juce::Label name, routesTitle, routesHint;
+    motion::ui::LabelledScrub rate, phase, seed, sensitivity, fall;
     std::vector<std::unique_ptr<Card>> cards;
     std::vector<std::unique_ptr<motion::ui::RouteRow>> routes;
     juce::Rectangle<int> previewArea;

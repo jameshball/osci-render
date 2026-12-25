@@ -241,7 +241,8 @@ inline juce::StringArray effectAliases(const juce::String& id) {
 // Modulator kinds, in words people use for them.
 inline juce::StringArray modulatorKeywords(const juce::String& kind) {
     static const detail::Table words {
-        {"Audio loudness", {"audio reactive", "sidechain", "envelope follower", "react to music", "beat", "beat sync", "pulse to music", "kick", "bass", "drums", "hi-hat", "treble", "mids", "vocals", "frequency band"}},
+        {"Music hits", {"hit", "hits", "beat", "beat detection", "onset", "transient", "trigger", "drum", "drums", "kick", "snare", "hi-hat", "on every beat", "jump to the music"}},
+        {"Music", {"loudness", "volume", "audio reactive", "sidechain", "envelope follower", "react to music", "beat", "beat sync", "pulse to music", "kick", "bass", "drums", "hi-hat", "treble", "mids", "vocals", "frequency band"}},
         {"Smooth random", {"wiggle", "drift", "noise", "shake", "camera shake", "sway", "handheld"}},
         {"Random steps", {"sample and hold", "random", "jitter"}},
         {"Saw", {"ramp", "sawtooth", "spin forever", "constant rotation"}},

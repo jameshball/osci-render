@@ -282,7 +282,8 @@ public:
                 }
             };
             add("Import source...", Kind::action, vocabulary::menuKeywords("Import source..."));
-            add("Add Audio loudness modulator", Kind::add, vocabulary::modulatorKeywords("Audio loudness"));
+            add("Add modulator that follows the music", Kind::add, vocabulary::modulatorKeywords("Music"));
+            add("Add modulator that jumps on the music's hits", Kind::add, vocabulary::modulatorKeywords("Music hits"));
             add("Add Saw modulator", Kind::add, vocabulary::modulatorKeywords("Saw"));
             add("Rotation", Kind::property, vocabulary::propertyKeywords("Rotation"));
             add("Mute Road", Kind::action, {"silence", "hide", "disable"});
@@ -294,6 +295,8 @@ public:
             add("Make it spin", Kind::action, {"spin", "rotate forever"}, true);
             add("Keyframe rotation", Kind::action, vocabulary::menuKeywords("Keyframe rotation"));
             expectEquals(first(index, "add music"), juce::String("Import source..."), "A phrase that is a keyword wins");
+            expectEquals(first(index, "sidechain"), juce::String("Add modulator that follows the music"));
+            expectEquals(first(index, "beat detection"), juce::String("Add modulator that jumps on the music's hits"));
             expectEquals(first(index, "spin"), juce::String("Rotation"), "What can run comes before what can't");
             expect(!finds(index, "spin", "Mute Road"), "Turn (for spin) isn't the start of turn off");
             expect(!finds(index, "spin", "Field of view"), "Nor is angle the end of wide angle");

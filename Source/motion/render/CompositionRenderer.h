@@ -89,8 +89,8 @@ struct PreparedComposition {
         // Editor geometry is rebuilt during drags; loudness modulation only
         // matters to the signal (and what bakes it), so the envelope is built
         // there alone.
-        PreparedDrivers drivers([this, cancel, purpose](ModulationBand band) -> std::shared_ptr<const SoundtrackEnvelope> {
-            return purpose != CompositionPurpose::editorGeometry ? loudnessEnvelope(band, cancel) : nullptr;
+        PreparedDrivers drivers([this, cancel, purpose](const Modulation& shape) -> std::shared_ptr<const SoundtrackEnvelope> {
+            return purpose != CompositionPurpose::editorGeometry ? musicFor(shape, cancel) : nullptr;
         });
         const ClipTiming mainClock(0, project.duration);
         drivers.driveEffects(effects, project.effects, project, mainClock);
@@ -675,35 +675,28 @@ private:
             if (bandsBuilt) { return nullptr; }
             bandsBuilt = true;
             const auto bands = soundtrackBandEnvelopes(duration, [this](double time) { return soundtrack.sample(time); }, cancel);
-            for (std::size_t each = 1; each < bands.size(); ++each) {
+            for (std::size_t each = 1; each < bands.bands.size(); ++each) {
                 if (loudness[each] == nullptr) { loudness[each] = bands[each]; }
             }
             return loudness[index];
         }
         if (loudnessBuilt) { return nullptr; }
         loudnessBuilt = true;
-        auto envelope = std::make_shared<SoundtrackEnvelope>();
-        const auto bins = static_cast<std::size_t>(std::ceil(std::max(0.0, duration) * envelope->rate)) + 2;
-        envelope->values.assign(bins, 0.0f);
-        constexpr int probes = 24;
-        float follower = 0, loudest = 0;
-        for (std::size_t bin = 0; bin < bins; ++bin) {
-            if ((bin & 1023) == 0 && cancelled(cancel)) { return nullptr; }
-            float peak = 0;
-            for (int probe = 0; probe < probes; ++probe) {
-                const auto sample = soundtrack.sample((static_cast<double>(bin) + probe / static_cast<double>(probes)) / envelope->rate);
-                peak = std::max({peak, std::abs(static_cast<float>(sample.left)), std::abs(static_cast<float>(sample.right))});
-            }
-            follower = peak > follower ? follower + (peak - follower) * .6f : follower * .93f;
-            envelope->values[bin] = follower;
-            loudest = std::max(loudest, follower);
-        }
-        if (loudest > 0) { for (auto& value : envelope->values) { value /= loudest; } }
-        loudness[index] = std::move(envelope);
+        loudness[index] = motion::soundtrackLoudness(duration, [this](double time) { return soundtrack.sample(time); }, cancel);
         return loudness[index];
     }
+    // What a Music modulator gives: how loud its part of the soundtrack is, or
+    // a jump at each hit in it.
+    std::shared_ptr<const SoundtrackEnvelope> musicFor(const Modulation& shape, const std::atomic<bool>* cancel) {
+        if (!shape.hits) { return loudnessEnvelope(shape.band, cancel); }
+        if (loudness.spectrum == nullptr && !spectrumBuilt) {
+            spectrumBuilt = true;
+            loudness.spectrum = soundtrackSpectrum(duration, [this](double time) { return soundtrack.sample(time); }, cancel);
+        }
+        return musicEnvelope(loudness, shape);
+    }
     SoundtrackEnvelopes loudness;
-    bool loudnessBuilt = false, bandsBuilt = false;
+    bool loudnessBuilt = false, bandsBuilt = false, spectrumBuilt = false;
     struct PreparedCameraCut {
         double start, end;
         std::size_t cameraIndex;

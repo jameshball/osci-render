@@ -3,9 +3,12 @@
 #include "../model/PreparedAudio.h"
 #include "../model/CompositionExpansion.h"
 #include "../model/PropertySpecs.h"
+#include "../model/Cancellation.h"
 #include "../model/Modulation.h"
+#include "../model/SoundHits.h"
 #include "ClipBlends.h"
 #include <atomic>
+#include <bit>
 
 namespace motion {
 // Built with each prepared composition, off the audio thread. Sampling owns no
@@ -185,5 +188,115 @@ SoundtrackEnvelopes soundtrackBandEnvelopes(double duration, const Sampler& samp
         result[band + 1] = std::move(envelopes[band]);
     }
     return result;
+}
+
+// The soundtrack's overall loudness on the 240 Hz grid: its peaks, followed
+// down slowly, beside its own loudest moment. Null if cancelled.
+template <typename Sampler>
+std::shared_ptr<const SoundtrackEnvelope> soundtrackLoudness(double duration, const Sampler& sample, const std::atomic<bool>* cancel = nullptr) {
+    auto envelope = std::make_shared<SoundtrackEnvelope>();
+    const auto bins = static_cast<std::size_t>(std::ceil(std::max(0.0, duration) * envelope->rate)) + 2;
+    envelope->values.assign(bins, 0.0f);
+    constexpr int probes = 24;
+    float follower = 0, loudest = 0;
+    for (std::size_t bin = 0; bin < bins; ++bin) {
+        if ((bin & 1023) == 0 && cancelled(cancel)) { return nullptr; }
+        float peak = 0;
+        for (int probe = 0; probe < probes; ++probe) {
+            const auto at = sample((static_cast<double>(bin) + probe / static_cast<double>(probes)) / envelope->rate);
+            peak = std::max({peak, std::abs(static_cast<float>(at.left)), std::abs(static_cast<float>(at.right))});
+        }
+        follower = peak > follower ? follower + (peak - follower) * .6f : follower * .93f;
+        envelope->values[bin] = follower;
+        loudest = std::max(loudest, follower);
+    }
+    if (loudest > 0) {
+        for (auto& value : envelope->values) { value /= loudest; }
+    }
+    return envelope;
+}
+
+// The part of the sound each band is, for hits: as loudness hears them.
+inline sound::Range soundRange(ModulationBand band) {
+    switch (band) {
+        case ModulationBand::bass: return {30, 150};
+        case ModulationBand::mids: return {300, 2500};
+        case ModulationBand::highs: return {5000, 9700};
+        case ModulationBand::all: break;
+    }
+    return {30, 9700};
+}
+
+// The soundtrack's spectrum, for finding hits in. The same sound's is kept, as
+// every edit prepares the composition again and few change its sound.
+template <typename Sampler>
+std::shared_ptr<const sound::Spectrum> soundtrackSpectrum(double duration, const Sampler& sample, const std::atomic<bool>* cancel = nullptr) {
+    std::vector<float> mono(static_cast<std::size_t>(std::max(0.0, duration) * sound::analysisRate));
+    std::uint64_t key = 14695981039346656037ull ^ mono.size();
+    for (std::size_t index = 0; index < mono.size(); ++index) {
+        if ((index & 0xffff) == 0 && cancelled(cancel)) { return nullptr; }
+        const auto at = sample(static_cast<double>(index) / sound::analysisRate);
+        mono[index] = (at.left + at.right) / 2;
+        key = (key ^ std::bit_cast<std::uint32_t>(mono[index])) * 1099511628211ull;
+    }
+    static juce::SpinLock guard;
+    static std::vector<std::pair<std::uint64_t, std::shared_ptr<const sound::Spectrum>>> kept;
+    {
+        const juce::SpinLock::ScopedLockType lock(guard);
+        const auto found = std::find_if(kept.begin(), kept.end(), [key](const auto& entry) { return entry.first == key; });
+        if (found != kept.end()) { return found->second; }
+    }
+    auto made = std::make_shared<const sound::Spectrum>(sound::spectrumOf(mono, cancel));
+    if (made->empty()) { return nullptr; }
+    std::shared_ptr<const sound::Spectrum> released;
+    const juce::SpinLock::ScopedLockType lock(guard);
+    if (kept.size() >= 2) {
+        released = std::move(kept.front().second);
+        kept.erase(kept.begin());
+    }
+    kept.emplace_back(key, made);
+    return made;
+}
+
+// What a modulator that follows the soundtrack gives, from what was heard of
+// it; null where that wasn't. The last few for hits are kept: finding them in a
+// long song is too slow to do again at every edit.
+inline std::shared_ptr<const SoundtrackEnvelope> musicEnvelope(const SoundtrackEnvelopes& heard, const Modulation& shape) {
+    if (!shape.hits) { return heard[static_cast<std::size_t>(shape.band)]; }
+    if (heard.spectrum == nullptr) { return nullptr; }
+    struct Made {
+        std::weak_ptr<const sound::Spectrum> from;
+        ModulationBand band;
+        double sensitivity, fall;
+        std::shared_ptr<const SoundtrackEnvelope> envelope;
+    };
+    static juce::SpinLock guard;
+    static std::vector<Made> kept;
+    {
+        const juce::SpinLock::ScopedLockType lock(guard);
+        for (const auto& made : kept) {
+            if (made.band == shape.band && made.sensitivity == shape.sensitivity && made.fall == shape.fall && made.from.lock() == heard.spectrum) { return made.envelope; }
+        }
+    }
+    auto envelope = std::make_shared<SoundtrackEnvelope>();
+    envelope->rate = sound::rate;
+    envelope->values = sound::jumpsFrom(sound::findHits(*heard.spectrum, soundRange(shape.band), shape.sensitivity), static_cast<double>(heard.spectrum->frames) / sound::rate, shape.fall);
+    Made released;
+    const juce::SpinLock::ScopedLockType lock(guard);
+    if (kept.size() >= 16) {
+        released = std::move(kept.front());
+        kept.erase(kept.begin());
+    }
+    kept.push_back({heard.spectrum, shape.band, shape.sensitivity, shape.fall, envelope});
+    return envelope;
+}
+
+// Everything there is to hear in a soundtrack, for showing it.
+template <typename Sampler>
+SoundtrackEnvelopes everythingHeard(double duration, const Sampler& sample, const std::atomic<bool>* cancel = nullptr) {
+    auto heard = soundtrackBandEnvelopes(duration, sample, cancel);
+    heard[0] = soundtrackLoudness(duration, sample, cancel);
+    heard.spectrum = soundtrackSpectrum(duration, sample, cancel);
+    return heard;
 }
 }

@@ -989,7 +989,8 @@ void MotionEditor::indexAdding() {
     for (const auto& kind : MotionModulatorLibrary::kinds()) {
         entries.push_back({
             .id = juce::String("modulator:") + kind.name,
-            .title = juce::String("Add ") + kind.name + " modulator",
+            // "Add music" is for importing a song.
+            .title = kind.waveform == motion::ModulationWaveform::soundtrack ? juce::String("Add modulator that follows the music") : juce::String("Add ") + kind.name + " modulator",
             .kind = Kind::add,
             .path = "Modulators",
             .keywords = vocabulary::modulatorKeywords(kind.name),
@@ -999,6 +1000,11 @@ void MotionEditor::indexAdding() {
             }),
         });
     }
+    entries.push_back({.id = "modulator:Music hits", .title = "Add modulator that jumps on the music's hits", .kind = Kind::add, .path = "Modulators", .keywords = vocabulary::modulatorKeywords("Music hits"),
+        .run = acting([](MotionEditor& editor) {
+            editor.libraryTabs.setSelectedIndex(2);
+            editor.modulatorLibrary.add(motion::ModulationWaveform::soundtrack, true);
+        })});
     entries.push_back({.id = "add:track", .title = "Add track", .kind = Kind::add, .path = "Timeline", .keywords = {"new track", "layer", "lane"},
         .run = acting([](MotionEditor& editor) { editor.timeline.addNewTrack(); })});
 }

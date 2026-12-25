@@ -1,0 +1,351 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <complex>
+#include <cstddef>
+#include <numbers>
+#include <numeric>
+#include <optional>
+#include <vector>
+
+// Finding what hits in a sound: a drum, a stab, a chop of a voice. The sound
+// is split into 51 narrow bands, 240 times a second; where enough of them get
+// louder at once, more than is usual there, something has hit.
+namespace motion::sound {
+inline constexpr double rate = 240, analysisRate = 24000;
+inline constexpr std::size_t hop = 100, bandCount = 51;
+// Six bands to an octave, from 30 Hz.
+inline double bandFrequency(std::size_t band) { return 30 * std::pow(2.0, static_cast<double>(band) / 6); }
+
+// How loud each band is at each moment.
+struct Spectrum {
+    static constexpr double lows = 180, middles = 1400;
+    std::size_t frames = 0;
+    std::vector<float> levels;
+    // The most the lows, middles and highs swing in each frame: rougher than
+    // the bands, but exact about when, which a look long enough to tell low
+    // notes apart can't be.
+    std::vector<std::array<float, 3>> sizes;
+    float at(std::size_t frame, std::size_t band) const { return levels[frame * bandCount + band]; }
+    bool empty() const { return frames == 0; }
+};
+
+struct Hit {
+    double time = 0;
+    // Beside a strong one here, 0 to 1.
+    double strength = 0;
+    bool operator==(const Hit&) const = default;
+};
+
+// A range of pitch, low to high, in Hz.
+struct Range {
+    double low = 30, high = 9700;
+    double octaves() const { return std::log2(high / low); }
+    bool holds(std::size_t band) const { return bandFrequency(band) >= low * .94 && bandFrequency(band) <= high * 1.06; }
+};
+
+namespace detail {
+// The sizes of the first half of a real signal's frequencies, by a plain
+// radix-2 transform. `size` is a power of two.
+class Transform {
+public:
+    explicit Transform(std::size_t size) : size(size), window(size), turns(size / 2), order(size), work(size) {
+        for (std::size_t index = 0; index < size; ++index) {
+            window[index] = .5 - .5 * std::cos(2 * std::numbers::pi * static_cast<double>(index) / static_cast<double>(size));
+            std::size_t reversed = 0;
+            for (std::size_t bit = 1, from = index; bit < size; bit <<= 1, from >>= 1) { reversed = reversed << 1 | (from & 1); }
+            order[index] = reversed;
+        }
+        for (std::size_t index = 0; index < turns.size(); ++index) { turns[index] = std::polar(1.0, -2 * std::numbers::pi * static_cast<double>(index) / static_cast<double>(size)); }
+        scale = 2 / std::accumulate(window.begin(), window.end(), 0.0);
+    }
+    // Squared sizes of `size / 2 + 1` frequencies of `samples`, windowed.
+    template <typename Read>
+    void run(Read&& read, std::vector<double>& squares) {
+        for (std::size_t index = 0; index < size; ++index) { work[order[index]] = read(index) * window[index]; }
+        for (std::size_t length = 2; length <= size; length <<= 1) {
+            const auto half = length / 2, step = size / length;
+            for (std::size_t start = 0; start < size; start += length) {
+                for (std::size_t index = 0; index < half; ++index) {
+                    const auto odd = work[start + index + half] * turns[index * step];
+                    work[start + index + half] = work[start + index] - odd;
+                    work[start + index] += odd;
+                }
+            }
+        }
+        squares.resize(size / 2 + 1);
+        for (std::size_t index = 0; index < squares.size(); ++index) { squares[index] = std::norm(work[index]) * scale * scale; }
+    }
+
+private:
+    std::size_t size;
+    std::vector<double> window;
+    std::vector<std::complex<double>> turns;
+    std::vector<std::size_t> order;
+    std::vector<std::complex<double>> work;
+    double scale = 1;
+};
+
+// How much each frequency counts towards a band.
+struct Weights {
+    std::size_t band = 0;
+    std::vector<std::pair<std::size_t, double>> parts;
+};
+inline std::vector<Weights> weightsFor(std::size_t size, double from, double to) {
+    std::vector<Weights> made;
+    for (std::size_t band = 0; band < bandCount; ++band) {
+        const auto centre = bandFrequency(band);
+        if (centre < from || centre >= to) { continue; }
+        Weights weights {band, {}};
+        double sum = 0;
+        for (std::size_t bin = 0; bin <= size / 2; ++bin) {
+            const auto frequency = static_cast<double>(bin) * analysisRate / static_cast<double>(size);
+            const auto away = std::abs(std::log2(std::max(frequency, 1.0) / 30) * 6 - static_cast<double>(band));
+            if (away >= 1) { continue; }
+            weights.parts.emplace_back(bin, 1 - away);
+            sum += 1 - away;
+        }
+        if (sum < .5) {
+            // Finer than the frequencies there are: read between the two nearest.
+            const auto place = centre * static_cast<double>(size) / analysisRate;
+            const auto bin = static_cast<std::size_t>(place);
+            weights.parts = {{bin, 1 - (place - static_cast<double>(bin))}, {bin + 1, place - static_cast<double>(bin)}};
+        }
+        made.push_back(std::move(weights));
+    }
+    return made;
+}
+
+inline double percentile(std::vector<float>& values, double share) {
+    if (values.empty()) { return 0; }
+    const auto place = share * static_cast<double>(values.size() - 1);
+    const auto below = static_cast<std::size_t>(place);
+    std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(below), values.end());
+    const double low = values[below];
+    if (below + 1 >= values.size()) { return low; }
+    const double high = *std::min_element(values.begin() + static_cast<std::ptrdiff_t>(below) + 1, values.end());
+    return low + (high - low) * (place - static_cast<double>(below));
+}
+}
+
+// The spectrum of a sound, mono at analysisRate. Empty if cancelled.
+// Long looks for the lows, which need them, and short ones for the highs, which
+// come and go quickly.
+inline Spectrum spectrumOf(const std::vector<float>& mono, const std::atomic<bool>* cancel = nullptr) {
+    const auto count = mono.size();
+    Spectrum spectrum;
+    spectrum.frames = count / hop + 1;
+    spectrum.levels.assign(spectrum.frames * bandCount, 0.0f);
+    spectrum.sizes.assign(spectrum.frames, {});
+    {
+        // Two gentle filters, one after the other, at each edge.
+        const auto turn = [](double frequency) { return 1 - std::exp(-2 * std::numbers::pi * frequency / analysisRate); };
+        const auto low = turn(Spectrum::lows), middle = turn(Spectrum::middles);
+        std::array<double, 4> held {};
+        for (std::size_t index = 0; index < count; ++index) {
+            const double value = mono[index];
+            held[0] += low * (value - held[0]);
+            held[1] += low * (held[0] - held[1]);
+            held[2] += middle * (value - held[2]);
+            held[3] += middle * (held[2] - held[3]);
+            auto& sizes = spectrum.sizes[index / hop];
+            const std::array<double, 3> parts {held[1], held[3] - held[1], value - held[3]};
+            for (std::size_t part = 0; part < parts.size(); ++part) { sizes[part] = std::max(sizes[part], static_cast<float>(std::abs(parts[part]))); }
+        }
+    }
+    struct Look {
+        std::size_t size;
+        double from, to;
+    };
+    for (const auto& look : {Look {2048, 0, Spectrum::lows}, Look {1024, Spectrum::lows, Spectrum::middles}, Look {512, Spectrum::middles, 1.0e9}}) {
+        detail::Transform transform(look.size);
+        const auto weights = detail::weightsFor(look.size, look.from, look.to);
+        std::vector<double> squares;
+        for (std::size_t frame = 0; frame < spectrum.frames; ++frame) {
+            if ((frame & 1023) == 0 && cancel != nullptr && cancel->load(std::memory_order_relaxed)) { return {}; }
+            const auto first = static_cast<std::ptrdiff_t>(frame * hop) - static_cast<std::ptrdiff_t>(look.size / 2);
+            transform.run([&](std::size_t index) {
+                const auto at = first + static_cast<std::ptrdiff_t>(index);
+                return at >= 0 && at < static_cast<std::ptrdiff_t>(count) ? static_cast<double>(mono[static_cast<std::size_t>(at)]) : 0.0;
+            }, squares);
+            for (const auto& band : weights) {
+                double sum = 0;
+                for (const auto& [bin, weight] : band.parts) { sum += squares[bin] * weight; }
+                spectrum.levels[frame * bandCount + band.band] = static_cast<float>(std::sqrt(sum));
+            }
+        }
+    }
+    // In dB above a floor 55 below each band's own loudest, so that quiet
+    // highs count for as much as the bass.
+    std::array<double, bandCount> loudest {};
+    std::vector<float> column(spectrum.frames);
+    for (std::size_t band = 0; band < bandCount; ++band) {
+        for (std::size_t frame = 0; frame < spectrum.frames; ++frame) { column[frame] = spectrum.at(frame, band); }
+        loudest[band] = detail::percentile(column, .997);
+    }
+    const auto top = *std::max_element(loudest.begin(), loudest.end());
+    if (!(top > 1.0e-6)) {
+        std::fill(spectrum.levels.begin(), spectrum.levels.end(), 0.0f);
+        return spectrum;
+    }
+    for (std::size_t band = 0; band < bandCount; ++band) {
+        const auto floor = std::max(loudest[band], top * .02) * std::pow(10.0, -55.0 / 20);
+        for (std::size_t frame = 0; frame < spectrum.frames; ++frame) {
+            auto& level = spectrum.levels[frame * bandCount + band];
+            level = static_cast<float>(20 * std::log10(level / floor + 1));
+        }
+    }
+    return spectrum;
+}
+
+namespace detail {
+// How much a range is getting louder at each moment: the middle of its bands'
+// rises, so one note bending into a band isn't a hit.
+inline std::vector<double> rises(const Spectrum& spectrum, const Range& range) {
+    std::vector<std::size_t> bands;
+    for (std::size_t band = 0; band < bandCount; ++band) {
+        if (range.holds(band)) { bands.push_back(band); }
+    }
+    std::vector<double> raw(spectrum.frames, 0.0);
+    if (bands.empty()) { return raw; }
+    std::vector<double> each(bands.size());
+    const auto middle = static_cast<std::size_t>(.5 * static_cast<double>(bands.size() - 1) + .5);
+    for (std::size_t frame = 0; frame < spectrum.frames; ++frame) {
+        for (std::size_t index = 0; index < bands.size(); ++index) {
+            const auto frequency = bandFrequency(bands[index]);
+            const std::size_t lag = frequency < 180 ? 6 : frequency < 1400 ? 4 : 3;
+            each[index] = frame >= lag ? std::max(0.0, static_cast<double>(spectrum.at(frame, bands[index])) - spectrum.at(frame - lag, bands[index])) : 0.0;
+        }
+        std::nth_element(each.begin(), each.begin() + static_cast<std::ptrdiff_t>(middle), each.end());
+        raw[frame] = each[middle];
+    }
+    auto smooth = raw;
+    for (std::size_t frame = 0; frame < raw.size(); ++frame) { smooth[frame] = .5 * raw[frame] + .25 * ((frame > 0 ? raw[frame - 1] : 0.0) + (frame + 1 < raw.size() ? raw[frame + 1] : 0.0)); }
+    return smooth;
+}
+
+struct Peak {
+    std::size_t frame;
+    double size, around;
+};
+// The highest moment of each fiftieth of a second either side, and how much
+// is going on about it.
+inline std::vector<Peak> peaksOf(const std::vector<double>& rise) {
+    constexpr std::size_t gap = 12, before = 72, after = 36;
+    std::vector<Peak> peaks;
+    std::vector<double> sums(rise.size() + 1, 0.0);
+    std::partial_sum(rise.begin(), rise.end(), sums.begin() + 1);
+    for (std::size_t frame = 0; frame < rise.size(); ++frame) {
+        const auto previous = frame > 0 ? rise[frame - 1] : rise.back();
+        if (!(rise[frame] > 0) || !(rise[frame] > previous)) { continue; }
+        const auto from = frame > gap ? frame - gap : 0, to = std::min(rise.size(), frame + gap + 1);
+        if (*std::max_element(rise.begin() + static_cast<std::ptrdiff_t>(from), rise.begin() + static_cast<std::ptrdiff_t>(to)) > rise[frame]) { continue; }
+        const auto first = frame > before ? frame - before : 0, last = std::min(rise.size(), frame + after);
+        peaks.push_back({frame, rise[frame], (sums[last] - sums[first]) / static_cast<double>(last - first)});
+    }
+    return peaks;
+}
+// When what rises about a frame does so, in seconds: where the level of the
+// lows, middles or highs, whichever `range` is among, leaps the most.
+inline double landing(const Spectrum& spectrum, const Range& range, std::size_t frame) {
+    constexpr std::size_t before = 6, after = 14, back = 3;
+    const auto middle = std::sqrt(range.low * range.high);
+    const auto part = middle < Spectrum::lows ? 0u : middle < Spectrum::middles ? 1u : 2u;
+    const auto level = [&](std::size_t at) { return at < spectrum.frames ? spectrum.sizes[at][part] : 0.0f; };
+    std::array<float, before + after + 1> leaps {};
+    const auto first = frame > before ? frame - before : 0;
+    for (std::size_t index = 0; index < leaps.size(); ++index) {
+        float earlier = 0;
+        for (std::size_t step = 1; step <= back && step <= first + index; ++step) { earlier = std::max(earlier, level(first + index - step)); }
+        leaps[index] = level(first + index) - earlier;
+    }
+    // As it starts to, not at its steepest: a drum's body takes a moment.
+    const auto most = *std::max_element(leaps.begin(), leaps.end());
+    const auto best = first + static_cast<std::size_t>(std::find_if(leaps.begin(), leaps.end(), [most](float leap) { return leap >= most * .25f; }) - leaps.begin());
+    return static_cast<double>(best) / rate;
+}
+// How big a strong one is: the middle of the biggest sixth, of eight at least.
+inline double typical(const std::vector<Peak>& peaks) {
+    if (peaks.empty()) { return 0; }
+    std::vector<double> sizes;
+    for (const auto& peak : peaks) { sizes.push_back(peak.size); }
+    std::sort(sizes.rbegin(), sizes.rend());
+    const auto count = std::min(sizes.size(), std::max<std::size_t>(8, sizes.size() / 6));
+    return count % 2 == 1 ? sizes[count / 2] : (sizes[count / 2 - 1] + sizes[count / 2]) / 2;
+}
+// Steady noise and held notes rise a little too: less than this is neither.
+inline double least(double low) { return low < 200 ? 7 : 4; }
+}
+
+// What hits in a range, in order. `sensitivity`: 0 only the strongest, 100
+// nearly everything.
+inline std::vector<Hit> findHits(const Spectrum& spectrum, const Range& range, double sensitivity) {
+    if (spectrum.empty()) { return {}; }
+    std::vector<double> rise;
+    const auto wide = range.octaves() >= 5;
+    // Which part each moment's rise is in, when heard in parts.
+    std::vector<Range> thirds;
+    std::vector<unsigned char> leading;
+    if (!wide) {
+        rise = detail::rises(spectrum, range);
+    } else {
+        // Heard in three parts, each against its own strong hits, so a kick
+        // counts though nothing moves in the highs.
+        struct Part {
+            double strong;
+            std::vector<double> rise;
+        };
+        std::vector<Part> parts;
+        double top = 0;
+        for (int part = 0; part < 3; ++part) {
+            const Range third {range.low * std::pow(2.0, range.octaves() * part / 3), range.low * std::pow(2.0, range.octaves() * (part + 1) / 3) / 1.07};
+            auto own = detail::rises(spectrum, third);
+            const auto strong = detail::typical(detail::peaksOf(own));
+            thirds.push_back(third);
+            parts.push_back({strong >= detail::least(third.low) ? strong : 0, std::move(own)});
+            top = std::max(top, parts.back().strong);
+        }
+        if (!(top > .5)) { return {}; }
+        rise.assign(spectrum.frames, 0.0);
+        leading.assign(spectrum.frames, 0);
+        for (std::size_t index = 0; index < parts.size(); ++index) {
+            const auto& part = parts[index];
+            if (!(part.strong > std::max(.5, .35 * top))) { continue; }
+            for (std::size_t frame = 0; frame < rise.size(); ++frame) {
+                const auto own = 10 * part.rise[frame] / part.strong;
+                if (own > rise[frame]) {
+                    rise[frame] = own;
+                    leading[frame] = static_cast<unsigned char>(index);
+                }
+            }
+        }
+    }
+    const auto peaks = detail::peaksOf(rise);
+    const auto strong = detail::typical(peaks);
+    if (peaks.empty() || (!wide && strong < detail::least(range.low))) { return {}; }
+    const auto wanted = (sensitivity < 50 ? 1 + (.55 - 1) * sensitivity / 50 : .55 + (.1 - .55) * (sensitivity - 50) / 50) * strong;
+    std::vector<Hit> hits;
+    for (const auto& peak : peaks) {
+        if (peak.size < wanted || !(peak.size > peak.around * 1.5)) { continue; }
+        hits.push_back({detail::landing(spectrum, wide ? thirds[leading[peak.frame]] : range, peak.frame), std::min(1.0, peak.size / strong)});
+    }
+    return hits;
+}
+
+// Up at each hit and down over `fall` seconds, on the modulators' own grid.
+inline std::vector<float> jumpsFrom(const std::vector<Hit>& hits, double duration, double fall) {
+    std::vector<float> values(static_cast<std::size_t>(std::ceil(std::max(0.0, duration) * rate)) + 2, 0.0f);
+    for (const auto& hit : hits) {
+        // From the first moment at or after it, so it is never seen early.
+        for (auto frame = static_cast<std::size_t>(std::ceil(hit.time * rate - 1.0e-9)); frame < values.size(); ++frame) {
+            const auto gone = (static_cast<double>(frame) / rate - hit.time) / std::max(.01, fall);
+            if (gone >= 1) { break; }
+            values[frame] = std::max(values[frame], static_cast<float>(hit.strength * (1 - gone) * (1 - gone)));
+        }
+    }
+    return values;
+}
+}

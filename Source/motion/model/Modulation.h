@@ -8,6 +8,10 @@
 #include <numbers>
 #include <vector>
 
+namespace motion::sound {
+struct Spectrum;
+}
+
 namespace motion {
 enum class ModulationWaveform { sine, triangle, saw, square, noiseSmooth, noiseHold, soundtrack };
 // Which part of the soundtrack a soundtrack modulator follows: all of it, or
@@ -32,7 +36,14 @@ struct SoundtrackEnvelope {
 };
 // The soundtrack's envelope for each band, by ModulationBand (null where none
 // was built).
-using SoundtrackEnvelopes = std::array<std::shared_ptr<const SoundtrackEnvelope>, modulationBandNames.size()>;
+struct SoundtrackEnvelopes {
+    std::array<std::shared_ptr<const SoundtrackEnvelope>, modulationBandNames.size()> bands;
+    // What its hits are found in, once a modulator needs it.
+    std::shared_ptr<const sound::Spectrum> spectrum;
+    std::shared_ptr<const SoundtrackEnvelope>& operator[](std::size_t band) { return bands[band]; }
+    const std::shared_ptr<const SoundtrackEnvelope>& operator[](std::size_t band) const { return bands[band]; }
+    bool operator==(const SoundtrackEnvelopes&) const = default;
+};
 enum class ModulationMode { add, multiply };
 
 // A modulator's wave and clock: how it moves from -1 to 1 over time (the
@@ -45,6 +56,11 @@ struct Modulation {
     double beatsPerCycle = 1;
     std::uint32_t seed = 0;
     ModulationBand band = ModulationBand::all;
+    // The soundtrack's hits rather than its loudness: a jump at each drum or
+    // stab, falling away over `fall` seconds. `sensitivity`, in percent: at 0
+    // only the strongest count, at 100 nearly everything.
+    bool hits = false;
+    double sensitivity = 50, fall = .28;
 
     bool operator==(const Modulation&) const = default;
     bool valid() const {
@@ -52,6 +68,7 @@ struct Modulation {
             && static_cast<int>(band) >= 0 && static_cast<int>(band) <= static_cast<int>(ModulationBand::highs)
             && std::isfinite(rateHz) && rateHz >= 0.001 && rateHz <= 1000
             && std::isfinite(phase) && phase >= 0 && phase <= 1
+            && std::isfinite(sensitivity) && sensitivity >= 0 && sensitivity <= 100 && std::isfinite(fall) && fall >= .02 && fall <= 10
             && std::isfinite(beatsPerCycle) && beatsPerCycle >= 0.0625 && beatsPerCycle <= 64;
     }
 

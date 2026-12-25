@@ -65,7 +65,9 @@ inline juce::File appFFmpeg() {
 //   "modulators": [{"name": "Spin", "waveform": "saw", "rate": 0.125, "phase": 0.5,
 //                   "routes": [{"to": "Box", "property": "rotation.y", "amount": 180}]}]
 // A modulator with "waveform": "soundtrack" follows the soundtrack's loudness
-// (0 to 1), or with "band": "bass", "mids" or "highs" that band's, and
+// (0 to 1), or with "band": "bass", "mids" or "highs" that band's; with
+// "hits": true it jumps to 1 at each drum or stab instead ("sensitivity" 0 to
+// 100, "fall" in seconds); and
 // "scope" drives the Scope's beam (intensity, glow...).
 // More, object by object:
 //   {"name": "Title", "text": "Title", "typography": {"family": "", "bold": true, "align": "centre",
@@ -595,7 +597,7 @@ private:
     }
 
     juce::Result addModulator(const juce::var& settings) {
-        const auto known = onlyHas(settings, {"name", "waveform", "rate", "beats", "phase", "band", "routes"});
+        const auto known = onlyHas(settings, {"name", "waveform", "rate", "beats", "phase", "band", "hits", "sensitivity", "fall", "routes"});
         if (known.failed()) { return known; }
         Modulator modulator;
         modulator.id = next++;
@@ -620,6 +622,10 @@ private:
             if (named == modulationBandNames.end()) { return juce::Result::fail("A band is all, bass, mids or highs, not \"" + band + "\"."); }
             modulator.shape.band = static_cast<ModulationBand>(named - modulationBandNames.begin());
         }
+        modulator.shape.hits = static_cast<bool>(settings.getProperty("hits", false));
+        modulator.shape.sensitivity = number(settings, "sensitivity", modulator.shape.sensitivity);
+        modulator.shape.fall = number(settings, "fall", modulator.shape.fall);
+        if (modulator.shape.hits && modulator.shape.waveform != ModulationWaveform::soundtrack) { return juce::Result::fail("Only a \"soundtrack\" modulator has \"hits\"."); }
         if (!modulator.shape.valid()) { return juce::Result::fail("Its rate is 0.001-1000 Hz, or a cycle every 0.0625-64 \"beats\", and its phase 0-1 of a cycle."); }
         const auto* routes = settings["routes"].getArray();
         if (routes == nullptr || routes->isEmpty()) { return juce::Result::fail("A modulator needs \"routes\" to drive."); }

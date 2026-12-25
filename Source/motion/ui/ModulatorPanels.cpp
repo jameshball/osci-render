@@ -1,4 +1,5 @@
 #include "ModulatorPanels.h"
+#include "MenuIcons.h"
 
 namespace motion::ui {
 void LabelledScrub::setup(juce::Component& owner, const juce::String& text, const juce::String& name, const PropertySpec& spec) {
@@ -94,9 +95,9 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
     addButton.setButtonText("Add modulator");
     addButton.setName("Add modulator");
     addButton.setTitle("Add modulator");
-    addButton.onClick = [this] { add(); };
+    addButton.onClick = [this] { showAddMenu(); };
     content.addAndMakeVisible(addButton);
-    emptyHint.setText("Modulators move properties over time: waves, random and the audio's loudness. Add one, then drag it onto a property in Properties.", juce::dontSendNotification);
+    emptyHint.setText("Modulators move properties over time: waves, random and your music. Add one, then drag it onto a property in Properties.", juce::dontSendNotification);
     emptyHint.setFont(motion::style::body());
     emptyHint.setJustificationType(juce::Justification::centredTop);
     emptyHint.setColour(juce::Label::textColourId, osci::Colours::text().withAlpha(.6f));
@@ -150,10 +151,14 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
         content.addAndMakeVisible(chip);
     }
     beatsChip.setTooltip("Beats per cycle, following the tempo");
-    bandLabel.setText("Band", juce::dontSendNotification);
-    bandLabel.setFont(motion::style::caption());
-    bandLabel.setColour(juce::Label::textColourId, osci::Colours::textMuted());
-    content.addAndMakeVisible(bandLabel);
+    follows.setTooltip("Loudness: how loud it is, moment to moment. Hits: a jump each time something hits, falling away after it");
+    follows.onChange = [this](int index) { reshape([index](auto& modulator) { modulator.shape.hits = index == 1; }); };
+    content.addAndMakeVisible(follows);
+    content.addChildComponent(sound);
+    sensitivity.setup(content, "Sensitivity", "Hit sensitivity", motion::ui::sensitivitySpec);
+    fall.setup(content, "Fall", "Hit fall", motion::ui::fallSpec);
+    bind(sensitivity, [](auto& modulator, double value) { modulator.shape.sensitivity = value; });
+    bind(fall, [](auto& modulator, double value) { modulator.shape.fall = value; });
     band.setTooltip("Which part of the soundtrack it follows: all of it, the bass (kick, bass line), the mids (vocals, snare) or the highs (hi-hats, cymbals)");
     band.onChange = [this](int index) { reshape([index](auto& modulator) { modulator.shape.band = static_cast<motion::ModulationBand>(index); }); };
     content.addAndMakeVisible(band);
@@ -223,11 +228,15 @@ void MotionModulatorLibrary::refresh() {
     rate.setVisible(oscillator);
     phase.setVisible(oscillator && showMore);
     seed.setVisible(noise && showMore);
-    bandLabel.setVisible(soundtrack);
+    follows.setVisible(soundtrack);
+    sound.setVisible(soundtrack);
+    sensitivity.setVisible(soundtrack && modulator->shape.hits);
+    fall.setVisible(soundtrack && modulator->shape.hits);
     band.setVisible(soundtrack);
     if (modulator != nullptr) {
         if (!name.isBeingEdited()) { name.setText(juce::String(modulator->name), juce::dontSendNotification); }
         for (std::size_t index = 0; index < shapes.size(); ++index) { shapes[index]->setToggleState(kindIndex(*modulator) == index, juce::dontSendNotification); }
+        shapes.back()->showHits(modulator->shape.hits);
         hertz.setToggleState(!modulator->shape.tempoSync, juce::dontSendNotification);
         beatsChip.setToggleState(modulator->shape.tempoSync, juce::dontSendNotification);
         rate.field.setSpec(modulator->shape.tempoSync ? motion::ui::beatsSpec : motion::ui::rateHzSpec);
@@ -235,6 +244,10 @@ void MotionModulatorLibrary::refresh() {
         phase.field.setValue(modulator->shape.phase * 360.0);
         seed.field.setValue(modulator->shape.seed);
         band.setSelected(static_cast<int>(modulator->shape.band));
+        follows.setSelected(modulator->shape.hits ? 1 : 0);
+        sensitivity.field.setValue(modulator->shape.sensitivity);
+        fall.field.setValue(modulator->shape.fall);
+        if (soundtrack) { sound.show(modulator->shape); }
     }
     showRoutes();
     resized();
@@ -261,24 +274,26 @@ void MotionModulatorLibrary::resized() {
         name.setBounds(header);
         area.removeFromTop(motion::style::gap);
         {
-            // Two rows of four kinds.
+            // Two rows of four kinds, the last as wide as two: it has its name.
             const auto each = (area.getWidth() + 2) / 4;
             for (std::size_t index = 0; index < shapes.size(); ++index) {
                 const auto column = static_cast<int>(index % 4), line = static_cast<int>(index / 4);
-                shapes[index]->setBounds(area.getX() + column * each, area.getY() + line * 30, each - 2, 28);
+                shapes[index]->setBounds(area.getX() + column * each, area.getY() + line * 30, index + 1 == shapes.size() ? 2 * each - 2 : each - 2, 28);
             }
             area.removeFromTop(60);
             area.removeFromTop(motion::style::gap);
         }
-        previewArea = area.removeFromTop(44);
-        area.removeFromTop(motion::style::padding);
-        if (band.isVisible()) {
-            // Its label on a line above, as Rate's, so the four choices get
-            // the width.
-            bandLabel.setBounds(area.removeFromTop(18));
-            area.removeFromTop(2);
-            band.setBounds(area.removeFromTop(motion::style::controlHeight));
+        if (follows.isVisible()) {
+            follows.setBounds(area.removeFromTop(motion::style::controlHeight));
             area.removeFromTop(motion::style::gap);
+            previewArea = {};
+            sound.setBounds(area.removeFromTop(motion::ui::SoundPicture::height));
+            area.removeFromTop(motion::style::gap);
+            band.setBounds(area.removeFromTop(motion::style::controlHeight));
+            area.removeFromTop(motion::style::padding);
+        } else {
+            previewArea = area.removeFromTop(44);
+            area.removeFromTop(motion::style::padding);
         }
         if (rate.field.isVisible()) {
             // The clock's unit sits on the label line; the value gets the width.
@@ -295,7 +310,7 @@ void MotionModulatorLibrary::resized() {
             more.setBounds(area.removeFromTop(20).removeFromLeft(56));
             area.removeFromTop(motion::style::gap);
         }
-        for (auto* row : {&phase, &seed}) {
+        for (auto* row : {&phase, &seed, &sensitivity, &fall}) {
             if (row->field.isVisible()) { row->layout(area); }
         }
         area.removeFromTop(motion::style::padding);
@@ -319,7 +334,13 @@ MotionModulatorLibrary::Card::Card(MotionModulatorLibrary& library, const motion
 }
 
 void MotionModulatorLibrary::Card::paintPicture(juce::Graphics& g, juce::Rectangle<float> well, float lit) {
-    motion::ui::paintModulatorShape(g, modulator, well.reduced(5, 9), motion::style::key().withAlpha(.6f + .4f * lit), 1.2f);
+    if (modulator.shape.waveform != motion::ModulationWaveform::soundtrack) {
+        motion::ui::paintModulatorShape(g, modulator, well.reduced(5, 9), motion::style::key().withAlpha(.6f + .4f * lit), 1.2f);
+        return;
+    }
+    // A little lower, clear of the note that says it follows the music.
+    motion::ui::paintModulatorShape(g, modulator, well.reduced(5, 7).withTrimmedTop(7), motion::style::key().withAlpha(.6f + .4f * lit), 1.2f);
+    motion::icons::draw(g, motion::icons::Icon::note, juce::Rectangle<float>(10, 10).withPosition(well.getRight() - 13, well.getY() + 3), juce::Colours::white, 10);
 }
 
 void MotionModulatorLibrary::Card::mouseDrag(const juce::MouseEvent& event) {
@@ -351,6 +372,16 @@ void MotionModulatorLibrary::ShapeButton::paintButton(juce::Graphics& g, bool, b
     // The ring over the shapes shows the pointer; the fill stays as it is.
     g.setColour(on ? motion::style::onFill().withMultipliedAlpha(down ? 1.3f : 1.0f) : down ? motion::style::pressFill() : motion::style::hoverFill());
     g.fillRoundedRectangle(bounds, motion::style::radiusControl);
+    if (shape.shape.waveform == motion::ModulationWaveform::soundtrack) {
+        // Named, with its note: a wave can't say it follows the music.
+        const auto ink = on ? juce::Colours::white : osci::Colours::text().withAlpha(.6f + .4f * fade.value());
+        motion::ui::paintModulatorShape(g, shape, bounds.reduced(6, 7).withWidth(33), ink, 1.3f);
+        g.setColour(ink);
+        g.setFont(motion::style::caption());
+        g.drawText("Music", bounds.withTrimmedLeft(46), juce::Justification::centredLeft, false);
+        motion::icons::draw(g, motion::icons::Icon::note, juce::Rectangle<float>(10, 10).withPosition(bounds.getRight() - 13, bounds.getY() + 3), ink, 10);
+        return;
+    }
     motion::ui::paintModulatorShape(g, shape, bounds.reduced(5, 8), on ? juce::Colours::white : osci::Colours::text().withAlpha(.6f + .4f * fade.value()), 1.3f);
 }
 
@@ -364,7 +395,7 @@ const std::array<MotionModulatorLibrary::Kind, 7>& MotionModulatorLibrary::kinds
     using motion::ModulationWaveform;
     static const std::array<Kind, 7> list {{
         {"Sine", ModulationWaveform::sine}, {"Triangle", ModulationWaveform::triangle}, {"Saw", ModulationWaveform::saw}, {"Square", ModulationWaveform::square},
-        {"Smooth random", ModulationWaveform::noiseSmooth}, {"Random steps", ModulationWaveform::noiseHold}, {"Audio loudness", ModulationWaveform::soundtrack}}};
+        {"Smooth random", ModulationWaveform::noiseSmooth}, {"Random steps", ModulationWaveform::noiseHold}, {"Music", ModulationWaveform::soundtrack}}};
     return list;
 }
 
@@ -402,9 +433,31 @@ void MotionModulatorLibrary::reveal(motion::Id id) {
     viewport.setViewPosition(0, std::max(0, y));
 }
 
-void MotionModulatorLibrary::add(motion::ModulationWaveform waveform) {
+void MotionModulatorLibrary::showAddMenu() {
+    using motion::ModulationWaveform;
+    struct Entry {
+        const char* name;
+        const char* about;
+        ModulationWaveform waveform;
+    };
+    static constexpr std::array<Entry, 3> entries {{{"LFO", "Repeats", ModulationWaveform::sine}, {"Random", "Wanders", ModulationWaveform::noiseSmooth}, {"Music", "Follows your song", ModulationWaveform::soundtrack}}};
+    juce::PopupMenu menu;
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        juce::PopupMenu::Item item(entries[index].name);
+        item.itemID = static_cast<int>(index) + 1;
+        item.shortcutKeyDescription = entries[index].about;
+        item.image = entries[index].waveform == ModulationWaveform::soundtrack ? motion::ui::menu_icons::filled(motion::ui::menu_icons::fitted(motion::icons::path(motion::icons::Icon::note)), motion::ui::menu_icons::ink())
+            : motion::ui::menu_icons::wave(entries[index].waveform);
+        menu.addItem(std::move(item));
+    }
+    motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(&addButton).withMinimumWidth(addButton.getWidth()), [this](int result) {
+        if (result > 0) { add(entries[static_cast<std::size_t>(result - 1)].waveform); }
+    });
+}
+
+void MotionModulatorLibrary::add(motion::ModulationWaveform waveform, bool hits) {
     motion::Id id = 0;
-    const auto result = processor.document.addModulator(motion::ui::newModulator(processor.document.project(), waveform), id);
+    const auto result = processor.document.addModulator(motion::ui::newModulator(processor.document.project(), waveform, hits), id);
     report(result);
     if (result.wasOk()) { selected = id; }
     refresh();
@@ -445,7 +498,7 @@ void MotionModulatorLibrary::changeListenerCallback(juce::ChangeBroadcaster*) {
     // Hidden, it refreshes when its tab is shown.
     if (!isShowing()) { return; }
     // A scrub in progress keeps its own value until release.
-    for (auto* row : {&rate, &phase, &seed}) {
+    for (auto* row : {&rate, &phase, &seed, &sensitivity, &fall}) {
         if (row->field.isEditing()) { return; }
     }
     for (const auto& route : routes) { if (route->isEditing()) { return; } }
@@ -458,6 +511,7 @@ void MotionModulatorLibrary::Content::paint(juce::Graphics& g) {
     g.setColour(juce::Colours::black.withAlpha(.45f));
     g.drawHorizontalLine(owner.separatorY, static_cast<float>(motion::style::padding), static_cast<float>(getWidth() - motion::style::padding));
     const auto area = owner.previewArea.toFloat();
+    if (area.isEmpty()) { return; }
     motion::style::fillWell(g, area);
     g.setColour(osci::Colours::outlineSubtle().withAlpha(.4f));
     g.drawHorizontalLine(juce::roundToInt(area.getCentreY()), area.getX() + 4, area.getRight() - 4);
@@ -603,7 +657,7 @@ void MotionRoutingPanel::showModulateMenu() {
     const auto& project = processor.document.project();
     using motion::ModulationWaveform;
     static constexpr std::array<std::pair<const char*, ModulationWaveform>, 3> kinds {{
-        {"New LFO", ModulationWaveform::sine}, {"New random", ModulationWaveform::noiseSmooth}, {"New audio loudness", ModulationWaveform::soundtrack}}};
+        {"New LFO", ModulationWaveform::sine}, {"New random", ModulationWaveform::noiseSmooth}, {"New music", ModulationWaveform::soundtrack}}};
     juce::PopupMenu menu;
     // An angle can spin: a saw, once round every 4 beats, with no jump.
     constexpr int spinItem = 1000;

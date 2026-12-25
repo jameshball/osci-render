@@ -703,7 +703,7 @@ public:
             expect(high - low < .1, "Bass ripple: " + juce::String(high - low));
             std::atomic<bool> cancel {true};
             const auto cancelled = motion::soundtrackBandEnvelopes(3, music, &cancel);
-            expect(std::all_of(cancelled.begin(), cancelled.end(), [](const auto& envelope) { return envelope == nullptr; }));
+            expect(std::all_of(cancelled.bands.begin(), cancelled.bands.end(), [](const auto& envelope) { return envelope == nullptr; }));
         }
 
         beginTest("A bass modulator follows the bass and not the rest");

@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "MotionStyle.h"
 #include "InterpolationGlyph.h"
+#include "../model/Modulation.h"
 
 // Pictures beside menu items. Each is drawn in a 96-unit square that is the
 // whole icon, so every icon in a menu scales alike. Shrunk to the item's
@@ -240,6 +241,20 @@ inline juce::Path book() {
     path.lineTo(48, 82);
     return fitted(path);
 }
+}
+
+// A cycle or so of a modulator's wave.
+inline std::unique_ptr<juce::Drawable> wave(ModulationWaveform waveform) {
+    Modulation shape;
+    shape.waveform = waveform;
+    shape.seed = 3;
+    const auto cycles = waveform == ModulationWaveform::noiseSmooth ? 4.0 : 1.5;
+    juce::Path path;
+    for (int step = 0; step <= 48; ++step) {
+        const juce::Point<float> at(static_cast<float>(step) / 24 - 1, -.55f * static_cast<float>(shape.atCycles(cycles * step / 48)));
+        if (step == 0) { path.startNewSubPath(at); } else { path.lineTo(at); }
+    }
+    return unit(std::move(path), ink());
 }
 
 // An empty icon, which keeps an item's text in line with its neighbours'

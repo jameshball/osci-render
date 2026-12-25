@@ -476,7 +476,7 @@ private:
             } else if (count > 1 && prepared[index].keywords.contains(whole)) {
                 // Several words that are one of its keywords ("add music"):
                 // what they mean together outweighs where each word lands.
-                result.score += 120;
+                result.score += 240;
             }
             if (allInTitle) {
                 result.score += 20;

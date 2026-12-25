@@ -1161,7 +1161,7 @@ std::shared_ptr<const motion::CurveDrivers> MotionCurveEditor::resultDrivers(con
         copy.drivers.reset();
         // The soundtrack's loudness as playback last prepared it, so a
         // loudness modulator's Result follows the music.
-        motion::PreparedDrivers prepared([loudness = processor.soundtrackLoudness()](motion::ModulationBand band) { return loudness[static_cast<std::size_t>(band)]; });
+        motion::PreparedDrivers prepared([loudness = processor.soundtrackLoudness()](const motion::Modulation& shape) { return motion::musicEnvelope(loudness, shape); });
         // The Scope's routes live on the main timeline, as playback reads them.
         if (targetId == document.mainProject().beam.id) {
             prepared.driveBeam(copy, document.mainProject(), propertyName);

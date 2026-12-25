@@ -78,6 +78,7 @@ try:
     # A shared LFO, edited in the library.
     step("modulator tab", "click", "--name", "Modulators", "--class", "osci::TabBar::Tab", "--exact")
     step("add modulator", "click", "--name", "Add modulator", "--exact")
+    step("an LFO", "click", "--name", "LFO", "--role", "menuItem", "--exact")
     wait_undo("Add modulator")
     step("saw", "click", "--name", "Shape Saw", "--exact")
     step("rate", "set-value", "--name", "Modulator rate", "2")
@@ -183,7 +184,7 @@ try:
     # The random one becomes a loudness that follows the bass, renamed for it.
     step("modulator tab for bands", "click", "--name", "Modulators", "--class", "osci::TabBar::Tab", "--exact")
     step("random card", "click", "--name", "Random 1", "--exact")
-    step("loudness shape", "click", "--name", "Shape Audio loudness", "--exact")
+    step("loudness shape", "click", "--name", "Shape Music", "--exact")
     wait_undo("Change modulator")
     tree = json.loads(command("snapshot", "--json", "--full"))
     bands = first(tree, lambda node: node.get("componentName") == "Soundtrack band")["bounds"]
@@ -195,6 +196,14 @@ try:
     tree = saved()
     bass = next(m for m in tree.iter("modulator") if m.get("name") == "Bass 1")
     assert bass.get("waveform") == "6" and bass.get("band") == "1", ET.tostring(bass)
+    # The same modulator on the music's hits, renamed for that too.
+    follows = first(json.loads(command("snapshot", "--json", "--full")), lambda node: node.get("componentName") == "Music follows")["bounds"]
+    step("on its hits", "click-xy", follows["x"] + follows["w"] * 3 // 4, follows["y"] + follows["h"] // 2)
+    command("wait-for-locator", "--name", "Bass hits 1", "--exact", "--timeout-ms", 5000)
+    step("less sensitive", "set-value", "--component-name", "Hit sensitivity", "--exact", "30")
+    step("hits screenshot", "screenshot", "--file", session.artifact_dir / "hits.png", "--scale", "2")
+    hits = next(m for m in saved().iter("modulator") if m.get("name") == "Bass hits 1")
+    assert hits.get("hits") == "1" and hits.get("sensitivity") == "30", ET.tostring(hits)
     print("Shared modulators, routing, links and spatial path passed.", flush=True)
 finally:
     session.stop_app()

@@ -1,0 +1,128 @@
+#include <JuceHeader.h>
+#include "../Source/motion/model/Document.h"
+#include "../Source/motion/render/CompositionRenderer.h"
+#include "../Source/motion/render/PreparedSoundtrack.h"
+
+// Finding what hits in a soundtrack, and a Music modulator that jumps with it.
+class MotionSoundHitsTest : public juce::UnitTest {
+public:
+    MotionSoundHitsTest() : juce::UnitTest("Motion sound hits", "Motion") {}
+
+    void runTest() override {
+        namespace sound = motion::sound;
+        using motion::ModulationBand;
+        const auto found = [](const std::vector<float>& mono, ModulationBand band, double sensitivity = 50) { return sound::findHits(sound::spectrumOf(mono), motion::soundRange(band), sensitivity); };
+
+        beginTest("Drums are found when they hit, each in its own part of the sound");
+        {
+            // A kick every half second and a hat between, over quiet hiss.
+            auto mono = hiss(8, .004f);
+            std::vector<double> kicks, hats;
+            for (int beat = 0; beat < 15; ++beat) {
+                kicks.push_back(.3 + beat * .5);
+                hats.push_back(.55 + beat * .5);
+                addKick(mono, kicks.back());
+                addHat(mono, hats.back());
+            }
+            const auto matches = [&](const std::vector<sound::Hit>& hits, const std::vector<double>& wanted, const juce::String& what) {
+                expectEquals(static_cast<int>(hits.size()), static_cast<int>(wanted.size()), what);
+                for (std::size_t index = 0; index < std::min(hits.size(), wanted.size()); ++index) { expectWithinAbsoluteError(hits[index].time, wanted[index], .02, what); }
+            };
+            matches(found(mono, ModulationBand::bass), kicks, "bass");
+            matches(found(mono, ModulationBand::highs), hats, "highs");
+            auto both = kicks;
+            both.insert(both.end(), hats.begin(), hats.end());
+            std::sort(both.begin(), both.end());
+            matches(found(mono, ModulationBand::all), both, "all");
+        }
+
+        beginTest("Hiss, a held chord and silence never hit");
+        {
+            std::vector<float> chord(static_cast<std::size_t>(6 * sound::analysisRate));
+            for (std::size_t index = 0; index < chord.size(); ++index) {
+                for (const auto frequency : {110.0, 220.0, 330.0, 440.0, 1760.0}) { chord[index] += static_cast<float>(.1 * std::sin(2 * std::numbers::pi * frequency * static_cast<double>(index) / sound::analysisRate)); }
+            }
+            for (const auto band : {ModulationBand::all, ModulationBand::bass, ModulationBand::mids, ModulationBand::highs}) {
+                expect(found(hiss(6, .1f), band).empty() && found(std::vector<float>(48000), band).empty());
+                expect(found(chord, band).size() <= 1, "but for where it starts");
+            }
+        }
+
+        beginTest("Sensitivity takes in quieter ones, and each jumps at once and falls away");
+        {
+            auto mono = hiss(6, .002f);
+            for (int beat = 0; beat < 11; ++beat) { addKick(mono, .3 + beat * .5, beat % 2 == 0 ? 1.0f : .12f); }
+            const auto strong = found(mono, ModulationBand::bass, 0).size(), all = found(mono, ModulationBand::bass, 100).size();
+            expect(strong < all && all >= 10, juce::String(static_cast<int>(strong)) + " " + juce::String(static_cast<int>(all)));
+            const auto jumps = sound::jumpsFrom({{1, 1}, {1.1, .5}}, 2, .2);
+            const auto at = [&](double time) { return jumps[static_cast<std::size_t>(std::llround(time * sound::rate))]; };
+            expect(at(.99) == 0 && at(1) > .98f && at(1.05) < at(1) && at(1.1) == .5f && at(1.35) == 0, "the higher of two that overlap");
+        }
+
+        beginTest("A Music modulator on hits drives a property, is saved, and an old one is as it was");
+        {
+            auto mono = hiss(4, .002f);
+            for (int beat = 0; beat < 7; ++beat) { addKick(mono, .5 + beat * .5); }
+            motion::SoundtrackEnvelopes heard;
+            heard.spectrum = std::make_shared<const sound::Spectrum>(sound::spectrumOf(mono));
+            motion::Modulation shape;
+            shape.waveform = motion::ModulationWaveform::soundtrack;
+            shape.band = ModulationBand::bass;
+            expect(motion::musicEnvelope(heard, shape) == nullptr, "loudness wasn't heard");
+            shape.hits = true;
+            const auto given = motion::musicEnvelope(heard, shape);
+            expect(given->at(1.52) > .5 && given->at(1.45) == 0);
+            expect(motion::musicEnvelope(heard, shape) == given, "found once");
+            shape.fall = 1;
+            expect(motion::musicEnvelope(heard, shape)->at(1.45) > 0, "and again for another fall");
+            shape.fall = motion::Modulation {}.fall;
+
+            juce::UndoManager undo;
+            motion::Document document(undo);
+            document.edit("Add", [&](motion::Project& project) {
+                project.modulators.push_back({5, "Bass hits 1", shape});
+                shape.hits = false;
+                project.modulators.push_back({6, "Bass 1", shape});
+            });
+            // One that doesn't use hits is written as it always was.
+            const auto xml = document.save();
+            int written = 0;
+            for (const auto* item : xml.getChildWithTagNameIterator("modulator")) {
+                const auto usesHits = item->getStringAttribute("name") == "Bass hits 1";
+                expect(item->hasAttribute("hits") == usesHits && !item->hasAttribute("sensitivity") && !item->hasAttribute("fall"));
+                ++written;
+            }
+            expectEquals(written, 2);
+            motion::Project reopened;
+            expect(motion::Document::prepareLoad(xml, reopened).wasOk());
+            expect(reopened.modulators == document.project().modulators && reopened.modulators[0].shape.hits && !reopened.modulators[1].shape.hits);
+        }
+    }
+
+private:
+    static std::vector<float> hiss(double seconds, float level) {
+        juce::Random random(3);
+        std::vector<float> mono(static_cast<std::size_t>(seconds * motion::sound::analysisRate));
+        for (auto& value : mono) { value = level * (2 * random.nextFloat() - 1); }
+        return mono;
+    }
+    static void addKick(std::vector<float>& mono, double at, float level = 1) {
+        const auto start = static_cast<std::size_t>(at * motion::sound::analysisRate);
+        for (std::size_t index = 0; index < 4800 && start + index < mono.size(); ++index) {
+            const auto time = static_cast<double>(index) / motion::sound::analysisRate;
+            mono[start + index] += level * static_cast<float>(.8 * std::exp(-time * 18) * std::sin(2 * std::numbers::pi * (55 * time + 3 * (1 - std::exp(-time * 40)))));
+        }
+    }
+    static void addHat(std::vector<float>& mono, double at) {
+        juce::Random random(static_cast<juce::int64>(at * 1000));
+        const auto start = static_cast<std::size_t>(at * motion::sound::analysisRate);
+        float last = 0;
+        for (std::size_t index = 0; index < 1200 && start + index < mono.size(); ++index) {
+            const auto now = 2 * random.nextFloat() - 1;
+            mono[start + index] += .3f * static_cast<float>(std::exp(-static_cast<double>(index) / 260)) * (now - last);
+            last = now;
+        }
+    }
+};
+
+static MotionSoundHitsTest motionSoundHitsTest;
