@@ -57,7 +57,7 @@ public:
                 vars.playTime = static_cast<double>(index) / vars.sampleRate;
                 vars.playTimeBeats = vars.playTime * settings.bpm / 60;
                 const auto result = parser.run(state, vars);
-                if (scriptError.isNotEmpty()) { return {nullptr, scriptError.toStdString()}; }
+                if (scriptError.isNotEmpty()) { return {nullptr, explained(scriptError, index, settings, policy.instructionBudget).toStdString()}; }
                 if (result.count != 2 && result.count != 3 && result.count != 6) {
                     return {nullptr, "Lua must return two (XY), three (XYZ), or six (XYZRGB) numbers."};
                 }
@@ -77,6 +77,25 @@ public:
         } catch (const std::exception& error) {
             return {nullptr, error.what()};
         }
+    }
+
+private:
+    // A script's error, with what isn't clear from it: that a name it uses is
+    // one the app sets, or how far it got before it took too long.
+    static juce::String explained(const juce::String& error, std::size_t point, const BakeSettings& settings, std::uint64_t allowed) {
+        for (const auto* name : {"step", "phase", "frequency", "sample_rate", "cycle_count", "bpm", "play_time", "play_time_beats", "is_playing", "time_sig_num", "time_sig_den",
+                 "midi_note", "velocity", "voice_index", "note_on", "envelope", "envelope_stage", "ext_x", "ext_y"}) {
+            const auto used = "global '" + juce::String(name) + "'";
+            if (error.contains(used + " (a number value)") || error.contains(used + " (a boolean value)")) {
+                return error + ". osci-motion sets \"" + name + "\" itself, before every point: give yours another name, or make it local.";
+            }
+        }
+        if (error.contains("The script took too long")) {
+            const auto where = "point " + juce::String(static_cast<juce::int64>(point % settings.pointsPerFrame + 1)) + " of frame " + juce::String(static_cast<juce::int64>(point / settings.pointsPerFrame + 1));
+            return error.upToFirstOccurrenceOf("The script took too long", false, false) + "The script took too long at " + where + ". It runs once for each point, and may take " + juce::String(static_cast<juce::int64>(allowed / 1000))
+                + ",000 steps each time. Check for a loop that never ends, or spread what it works out over more points.";
+        }
+        return error;
     }
 };
 }
