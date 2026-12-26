@@ -4,6 +4,7 @@
 #include "../Source/motion/render/CompositionRenderer.h"
 #include "../Source/motion/render/HiddenLineBaker.h"
 #include "../Source/motion/export/SignalExporter.h"
+#include "motion/TestProjects.h"
 
 // Bars and Landscape: shapes that stand as high as the soundtrack is loud.
 class MotionMusicShapeTest : public juce::UnitTest {
@@ -224,33 +225,15 @@ public:
 
 private:
     template <typename Sound>
-    static motion::Project made(const juce::String& kind, double seconds, Sound&& sound) {
+    static motion::Project made(const char* kind, double seconds, Sound&& sound) {
         motion::Project project;
         project.duration = seconds;
-        auto shape = std::make_shared<motion::Asset>();
-        shape->id = 1;
-        shape->name = kind;
-        shape->extension = ".generator";
-        shape->data.append(kind.toRawUTF8(), kind.getNumBytesAsUTF8());
-        motion::decodeAsset(*shape);
-        auto song = std::make_shared<motion::Asset>();
-        song->id = 10;
-        song->name = "Song";
-        song->extension = ".wav";
         std::vector<float> samples(static_cast<std::size_t>(seconds * 24000));
         for (std::size_t index = 0; index < samples.size(); ++index) { samples[index] = sound(static_cast<double>(index) / 24000); }
-        const std::array<std::span<const float>, 1> channels {samples};
-        song->audio = motion::PreparedAudio::fromPlanar(24000, channels).audio;
+        const auto shape = motion::test::generatorAsset(1, kind), song = motion::test::songAsset(10, samples);
         project.assets = {shape, song};
-        motion::Track track;
-        track.id = 2;
-        track.clips.push_back(motion::Document::makeClip(3, *shape, 0, seconds));
-        project.tracks.push_back(track);
-        motion::Track heard;
-        heard.id = 4;
-        heard.kind = motion::TrackKind::audio;
-        heard.clips.push_back(motion::Document::makeClip(5, *song, 0, seconds));
-        project.tracks.push_back(heard);
+        project.tracks.push_back(motion::test::trackOf(2, 3, *shape, seconds));
+        project.tracks.push_back(motion::test::trackOf(4, 5, *song, seconds));
         return project;
     }
 };

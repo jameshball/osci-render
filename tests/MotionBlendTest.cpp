@@ -5,6 +5,7 @@
 #include "../Source/motion/render/BlendDrawing.h"
 #include "../Source/motion/render/HiddenLineBaker.h"
 #include "../Source/motion/render/HiddenLines.h"
+#include "motion/TestProjects.h"
 
 // Two clips that overlap on a track: one turns into the other, fades into it
 // or is rubbed out as it is drawn.
@@ -183,7 +184,7 @@ public:
             motion::Document document(undo);
             {
                 motion::Project project;
-                project.assets = {generator(1, "rose")};
+                project.assets = {motion::test::generatorAsset(1, "rose")};
                 project.duration = 12;
                 project.bpm = 120;
                 motion::Track track;
@@ -212,22 +213,11 @@ private:
         clip.properties = motion::defaultProperties(motion::objectPropertySpecs);
         return clip;
     }
-    static std::shared_ptr<motion::Asset> generator(motion::Id id, const char* name) {
-        auto asset = std::make_shared<motion::Asset>();
-        asset->id = id;
-        asset->name = name;
-        asset->extension = juce::String(motion::generatorExtension.data(), motion::generatorExtension.size());
-        asset->data.append(name, std::strlen(name));
-        const auto decoded = motion::decodeAsset(*asset, nullptr, nullptr, juce::File());
-        jassert(decoded.wasOk());
-        juce::ignoreUnused(decoded);
-        return asset;
-    }
     // A rose for two seconds, two turning into a star, and the star.
     static motion::Project blending(motion::BlendKind kind) {
         motion::Project project;
         project.duration = 6;
-        project.assets = {generator(1, "rose"), generator(2, "star")};
+        project.assets = {motion::test::generatorAsset(1, "rose"), motion::test::generatorAsset(2, "star")};
         auto first = clipAt(11, 0, 4), second = clipAt(12, 2, 4);
         second.asset = 2;
         second.blend.kind = kind;
@@ -241,7 +231,7 @@ private:
     // A turning ball becoming a small box inside it, both solid.
     static motion::Project turningSolids(motion::BlendKind kind) {
         auto project = blending(kind);
-        project.assets = {generator(1, "sphere"), generator(2, "box")};
+        project.assets = {motion::test::generatorAsset(1, "sphere"), motion::test::generatorAsset(2, "box")};
         for (auto& clip : project.tracks.change(0).clips) {
             clip.properties["solid"] = motion::Curve(100.0);
             motion::Curve turning(0.0);

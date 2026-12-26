@@ -5,6 +5,7 @@
 #include "../Source/motion/render/BeamRenderer.h"
 #include "../Source/motion/render/HiddenLineBaker.h"
 #include "../Source/motion/render/HiddenLines.h"
+#include "motion/TestProjects.h"
 
 // How a surface draws itself: its edges, its outline as the eye sees it, and
 // patterns over it that show its shape, each as bright as asked and lit as
@@ -122,7 +123,7 @@ public:
             // lit from above.
             const auto topShare = [&](bool xyOnly) {
                 auto project = scene({{"edges", 100}});
-                addClip(project, generatorAsset(5, "directionalLight"), 50, {{"rotation.x", -60}, {"rotation.y", 0}});
+                addClip(project, motion::test::generatorAsset(5, "directionalLight"), 50, {{"rotation.x", -60}, {"rotation.y", 0}});
                 project.scope.xyOnly = xyOnly;
                 const motion::PreparedComposition prepared(project);
                 motion::hidden::Workspace workspace;
@@ -146,7 +147,7 @@ public:
             for (const auto* pattern : {"spiral", "noise", "slices", "rings"}) {
                 auto project = scene({{"edges", 0}, {pattern, 100}});
                 // Straight down: its underside is in its own shadow.
-                addClip(project, generatorAsset(5, "directionalLight"), 50, {{"rotation.x", -90}, {"rotation.y", 0}, {"light.shadows", 100}});
+                addClip(project, motion::test::generatorAsset(5, "directionalLight"), 50, {{"rotation.x", -90}, {"rotation.y", 0}, {"light.shadows", 100}});
                 const motion::PreparedComposition prepared(project);
                 motion::hidden::Workspace workspace;
                 const auto frame = motion::hidden::cull(prepared, 1, workspace);
@@ -171,7 +172,7 @@ public:
         beginTest("A pattern is lit as the round surface it lies on, not its flat faces");
         {
             auto project = scene({{"edges", 0}, {"rings", 100}});
-            addClip(project, generatorAsset(5, "directionalLight"), 50, {{"rotation.x", -90}, {"rotation.y", 0}, {"light.shadows", 100}});
+            addClip(project, motion::test::generatorAsset(5, "directionalLight"), 50, {{"rotation.x", -90}, {"rotation.y", 0}, {"light.shadows", 100}});
             const motion::PreparedComposition prepared(project);
             motion::hidden::Workspace workspace;
             const auto frame = motion::hidden::cull(prepared, 1, workspace);
@@ -216,7 +217,7 @@ public:
             project.cameras.front().properties["hatching"] = motion::Curve(100);
             project.cameras.front().properties["hatchDetail"] = motion::Curve(256);
             // From one side: that half of the ball is lit, the other in its own shadow.
-            addClip(project, generatorAsset(5, "directionalLight"), 50, {{"rotation.x", 0}, {"rotation.y", 90}, {"light.shadows", 100}});
+            addClip(project, motion::test::generatorAsset(5, "directionalLight"), 50, {{"rotation.x", 0}, {"rotation.y", 90}, {"light.shadows", 100}});
             // At 48 kHz, so the beam's cycle holds less than the curve would take.
             const motion::PreparedComposition prepared(project, 48000);
             expect(prepared.hiddenLines != nullptr, "a camera that hatches is baked");
@@ -252,7 +253,7 @@ public:
         {
             auto project = scene({{"edges", 0}, {"reflects", 100}});
             project.cameras.front().properties["hatching"] = motion::Curve(100);
-            addClip(project, generatorAsset(5, "directionalLight"), 50, {{"rotation.x", -90}, {"rotation.y", 0}, {"light.shadows", 0}});
+            addClip(project, motion::test::generatorAsset(5, "directionalLight"), 50, {{"rotation.x", -90}, {"rotation.y", 0}, {"light.shadows", 0}});
             const motion::PreparedComposition prepared(project, 48000);
             motion::hidden::Workspace workspace;
             const auto frame = motion::hidden::cull(prepared, 1, workspace);
@@ -265,7 +266,7 @@ public:
         {
             motion::Project project;
             project.duration = 3;
-            addClip(project, generatorAsset(1, "cone"), 10, {{"edges", 0}, {"slices", 100}, {"solid", 0}});
+            addClip(project, motion::test::generatorAsset(1, "cone"), 10, {{"edges", 0}, {"slices", 100}, {"solid", 0}});
             const motion::PreparedComposition prepared(project);
             motion::hidden::Workspace workspace;
             const auto frame = motion::hidden::cull(prepared, 1, workspace);
@@ -285,7 +286,7 @@ public:
             const auto drawnAt = [&](double time, double phase) {
                 motion::Project project;
                 project.duration = 6;
-                addClip(project, generatorAsset(1, "sphere"), 10, {{"edges", 0}, {"noise", 100}, {"noiseFlow", .5}, {"noisePhase", phase}});
+                addClip(project, motion::test::generatorAsset(1, "sphere"), 10, {{"edges", 0}, {"noise", 100}, {"noiseFlow", .5}, {"noisePhase", phase}});
                 const motion::PreparedComposition prepared(project);
                 motion::hidden::Workspace workspace;
                 const auto frame = motion::hidden::cull(prepared, time, workspace);
@@ -346,8 +347,8 @@ private:
         const auto solid = hiding ? 100.0 : 0.0;
         std::vector<std::pair<const char*, double>> ball {{"generator.radius", radius}, {"solid", solid}};
         ball.insert(ball.end(), style.begin(), style.end());
-        addClip(project, generatorAsset(1, "sphere"), 10, ball);
-        if (withFloor) { addClip(project, generatorAsset(2, "grid"), 20, {{"rotation.x", -90}, {"position.y", -.8}, {"generator.width", 3}, {"generator.height", 3}, {"reflects", 100}, {"solid", solid}}); }
+        addClip(project, motion::test::generatorAsset(1, "sphere"), 10, ball);
+        if (withFloor) { addClip(project, motion::test::generatorAsset(2, "grid"), 20, {{"rotation.x", -90}, {"position.y", -.8}, {"generator.width", 3}, {"generator.height", 3}, {"reflects", 100}, {"solid", solid}}); }
         motion::Camera camera;
         camera.id = 40;
         camera.properties["position.y"] = motion::Curve(1.5);
@@ -378,17 +379,6 @@ private:
             }
         }
         return points;
-    }
-
-    static std::shared_ptr<motion::Asset> generatorAsset(motion::Id id, const char* kind) {
-        auto asset = std::make_shared<motion::Asset>();
-        asset->id = id;
-        asset->name = motion::findGenerator(kind)->name.data();
-        asset->extension = ".generator";
-        asset->data.append(kind, std::strlen(kind));
-        const auto decoded = motion::decodeAsset(*asset);
-        jassert(decoded.wasOk());
-        return asset;
     }
 
     static void addClip(motion::Project& project, std::shared_ptr<motion::Asset> asset, motion::Id id, const std::vector<std::pair<const char*, double>>& properties) {

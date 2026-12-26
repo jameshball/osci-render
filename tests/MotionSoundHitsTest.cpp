@@ -2,6 +2,7 @@
 #include "../Source/motion/model/Document.h"
 #include "../Source/motion/render/CompositionRenderer.h"
 #include "../Source/motion/render/HeardSoundtrack.h"
+#include "motion/TestProjects.h"
 
 // Finding what hits in a soundtrack, and a Music modulator that jumps with it.
 class MotionSoundHitsTest : public juce::UnitTest {
@@ -21,7 +22,7 @@ public:
             for (int beat = 0; beat < 15; ++beat) {
                 kicks.push_back(.3 + beat * .5);
                 hats.push_back(.55 + beat * .5);
-                addKick(mono, kicks.back());
+                motion::test::addKick(mono, kicks.back());
                 addHat(mono, hats.back());
             }
             const auto matches = [&](const std::vector<sound::Hit>& hits, const std::vector<double>& wanted, const juce::String& what) {
@@ -51,7 +52,7 @@ public:
         beginTest("Sensitivity takes in quieter ones, and each jumps at once and falls away");
         {
             auto mono = hiss(6, .002f);
-            for (int beat = 0; beat < 11; ++beat) { addKick(mono, .3 + beat * .5, beat % 2 == 0 ? 1.0f : .12f); }
+            for (int beat = 0; beat < 11; ++beat) { motion::test::addKick(mono, .3 + beat * .5, beat % 2 == 0 ? 1.0f : .12f); }
             const auto strong = found(mono, ModulationBand::bass, 0).size(), all = found(mono, ModulationBand::bass, 100).size();
             expect(strong < all && all >= 10, juce::String(static_cast<int>(strong)) + " " + juce::String(static_cast<int>(all)));
             const auto jumps = sound::jumpsFrom({{1, 1}, {1.1, .5}}, 2, .2);
@@ -64,7 +65,7 @@ public:
             // Every wave of it clicks, up where a kick's own click is.
             auto mono = hiss(4, .001f);
             for (std::size_t index = 0; index < mono.size(); ++index) { mono[index] += static_cast<float>(.12 * (2 * std::fmod(55.0 * static_cast<double>(index) / sound::analysisRate, 1.0) - 1)); }
-            for (int beat = 0; beat < 7; ++beat) { addKick(mono, .5 + beat * .5); }
+            for (int beat = 0; beat < 7; ++beat) { motion::test::addKick(mono, .5 + beat * .5); }
             const auto found = sound::findHits(sound::spectrumOf(mono), motion::soundRange(ModulationBand::bass), 50);
             for (int beat = 0; beat < 7; ++beat) {
                 const auto wanted = .5 + beat * .5;
@@ -78,7 +79,7 @@ public:
             for (const auto held : {true, false}) {
                 auto mono = held ? chord(24) : hiss(24, .002f);
                 for (int beat = 0; beat < 6; ++beat) {
-                    addKick(mono, 2 + beat * 4);
+                    motion::test::addKick(mono, 2 + beat * 4);
                     addHat(mono, 2 + beat * 4);
                 }
                 for (const auto band : {ModulationBand::all, ModulationBand::bass, ModulationBand::highs}) {
@@ -94,7 +95,7 @@ public:
             for (const auto first : {0.0, .004, .01}) {
                 auto mono = hiss(4, .001f);
                 for (int beat = 0; beat < 8; ++beat) {
-                    addKick(mono, first + beat * .5);
+                    motion::test::addKick(mono, first + beat * .5);
                     addHat(mono, first + beat * .5);
                 }
                 for (const auto band : {ModulationBand::all, ModulationBand::bass, ModulationBand::highs}) {
@@ -108,7 +109,7 @@ public:
         beginTest("A drum over a held chord isn't found before it hits");
         {
             auto mono = chord(12);
-            for (int beat = 1; beat < 24; ++beat) { addKick(mono, beat * .5); }
+            for (int beat = 1; beat < 24; ++beat) { motion::test::addKick(mono, beat * .5); }
             for (const auto band : {ModulationBand::all, ModulationBand::bass}) {
                 const auto hits = found(mono, band);
                 for (int beat = 1; beat < 24; ++beat) {
@@ -135,7 +136,7 @@ public:
         beginTest("A Music modulator on hits drives a property, is saved, and an old one is as it was");
         {
             auto mono = hiss(4, .002f);
-            for (int beat = 0; beat < 7; ++beat) { addKick(mono, .5 + beat * .5); }
+            for (int beat = 0; beat < 7; ++beat) { motion::test::addKick(mono, .5 + beat * .5); }
             motion::SoundtrackEnvelopes heard;
             heard.spectrum = std::make_shared<const sound::Spectrum>(sound::spectrumOf(mono));
             motion::Modulation shape;
@@ -189,13 +190,6 @@ private:
         std::vector<float> mono(static_cast<std::size_t>(seconds * motion::sound::analysisRate));
         for (auto& value : mono) { value = level * (2 * random.nextFloat() - 1); }
         return mono;
-    }
-    static void addKick(std::vector<float>& mono, double at, float level = 1) {
-        const auto start = static_cast<std::size_t>(at * motion::sound::analysisRate);
-        for (std::size_t index = 0; index < 4800 && start + index < mono.size(); ++index) {
-            const auto time = static_cast<double>(index) / motion::sound::analysisRate;
-            mono[start + index] += level * static_cast<float>(.8 * std::exp(-time * 18) * std::sin(2 * std::numbers::pi * (55 * time + 3 * (1 - std::exp(-time * 40)))));
-        }
     }
     static void addHat(std::vector<float>& mono, double at) {
         juce::Random random(static_cast<juce::int64>(at * 1000));

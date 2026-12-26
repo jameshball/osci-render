@@ -4,6 +4,7 @@
 #include "../Source/motion/render/BeamRenderer.h"
 #include "../Source/motion/render/HiddenLineBaker.h"
 #include "../Source/motion/render/HiddenLines.h"
+#include "motion/TestProjects.h"
 
 class MotionReflectionTest : public juce::UnitTest {
 public:
@@ -89,8 +90,8 @@ public:
             // floor and the bar where the eye sees the bar in the floor.
             const auto nearby = [&](bool blocked) {
                 auto project = scene(100, false);
-                addClip(project, generatorAsset(5, "box"), 50, {{"position.y", -.6}, {"position.z", -1.5}, {"generator.width", .6}, {"generator.height", .02}, {"generator.depth", .02}, {"colour.hue", 0}, {"colour.saturation", 100}});
-                if (blocked) { addClip(project, generatorAsset(6, "box"), 60, {{"position.y", -.7}, {"position.z", -1.28}, {"generator.width", .2}, {"generator.height", .2}, {"generator.depth", .2}}); }
+                addClip(project, motion::test::generatorAsset(5, "box"), 50, {{"position.y", -.6}, {"position.z", -1.5}, {"generator.width", .6}, {"generator.height", .02}, {"generator.depth", .02}, {"colour.hue", 0}, {"colour.saturation", 100}});
+                if (blocked) { addClip(project, motion::test::generatorAsset(6, "box"), 60, {{"position.y", -.7}, {"position.z", -1.28}, {"generator.width", .2}, {"generator.height", .2}, {"generator.depth", .2}}); }
                 const motion::PreparedComposition prepared(project);
                 motion::hidden::Workspace workspace;
                 const auto frame = motion::hidden::cull(prepared, 1, workspace);
@@ -111,7 +112,7 @@ public:
             // A small box poking out of the big one's corner: where it comes
             // out is a line neither box draws.
             auto project = scene(100);
-            addClip(project, generatorAsset(8, "box"), 80, {{"position.x", .3}, {"position.y", .1}, {"position.z", .3}, {"generator.width", .3}, {"generator.height", .3}, {"generator.depth", .3}});
+            addClip(project, motion::test::generatorAsset(8, "box"), 80, {{"position.x", .3}, {"position.y", .1}, {"position.z", .3}, {"generator.width", .3}, {"generator.height", .3}, {"generator.depth", .3}});
             const motion::PreparedComposition prepared(project);
             motion::hidden::Workspace workspace;
             const auto frame = motion::hidden::cull(prepared, 1, workspace);
@@ -140,7 +141,7 @@ public:
             // drawing none of its own lines.
             auto project = scene(0);
             project.tracks.change(0).clips[0].properties["reflects"] = motion::Curve(100);
-            addClip(project, generatorAsset(8, "box"), 80, {{"position.x", .3}, {"position.y", .1}, {"position.z", .3}, {"generator.width", .3}, {"generator.height", .3}, {"generator.depth", .3}, {"solid", 100}});
+            addClip(project, motion::test::generatorAsset(8, "box"), 80, {{"position.x", .3}, {"position.y", .1}, {"position.z", .3}, {"generator.width", .3}, {"generator.height", .3}, {"generator.depth", .3}, {"solid", 100}});
             const motion::PreparedComposition prepared(project);
             motion::hidden::Workspace workspace;
             const auto frame = motion::hidden::cull(prepared, 1, workspace);
@@ -155,7 +156,7 @@ public:
         beginTest("A mirror ball shows the scene on its surface, inside its round rim");
         {
             auto project = scene(0);
-            addClip(project, generatorAsset(7, "sphere"), 70, {{"position.x", 1.1}, {"position.y", -.4}, {"generator.radius", .4}, {"reflects", 100}});
+            addClip(project, motion::test::generatorAsset(7, "sphere"), 70, {{"position.x", 1.1}, {"position.y", -.4}, {"generator.radius", .4}, {"reflects", 100}});
             const motion::PreparedComposition prepared(project);
             motion::hidden::Workspace workspace;
             const auto frame = motion::hidden::cull(prepared, 1, workspace);
@@ -198,11 +199,11 @@ private:
         motion::Project project;
         project.duration = 3;
         if (withBox) {
-            addClip(project, generatorAsset(1, "box"), 10, {{"position.y", boxHeight}, {"generator.width", boxSize}, {"generator.height", boxSize}, {"generator.depth", boxSize}, {"solid", 100}});
+            addClip(project, motion::test::generatorAsset(1, "box"), 10, {{"position.y", boxHeight}, {"generator.width", boxSize}, {"generator.height", boxSize}, {"generator.depth", boxSize}, {"solid", 100}});
         } else {
-            addClip(project, generatorAsset(1, "box"), 10, {{"position.x", 9}, {"solid", 100}});
+            addClip(project, motion::test::generatorAsset(1, "box"), 10, {{"position.x", 9}, {"solid", 100}});
         }
-        addClip(project, generatorAsset(2, "grid"), 20, {{"rotation.x", -90}, {"position.y", floorHeight}, {"generator.width", 3}, {"generator.height", 3}, {"reflects", reflects}, {"solid", 100}});
+        addClip(project, motion::test::generatorAsset(2, "grid"), 20, {{"rotation.x", -90}, {"position.y", floorHeight}, {"generator.width", 3}, {"generator.height", 3}, {"reflects", reflects}, {"solid", 100}});
         motion::Camera camera;
         camera.id = 40;
         camera.properties["position.y"] = motion::Curve(1.5);
@@ -252,17 +253,6 @@ private:
             leave = std::min(leave, std::max(a, b));
         }
         return enter <= leave;
-    }
-
-    static std::shared_ptr<motion::Asset> generatorAsset(motion::Id id, const char* kind) {
-        auto asset = std::make_shared<motion::Asset>();
-        asset->id = id;
-        asset->name = motion::findGenerator(kind)->name.data();
-        asset->extension = ".generator";
-        asset->data.append(kind, std::strlen(kind));
-        const auto decoded = motion::decodeAsset(*asset);
-        jassert(decoded.wasOk());
-        return asset;
     }
 
     static void addClip(motion::Project& project, std::shared_ptr<motion::Asset> asset, motion::Id id, std::initializer_list<std::pair<const char*, double>> properties) {

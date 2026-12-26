@@ -5,6 +5,7 @@
 #include "../Source/motion/render/HiddenLines.h"
 #include "../Source/motion/model/LightPresets.h"
 #include "../Source/motion/render/BeamRenderer.h"
+#include "motion/TestProjects.h"
 
 // Lights: clips that light what the Scope draws. Without one, everything is
 // as bright as it always was; with one, each line takes the light reaching
@@ -302,7 +303,7 @@ public:
             const auto litAt = [this](double degrees) {
                 motion::Project project;
                 project.duration = 1;
-                addClip(project, generatorAsset(1, "torus"), 10, {{"position.x", 1}, {"position.y", .72}, {"rotation.x", 90}, {"generator.radius", .3}, {"generator.thickness", .07}, {"solid", 100}});
+                addClip(project, motion::test::generatorAsset(1, "torus"), 10, {{"position.x", 1}, {"position.y", .72}, {"rotation.x", 90}, {"generator.radius", .3}, {"generator.thickness", .07}, {"solid", 100}});
                 const auto angle = degrees * juce::MathConstants<double>::pi / 180;
                 addLight(project, "pointLight", 30, {{"position.x", std::cos(angle)}, {"position.y", .72}, {"position.z", std::sin(angle)}, {"light.range", 3.2}, {"light.intensity", 1.6}});
                 motion::Camera camera;
@@ -358,17 +359,6 @@ private:
         return motion::hidden::cull(prepared, time, workspace);
     }
 
-    static std::shared_ptr<motion::Asset> generatorAsset(motion::Id id, const char* kind) {
-        auto asset = std::make_shared<motion::Asset>();
-        asset->id = id;
-        asset->name = motion::findGenerator(kind)->name.data();
-        asset->extension = ".generator";
-        asset->data.append(kind, std::strlen(kind));
-        const auto decoded = motion::decodeAsset(*asset);
-        jassert(decoded.wasOk());
-        return asset;
-    }
-
     static void addClip(motion::Project& project, std::shared_ptr<motion::Asset> asset, motion::Id id, std::initializer_list<std::pair<const char*, double>> properties, double start = 0) {
         project.assets.push_back(asset);
         auto clip = motion::Document::makeClip(id, *asset, start);
@@ -381,7 +371,7 @@ private:
     }
 
     static void addLight(motion::Project& project, const char* kind, motion::Id id, std::initializer_list<std::pair<const char*, double>> properties, double start = 0) {
-        addClip(project, generatorAsset(id + 2, kind), id, properties, start);
+        addClip(project, motion::test::generatorAsset(id + 2, kind), id, properties, start);
     }
 
     // A unit box standing over a floor of grid, as a camera looking at it sees.
@@ -389,8 +379,8 @@ private:
         motion::Project project;
         project.duration = 3;
         const auto solidity = solid ? 100.0 : 0.0;
-        addClip(project, generatorAsset(1, "box"), 10, {{"rotation.x", 0}, {"rotation.y", 0}, {"solid", solidity}});
-        addClip(project, generatorAsset(2, "grid"), 20, {{"rotation.x", -90}, {"position.y", -.8}, {"scale.x", 3}, {"scale.y", 3}, {"solid", solidity}});
+        addClip(project, motion::test::generatorAsset(1, "box"), 10, {{"rotation.x", 0}, {"rotation.y", 0}, {"solid", solidity}});
+        addClip(project, motion::test::generatorAsset(2, "grid"), 20, {{"rotation.x", -90}, {"position.y", -.8}, {"scale.x", 3}, {"scale.y", 3}, {"solid", solidity}});
         motion::Camera camera;
         camera.id = 40;
         camera.properties["position.y"] = motion::Curve(1.5);

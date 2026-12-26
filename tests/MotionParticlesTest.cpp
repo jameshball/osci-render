@@ -5,6 +5,7 @@
 #include "../Source/motion/render/BeamRenderer.h"
 #include "../Source/motion/render/CompositionRenderer.h"
 #include "../Source/motion/render/HiddenLineBaker.h"
+#include "motion/TestProjects.h"
 
 // Particles: where each one goes, what comes out of what, and a clip of them.
 class MotionParticlesTest : public juce::UnitTest {
@@ -173,7 +174,7 @@ public:
         {
             juce::UndoManager undo;
             motion::Document document(undo);
-            const auto asset = generator();
+            const auto asset = motion::test::generatorAsset(1, "particles");
             auto first = motion::Document::makeClip(11, *asset, 0, 4), second = motion::Document::makeClip(12, *asset, 0, 4);
             expect(first.properties.at("colour.hue").evaluate(0) == 33 && first.properties.at("solid").evaluate(0) == 0 && !first.properties.contains("particles.ends.hue"));
             document.edit("Add", [&](motion::Project& project) {
@@ -340,7 +341,7 @@ public:
             motion::Project project;
             project.duration = 240;
             project.frameRate = 60;
-            project.assets.push_back(generator());
+            project.assets.push_back(motion::test::generatorAsset(1, "particles"));
             auto clip = motion::Document::makeClip(11, *project.assets[0], 0, 240);
             motion::Document::startParticles(clip, particles::startOf(Way::fall));
             clip.particles.look = Look::snowflake;
@@ -376,7 +377,7 @@ public:
             const auto brightest = [&](double many) {
                 motion::Project project;
                 project.duration = 3;
-                project.assets.push_back(generator());
+                project.assets.push_back(motion::test::generatorAsset(1, "particles"));
                 auto clip = motion::Document::makeClip(11, *project.assets[0], 0, 3);
                 clip.properties["particles.many"] = motion::Curve(many);
                 motion::Track track;
@@ -661,7 +662,7 @@ private:
         const juce::String drawn = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M10 10H90V90H10Z" fill="none" stroke="black"/></svg>)";
         square->data.append(drawn.toRawUTF8(), drawn.getNumBytesAsUTF8());
         motion::decodeAsset(*square);
-        project.assets = {generator(), square};
+        project.assets = {motion::test::generatorAsset(1, "particles"), square};
         motion::Track first, second;
         first.id = 2;
         first.clips.push_back(motion::Document::makeClip(10, *square, 0, seconds));
@@ -678,48 +679,22 @@ private:
         motion::Project project;
         project.duration = seconds;
         project.frameRate = 60;
-        auto song = std::make_shared<motion::Asset>();
-        song->id = 9;
-        song->name = "Song";
-        song->extension = ".wav";
         std::vector<float> samples(static_cast<std::size_t>(seconds * 24000));
-        for (const auto& [at, level] : kicks) {
-            const auto start = static_cast<std::size_t>(at * 24000);
-            for (std::size_t index = 0; index < 4800 && start + index < samples.size(); ++index) {
-                const auto time = static_cast<double>(index) / 24000;
-                samples[start + index] += level * static_cast<float>(.8 * std::exp(-time * 18) * std::sin(2 * std::numbers::pi * (55 * time + 3 * (1 - std::exp(-time * 40)))));
-            }
-        }
-        const std::array<std::span<const float>, 1> channels {samples};
-        song->audio = motion::PreparedAudio::fromPlanar(24000, channels).audio;
-        project.assets = {generator(), song};
-        motion::Track shown;
-        shown.id = 2;
-        shown.clips.push_back(motion::Document::makeClip(11, *project.assets[0], 0, seconds));
+        for (const auto& [at, level] : kicks) { motion::test::addKick(samples, at, level); }
+        const auto song = motion::test::songAsset(9, samples);
+        project.assets = {motion::test::generatorAsset(1, "particles"), song};
+        auto shown = motion::test::trackOf(2, 11, *project.assets[0], seconds);
         shown.clips[0].properties["particles.lasts"] = motion::Curve(.2);
         shown.clips[0].properties["particles.tail"] = motion::Curve(0);
         shown.clips[0].properties["particles.many"] = motion::Curve(10);
-        motion::Track heard;
-        heard.id = 4;
-        heard.kind = motion::TrackKind::audio;
-        heard.clips.push_back(motion::Document::makeClip(5, *song, 0, seconds));
         project.tracks.push_back(shown);
-        project.tracks.push_back(heard);
+        project.tracks.push_back(motion::test::trackOf(4, 5, *song, seconds));
         motion::Modulation hits;
         hits.waveform = motion::ModulationWaveform::soundtrack;
         hits.follows = motion::MusicFollows::hits;
         project.modulators.push_back({20, "Hits", hits});
         project.routes.push_back({21, 20, 11, "particles.many", 42, motion::ModulationMode::add});
         return project;
-    }
-    static std::shared_ptr<motion::Asset> generator() {
-        auto asset = std::make_shared<motion::Asset>();
-        asset->id = 1;
-        asset->name = "Particles";
-        asset->extension = ".generator";
-        asset->data.append("particles", 9);
-        motion::decodeAsset(*asset);
-        return asset;
     }
 };
 
