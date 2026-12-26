@@ -11,9 +11,9 @@
 namespace motion {
 namespace detail {
 // A letter's shape, as bright as `level` beside what it is.
-class DimmedShape final : public osci::Shape {
+class SungShape final : public osci::Shape {
 public:
-    DimmedShape(std::shared_ptr<const PreparedDrawing> whole, std::size_t index, float level) : whole(std::move(whole)), index(index), level(level) { len = shape()->length(); }
+    SungShape(std::shared_ptr<const PreparedDrawing> whole, std::size_t index, float level) : whole(std::move(whole)), index(index), level(level) { len = shape()->length(); }
     osci::Point nextVector(float progress) override {
         auto point = shape()->nextVector(progress);
         if (level >= 1) { return point; }
@@ -26,7 +26,7 @@ public:
     void scale(float, float, float) override {}
     void translate(float, float, float) override {}
     float length() override { return len; }
-    std::unique_ptr<osci::Shape> clone() override { return std::make_unique<DimmedShape>(whole, index, level); }
+    std::unique_ptr<osci::Shape> clone() override { return std::make_unique<SungShape>(whole, index, level); }
     std::string type() override { return shape()->type(); }
 
 private:
@@ -105,7 +105,7 @@ inline std::shared_ptr<const PreparedSource> sungSource(const LyricPicture& pict
         for (std::size_t index = 0; index < whole->shapeCount(); ++index) {
             const auto sung = sungAt[index] <= now;
             if (!sung && xyOnly) { continue; }
-            shapes.push_back(std::make_unique<detail::DimmedShape>(whole, index, sung ? 1.0f : level));
+            shapes.push_back(std::make_unique<detail::SungShape>(whole, index, sung ? 1.0f : level));
         }
         auto drawing = std::make_shared<PreparedDrawing>(std::move(shapes));
         drawing->setFaces(whole->faces());

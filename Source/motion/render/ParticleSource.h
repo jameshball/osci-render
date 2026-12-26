@@ -2,6 +2,7 @@
 
 #include "../model/Particles.h"
 #include "../model/PreparedSource.h"
+#include "HiddenLineShapes.h"
 #include "../../../modules/osci_file_import/third_party/chinese_postman/ParallelWork.h"
 #include <atomic>
 #include <bit>
@@ -12,6 +13,10 @@
 
 // Particles as the beam draws them: a drawing for each frame.
 namespace motion::particles {
+inline osci::Point pointOf(const Stroke::Point& point) {
+    return osci::Point(static_cast<float>(point.at.x), static_cast<float>(point.at.y), static_cast<float>(point.at.z), static_cast<float>(point.colour.x), static_cast<float>(point.colour.y), static_cast<float>(point.colour.z));
+}
+
 // One of them and the tail behind it, or its dot, as one shape. It goes along
 // at the pace the beam takes: evenly over its pieces, then still at its head.
 class Streak final : public osci::Shape {
@@ -19,9 +24,7 @@ public:
     // `dot`: how long the line a dot is drawn as.
     explicit Streak(const Stroke& stroke, float dot) {
         points.reserve(stroke.points.size());
-        for (const auto& point : stroke.points) {
-            points.emplace_back(static_cast<float>(point.at.x), static_cast<float>(point.at.y), static_cast<float>(point.at.z), static_cast<float>(point.colour.x), static_cast<float>(point.colour.y), static_cast<float>(point.colour.z));
-        }
+        for (const auto& point : stroke.points) { points.push_back(pointOf(point)); }
         if (points.size() == 1) {
             points.push_back(points.front());
             points.back().x += dot;
@@ -53,25 +56,6 @@ private:
     float moving = 1;
 };
 
-// One side of a shape one is drawn as.
-class Side final : public osci::Shape {
-public:
-    Side(const Stroke::Point& from, const Stroke::Point& to)
-        : a(static_cast<float>(from.at.x), static_cast<float>(from.at.y), static_cast<float>(from.at.z), static_cast<float>(from.colour.x), static_cast<float>(from.colour.y), static_cast<float>(from.colour.z)),
-          b(static_cast<float>(to.at.x), static_cast<float>(to.at.y), static_cast<float>(to.at.z), a.r, a.g, a.b) {
-        len = std::hypot(b.x - a.x, b.y - a.y, b.z - a.z);
-    }
-    osci::Point nextVector(float progress) override { return {a.x + (b.x - a.x) * progress, a.y + (b.y - a.y) * progress, a.z + (b.z - a.z) * progress, a.r, a.g, a.b}; }
-    void scale(float, float, float) override {}
-    void translate(float, float, float) override {}
-    float length() override { return len; }
-    std::unique_ptr<osci::Shape> clone() override { return std::make_unique<Side>(*this); }
-    std::string type() override { return "Line"; }
-
-private:
-    osci::Point a, b;
-};
-
 inline std::shared_ptr<const PreparedDrawing> drawingOf(const std::vector<Stroke>& strokes, float dot) {
     std::vector<std::unique_ptr<osci::Shape>> shapes;
     // Each gets the time it is due, however long its line is.
@@ -94,7 +78,7 @@ inline std::shared_ptr<const PreparedDrawing> drawingOf(const std::vector<Stroke
         }
         for (std::size_t index = 1; index < stroke.points.size(); ++index) {
             const auto share = stroke.even ? (stroke.points[index].at - stroke.points[index - 1].at).length() / whole : 1.0 / static_cast<double>(stroke.points.size() - 1);
-            add(std::make_unique<Side>(stroke.points[index - 1], stroke.points[index]), stroke.beam * share);
+            add(std::make_unique<hidden::ColouredLine>(pointOf(stroke.points[index - 1]), pointOf(stroke.points[index])), stroke.beam * share);
         }
     }
     // Between them they are as long as an ordinary object's lines, however many
