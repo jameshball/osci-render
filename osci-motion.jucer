@@ -793,6 +793,10 @@
               resource="0" file="Source/motion/render/PreparedClip.h"/>
         <FILE id="MotrenderJellyh" name="Jelly.h" compile="0" resource="0"
               file="Source/motion/render/Jelly.h"/>
+        <FILE id="MotrenderClipSourcesh" name="ClipSources.h" compile="0" resource="0"
+              file="Source/motion/render/ClipSources.h"/>
+        <FILE id="MotrenderPreparedParticlesh" name="PreparedParticles.h" compile="0"
+              resource="0" file="Source/motion/render/PreparedParticles.h"/>
         <FILE id="MotrenderPreparedJellyh" name="PreparedJelly.h" compile="0"
               resource="0" file="Source/motion/render/PreparedJelly.h"/>
         <FILE id="MotrenderPreparedCamerah" name="PreparedCamera.h" compile="0"
