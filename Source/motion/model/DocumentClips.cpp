@@ -6,6 +6,7 @@
 #include "CompositionGraph.h"
 #include "LuaClipBake.h"
 #include "ModulationGraph.h"
+#include "Particles.h"
 #include "PropertySchema.h"
 #include "../import/SourceDecoding.h"
 #include <numbers>

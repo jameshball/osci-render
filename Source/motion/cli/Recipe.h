@@ -8,6 +8,7 @@
 #include "../model/ProjectFile.h"
 #include "../model/LightPresets.h"
 #include "../model/ModulationGraph.h"
+#include "../model/Particles.h"
 #include "../model/PropertySchema.h"
 #include "../model/Vec3.h"
 #include <map>

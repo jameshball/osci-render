@@ -17,7 +17,7 @@
 #include "RasterSettings.h"
 #include "TextSettings.h"
 #include "TimedText.h"
-#include "Particles.h"
+#include "ParticleChoice.h"
 #include "ScopeProfile.h"
 #include "PreparedAudio.h"
 #include <atomic>
@@ -25,6 +25,7 @@
 #include "Vec3.h"
 
 namespace motion {
+namespace particles { struct Dials; }
 struct LyricSheet;
 struct Asset {
     Id id = 0;
