@@ -14,7 +14,8 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
         // A launch that only renders, from the command line, shows nothing:
         // its window is there for the renderer to draw into, unseen, and the
         // app takes no place in the Dock or switcher.
-        const auto* holder = juce::StandalonePluginHolder::getInstance();
+        auto* holder = juce::StandalonePluginHolder::getInstance();
+        if (holder != nullptr) { holder->mayQuit = [this] { return mayQuit(); }; }
         auto* window = juce::TopLevelWindow::getNumTopLevelWindows() > 0 ? dynamic_cast<juce::DocumentWindow*>(juce::TopLevelWindow::getTopLevelWindow(0)) : nullptr;
         if (holder != nullptr && window != nullptr && holder->commandLine.contains("--render-video")) {
             window->setAlpha(0.0f);
@@ -420,7 +421,10 @@ MotionEditor::~MotionEditor() {
     processor.prepareComposition(processor.document.project());
     processor.document.removeChangeListener(this);
     auto* holder = juce::StandalonePluginHolder::getInstance();
-    if (holder != nullptr) { holder->deviceManager.removeChangeListener(this); }
+    if (holder != nullptr) {
+        holder->deviceManager.removeChangeListener(this);
+        holder->mayQuit = nullptr;
+    }
     for (const auto& task : pendingImports) { task->cancelled.store(true); }
     if (projectLoad != nullptr) { projectLoad->cancelled.store(true); }
     imports.removeAllJobs(true, -1);
@@ -793,6 +797,10 @@ void MotionEditor::changeListenerCallback(juce::ChangeBroadcaster* source) {
 }
 
 void MotionEditor::refreshFromDocument() {
+    if (shownBurst.has_value() && motion::findClip(processor.document.project(), shownBurst->clip) == nullptr) {
+        if (!processor.playing.load() && std::abs(processor.position.load() - shownBurst->to) < .01) { processor.seek(shownBurst->from); }
+        shownBurst.reset();
+    }
     // Search lists the project as it was when it opened: another project
     // closes it; a change (an import finishing) lists it afresh.
     if (searchPopup != nullptr && processor.document.generation() != searchIndexGeneration) {

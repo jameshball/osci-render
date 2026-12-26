@@ -191,7 +191,7 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
         modulator.shape.fall = value;
         modulator.shape.asBefore = false;
     });
-    band.setTooltip("Which part of the soundtrack it follows: all of it, the bass (kick, bass line), the mids (vocals, snare) or the highs (hi-hats, cymbals)");
+    band.setTooltip("Which part of the music it follows: all of it, the bass (kick, bass line), the mids (vocals, snare) or the highs (hi-hats, cymbals)");
     band.onChange = [this](int index) { reshape([index](auto& modulator) { modulator.shape.band = static_cast<motion::ModulationBand>(index); }); };
     content.addAndMakeVisible(band);
     rate.setup(content, "Rate", "Modulator rate", motion::ui::rateHzSpec);

@@ -1084,6 +1084,33 @@ juce::Result Document::blendClips(const std::vector<Id>& clips, double seconds, 
     return applyClipTimings(timings, blended.size() == 1 ? "Blend clips" : "Blend " + juce::String(static_cast<int>(blended.size())) + " joins", {});
 }
 
+juce::Result Document::setBlendLength(Id clip, double seconds) {
+    const auto& state = project();
+    const auto tempo = state.tempo();
+    const auto* track = findClipTrack(state, clip);
+    if (track == nullptr) { return juce::Result::fail("The clip no longer exists."); }
+    if (track->locked) { return juce::Result::fail("Unlock the track to change its blends."); }
+    const auto overlaps = track->overlaps(tempo);
+    const auto found = std::find_if(overlaps.begin(), overlaps.end(), [clip](const auto& overlap) { return overlap.to == clip; });
+    if (found == overlaps.end() || !std::isfinite(seconds)) { return juce::Result::fail("The clip doesn't blend with the one before it."); }
+    auto first = findClip(state, found->from)->timing(tempo), second = findClip(state, clip)->timing(tempo);
+    // Each keeps a moment to itself, clear of its blend at its other end.
+    constexpr double moment = .05;
+    auto earliest = first.start, latest = second.end();
+    for (const auto& other : overlaps) {
+        if (other.to == found->from) { earliest = std::max(earliest, other.end); }
+        if (other.from == clip) { latest = std::min(latest, other.start); }
+    }
+    const auto middle = (found->start + found->end) / 2;
+    const auto most = std::min(middle - earliest, latest - middle) - moment;
+    const auto half = std::max(std::min(seconds / 2, most), Track::shortestBlend);
+    if (!(most > Track::shortestBlend)) { return juce::Result::fail("There's no room to change how long this blend is."); }
+    first.setEnd(middle + half);
+    second.offset = second.localTime(middle - half);
+    second.setStart(middle - half);
+    return applyClipTimings({{found->from, first}, {clip, second}}, "Change blend duration", "blend.length." + juce::String(clip));
+}
+
 juce::Result Document::removeBlend(Id clip) {
     const auto& state = project();
     const auto tempo = state.tempo();

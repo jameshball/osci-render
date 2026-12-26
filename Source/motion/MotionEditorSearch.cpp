@@ -2035,13 +2035,13 @@ void MotionEditor::indexGoals() {
         drive("Beat pulse", synced(Waveform::sine, 1), {{"scale.x", .1, Mode::multiply}, {"scale.y", .1, Mode::multiply}}, "Pulses with every beat", false), clipNeeded);
     // With nothing selected, the whole picture brightens with the music.
     const auto wholePicture = selection == 0 || selection == project.beam.id;
-    const auto pulseNeeds = !hasSoundtrack ? juce::String("Add a soundtrack first") : !visual && !wholePicture ? clipNeeded : juce::String();
+    const auto pulseNeeds = !hasSoundtrack ? juce::String("Add a song first") : !visual && !wholePicture ? clipNeeded : juce::String();
     goal("pulse", "Pulse to the music", "Music", {"audio reactive", "react to music", "bounce to the music", "sidechain", "loudness"},
-        drive("Pulse", loudness, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the soundtrack's loudness", false,
-            {{"intensity", 1, Mode::multiply}}, "The whole picture brightens with the soundtrack's loudness"), pulseNeeds);
+        drive("Pulse", loudness, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the music's loudness", false,
+            {{"intensity", 1, Mode::multiply}}, "The whole picture brightens with the music's loudness"), pulseNeeds);
     goal("pulse-kick", "Pulse to the kick", "Music", {"kick", "kick drum", "bass drum", "pulse to the bass", "react to the kick", "thump"},
-        drive("Kick pulse", kick, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the soundtrack's bass", false,
-            {{"intensity", 1, Mode::multiply}}, "The whole picture brightens with the soundtrack's bass"), pulseNeeds);
+        drive("Kick pulse", kick, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the music's bass", false,
+            {{"intensity", 1, Mode::multiply}}, "The whole picture brightens with the music's bass"), pulseNeeds);
     const auto* made = motion::generatorFor(project, selection);
     goal("particles-hits", "Burst on the music's hits", "Music", {"fireworks to the music", "burst on the beat", "explode on the kick", "sparks on the drums", "on every hit", "set off"},
         acting([noted](MotionEditor& editor) {
@@ -2052,7 +2052,7 @@ void MotionEditor::indexGoals() {
             }
             noted(editor, "Bursts at each of the music's hits");
         }),
-        made == nullptr || made->kind != motion::GeneratorKind::particles ? juce::String("Select some particles first") : !hasSoundtrack ? juce::String("Add a soundtrack first") : juce::String());
+        made == nullptr || made->kind != motion::GeneratorKind::particles ? juce::String("Select some particles first") : !hasSoundtrack ? juce::String("Add a song first") : juce::String());
     // A colour cycle needs a Colour effect to turn: both go in, one step.
     goal("colour-cycle", "Colour cycle", "Look", {"rainbow", "cycle colours", "hue cycle", "colour shift", "color cycle"},
         acting([noted](MotionEditor& editor) {

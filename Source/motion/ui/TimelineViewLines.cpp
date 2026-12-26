@@ -300,7 +300,16 @@ void MotionTimelineView::deleteSelectedLine() {
         result = arrangeLine(updated, line, [&line](const motion::TimedText& text, const motion::ClipTiming&) { return motion::withoutLine(text, line.index); });
         return result.wasOk();
     });
-    if (deleted) { selectedLine.reset(); }
+    if (deleted) {
+        // The one after it is chosen, so Delete again takes that, not the clip.
+        const auto* clip = motion::findClip(processor.document.project(), line.clip);
+        const auto left = clip != nullptr ? linesOf(processor.document.project(), *clip) : nullptr;
+        if (left != nullptr && !left->lines.empty()) {
+            selectedLine = LineRef {line.clip, std::min(line.index, left->lines.size() - 1)};
+        } else {
+            selectedLine.reset();
+        }
+    }
     report(result);
     repaint();
 }

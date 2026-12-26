@@ -7,6 +7,7 @@ import wave
 from pathlib import Path
 
 from .cli import parse_args
+from .platform_support import process_exists
 from .session import BrowserSession
 
 # Where the Preview is in a 1440 by 900 window.
@@ -76,6 +77,14 @@ class Driver:
         if check and result.returncode != 0:
             raise RuntimeError(f"{args}: {result.stdout}{result.stderr}")
         return result.stdout
+
+    def ask_to_quit(self):
+        """Quits as Cmd+Q does, this copy of the app and no other. macOS only."""
+        script = f"ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier({int(self.session.app_pid)}).terminate"
+        subprocess.run(["osascript", "-l", "JavaScript", "-e", script], check=True, capture_output=True)
+
+    def running(self):
+        return process_exists(self.session.app_pid)
 
     def step(self, label, *args):
         if not self.session.run_step(label, self.session.cli(*[str(arg) for arg in args])):

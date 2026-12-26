@@ -165,6 +165,37 @@ private:
     std::vector<juce::juce_wchar> letters;
 };
 
+// What HTML means by the letters between & and ; ("amp", "#39", "#x266a");
+// none for what it doesn't spell.
+std::optional<juce::String> spelledOut(const juce::String& name) {
+    if (name.startsWithChar('#')) {
+        const auto hex = name.length() > 1 && (name[1] == 'x' || name[1] == 'X');
+        const auto digits = name.substring(hex ? 2 : 1);
+        if (digits.isEmpty() || !digits.containsOnly(hex ? "0123456789abcdefABCDEF" : "0123456789")) { return std::nullopt; }
+        const auto letter = hex ? digits.getHexValue32() : digits.getIntValue();
+        // Not a control character, half of a pair, or past the last letter there is.
+        if (letter < 32 || (letter >= 0xd800 && letter < 0xe000) || letter > 0x10ffff) { return std::nullopt; }
+        return juce::String::charToString(static_cast<juce::juce_wchar>(letter));
+    }
+    static const std::map<juce::String, const char*> known {
+        {"amp", "&"}, {"lt", "<"}, {"gt", ">"}, {"quot", "\""}, {"apos", "'"}, {"nbsp", " "}, {"lrm", ""}, {"rlm", ""}, {"shy", ""},
+        {"hellip", "\xe2\x80\xa6"}, {"mdash", "\xe2\x80\x94"}, {"ndash", "\xe2\x80\x93"}, {"lsquo", "\xe2\x80\x98"}, {"rsquo", "\xe2\x80\x99"}, {"ldquo", "\xe2\x80\x9c"}, {"rdquo", "\xe2\x80\x9d"},
+        {"laquo", "\xc2\xab"}, {"raquo", "\xc2\xbb"}, {"iexcl", "\xc2\xa1"}, {"iquest", "\xc2\xbf"}, {"copy", "\xc2\xa9"}, {"deg", "\xc2\xb0"},
+        {"agrave", "\xc3\xa0"}, {"aacute", "\xc3\xa1"}, {"acirc", "\xc3\xa2"}, {"atilde", "\xc3\xa3"}, {"auml", "\xc3\xa4"}, {"aring", "\xc3\xa5"}, {"aelig", "\xc3\xa6"}, {"ccedil", "\xc3\xa7"},
+        {"egrave", "\xc3\xa8"}, {"eacute", "\xc3\xa9"}, {"ecirc", "\xc3\xaa"}, {"euml", "\xc3\xab"}, {"igrave", "\xc3\xac"}, {"iacute", "\xc3\xad"}, {"icirc", "\xc3\xae"}, {"iuml", "\xc3\xaf"},
+        {"ntilde", "\xc3\xb1"}, {"ograve", "\xc3\xb2"}, {"oacute", "\xc3\xb3"}, {"ocirc", "\xc3\xb4"}, {"otilde", "\xc3\xb5"}, {"ouml", "\xc3\xb6"}, {"oslash", "\xc3\xb8"},
+        {"ugrave", "\xc3\xb9"}, {"uacute", "\xc3\xba"}, {"ucirc", "\xc3\xbb"}, {"uuml", "\xc3\xbc"}, {"szlig", "\xc3\x9f"}};
+    const auto found = known.find(name);
+    if (found != known.end()) { return juce::String::fromUTF8(found->second); }
+    // A capital's name is its letter's with a capital first: Eacute.
+    const auto lower = known.find(name.toLowerCase());
+    if (lower == known.end()) { return std::nullopt; }
+    // The capitals come 32 before, whatever the computer's language is.
+    const auto letter = juce::String::fromUTF8(lower->second);
+    const auto accented = letter.length() == 1 && letter[0] >= 0xe0 && letter[0] <= 0xfe;
+    return accented ? juce::String::charToString(letter[0] - 32) : letter;
+}
+
 // Tags such as <v Ann> and {\an8} gone, and the few letters HTML spells out; a
 // tag that is a time says when the word after it is sung, and <b>, <i> and
 // <font> how words are set.
@@ -193,16 +224,14 @@ void readMarked(const juce::String& text, TimedLine& line, bool braces) {
             }
         }
         if (letter == '&') {
-            bool spelled = false;
-            for (const auto& [name, meant] : std::initializer_list<std::pair<const char*, const char*>> {{"&amp;", "&"}, {"&lt;", "<"}, {"&gt;", ">"}, {"&nbsp;", " "}, {"&quot;", "\""}, {"&#39;", "'"}, {"&lrm;", ""}, {"&rlm;", ""}}) {
-                if (marked.substring(index, index + 8).startsWithIgnoreCase(name)) {
-                    line.text << meant;
-                    index += static_cast<int>(std::strlen(name));
-                    spelled = true;
-                    break;
-                }
+            const auto end = marked.indexOfChar(index, ';');
+            const auto meant = end > index + 1 && end - index < 10 ? spelledOut(marked.substring(index + 1, end)) : std::nullopt;
+            if (meant.has_value()) {
+                line.text << *meant;
+                written += meant->length();
+                index = end + 1;
+                continue;
             }
-            if (spelled) { continue; }
         }
         line.text << juce::String::charToString(letter);
         // Enough for `finished` to say it's too long.

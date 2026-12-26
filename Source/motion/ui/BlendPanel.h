@@ -59,6 +59,21 @@ public:
         motion::style::inspector::styleCaption(piecesCaption, "Pieces");
         piecesCaption.setBorderSize({});
         addChildComponent(piecesCaption);
+        motion::style::inspector::styleCaption(lengthCaption, "Duration");
+        lengthCaption.setBorderSize({});
+        addAndMakeVisible(lengthCaption);
+        length.setSpec({"blend.length", "Duration", "", "", .05, 3600, 1, .01, 2, "s"});
+        length.setName("Blend duration");
+        length.setTooltip("How long it takes, about its middle. Both clips' ends move");
+        const auto lasting = [this](double value) {
+            const auto result = processor.document.setBlendLength(clip, value);
+            if (result.failed() && onError) { onError(result.getErrorMessage()); }
+            refresh();
+        };
+        length.onChange = lasting;
+        length.onCommit = lasting;
+        hold(length);
+        addAndMakeVisible(length);
         pieces.setSpec({"blend.pieces", "Pieces", "", "", 1, motion::ClipBlend::mostPieces, static_cast<double>(motion::ClipBlend {}.pieces), 1, 0, ""});
         pieces.setName("Pieces");
         pieces.setTooltip("How many pieces the lines break into on the way. 1 bends each line whole");
@@ -69,13 +84,7 @@ public:
         };
         pieces.onChange = set;
         pieces.onCommit = set;
-        // A drag is one undo step, and Escape takes it back.
-        pieces.onBegin = [this] { processor.document.beginHeld({}); };
-        pieces.onEnd = [this] { processor.document.endHeld(); };
-        pieces.onCancel = [this] {
-            processor.document.cancelHeld();
-            refresh();
-        };
+        hold(pieces);
         addChildComponent(pieces);
     }
 
@@ -87,7 +96,7 @@ public:
         refresh();
     }
     int preferredHeight() const {
-        return clip == 0 ? 0 : kinds.heightFor(std::max(getWidth(), 240)) + (current().kind == motion::BlendKind::morph ? motion::style::padding + motion::style::inspector::row : 0);
+        return clip == 0 ? 0 : kinds.heightFor(std::max(getWidth(), 240)) + motion::style::padding + motion::style::inspector::row * (current().kind == motion::BlendKind::morph ? 2 : 1);
     }
     void refresh() {
         if (clip == 0) { return; }
@@ -98,6 +107,12 @@ public:
         kinds.setLocked(locked);
         pieces.setValue(blend.pieces);
         pieces.setEnabled(!locked);
+        length.setEnabled(!locked);
+        if (track != nullptr) {
+            for (const auto& overlap : track->overlaps(processor.document.project().tempo())) {
+                if (overlap.to == clip) { length.setValue(overlap.end - overlap.start); }
+            }
+        }
         const auto morphs = blend.kind == motion::BlendKind::morph;
         piecesCaption.setVisible(morphs);
         pieces.setVisible(morphs);
@@ -107,13 +122,26 @@ public:
         auto area = getLocalBounds();
         kinds.setBounds(area.removeFromTop(kinds.heightFor(area.getWidth())));
         area.removeFromTop(motion::style::padding);
-        const auto row = area.removeFromTop(motion::style::inspector::row).reduced(0, 3);
         const motion::style::PropertyGrid grid(getWidth());
-        pieces.setBounds(row.withX(grid.value).withWidth(grid.column));
-        piecesCaption.setBounds(row.withRight(grid.value));
+        const auto lay = [&](juce::Label& caption, motion::ui::ScrubField& field) {
+            const auto row = area.removeFromTop(motion::style::inspector::row).reduced(0, 3);
+            field.setBounds(row.withX(grid.value).withWidth(grid.column));
+            caption.setBounds(row.withRight(grid.value));
+        };
+        lay(lengthCaption, length);
+        lay(piecesCaption, pieces);
     }
 
 private:
+    // A drag is one undo step, and Escape takes it back.
+    void hold(motion::ui::ScrubField& field) {
+        field.onBegin = [this] { processor.document.beginHeld({}); };
+        field.onEnd = [this] { processor.document.endHeld(); };
+        field.onCancel = [this] {
+            processor.document.cancelHeld();
+            refresh();
+        };
+    }
     motion::ClipBlend current() const {
         const auto* found = motion::findClip(processor.document.project(), clip);
         return found != nullptr ? found->blend : motion::ClipBlend {};
@@ -130,6 +158,6 @@ private:
         {"Fade", "One dims as the other brightens", motion::ui::pictures::blendPicture(motion::BlendKind::fade)},
         {"Draw", "One is rubbed out as the other is drawn", motion::ui::pictures::blendPicture(motion::BlendKind::draw)},
     }, 3, motion::ui::TileGrid::Look::pictures, true};
-    juce::Label piecesCaption;
-    motion::ui::ScrubField pieces;
+    juce::Label piecesCaption, lengthCaption;
+    motion::ui::ScrubField pieces, length;
 };

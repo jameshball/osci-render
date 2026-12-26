@@ -207,6 +207,46 @@ void MotionEditor::stopPlayingWithRecording() {
     if (std::exchange(recordingPlays, false) && processor.playing.load()) { togglePlayback(); }
 }
 
+void MotionEditor::withRecordings(std::function<void()> then) {
+    std::vector<motion::Id> recording;
+    juce::String name;
+    for (const auto& asset : processor.document.mainProject().assets) {
+        if (!liveCapturing(asset->id)) { continue; }
+        recording.push_back(asset->id);
+        name = asset->name;
+    }
+    // One that has stopped is still being made into a video.
+    const auto preparing = std::any_of(pendingImports.begin(), pendingImports.end(), [](const auto& task) { return task->capture; });
+    if (recording.empty()) {
+        if (preparing) { afterImporting(std::move(then)); } else { then(); }
+        return;
+    }
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    const auto one = recording.size() == 1;
+    auto sheet = std::make_unique<motion::ui::MessageSheet>("You're still recording " + (one ? name : juce::String(static_cast<int>(recording.size())) + " sources"),
+        one ? "Keep it to add the recording to your project first." : "Keep them to add the recordings to your project first.", one ? "Keep it" : "Keep them",
+        [owner, recording, then] {
+            if (owner == nullptr) { return; }
+            for (const auto id : recording) {
+                // It may have ended by itself, and be kept already.
+                const auto kept = owner->liveCapturing(id) ? owner->keepLiveCapture(id) : juce::Result::ok();
+                if (kept.failed()) {
+                    owner->statusBar.show(kept.getErrorMessage());
+                    return;
+                }
+            }
+            owner->afterImporting(then);
+        });
+    sheet->addAlternative(one ? "Discard it" : "Discard them", [owner, recording, then] {
+        if (owner == nullptr) { return; }
+        for (const auto id : recording) { owner->cancelLiveCapture(id); }
+        then();
+    });
+    // Asked again (Quit twice), only the latest question shows.
+    if (recordingQuestion != nullptr) { recordingQuestion->requestDismiss(); }
+    recordingQuestion = motion::ui::Sheet::show(*this, std::move(sheet));
+}
+
 void MotionEditor::cancelLiveCapture(motion::Id id) {
     processor.blenderInputs().cancelCapture(id);
     processor.textureInputs().cancelCapture(id);
@@ -272,7 +312,12 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
             auto& document = owner->processor.document;
             const auto& sources = document.mainProject().assets;
             if (std::none_of(sources.begin(), sources.end(), [&](const auto& source) { return source->liveIdentity == identity; })) { return; }
-            if (result.failed()) { owner->statusBar.show(result.getErrorMessage()); return; }
+            if (result.failed()) {
+                // Whatever was waiting for it doesn't go on without it.
+                owner->afterImports = nullptr;
+                owner->statusBar.show(result.getErrorMessage());
+                return;
+            }
             asset->id = document.newId();
             document.edit("Add " + task->name, [&](motion::Project& project) { project.assets.push_back(asset); });
             owner->assetLibrary.refresh();

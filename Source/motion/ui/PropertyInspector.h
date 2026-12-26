@@ -177,7 +177,7 @@ private:
     void addChoiceTiles(std::unique_ptr<motion::ui::TileGrid>& slot, const juce::String& title, const char* property, std::vector<motion::ui::TileGrid::Choice> choices, std::array<juce::String, 2> undoLabels);
     // Under Surface's or Shading's tiles, the numbers behind them, folded
     // away until asked for; shown only when opening it would show some.
-    motion::style::Disclosure advanced {"Advanced settings", "Advanced", "Advanced"};
+    motion::style::Disclosure advanced {"More settings", "More", "More"};
     bool advancedAvailable = false;
     // A row of those numbers (Mirror is no style, and always shows).
     bool isAdvanced(const Row& row) const;

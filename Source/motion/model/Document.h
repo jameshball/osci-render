@@ -372,6 +372,9 @@ public:
     // about `seconds` long with half either side of the join. `blended` are
     // the clips blended into.
     juce::Result blendClips(const std::vector<Id>& clips, double seconds, std::vector<Id>& blended);
+    // How long the blend into `clip` is, about its middle: as near `seconds` as
+    // the two clips, and their other blends, leave room for.
+    juce::Result setBlendLength(Id clip, double seconds);
     // Clips that blend made to meet halfway through it; `clip` is the second.
     juce::Result removeBlend(Id clip);
     // How `clip` comes in where it overlaps the one before it.

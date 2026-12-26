@@ -871,10 +871,12 @@ void MotionEditor::keepRecovery() {
 // Written at once, with the picture of the Scope drawn a moment ago; with
 // none yet (the Scope hidden), the project keeps the picture it had.
 void MotionEditor::beforeSaving(std::function<void()> write) {
-    if (recentFrame.isValid()) { processor.picture = motion::ProjectSummary::encode(recentFrame); }
-    processor.savingProjectFile = true;
-    write();
-    processor.savingProjectFile = false;
+    withSceneEdits([this, write = std::move(write)] {
+        if (recentFrame.isValid()) { processor.picture = motion::ProjectSummary::encode(recentFrame); }
+        processor.savingProjectFile = true;
+        write();
+        processor.savingProjectFile = false;
+    });
 }
 
 void MotionEditor::refreshTiming() {

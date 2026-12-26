@@ -589,7 +589,7 @@ public:
             const auto many = [&] { return motion::findClip(document.project(), clip)->properties.at("particles.many").base; };
             const auto setOff = [&] { return motion::burstsSetOffBy(document.project(), *motion::findClip(document.project(), clip)).size(); };
             motion::Modulator music;
-            music.name = "Hits 1";
+            music.name = "Music hits 1";
             music.shape.waveform = motion::ModulationWaveform::soundtrack;
             music.shape.follows = motion::MusicFollows::hits;
             expect(document.burstWithMusic(clip, music).wasOk());

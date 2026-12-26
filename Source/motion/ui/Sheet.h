@@ -294,7 +294,7 @@ public:
 protected:
     void layoutBody(juce::Rectangle<int> area) override {
         text.setBounds(area);
-        if (alternative.isVisible()) { alternative.setBounds(footerLeft.withWidth(std::min(footerLeft.getWidth(), alternative.getBestWidthForHeight(footerHeight) + 16))); }
+        if (alternative.isVisible()) { alternative.setBounds(footerLeft.withWidth(std::min(footerLeft.getWidth(), alternative.getBestWidthForHeight(footerHeight) - footerHeight / 2))); }
     }
 
 private:

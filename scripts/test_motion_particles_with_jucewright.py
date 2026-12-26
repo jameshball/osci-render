@@ -55,7 +55,7 @@ with app:
     session.wait_for_undo("Change Far", 5)
     save("further")
     step("make them heavier", "click", "--name", "Undo", "--exact")
-    step("more", "click", "--name", "Advanced settings", "--exact")
+    step("more", "click", "--name", "More settings", "--exact")
     time.sleep(.6)
     save("more")
     step("a floor", "set-value", "--component-name", "particles.floor", "--exact", "-0.6")

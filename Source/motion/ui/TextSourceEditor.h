@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MotionIcons.h"
+#include "SceneEditing.h"
 #include "ScrubField.h"
 #include "StyledTextBox.h"
 #include "../model/TextSettings.h"
@@ -12,8 +13,18 @@
 // some are; the rest of it is always about the whole text.
 // The Scope shows the beam as you type. Per-character animation lives in the
 // clip's Properties.
-class MotionTextSourceEditor final : public juce::Component {
+class MotionTextSourceEditor final : public juce::Component, public motion::ui::SceneEditing {
 public:
+    // A new text is in the project as it's typed.
+    bool edited() const override { return !creating && (text.getText() != original || !(currentSettings() == originalSettings)); }
+    void finish() override {
+        if (!doneButton.isEnabled()) {
+            if (text.getText() == original && currentSettings() == originalSettings && onCancel) { onCancel(); }
+            return;
+        }
+        if (onDone) { onDone(text.getText(), currentSettings()); }
+    }
+
     // `aside`: which of the letters aren't words (see StyledTextBox).
     // `creating`: a new text, in the project from its first letter (as a
     // drawing is from its first stroke); Done ends the typing.
@@ -113,6 +124,8 @@ public:
         text.setName("Source text");
         text.setMultiLine(true);
         text.setReturnKeyStartsNewLine(true);
+        // Escape is the editor's.
+        text.setEscapeAndReturnKeysConsumed(false);
         text.setScrollbarsShown(true);
         text.setColour(juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
         text.setColour(juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
@@ -384,9 +397,17 @@ private:
     void showStatus() {
         const auto length = text.getTotalNumChars();
         const auto message = tooLong(length) ? juce::String("Maximum 16,384 characters") : error;
-        const auto count = chosen().isEmpty() ? juce::String() : juce::String(chosen().getLength()) + " of ";
+        // Lyrics by their lines, as their times would count among the letters.
+        const auto lines = [this] {
+            const auto words = text.getText();
+            const auto times = text.findAside(words);
+            return static_cast<int>(std::count_if(times.begin(), times.end(), [&words](const auto& range) { return words[range.getStart()] == '['; }));
+        };
+        const auto number = text.findAside ? lines() : length;
+        const juce::String counted = text.findAside ? " line" : " character";
+        const auto count = chosen().isEmpty() || text.findAside ? juce::String() : juce::String(chosen().getLength()) + " of ";
         status.setColour(juce::Label::textColourId, message.isNotEmpty() ? osci::Colours::danger() : osci::Colours::textMuted());
-        status.setText(message.isNotEmpty() ? message : count + juce::String(length) + (length == 1 ? " character" : " characters"), juce::dontSendNotification);
+        status.setText(message.isNotEmpty() ? message : count + juce::String(number) + counted + (number == 1 ? "" : "s"), juce::dontSendNotification);
     }
     void changed(bool notify = true) {
         const auto content = text.getText();
@@ -398,14 +419,6 @@ private:
             if (onChanged) { onChanged(); }
         }
     }
-    void finish() {
-        if (!doneButton.isEnabled()) {
-            if (text.getText() == original && currentSettings() == originalSettings && onCancel) { onCancel(); }
-            return;
-        }
-        if (onDone) { onDone(text.getText(), currentSettings()); }
-    }
-
     static constexpr motion::PropertySpec lineSpacingSpec {"text.lineSpacing", "Line spacing", "Text", "", 0.5, 4.0, 1.2, .05, 2, "\u00d7"};
     static constexpr motion::PropertySpec trackingSpec {"text.tracking", "Tracking", "Text", "", -0.2, 1.0, 0.0, .01, 2, " em"};
 

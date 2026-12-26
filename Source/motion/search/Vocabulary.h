@@ -38,7 +38,7 @@ inline juce::String reasonFor(const juce::String& title, const juce::String& pat
         {{"Blend clips"}, "Select clips that meet end to end"},
         {{"Group tracks"}, "Select tracks or clips first"},
         {{"Move start to playhead", "Move end to playhead", "Trim start to playhead", "Trim end to playhead", "Show key lanes"}, "Select a clip first"},
-        {{"Detect tempo from audio"}, "Add a soundtrack first"},
+        {{"Detect tempo from audio"}, "Add a song first"},
         {{"Centre anchor", "Show in timeline"}, "Select something first"},
         {{"Clear recent projects"}, "No recent projects to clear"},
     };
@@ -55,7 +55,7 @@ inline juce::String reasonFor(const juce::String& title, const juce::String& pat
         return "Select keys first";
     }
     if (title.startsWith("Export")) {
-        return title.containsIgnoreCase("sound") ? "Add a soundtrack first" : "Wait for the export under way";
+        return title.containsIgnoreCase("sound") ? "Add a song first" : "Wait for the export under way";
     }
     if (path.contains("Beat grid") || title.startsWith("Beat grid")) {
         return "Show time in bars and beats first";

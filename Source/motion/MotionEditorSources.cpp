@@ -138,7 +138,11 @@ bool MotionEditor::importSourceFile(const juce::File& file, motion::Id relink, s
     return true;
 }
 
-void MotionEditor::afterDiscarding(const juce::String& doing, std::function<void()> then) {
+void MotionEditor::afterDiscarding(const juce::String& doing, std::function<void()> next) {
+    withSceneEdits([this, doing, next = std::move(next)] { withRecordings([this, doing, next] { askToDiscard(doing, next); }); });
+}
+
+void MotionEditor::askToDiscard(const juce::String& doing, std::function<void()> then) {
     if (!processor.document.unsaved()) {
         then();
         return;
@@ -308,7 +312,7 @@ void MotionEditor::chooseSourceFile() {
 }
 
 void MotionEditor::chooseMusicFor(motion::Id particles) {
-    chooser = std::make_unique<juce::FileChooser>("Choose some music", processor.getLastOpenedDirectory(), osci::files::audioWildcard());
+    chooser = std::make_unique<juce::FileChooser>("Choose a song", processor.getLastOpenedDirectory(), osci::files::audioWildcard());
     const juce::Component::SafePointer<MotionEditor> owner(this);
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [owner, particles](const juce::FileChooser& chosen) {
         if (owner == nullptr || chosen.getResult() == juce::File()) { return; }
@@ -639,6 +643,7 @@ void MotionEditor::importEnded(const std::shared_ptr<ImportState>& task) {
     const juce::Component::SafePointer<MotionEditor> owner(this);
     juce::MessageManager::callAsync([owner] {
         if (owner == nullptr || !owner->pendingImports.empty()) { return; }
+        owner->continueAfterImports();
         if (owner->queuedSourceSettings.has_value()) {
             const auto queued = *owner->queuedSourceSettings;
             owner->queuedSourceSettings.reset();
@@ -707,6 +712,17 @@ void MotionEditor::addGenerator(const motion::GeneratorDefinition& definition, s
     assetLibrary.refresh();
     assetLibrary.selectAsset(asset->id);
     select(clip.id);
+    if (definition.category == motion::GeneratorCategory::particles) { showBurst(clip.id); }
+}
+
+void MotionEditor::showBurst(motion::Id id) {
+    const auto& project = processor.document.project();
+    const auto* clip = motion::findClip(project, id);
+    if (clip == nullptr || clip->particles.way != motion::particles::Way::burst || processor.playing.load()) { return; }
+    const auto from = processor.position.load(), to = project.frameTime(clip->timing(project.tempo()).start + .5);
+    if (!(to < clip->timing(project.tempo()).end())) { return; }
+    shownBurst = ShownBurst {id, from, to};
+    processor.seek(to);
 }
 
 void MotionEditor::extractParts(const std::map<motion::Id, MotionCompositionView::Picked>& picks, const juce::String& name) {

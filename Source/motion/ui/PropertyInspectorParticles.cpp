@@ -119,7 +119,7 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
         whenTiles->setState(0, setOff.empty());
         whenTiles->setState(1, !setOff.empty());
         whenTiles->rename(1, listened.isNotEmpty() ? "With " + listened : song ? juce::String("With the music") : juce::String(juce::CharPointer_UTF8("With the music\xe2\x80\xa6")),
-            listened.isNotEmpty() ? "At each hit of " + listened : song ? juce::String("At each of the music's hits") : juce::String("Choose some music, and burst at each of its hits"));
+            listened.isNotEmpty() ? "At each hit of " + listened : song ? juce::String("At each of the music's hits") : juce::String("Choose a song, and burst at each of its hits"));
         whenTiles->setLocked(found.locked);
     }
     for (std::size_t index = 0; index < motion::particles::wayNames.size(); ++index) { wayTiles->setState(index, index == static_cast<std::size_t>(chosen.way)); }
@@ -131,7 +131,8 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
     // Every drawing here, and every other clip of particles that doesn't come
     // out of these.
     std::vector<motion::Id> others {0}, drawings;
-    juce::StringArray names {"Nothing"}, drawingNames;
+    // By themselves they come from the clip's own place, or all over its area.
+    juce::StringArray names {chosen.way == Way::fall || chosen.way == Way::drift ? "An area" : "A point"}, drawingNames;
     for (const auto& track : project.tracks) {
         for (const auto& other : track.clips) {
             if (motion::hasOwnLines(project.assets, other)) {

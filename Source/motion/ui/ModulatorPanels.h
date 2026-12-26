@@ -129,9 +129,9 @@ inline juce::String modulatorKindName(const Modulator& modulator) {
     if (modulator.shape.waveform == ModulationWaveform::soundtrack) {
         const juce::String band(modulationBandNames[static_cast<std::size_t>(modulator.shape.band)]);
         const auto all = modulator.shape.band == ModulationBand::all;
-        if (modulator.shape.follows == MusicFollows::hits) { return all ? juce::String("Hits") : band + " hits"; }
-        if (modulator.shape.follows == MusicFollows::steps) { return all ? juce::String("Steps") : band + " steps"; }
-        return all ? juce::String("Loudness") : band;
+        if (modulator.shape.follows == MusicFollows::hits) { return (all ? juce::String("Music") : band) + " hits"; }
+        if (modulator.shape.follows == MusicFollows::steps) { return (all ? juce::String("Music") : band) + " steps"; }
+        return all ? juce::String("Music") : band;
     }
     if (modulator.shape.waveform == ModulationWaveform::noiseSmooth || modulator.shape.waveform == ModulationWaveform::noiseHold) { return "Random"; }
     return "LFO";

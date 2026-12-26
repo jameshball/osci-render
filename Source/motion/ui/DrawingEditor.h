@@ -1,14 +1,18 @@
 #pragma once
 
 #include "MotionIcons.h"
+#include "SceneEditing.h"
 #include "../model/Drawing.h"
 
 // Draw a source by hand in the Scene: Bezier pen, lines, freehand,
 // rectangles and ellipses, edited with a select tool. The square is the
 // output: what is inside the dashed frame is on screen with the default
 // camera, and the Scope shows the drawing live.
-class MotionDrawingEditor final : public juce::Component {
+class MotionDrawingEditor final : public juce::Component, public motion::ui::SceneEditing {
 public:
+    bool edited() const override { return touched; }
+    void finish() override;
+
     enum class Tool { select, pen, line, freehand, rectangle, ellipse };
 
     MotionDrawingEditor(motion::drawing::Drawing initial, const juce::String& initialName, bool editing);
@@ -68,7 +72,6 @@ private:
     // Ends the pen's stroke; a single point is not a shape.
     void finishStroke();
     void deselect();
-    void finish();
     void remember();
     void dropHistory() {
         if (!history.empty()) { history.pop_back(); }
@@ -78,6 +81,7 @@ private:
     void changed();
 
     motion::drawing::Drawing drawing;
+    bool touched = false;
     std::vector<motion::drawing::Drawing> history, future;
     Tool tool = Tool::pen;
     std::optional<Drag> drag;

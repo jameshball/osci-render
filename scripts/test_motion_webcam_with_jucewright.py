@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Add a webcam and use it: on once added, drawn as a sketch, turned off and on,
-another camera chosen (one the system is blocking), recorded, and off when the
-project opens again. The cameras are made up, so nobody is asked anything."""
+another camera chosen (one the system is blocking), recorded, and asked about
+when the app quits while it records. The cameras are made up, so nobody is asked anything."""
+import sys
 import time
 from PIL import Image, ImageDraw
 from jucewright_osci_browser.driver import Driver, lit
@@ -103,4 +104,26 @@ with app:
     session.wait_for_undo("Choose camera", 5.0)
     step("undo", "click", "--name", "Undo", "--exact")
     expect("Back to the desk camera, still on", lambda: line().startswith("Desk Camera") and shown("Webcam on"))
+    # Quitting while it records asks first, once however often it's asked.
+    if sys.platform == "darwin":
+        question = "You're still recording Webcam"
+        asked = lambda: [node for node in find(text=question) + find(name=question) if node.get("visible")]
+        step("record to quit", "click", "--name", "Record live source", "--exact")
+        time.sleep(1.5)
+        app.ask_to_quit()
+        expect("It should ask before it quits", asked)
+        save("quitting")
+        step("stay", "click", "--name", "Cancel", "--exact")
+        expect("Cancel goes back to it, still recording", lambda: not asked() and line().startswith("Recording"))
+        app.ask_to_quit()
+        expect("It should ask again", asked)
+        app.ask_to_quit()
+        time.sleep(1)
+        if len(find(name="Keep it")) != 1:
+            raise RuntimeError("One question at a time")
+        step("keep it", "click", "--name", "Keep it", "--exact")
+        expect("It quits once the recording is in the project", lambda: not app.running(), 60)
+        app.launch("motion-webcam-again", env={"OSCI_MOTION_AUTOMATION_CAMERA": str(seen)})
+        app.ask_to_quit()
+        expect("With nothing recording it quits at once", lambda: not app.running())
     print("Motion webcam smoke passed")

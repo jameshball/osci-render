@@ -50,6 +50,8 @@ public:
             if (rows.text.lines.size() == 1 && rows.text.lines[0].sung.size() == 2) { expect(rows.text.lines[0].sung[1].letter == 6 && std::abs(rows.text.lines[0].sung[1].time - 1.5) < 1.0e-6); }
             const auto sign = read(events + "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Plain words\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\p1}" + juce::String::repeatedString("m 0 0 l 10 20 ", 20000) + "\n", ".ass");
             expect(sign && sign.text.lines.size() == 1 && sign.text.lines[0].text == "Plain words", "however long, a drawing isn't words");
+            const auto spelled = read("WEBVTT\n\n00:01.000 --> 00:03.000\n&#9834; l&#x27;&Eacute;t&eacute; &amp; co&hellip; &nothing; &#0;\n", ".vtt");
+            expectEquals(spelled.text.lines.at(0).text, juce::String::fromUTF8("\xe2\x99\xaa l'\xc3\x89t\xc3\xa9 & co\xe2\x80\xa6 &nothing; &#0;"));
             const auto song = read("[00:30.00][00:10.00]<00:30.00>Oh <00:31.25>my\n[00:50.00]Hello\n[00:50.00]Bonjour\n", ".lrc");
             expectEquals(static_cast<int>(song.text.lines.size()), 3);
             check(song.text.lines[0], 10, 18, "Oh my");

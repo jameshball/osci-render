@@ -107,6 +107,13 @@ inline bool setInterpolation(Curve& curve, double time, Interpolation next, bool
     }
     updated.interpolation = next;
     if (next == Interpolation::spring && whole) { updated.wobble = 0; }
+    // As gravity has it, a hop of a few seconds goes far out of the picture: it
+    // starts no higher than half of that, unless it has had its height set.
+    if (next == Interpolation::hop && updated.height == Keyframe().height && index + 1 < keys.size()) {
+        constexpr double highest = 1;
+        const auto rise = updated.hopRise(keys[index + 1].time - updated.time, .5);
+        if (rise > highest) { updated.height *= highest / rise; }
+    }
     curve.setKey(updated);
     return true;
 }

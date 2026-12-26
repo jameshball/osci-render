@@ -79,9 +79,30 @@ public:
 
 
 private:
+    // Runs `then` once what is being edited in the Scene, if anything, is in
+    // the project. What can't be used as it is stays in its editor, and it says so.
+    void withSceneEdits(std::function<void()> then);
+    bool sceneEditsLeft() const;
+    void sayEditsLeft();
+    // Runs `then` once no live source is recording: asks whether to keep what
+    // is, and a kept recording is in the project first. Not if it can't be kept.
+    void withRecordings(std::function<void()> then);
+    juce::Component::SafePointer<osci::ComponentOverlay> recordingQuestion;
+    // Runs `then` once every import has ended.
+    void afterImporting(std::function<void()> then);
+    void continueAfterImports();
+    std::function<void()> afterImports;
+    // Whether the app can quit at once; if not, it asks, and quits itself.
+    bool mayQuit();
+    // Everything asked: it quits.
+    bool quitting = false;
+    // Told that what is in the Scene's editor can't be used as it is: quitting
+    // again leaves without it.
+    bool toldEditsLeft = false;
     // Runs `then` at once when nothing would be lost, else once the user
     // agrees to discard the unsaved changes; `doing` says what discards them.
     void afterDiscarding(const juce::String& doing, std::function<void()> then);
+    void askToDiscard(const juce::String& doing, std::function<void()> then);
     // `example`: one of those that ship with osci-motion, opened as a new
     // project of its own (saving asks where), not as that file.
     void loadProject(const juce::File& file, bool example = false);
@@ -267,6 +288,14 @@ private:
     // `settings` over its defaults.
     void addGenerator(const motion::GeneratorDefinition& definition, std::optional<motion::LightPreset> preset = std::nullopt, std::string_view named = {}, const motion::PropertyMap& settings = {});
     void addMirror(const motion::MirrorPreset& preset);
+    // A new burst is one dot on its first frame: the playhead goes on to where
+    // it has opened, and back should it be undone.
+    void showBurst(motion::Id clip);
+    struct ShownBurst {
+        motion::Id clip = 0;
+        double from = 0, to = 0;
+    };
+    std::optional<ShownBurst> shownBurst;
     void previewDrawing();
     // A new drawing becomes a source with a clip of its own at the playhead
     // as soon as it has a stroke, and is edited from then on.

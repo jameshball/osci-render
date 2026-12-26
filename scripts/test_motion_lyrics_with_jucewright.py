@@ -30,7 +30,7 @@ with app:
     session.wait_for_undo("Import audio", 20)
     step("import the words", "drop-files", "--file", words, "--class", "MotionEditor", "--exact")
     session.wait_for_undo("Import source", 20)
-    said("Paper boats.lrc added: 3 lines, starting with paper-boats.wav. 1 more had no time it could read.")
+    said("Paper boats.lrc added: 3 lines, lined up with the start of paper-boats.wav. 1 more had no time it could read.")
     time.sleep(1)
     if lit(save("before-the-first")) > 100:
         raise RuntimeError("Nothing should show before the first line")

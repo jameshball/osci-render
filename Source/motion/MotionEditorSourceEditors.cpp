@@ -4,6 +4,7 @@
 #include "import/TimedTextFiles.h"
 #include "ui/DrawingEditor.h"
 #include "ui/LuaSourceEditor.h"
+#include "ui/SceneEditing.h"
 #include "ui/TextSourceEditor.h"
 
 // The editors that open in the Scene, for drawings, text and scripts, and what
@@ -34,6 +35,7 @@ void MotionEditor::closeSceneEditor() {
     }
     removeChildComponent(sceneEditor.get());
     sceneEditor.reset();
+    toldEditsLeft = false;
     assetLibrary.setEditingSource(false);
     textPreviewDue = 0;
     luaPreviewDue = 0;
@@ -50,6 +52,66 @@ void MotionEditor::closeSceneEditor() {
         if (view->isVisible()) { motion::style::enter(*view, {0.0f, -6.0f}); }
     }
     showNextPreparationSettings();
+}
+
+bool MotionEditor::sceneEditsLeft() const {
+    const auto* editing = dynamic_cast<const motion::ui::SceneEditing*>(sceneEditor.get());
+    return editing != nullptr && editing->edited();
+}
+
+void MotionEditor::afterImporting(std::function<void()> then) {
+    afterImports = std::move(then);
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    juce::Timer::callAfterDelay(100, [owner] { if (owner != nullptr) { owner->continueAfterImports(); } });
+}
+
+void MotionEditor::continueAfterImports() {
+    if (!afterImports || !pendingImports.empty()) { return; }
+    const auto then = std::exchange(afterImports, nullptr);
+    then();
+}
+
+bool MotionEditor::mayQuit() {
+    const auto recording = std::any_of(processor.document.mainProject().assets.begin(), processor.document.mainProject().assets.end(), [this](const auto& asset) { return liveCapturing(asset->id); })
+        || std::any_of(pendingImports.begin(), pendingImports.end(), [](const auto& task) { return task->capture; });
+    if (quitting || (!recording && !sceneEditsLeft())) { return true; }
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    const auto leave = [owner] {
+        if (owner == nullptr) { return; }
+        if (owner->sceneEditsLeft() && !std::exchange(owner->toldEditsLeft, true)) {
+            owner->statusBar.show("What you're editing in the Scene can't be used as it is. Quit again to leave without it.", MotionStatusBar::Kind::warning);
+            return;
+        }
+        owner->withRecordings([owner] {
+            auto* app = juce::JUCEApplicationBase::getInstance();
+            if (owner == nullptr || app == nullptr) { return; }
+            owner->quitting = true;
+            app->systemRequestedQuit();
+        });
+    };
+    withSceneEdits(leave);
+    return false;
+}
+
+void MotionEditor::withSceneEdits(std::function<void()> then) {
+    if (!sceneEditsLeft()) {
+        then();
+        return;
+    }
+    // It closes and is put in the project in calls of their own, and text and
+    // scripts are then prepared.
+    dynamic_cast<motion::ui::SceneEditing*>(sceneEditor.get())->finish();
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    afterImporting([owner, then = std::move(then)] {
+        if (owner == nullptr) { return; }
+        then();
+        // Not after another project has opened, nor where quitting has said so.
+        if (owner != nullptr && owner->sceneEditsLeft() && !owner->toldEditsLeft) { owner->sayEditsLeft(); }
+    });
+}
+
+void MotionEditor::sayEditsLeft() {
+    statusBar.show("What you're editing in the Scene can't be used as it is, so the project doesn't have it yet.", MotionStatusBar::Kind::warning);
 }
 
 bool MotionEditor::sceneEditorOpen() {

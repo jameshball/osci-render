@@ -590,6 +590,7 @@ void MotionDrawingEditor::redo() {
 }
 
 void MotionDrawingEditor::changed() {
+    touched = true;
     if (selectedStroke >= static_cast<int>(drawing.strokes.size())) { deselect(); }
     undoButton.setEnabled(!history.empty());
     redoButton.setEnabled(!future.empty());

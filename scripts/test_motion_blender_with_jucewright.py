@@ -123,10 +123,10 @@ try:
     step("recording capture controls", "screenshot", "--file", session.artifact_dir / "blender-capturing.png")
     sender.sendall(b"CLOSE\n"); sender.close(); sender = None
     # Blender disconnecting ends the capture there, and it saves itself.
-    command("wait-for-locator", "--class", "juce::ListBox::RowComponent", "--name", "Blender capture", "--exact", "--timeout-ms", "15000")
-    command("wait-for-locator", "--name", "Blender stopped sending, so its capture ended there. Captured Blender", "--role", "label", "--exact", "--timeout-ms", "5000")
+    command("wait-for-locator", "--class", "juce::ListBox::RowComponent", "--name", "Blender recording", "--exact", "--timeout-ms", "15000")
+    command("wait-for-locator", "--name", "Blender stopped sending, so its recording ended there. Recorded Blender", "--role", "label", "--exact", "--timeout-ms", "5000")
     command("wait", "--ms", "400")
-    step("select captured asset", "click", "--class", "juce::ListBox::RowComponent", "--name", "Blender capture", "--exact", "--position", "60,20")
+    step("select captured asset", "click", "--class", "juce::ListBox::RowComponent", "--name", "Blender recording", "--exact", "--position", "60,20")
     step("insert captured asset", "press", "Return", "--component-name", "Motion assets")
     step("portable captured beam", "screenshot", "--file", session.artifact_dir / "blender-captured-workspace.png")
     step("save live source project", "press", "command + s", "--class", "MotionEditor")

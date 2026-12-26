@@ -435,7 +435,8 @@ void MotionEditor::continueCommandLineRender() {
         failCommandLineRender("this project's video is " + juce::String(VideoEncodingConstants::getVideoCodecInfo(config.codec).displayName) + ", which goes in a ." + config.fileExtension + " file: name the output that.");
         return;
     }
-    config.includeAudio = config.includeAudio && commandLineStills.empty();
+    // As Export has it: no sound track for a project with no sound.
+    config.includeAudio = config.includeAudio && commandLineStills.empty() && soundtrackClip() != 0;
     auto state = std::make_shared<ExportState>();
     state->sampleRate = processor.exportSampleRate();
     if (!commandLineStills.empty()) { state->stretches = motion::Stretches::upTo(commandLineStills, project.frameRate, project.duration); }

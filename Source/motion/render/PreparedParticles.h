@@ -38,7 +38,7 @@ public:
         born.driveAll(*dialled, clip.properties, specs, scope, scopeClock, clip.id);
         const auto spatial = prepareSpatial(clip.spatialPath, clip.quaternionRotation, *curves);
         const auto timing = clip.timing(scope.tempo());
-        const auto another = std::any_of(specs.begin(), specs.end(), [&clip](const auto& spec) { return spec.group == "Ends as" && clip.properties.contains(std::string(spec.id)); });
+        const auto another = std::any_of(specs.begin(), specs.end(), [&clip](const auto& spec) { return spec.group == "End colour" && clip.properties.contains(std::string(spec.id)); });
         particles::Emitter emitter;
         emitter.until = timing.localTime(timing.end());
         emitter.seed = clip.particles.seed;

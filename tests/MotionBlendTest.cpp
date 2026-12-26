@@ -178,6 +178,21 @@ public:
             expect(blendAt(prepared, 3).size() > 100);
         }
 
+        beginTest("A blend is as long as it's told to be, about its middle, as far as its clips go");
+        {
+            Made made;
+            std::vector<motion::Id> blended;
+            expect(made.document.blendClips({made.first, made.second}, 1, blended).wasOk());
+            expect(made.document.setBlendLength(made.second, 2).wasOk());
+            expect(nearly(only(made.document).start, 2) && nearly(only(made.document).end, 4));
+            expect(made.document.setBlendLength(made.second, .5).wasOk());
+            expect(nearly(only(made.document).start, 2.75) && nearly(only(made.document).end, 3.25));
+            expect(made.document.setBlendLength(made.second, 100).wasOk());
+            const auto most = only(made.document);
+            expect(nearly((most.start + most.end) / 2, 3) && most.start > 0 && most.end < 6 && most.end - most.start > 5);
+            expect(made.document.setBlendLength(made.first, 1).failed(), "nothing blends into it");
+        }
+
         beginTest("A tempo change can't make clips blend that didn't");
         {
             juce::UndoManager undo;

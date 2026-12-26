@@ -2,14 +2,18 @@
 
 #include "MotionStyle.h"
 #include "BakeSettingsPanel.h"
+#include "SceneEditing.h"
 #include <osci_scripting/osci_scripting.h>
 
 // Writes a Lua source inside the Scene, like the text and drawing editors:
 // the code fills the page edge to edge, a problem shows on its line and in a
 // strip under the code (a click goes to it), and the bake settings sit at
 // the foot. Applying (the header's button or Cmd+Return) bakes and closes.
-class MotionLuaSourceEditor final : public juce::Component, private juce::CodeDocument::Listener {
+class MotionLuaSourceEditor final : public juce::Component, public motion::ui::SceneEditing, private juce::CodeDocument::Listener {
 public:
+    bool edited() const override { return model.getCode() != original || !(baking.currentSettings() == originalSettings); }
+    void finish() override { baking.bakeButton().triggerClick(); }
+
     MotionLuaSourceEditor(const juce::String& code, const juce::String& title, motion::BakeSettings settings, bool editing, const juce::String& preparationError)
         : model("motion-source-draft", "Lua source", code), editor(model, editorOptions()), baking(settings), original(code), originalSettings(settings), sourceName(title), mode(editing ? "Editing" : "New Lua source") {
         setName("Lua source editor");

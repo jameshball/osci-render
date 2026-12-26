@@ -461,7 +461,7 @@ bool MotionPropertyInspector::holdsModels() const {
 
 bool MotionPropertyInspector::isAdvanced(const Row& row) const {
     if (row.section == "Shading") { return true; }
-    if (row.section == "Particles") { return row.group == "Ends as" || row.group == "Hollow" || row.group == "Swirl" || row.group == "Floor" || row.group == "Bounce"; }
+    if (row.section == "Particles") { return row.group == "End colour" || row.group == "Hollow" || row.group == "Swirl" || row.group == "Floor" || row.group == "Bounce"; }
     // The Scope's rarely used rows.
     if (row.section == "Picture") {
         if (row.fields.empty()) { return false; }
@@ -550,7 +550,7 @@ void MotionPropertyInspector::build() {
                 row->mode->onClick = [this] { onCentreAnchor(target); };
                 row->addAndMakeVisible(*row->mode);
             }
-            if (row->group == "Colour" || row->group == "Ends as") {
+            if (row->group == "Colour" || row->group == "End colour") {
                 row->swatch = std::make_unique<Swatch>();
                 row->swatch->onClick = [this, raw] { openColourPicker(*raw); };
                 row->addAndMakeVisible(*row->swatch);
@@ -611,7 +611,7 @@ void MotionPropertyInspector::build() {
     if (pictureBegin != pictureEnd) {
         advanced.setText("Afterglow, background, smoothing");
     } else {
-        advanced.setText(std::any_of(rows.begin(), rows.end(), [](const auto& row) { return row->section == "Particles"; }) ? "More" : "Advanced");
+        advanced.setText("More");
     }
     const auto making = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return !row->first; });
     if (making <= surfaceBegin) { std::rotate(making, surfaceBegin, surfaceEnd); }
