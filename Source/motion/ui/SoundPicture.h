@@ -62,17 +62,23 @@ public:
         const auto now = processor.position.load();
         const auto from = now - seconds / 2;
         // Each column a moment, each row a band.
-        const auto range = rangeOf(shape.band);
+        const auto range = soundRange(shape.band);
         const auto across = std::max(1, getWidth());
         const juce::Colour ink(0xffb8d4ea);
         juce::Image picture(juce::Image::ARGB, across, static_cast<int>(sound::bandCount), true);
-        for (int x = 0; x < across; ++x) {
-            const auto frame = static_cast<std::ptrdiff_t>((from + seconds * x / across) * sound::rate);
-            if (frame < 0 || frame >= static_cast<std::ptrdiff_t>(spectrum.frames)) { continue; }
-            for (std::size_t band = 0; band < sound::bandCount; ++band) {
-                // From 40 dB under the song's loud parts up to them.
-                const auto level = std::clamp((spectrum.at(static_cast<std::size_t>(frame), band) - loudest + 40) / 40, 0.0f, 1.0f);
-                picture.setPixelAt(x, static_cast<int>(sound::bandCount - 1 - band), ink.withAlpha(std::pow(level, 1.5f) * (range.holds(band) ? 1.0f : .34f)));
+        {
+            // Open all along, rather than for each point of it; closed before it's drawn.
+            juce::Image::BitmapData pixels(picture, juce::Image::BitmapData::readWrite);
+            std::array<float, sound::bandCount> strengths;
+            for (std::size_t band = 0; band < strengths.size(); ++band) { strengths[band] = range.holds(band) ? 1.0f : .34f; }
+            for (int x = 0; x < across; ++x) {
+                const auto frame = static_cast<std::ptrdiff_t>((from + seconds * x / across) * sound::rate);
+                if (frame < 0 || frame >= static_cast<std::ptrdiff_t>(spectrum.frames)) { continue; }
+                for (std::size_t band = 0; band < sound::bandCount; ++band) {
+                    // From 40 dB under the song's loud parts up to them.
+                    const auto level = std::clamp((spectrum.at(static_cast<std::size_t>(frame), band) - loudest + 40) / 40, 0.0f, 1.0f);
+                    pixels.setPixelColour(x, static_cast<int>(sound::bandCount - 1 - band), ink.withAlpha(std::pow(level, 1.5f) * strengths[band]));
+                }
             }
         }
         g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
@@ -114,8 +120,6 @@ public:
         g.setColour(juce::Colours::white.withAlpha(.8f));
         g.fillRect(juce::Rectangle<float>(static_cast<float>(across) / 2, 0, 1, static_cast<float>(getHeight())));
     }
-
-    static sound::Range rangeOf(ModulationBand band) { return soundRange(band); }
 
 private:
     static constexpr double seconds = 4;
