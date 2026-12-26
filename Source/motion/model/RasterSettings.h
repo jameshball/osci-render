@@ -2,8 +2,6 @@
 
 #include "PreparedPointFrames.h"
 #include <array>
-#include <optional>
-#include <string_view>
 
 namespace motion {
 struct RasterSettings {
@@ -31,15 +29,7 @@ struct RasterSettings {
     bool operator==(const RasterSettings&) const = default;
 
     // What each mode is called in a project and a recipe.
-    static constexpr std::array<std::pair<Mode, const char*>, 4> modeNames {{{Mode::contours, "contours"}, {Mode::scanlines, "scanlines"}, {Mode::hilbert, "hilbert"}, {Mode::sketch, "sketch"}}};
-    static const char* nameOf(Mode mode) {
-        for (const auto& [known, name] : modeNames) { if (known == mode) { return name; } }
-        return modeNames.front().second;
-    }
-    static std::optional<Mode> modeNamed(std::string_view name) {
-        for (const auto& [mode, known] : modeNames) { if (name == known) { return mode; } }
-        return std::nullopt;
-    }
+    static constexpr std::array<const char*, 4> modeNames {"contours", "scanlines", "hilbert", "sketch"};
 
     std::string validate() const {
         if (!std::isfinite(videoFrameRate) || videoFrameRate < 1 || videoFrameRate > 120) { return "Video preparation rate must be between 1 and 120 FPS."; }

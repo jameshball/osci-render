@@ -1,6 +1,7 @@
 #include "Document.h"
 #include "Cancellation.h"
 #include "CompositionGraph.h"
+#include "EnumNames.h"
 #include "LuaClipBake.h"
 #include "ModulationGraph.h"
 #include "PropertySchema.h"
@@ -521,22 +522,20 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
             clip.spatialPath = item->getBoolAttribute("spatialPath", false);
             clip.quaternionRotation = item->getBoolAttribute("quaternionRotation", false);
             if (item->hasAttribute("blend")) {
-                const auto kind = std::find(blendKindNames.begin(), blendKindNames.end(), item->getStringAttribute("blend").toStdString());
-                if (kind != blendKindNames.end()) {
-                    clip.blend.kind = static_cast<BlendKind>(kind - blendKindNames.begin());
+                const auto kind = enumNamed<BlendKind>(blendKindNames, item->getStringAttribute("blend").toStdString());
+                if (kind.has_value()) {
+                    clip.blend.kind = *kind;
                 } else {
                     notes.note("Blend this version doesn't have, made a morph", clipName);
                 }
             }
             if (item->hasAttribute("particles")) {
-                const auto named = [&](const char* attribute, const auto& names) {
-                    const auto name = item->getStringAttribute(attribute).toStdString();
-                    const auto match = std::find(names.begin(), names.end(), name);
-                    if (match == names.end()) { notes.note("Kind of particles this version doesn't have", clipName); }
-                    return match == names.end() ? std::ptrdiff_t {0} : match - names.begin();
-                };
-                clip.particles.way = static_cast<particles::Way>(named("particles", particles::wayNames));
-                clip.particles.look = static_cast<particles::Look>(named("particleLook", particles::lookNames));
+                const auto way = enumNamed<particles::Way>(particles::wayNames, item->getStringAttribute("particles").toStdString());
+                const auto look = enumNamed<particles::Look>(particles::lookNames, item->getStringAttribute("particleLook").toStdString());
+                if (!way.has_value()) { notes.note("Kind of particles this version doesn't have", clipName); }
+                if (!look.has_value()) { notes.note("Kind of particles this version doesn't have", clipName); }
+                clip.particles.way = way.value_or(particles::Way::burst);
+                clip.particles.look = look.value_or(particles::Look::dot);
                 clip.particles.from = static_cast<Id>(std::max<juce::int64>(0, item->getStringAttribute("particlesFrom").getLargeIntValue()));
                 clip.particles.drawnAs = static_cast<Id>(std::max<juce::int64>(0, item->getStringAttribute("particlesDrawnAs").getLargeIntValue()));
                 if ((clip.particles.look == particles::Look::clip) != (clip.particles.drawnAs != 0)) {
@@ -546,9 +545,9 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
                 clip.particles.seed = item->getIntAttribute("particleSeed", 1);
             }
             if (item->hasAttribute("lines")) {
-                const auto change = std::find(lineChangeNames.begin(), lineChangeNames.end(), item->getStringAttribute("lines").toStdString());
-                if (change != lineChangeNames.end()) {
-                    clip.lines = static_cast<LineChange>(change - lineChangeNames.begin());
+                const auto change = enumNamed<LineChange>(lineChangeNames, item->getStringAttribute("lines").toStdString());
+                if (change.has_value()) {
+                    clip.lines = *change;
                 } else {
                     notes.note("Way for lines to change this version doesn't have, made a cut", clipName);
                 }
@@ -818,7 +817,7 @@ juce::XmlElement Document::save(const Project& project) {
             if (osci::files::isImage(asset->extension) || texture::isSource(asset->extension)) {
                 auto* raster = item->createNewChildElement("raster");
                 const auto mode = asset->rasterSettings.mode;
-                raster->setAttribute("mode", RasterSettings::nameOf(mode));
+                raster->setAttribute("mode", RasterSettings::modeNames[static_cast<std::size_t>(mode)]);
                 if (mode == RasterSettings::Mode::sketch) { raster->setAttribute("lines", exactNumber(asset->rasterSettings.lines)); }
                 raster->setAttribute("shading", asset->rasterSettings.shading == RasterSettings::Shading::colour ? "colour" : "density");
                 raster->setAttribute("threshold", exactNumber(asset->rasterSettings.threshold));
@@ -1029,7 +1028,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
             const RasterSettings rasterDefaults;
             if (raster == nullptr) { notes.note("Image whose settings are missing, given the defaults", asset->name); }
             const auto mode = raster != nullptr ? raster->getStringAttribute("mode") : juce::String("contours");
-            const auto known = RasterSettings::modeNamed(mode.toStdString());
+            const auto known = enumNamed<RasterSettings::Mode>(RasterSettings::modeNames, mode.toStdString());
             if (!known.has_value()) { notes.note("Image trace this version doesn't have, made outlines", asset->name); }
             asset->rasterSettings.mode = known.value_or(RasterSettings::Mode::contours);
             const auto shading = raster != nullptr ? raster->getStringAttribute("shading", "density") : juce::String("density");

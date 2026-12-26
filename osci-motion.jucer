@@ -748,6 +748,8 @@
         <FILE id="MotTimeline" name="Timeline.h" compile="0" resource="0" file="Source/motion/model/Timeline.h"/>
         <FILE id="MotmodelDigesth" name="Digest.h" compile="0" resource="0"
               file="Source/motion/model/Digest.h"/>
+        <FILE id="MotmodelEnumNamesh" name="EnumNames.h" compile="0" resource="0"
+              file="Source/motion/model/EnumNames.h"/>
         <FILE id="MotmodelVec3h" name="Vec3.h" compile="0" resource="0" file="Source/motion/model/Vec3.h"/>
       </GROUP>
       <GROUP id="MotionSrcRender" name="render">

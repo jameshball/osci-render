@@ -5,6 +5,7 @@
 #include "../import/SceneBuilder.h"
 #include "../import/FbxReader.h"
 #include "../import/SceneFile.h"
+#include "../model/EnumNames.h"
 #include "../model/ProjectFile.h"
 #include "../model/LightPresets.h"
 #include "../model/ModulationGraph.h"
@@ -471,7 +472,7 @@ private:
             if (rasterKnown.failed()) { return juce::Result::fail("raster: " + rasterKnown.getErrorMessage()); }
             auto& settings = asset->rasterSettings;
             const auto mode = raster.getProperty("mode", "contours").toString();
-            const auto known = RasterSettings::modeNamed(mode.toStdString());
+            const auto known = enumNamed<RasterSettings::Mode>(RasterSettings::modeNames, mode.toStdString());
             if (!known.has_value()) { return juce::Result::fail("A raster's mode is sketch, contours, scanlines or hilbert."); }
             settings.mode = *known;
             settings.lines = number(raster, "lines", settings.lines);
@@ -507,10 +508,9 @@ private:
                 const auto blendKnown = onlyHas(blend, {"kind", "pieces"});
                 if (blendKnown.failed()) { return juce::Result::fail("blend: " + blendKnown.getErrorMessage()); }
             }
-            const auto kind = (blend.isObject() ? blend.getProperty("kind", blendKindNames[0]) : blend).toString().toStdString();
-            const auto found = std::find(blendKindNames.begin(), blendKindNames.end(), kind);
-            if (found == blendKindNames.end()) { return juce::Result::fail("A blend is morph, fade or draw."); }
-            clip.blend.kind = static_cast<BlendKind>(found - blendKindNames.begin());
+            const auto kind = enumNamed<BlendKind>(blendKindNames, (blend.isObject() ? blend.getProperty("kind", blendKindNames[0]) : blend).toString().toStdString());
+            if (!kind.has_value()) { return juce::Result::fail("A blend is morph, fade or draw."); }
+            clip.blend.kind = *kind;
             clip.blend.pieces = static_cast<int>(number(blend, "pieces", clip.blend.pieces));
             if (clip.blend.pieces < 1 || clip.blend.pieces > ClipBlend::mostPieces) { return juce::Result::fail("A morph has 1 to 200 pieces."); }
         }
@@ -520,9 +520,9 @@ private:
             if (kind == nullptr || kind->kind != GeneratorKind::particles) { return juce::Result::fail("Only the particles generator has \"particles\"."); }
             const auto particlesKnown = onlyHas(chosen, {"way", "look", "from", "seed"});
             if (particlesKnown.failed()) { return juce::Result::fail("particles: " + particlesKnown.getErrorMessage()); }
-            const auto way = std::find(particles::wayNames.begin(), particles::wayNames.end(), chosen.getProperty("way", "burst").toString().toStdString());
-            const auto look = std::find(particles::lookNames.begin(), particles::lookNames.end(), chosen.getProperty("look", "dot").toString().toStdString());
-            if (way == particles::wayNames.end()) { return juce::Result::fail("Particles burst, jet, fall or drift."); }
+            const auto way = enumNamed<particles::Way>(particles::wayNames, chosen.getProperty("way", "burst").toString().toStdString());
+            const auto look = enumNamed<particles::Look>(particles::lookNames, chosen.getProperty("look", "dot").toString().toStdString());
+            if (!way.has_value()) { return juce::Result::fail("Particles burst, jet, fall or drift."); }
             const auto before = [this](const juce::String& name) {
                 Id id = 0;
                 for (const auto& track : project.tracks) {
@@ -532,26 +532,28 @@ private:
                 }
                 return id;
             };
-            const auto* drawnAs = look == particles::lookNames.end() || *look == std::string_view("clip") ? findClip(project, before(chosen["look"].toString())) : nullptr;
-            if ((look == particles::lookNames.end() || *look == std::string_view("clip")) && (drawnAs == nullptr || !hasOwnLines(project.assets, *drawnAs))) { return juce::Result::fail("Particles are drawn as a dot, glitter, snowflake, circle or ripple, or by name as an object before this one."); }
+            // Any other word is the name of what they are drawn as.
+            const auto asObject = look.value_or(particles::Look::clip) == particles::Look::clip;
+            const auto* drawnAs = asObject ? findClip(project, before(chosen["look"].toString())) : nullptr;
+            if (asObject && (drawnAs == nullptr || !hasOwnLines(project.assets, *drawnAs))) { return juce::Result::fail("Particles are drawn as a dot, glitter, snowflake, circle or ripple, or by name as an object before this one."); }
             const auto from = chosen.getProperty("from", {}).toString();
             if (from.isNotEmpty()) {
                 clip.particles.from = before(from);
                 if (clip.particles.from == 0) { return juce::Result::fail("There is no object \"" + from + "\" before this one for particles to come out of."); }
             }
-            Document::startParticles(clip, particles::startOf(static_cast<particles::Way>(way - particles::wayNames.begin()), comesOutOfParticles(project.assets, project, clip)));
+            Document::startParticles(clip, particles::startOf(*way, comesOutOfParticles(project.assets, project, clip)));
             if (drawnAs != nullptr) {
                 Document::drawParticlesAs(clip, drawnAs->id);
             } else {
-                clip.particles.look = static_cast<particles::Look>(look - particles::lookNames.begin());
+                clip.particles.look = *look;
             }
             clip.particles.seed = static_cast<int>(number(chosen, "seed", clip.particles.seed));
         }
         if (object.hasProperty("lines")) {
-            const auto found = std::find(lineChangeNames.begin(), lineChangeNames.end(), object["lines"].toString().toStdString());
+            const auto lines = enumNamed<LineChange>(lineChangeNames, object["lines"].toString().toStdString());
             if (asset->lyrics == nullptr) { return juce::Result::fail("Only lyrics and subtitles have lines."); }
-            if (found == lineChangeNames.end()) { return juce::Result::fail("Lines cut, type, draw, morph or fade."); }
-            clip.lines = static_cast<LineChange>(found - lineChangeNames.begin());
+            if (!lines.has_value()) { return juce::Result::fail("Lines cut, type, draw, morph or fade."); }
+            clip.lines = *lines;
         }
         const auto set = setProperties(clip.properties, object, clip.duration);
         if (set.failed()) { return set; }
@@ -781,7 +783,7 @@ private:
                 keyframe.time = (*parts)[0];
                 keyframe.value = (*parts)[1];
                 if (parts->size() > 2) {
-                    const auto interpolation = interpolationNamed((*parts)[2].toString());
+                    const auto interpolation = enumNamed<Interpolation>(interpolationNames, (*parts)[2].toString().toLowerCase().toStdString());
                     if (!interpolation.has_value()) { return juce::Result::fail("Keys interpolate by hold, linear, smooth, cubic, spring or hop, not \"" + (*parts)[2].toString() + "\"."); }
                     if (*interpolation == Interpolation::hop && !keyedit::hops(name.toString().toStdString())) { return juce::Result::fail("Only position.y hops, not " + name.toString() + "."); }
                     keyframe.interpolation = *interpolation;
@@ -914,11 +916,7 @@ private:
         double time;
         const std::map<juce::String, juce::Expression>& definitions;
     };
-    static std::optional<Interpolation> interpolationNamed(const juce::String& name) {
-        const std::map<juce::String, Interpolation> names {{"hold", Interpolation::hold}, {"linear", Interpolation::linear}, {"smooth", Interpolation::smooth}, {"cubic", Interpolation::cubic}, {"spring", Interpolation::spring}, {"hop", Interpolation::hop}};
-        const auto found = names.find(name.toLowerCase());
-        return found == names.end() ? std::nullopt : std::optional(found->second);
-    }
+    static constexpr std::array<const char*, interpolationCount> interpolationNames {"hold", "linear", "smooth", "cubic", "spring", "hop"};
 
     const juce::File folder;
     Project& project;
