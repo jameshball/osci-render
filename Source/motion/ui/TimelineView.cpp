@@ -1094,16 +1094,16 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
     if (over != hoveredBlend) {
         for (const auto id : {hoveredBlend, over}) {
             const auto spot = blendInto(id);
-            if (spot.has_value()) { repaint(spot->bounds.expanded(2)); }
+            if (spot.has_value()) { repaint(spot->bounds.expanded(4, 0)); }
         }
         hoveredBlend = over;
     }
     if (blend.has_value()) {
         setHover(0, 0, event.x);
         const auto locked = processor.document.project().tracks[static_cast<std::size_t>(blend->row)].locked;
-        setMouseCursor(!locked && blendEdgeAt(*blend, event.x) != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
+        setMouseCursor(!locked && blendEdgeAt(*blend, event.getPosition()) != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
         const auto grid = processor.document.project().timeGrid();
-        setTooltip(blendName(blend->overlap) + "\n" + grid.durationLabel(blend->overlap.start, blend->overlap.end) + ". Drag either edge to change how long it takes");
+        setTooltip(blendName(blend->overlap) + "\n" + grid.durationLabel(blend->overlap.start, blend->overlap.end) + ". Drag either end to change how long it takes");
         return;
     }
     // A share's edge belongs to the clip (or group row) under the pointer.

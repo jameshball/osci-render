@@ -112,12 +112,18 @@
               resource="1" file="Resources/motion/examples/Title_card.osci-motion"/>
         <FILE id="ExPrTextAnims" name="Text_animations.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/Text_animations.osci-motion"/>
+        <FILE id="ExPrBlends" name="Blends.osci-motion" compile="0" resource="1"
+              file="Resources/motion/examples/Blends.osci-motion"/>
         <FILE id="ExPrLogoSting" name="Logo_sting.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/Logo_sting.osci-motion"/>
         <FILE id="ExPrDragonCurve" name="Dragon_curve.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/Dragon_curve.osci-motion"/>
         <FILE id="ExPrHarmonograph" name="Harmonograph.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/Harmonograph.osci-motion"/>
+        <FILE id="ExPrJellyHop" name="Jelly_hop.osci-motion" compile="0" resource="1"
+              file="Resources/motion/examples/Jelly_hop.osci-motion"/>
+        <FILE id="ExPrFireworks" name="Fireworks.osci-motion" compile="0" resource="1"
+              file="Resources/motion/examples/Fireworks.osci-motion"/>
         <FILE id="ExPrBeatCuts" name="Beat_cuts.osci-motion" compile="0" resource="1"
               file="Resources/motion/examples/Beat_cuts.osci-motion"/>
         <FILE id="ExPrSynthwave" name="Synthwave_drive.osci-motion" compile="0"

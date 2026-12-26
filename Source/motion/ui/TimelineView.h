@@ -387,8 +387,13 @@ private:
         }
         return ticks;
     }
-    // `own`: the part of it no blend covers, where its name goes.
-    void paintClip(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int index, float opacity, juce::Range<float> own) const;
+    // Where a clip blends in, and out: what is seen of it stops at their curves.
+    struct BlendEnds {
+        std::optional<juce::Rectangle<float>> in, out;
+        bool any() const { return in.has_value() || out.has_value(); }
+    };
+    // `ends`: where it blends. Its name goes where it plays by itself.
+    void paintClip(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int index, float opacity, const BlendEnds& ends) const;
     // The beam's shares, sampled every few pixels on a grid fixed in time: a
     // power of two seconds apart, so scrolling, and zooming within an octave,
     // keep what was measured. A column is measured only once something reads it.
@@ -750,15 +755,24 @@ private:
         int row = 0;
         juce::Rectangle<int> bounds;
     };
+    // The blend whose curve, or either end of it, is under the pointer. Under
+    // the curve is the second clip and above it the first, as they are drawn.
     std::optional<BlendSpot> blendAt(juce::Point<int> position) const;
+    std::optional<BlendSpot> overlapAt(juce::Point<int> position) const;
+    static bool underCurve(const BlendSpot& blend, juce::Point<int> position);
+    BlendEnds blendEnds(motion::Id clip, int row, const std::vector<motion::Track::Overlap>& overlaps) const;
+    static juce::Path seenBody(juce::Rectangle<float> bounds, const BlendEnds& ends);
+    void paintBlendShade(juce::Graphics& g, juce::Rectangle<float> bounds, const BlendEnds& ends, juce::Colour base, float opacity) const;
+    void paintBlendedOutline(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int row, const BlendEnds& ends, float opacity) const;
     std::optional<BlendSpot> blendInto(motion::Id clip) const;
     juce::Rectangle<int> blendBounds(const motion::Track::Overlap& overlap, int row) const;
-    // Which end of a blend is under the pointer: -1 its start, 1 its end.
-    static int blendEdgeAt(const BlendSpot& blend, int x);
+    // Which end of a blend is under the pointer: -1 its start, at the foot of
+    // its curve, 1 its end, at the top.
+    static int blendEdgeAt(const BlendSpot& blend, juce::Point<int> position);
     void blendDown(const BlendSpot& blend, const juce::MouseEvent& event);
     void selectBlend(motion::Id clip);
     void showBlendMenu(motion::Id clip);
-    void paintBlend(juce::Graphics& g, const BlendSpot& blend, juce::Colour base, float opacity) const;
+    void paintBlend(juce::Graphics& g, const BlendSpot& blend, const std::vector<motion::Track::Overlap>& overlaps, float opacity) const;
     juce::String blendName(const motion::Track::Overlap& overlap) const;
     // Where two clips meet end to end, near the pointer: rested on, a button
     // to blend them.

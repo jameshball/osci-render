@@ -14,6 +14,8 @@ const motion::Clip* MotionTimelineView::clipAt(juce::Point<int> position, int& r
     if (row < 0 || row >= static_cast<int>(tracks.size())) {
         return nullptr;
     }
+    const auto blend = overlapAt(position);
+    if (blend.has_value()) { return motion::findClip(processor.document.project(), underCurve(*blend, position) ? blend->overlap.to : blend->overlap.from); }
     for (const auto& clip : tracks[row].clips) {
         if (clipBounds(clip, row).contains(position)) {
             return &clip;
@@ -466,7 +468,7 @@ std::vector<MotionTimelineView::KeyRef> MotionTimelineView::clipKeysAt(const mot
     return keys;
 }
 
-void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int index, float opacity, juce::Range<float> own) const {
+void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int index, float opacity, const BlendEnds& ends) const {
     const auto& project = processor.document.project();
     const auto bounds = clipBounds(clip, index).toFloat().reduced(1, 3);
     const auto active = selectedClips.contains(clip.id);
@@ -478,7 +480,8 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
     g.setColour((hovered ? base.brighter(.1f) : base).withAlpha(opacity));
     g.fillRoundedRectangle(bounds, motion::style::radiusControl);
     // Where the clip is by itself: names and badges keep clear of blends.
-    const auto clear = bounds.withLeft(std::max(bounds.getX(), own.getStart())).withRight(std::max(std::max(bounds.getX(), own.getStart()), std::min(bounds.getRight(), own.getEnd())));
+    const auto clearFrom = ends.in.has_value() ? std::min(bounds.getRight(), ends.in->getRight() + 1) : bounds.getX();
+    const auto clear = bounds.withLeft(clearFrom).withRight(std::max(clearFrom, ends.out.has_value() ? ends.out->getX() - 1 : bounds.getRight()));
     const auto effects = !clip.effects.empty() && clear.getWidth() > 90;
     // A Beam other than the even 1x shows beside the name, as its effects do.
     juce::String beamBadge;
@@ -496,19 +499,20 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
     // Slipped or stretched, one of lyrics shows its name and by how much.
     const auto measured = active && (tool == Tool::slip || tool == Tool::stretch);
     const auto worded = paintClipLines(g, clip, track, bounds, hovered ? base.brighter(.1f) : base, opacity, !measured);
-    if (active) {
+    paintBlendShade(g, bounds, ends, base, opacity);
+    if (active && !ends.any()) {
         g.setColour(motion::style::accent().withAlpha(opacity));
         g.drawRoundedRectangle(bounds.reduced(.75f), motion::style::radiusControl, 1.5f);
     } else {
-        g.setColour(base.brighter(.6f).withAlpha(opacity * (hovered ? .75f : .35f)));
+        g.setColour(base.brighter(.6f).withAlpha(opacity * (hovered && !ends.any() ? .75f : .35f)));
         g.drawRoundedRectangle(bounds.reduced(.5f), motion::style::radiusControl, 1.0f);
     }
     // Too narrow for anything but its colour.
     if (bounds.getWidth() < 14) { return; }
     if ((hovered || (active && tool == Tool::ripple)) && bounds.getWidth() > 24) {
         g.setColour(active ? motion::style::accent().withAlpha(opacity) : juce::Colours::white.withAlpha(.35f * opacity));
-        g.fillRoundedRectangle(bounds.getX() + 3, bounds.getY() + 6, 2, bounds.getHeight() - 12, 1);
-        g.fillRoundedRectangle(bounds.getRight() - 5, bounds.getY() + 6, 2, bounds.getHeight() - 12, 1);
+        if (!ends.in.has_value()) { g.fillRoundedRectangle(bounds.getX() + 3, bounds.getY() + 6, 2, bounds.getHeight() - 12, 1); }
+        if (!ends.out.has_value()) { g.fillRoundedRectangle(bounds.getRight() - 5, bounds.getY() + 6, 2, bounds.getHeight() - 12, 1); }
     }
     const auto shareShown = !audio && paintBeamShare(g, clip.id, beamArea(clip, index), bounds, opacity);
     if (worded) { paintClipWords(g, clip, bounds, hovered ? base.brighter(.1f) : base, opacity, shareShown, clear.getRight() - badgesWidth); }

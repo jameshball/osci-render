@@ -214,18 +214,22 @@ void MotionTimelineView::paintRow(juce::Graphics& g, int visible) {
     for (const auto& clip : track.clips) {
         // Only clips in the repainted region: during playback, the playhead's strip.
         if (!g.clipRegionIntersects(clipBounds(clip, index))) { continue; }
-        auto own = juce::Range<float>(-1.0e7f, 1.0e7f);
-        for (const auto& overlap : overlaps) {
-            if (overlap.to == clip.id) { own.setStart(static_cast<float>(timeX(overlap.end))); }
-            if (overlap.from == clip.id) { own.setEnd(static_cast<float>(timeX(overlap.start))); }
-        }
-        paintClip(g, clip, track, index, opacity, own);
+        const auto ends = blendEnds(clip.id, index, overlaps);
+        juce::Graphics::ScopedSaveState seen(g);
+        if (ends.any()) { g.reduceClipRegion(seenBody(clipBounds(clip, index).toFloat().reduced(1, 3), ends)); }
+        paintClip(g, clip, track, index, opacity, ends);
     }
     for (const auto& overlap : overlaps) {
         const auto bounds = blendBounds(overlap, index);
         if (!g.clipRegionIntersects(bounds)) { continue; }
-        const auto* into = motion::findClip(project, overlap.to);
-        if (into != nullptr) { paintBlend(g, {overlap, index, bounds}, clipColour(*into, track), opacity); }
+        paintBlend(g, {overlap, index, bounds}, overlaps, opacity);
+    }
+    // Chosen or under the pointer, all that is seen of a clip is outlined, its
+    // curves included, over what is beside it.
+    for (const auto& clip : track.clips) {
+        if (overlaps.empty() || (clip.id != hoveredClip && !selectedClips.contains(clip.id))) { continue; }
+        const auto ends = blendEnds(clip.id, index, overlaps);
+        if (ends.any()) { paintBlendedOutline(g, clip, track, index, ends, opacity); }
     }
 }
 

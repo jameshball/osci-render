@@ -9,7 +9,48 @@ juce::Rectangle<int> MotionTimelineView::blendBounds(const motion::Track::Overla
     return {left, trackY(row), std::max(2, timeX(overlap.end) - left), trackHeight(row)};
 }
 
+// How far through a blend is over `area`, rising from its foot, where the
+// second clip begins, to its top, where the first has gone.
+static std::vector<juce::Point<float>> easeCurve(juce::Rectangle<float> area, int steps) {
+    std::vector<juce::Point<float>> points;
+    points.reserve(static_cast<std::size_t>(steps) + 1);
+    for (int step = 0; step <= steps; ++step) {
+        const auto along = static_cast<float>(step) / static_cast<float>(steps);
+        points.emplace_back(area.getX() + area.getWidth() * along, area.getBottom() - area.getHeight() * static_cast<float>(motion::easeBlend(along)));
+    }
+    return points;
+}
+
+static juce::Path pathThrough(const std::vector<juce::Point<float>>& points) {
+    juce::Path path;
+    path.startNewSubPath(points.front());
+    for (const auto& point : points) { path.lineTo(point); }
+    return path;
+}
+
+// What a clip or a blend fills of its row.
+static juce::Rectangle<float> drawnIn(juce::Rectangle<int> bounds) { return bounds.toFloat().reduced(1, 3); }
+static constexpr int curveSteps = 24;
+
 std::optional<MotionTimelineView::BlendSpot> MotionTimelineView::blendAt(juce::Point<int> position) const {
+    auto blend = overlapAt(position);
+    if (!blend.has_value()) { return std::nullopt; }
+    if (blendEdgeAt(*blend, position) != 0) { return blend; }
+    const auto curve = easeCurve(drawnIn(blend->bounds), curveSteps);
+    for (std::size_t index = 1; index < curve.size(); ++index) {
+        juce::Point<float> nearest;
+        if (juce::Line<float>(curve[index - 1], curve[index]).getDistanceFromPoint(position.toFloat(), nearest) <= 5.0f) { return blend; }
+    }
+    return std::nullopt;
+}
+
+bool MotionTimelineView::underCurve(const BlendSpot& blend, juce::Point<int> position) {
+    const auto area = drawnIn(blend.bounds);
+    const auto along = area.getWidth() > 0 ? (static_cast<float>(position.x) - area.getX()) / area.getWidth() : 1.0f;
+    return static_cast<float>(position.y) >= area.getBottom() - area.getHeight() * static_cast<float>(motion::easeBlend(along));
+}
+
+std::optional<MotionTimelineView::BlendSpot> MotionTimelineView::overlapAt(juce::Point<int> position) const {
     if (position.x < namesWidth || position.y < rulerHeight) { return std::nullopt; }
     const auto row = trackAtY(position.y);
     const auto& project = processor.document.project();
@@ -46,16 +87,19 @@ juce::String MotionTimelineView::blendName(const motion::Track::Overlap& overlap
     return from != nullptr && to != nullptr ? juce::String(from->name) + " into " + juce::String(to->name) : juce::String();
 }
 
-int MotionTimelineView::blendEdgeAt(const BlendSpot& blend, int x) {
+int MotionTimelineView::blendEdgeAt(const BlendSpot& blend, juce::Point<int> position) {
     // A narrow one keeps a middle to click.
     const auto reach = std::min(8, blend.bounds.getWidth() / 3);
-    return x < blend.bounds.getX() + reach ? -1 : x >= blend.bounds.getRight() - reach ? 1 : 0;
+    // Beside the other half of either end is a clip.
+    const auto low = position.y >= blend.bounds.getCentreY();
+    if (low && position.x < blend.bounds.getX() + reach) { return -1; }
+    return !low && position.x >= blend.bounds.getRight() - reach ? 1 : 0;
 }
 
-// Its edges are the clips' own: its start is where the second begins, its end
-// where the first stops. Anywhere else chooses it.
+// Its ends are the clips' own: its start is where the second begins, its end
+// where the first stops. Anywhere else along its curve chooses it.
 void MotionTimelineView::blendDown(const BlendSpot& blend, const juce::MouseEvent& event) {
-    const auto edge = blendEdgeAt(blend, event.x);
+    const auto edge = blendEdgeAt(blend, event.getPosition());
     const auto locked = processor.document.project().tracks[static_cast<std::size_t>(blend.row)].locked;
     const auto chosen = blend.overlap.to;
     selectBlend(chosen);
@@ -100,54 +144,126 @@ void MotionTimelineView::showBlendMenu(motion::Id clip) {
     });
 }
 
-// How far through a blend is, falling over `area` from the first to the second.
-static juce::Path easeCurve(juce::Rectangle<float> area, int steps) {
-    juce::Path curve;
-    for (int step = 0; step <= steps; ++step) {
-        const auto along = static_cast<float>(step) / static_cast<float>(steps);
-        const juce::Point<float> at(area.getX() + area.getWidth() * along, area.getY() + area.getHeight() * static_cast<float>(motion::easeBlend(along)));
-        if (step == 0) { curve.startNewSubPath(at); } else { curve.lineTo(at); }
+MotionTimelineView::BlendEnds MotionTimelineView::blendEnds(motion::Id clip, int row, const std::vector<motion::Track::Overlap>& overlaps) const {
+    BlendEnds ends;
+    for (const auto& overlap : overlaps) {
+        if (overlap.to == clip) { ends.in = drawnIn(blendBounds(overlap, row)); }
+        if (overlap.from == clip) { ends.out = drawnIn(blendBounds(overlap, row)); }
     }
-    return curve;
+    return ends;
 }
 
-// Over both clips, lighter: how far through it is, falling from the first to
-// the second, and how they blend.
-void MotionTimelineView::paintBlend(juce::Graphics& g, const BlendSpot& blend, juce::Colour base, float opacity) const {
-    const auto bounds = blend.bounds.toFloat().reduced(1, 3);
+// All that is seen of a clip: up the curve it comes in by, and down the one it
+// goes out by.
+juce::Path MotionTimelineView::seenBody(juce::Rectangle<float> bounds, const BlendEnds& ends) {
+    const auto top = bounds.getY(), foot = bounds.getBottom(), left = bounds.getX(), right = bounds.getRight();
+    const auto from = ends.in.has_value() ? ends.in->getRight() : left;
+    const auto radius = std::clamp(std::min(motion::style::radiusControl, bounds.getWidth() / 2), 0.0f, motion::style::radiusControl);
+    juce::Path body;
+    if (ends.in.has_value()) {
+        auto curve = easeCurve(*ends.in, curveSteps);
+        while (!ends.out.has_value() && curve.size() > 2 && curve.back().x > right - radius) { curve.pop_back(); }
+        body = pathThrough(curve);
+    } else {
+        body.startNewSubPath(left + radius, foot);
+        body.quadraticTo(left, foot, left, foot - radius);
+        body.lineTo(left, top + radius);
+        body.quadraticTo(left, top, left + radius, top);
+    }
+    if (ends.out.has_value()) {
+        const auto curve = easeCurve(*ends.out, curveSteps);
+        for (auto point = curve.rbegin(); point != curve.rend(); ++point) { body.lineTo(*point); }
+    } else {
+        // One that ends with its blend is rounded into its curve.
+        if (right - from >= radius || !ends.in.has_value()) { body.lineTo(right - radius, top); }
+        body.quadraticTo(right, top, right, top + radius);
+        body.lineTo(right, foot - radius);
+        body.quadraticTo(right, foot, right - radius, foot);
+    }
+    body.closeSubPath();
+    return body;
+}
+
+// A clip darkens as it goes, and is lit where it comes in, in its own colour.
+void MotionTimelineView::paintBlendShade(juce::Graphics& g, juce::Rectangle<float> bounds, const BlendEnds& ends, juce::Colour base, float opacity) const {
+    if (ends.out.has_value()) {
+        const auto shade = juce::Colour(0xff0c1113);
+        g.setGradientFill(juce::ColourGradient(shade.withAlpha(0.0f), ends.out->getX(), 0, shade.withAlpha(.62f * opacity), ends.out->getRight(), 0, false));
+        g.fillRect(*ends.out);
+    }
+    if (ends.in.has_value()) {
+        const auto light = base.withMultipliedBrightness(1.6f);
+        const auto area = ends.in->withRight(std::min(bounds.getRight(), ends.in->getRight() + 18));
+        juce::ColourGradient gradient(light.withAlpha(.75f * opacity), ends.in->getX(), 0, light.withAlpha(0.0f), ends.in->getRight() + 18, 0, false);
+        gradient.addColour(.55, light.withAlpha(.5f * opacity));
+        g.setGradientFill(gradient);
+        g.fillRect(area);
+    }
+}
+
+void MotionTimelineView::paintBlendedOutline(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int row, const BlendEnds& ends, float opacity) const {
+    const auto active = selectedClips.contains(clip.id);
+    g.setColour(active ? motion::style::accent().withAlpha(opacity) : clipColour(clip, track).brighter(.6f).withAlpha(.9f * opacity));
+    const auto inset = active ? .75f : .5f;
+    auto within = ends;
+    if (within.in.has_value()) { within.in = within.in->reduced(0, inset); }
+    if (within.out.has_value()) { within.out = within.out->reduced(0, inset); }
+    g.strokePath(seenBody(drawnIn(clipBounds(clip, row)).reduced(inset), within), juce::PathStrokeType(active ? 1.5f : 1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+// The curve between two clips, and how they blend.
+void MotionTimelineView::paintBlend(juce::Graphics& g, const BlendSpot& blend, const std::vector<motion::Track::Overlap>& overlaps, float opacity) const {
+    const auto bounds = drawnIn(blend.bounds);
     const auto& project = processor.document.project();
     const auto* into = motion::findClip(project, blend.overlap.to);
-    const auto& track = project.tracks[static_cast<std::size_t>(blend.row)];
     if (into == nullptr || bounds.getWidth() < 1) { return; }
     const auto chosen = chosenBlend == blend.overlap.to;
     const auto hovered = hoveredBlend == blend.overlap.to && !chosen;
-    // The clip's own colour, lit up: lighter alone would wash it grey.
-    const auto lit = base.withMultipliedBrightness(hovered ? 1.45f : 1.32f);
-    g.setColour(lit.withAlpha(opacity));
-    g.fillRoundedRectangle(bounds, motion::style::radiusControl);
-    const auto audio = track.kind == motion::TrackKind::audio;
-    const juce::String name = motion::blendKindLabels[static_cast<std::size_t>(audio ? motion::BlendKind::fade : into->blend.kind)];
-    const auto named = bounds.getWidth() > juce::TextLayout::getStringWidth(motion::style::caption(), name) + 14.0f && bounds.getHeight() >= 22.0f;
-    if (bounds.getWidth() >= 6) {
-        const auto top = bounds.getY() + (named ? 15.0f : 4.0f), foot = bounds.getBottom() - 4.0f;
-        const auto left = bounds.getX() + 2, right = bounds.getRight() - 2;
-        const auto curve = easeCurve(juce::Rectangle<float>::leftTopRightBottom(left, top, right, foot), 24);
-        auto under = curve;
-        under.lineTo(right, bounds.getBottom() - 2);
-        under.lineTo(left, bounds.getBottom() - 2);
-        under.closeSubPath();
-        g.setColour(juce::Colours::white.withAlpha(.10f * opacity));
-        g.fillPath(under);
-        g.setColour(juce::Colours::white.withAlpha(.6f * opacity));
-        g.strokePath(curve, juce::PathStrokeType(1.2f));
+    const auto curve = easeCurve(bounds.reduced(0, 1), curveSteps);
+    const auto colour = chosen ? motion::style::accent() : juce::Colours::white;
+    if (chosen || hovered) {
+        // Either end is a handle.
+        g.setColour(colour.withAlpha(opacity));
+        for (const auto& end : {curve.front(), curve.back()}) { g.fillEllipse(juce::Rectangle<float>(6, 6).withCentre(end)); }
+    } else if (bounds.getWidth() < 5) {
+        g.setColour(colour.withAlpha(.7f * opacity));
+    } else {
+        // It leaves the clips' edges gently.
+        juce::ColourGradient gradient(colour.withAlpha(0.0f), bounds.getX(), 0, colour.withAlpha(0.0f), bounds.getRight(), 0, false);
+        gradient.addColour(.3, colour.withAlpha(.8f * opacity));
+        gradient.addColour(.75, colour.withAlpha(.8f * opacity));
+        g.setGradientFill(gradient);
     }
-    if (named) {
-        g.setFont(motion::style::caption());
-        g.setColour(juce::Colours::white.withAlpha(.88f * std::max(opacity, .6f)));
-        g.drawText(name, bounds.withTrimmedLeft(7).withHeight(16), juce::Justification::centredLeft, false);
+    g.strokePath(pathThrough(curve), juce::PathStrokeType(chosen || hovered ? 2.0f : 1.25f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    // How much of the row the second clip fills, `x` along it.
+    const auto filled = [&](float x) { return bounds.getHeight() * static_cast<float>(motion::easeBlend((x - bounds.getX()) / bounds.getWidth())); };
+    g.setFont(motion::style::caption());
+    const auto audio = project.tracks[static_cast<std::size_t>(blend.row)].kind == motion::TrackKind::audio;
+    const juce::String kind = motion::blendKindLabels[static_cast<std::size_t>(audio ? motion::BlendKind::fade : into->blend.kind)];
+    const auto kindWidth = juce::TextLayout::getStringWidth(g.getCurrentFont(), kind);
+    // Above the curve, where it is clear of it.
+    if (filled(bounds.getX() + 6 + kindWidth) <= bounds.getHeight() - 13) {
+        g.setColour(juce::Colours::white.withAlpha(.8f * std::max(opacity, .6f)));
+        g.drawText(kind, bounds.withTrimmedLeft(6).withHeight(14), juce::Justification::centredLeft, false);
     }
-    g.setColour(chosen ? motion::style::accent().withAlpha(opacity) : lit.brighter(.55f).withAlpha(opacity * (hovered ? 1.0f : .8f)));
-    g.drawRoundedRectangle(bounds.reduced(chosen ? .75f : .5f), motion::style::radiusControl, chosen ? 1.5f : 1.0f);
+    // A clip that blends all the while it plays has its name under the curve.
+    const auto ends = blendEnds(into->id, blend.row, overlaps);
+    const auto body = drawnIn(clipBounds(*into, blend.row));
+    if ((ends.out.has_value() ? ends.out->getX() : body.getRight()) - bounds.getRight() >= 14) { return; }
+    const juce::String name(into->name);
+    const auto foot = clipKeyTimes(*into).empty() ? 2.0f : 9.0f;
+    const auto nameWidth = juce::TextLayout::getStringWidth(g.getCurrentFont(), name);
+    if (nameWidth + 6 < bounds.getWidth() && filled(bounds.getRight() - 6 - nameWidth) >= foot + 10) {
+        const auto area = bounds.withTrimmedRight(6).withTrimmedBottom(foot).removeFromBottom(12);
+        // Off its beam share, which shows while it's chosen or pointed at.
+        if (selectedClips.contains(into->id) || hoveredClip == into->id) {
+            const auto base = clipColour(*into, project.tracks[static_cast<std::size_t>(blend.row)]);
+            g.setColour(base.interpolatedWith(base.withMultipliedBrightness(1.6f), .4f).withAlpha(opacity));
+            g.fillRoundedRectangle(area.withLeft(area.getRight() - nameWidth).expanded(3, 0), 3);
+        }
+        g.setColour(juce::Colours::white.withAlpha(.95f * std::max(opacity, .6f)));
+        g.drawText(name, area, juce::Justification::centredRight, false);
+    }
 }
 
 std::optional<MotionTimelineView::Join> MotionTimelineView::joinAt(juce::Point<int> position) const {
@@ -192,7 +308,7 @@ void MotionTimelineView::paintJoin(juce::Graphics& g) const {
     g.setColour(osci::Colours::text());
     g.fillRoundedRectangle(bounds, motion::style::radiusControl);
     g.setColour(osci::Colours::veryDark());
-    g.strokePath(easeCurve(bounds.reduced(4.0f, 4.5f), 12), juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath(pathThrough(easeCurve(bounds.reduced(4.0f, 4.5f), 12)), juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 // About two beats, or a second in a project that isn't in time.
