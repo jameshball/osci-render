@@ -547,6 +547,8 @@
             file="Source/motion/cli/ScopeRender.h"/>
       <FILE id="MotMotionEditorSourcescpp" name="MotionEditorSources.cpp"
             compile="1" resource="0" file="Source/motion/MotionEditorSources.cpp"/>
+      <FILE id="MotMotionEditorLivecpp" name="MotionEditorLive.cpp" compile="1"
+            resource="0" file="Source/motion/MotionEditorLive.cpp"/>
       <FILE id="MotMotionEditorScenesCpp" name="MotionEditorScenes.cpp" compile="1"
             resource="0" file="Source/motion/MotionEditorScenes.cpp"/>
       <FILE id="MotOutputChannelscpp" name="OutputChannels.cpp" compile="1"
