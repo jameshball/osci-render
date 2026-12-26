@@ -1342,11 +1342,15 @@ std::unique_ptr<Frame> cull(const PreparedComposition& composition, double time,
     for (std::size_t index = 0; index < leaving.size(); ++index) {
         if (leaving[index] != 0 && coming[index] != 0) { leaving[index] = coming[index] = 0; }
     }
-    auto first = Culler(composition, time, workspace, cancel, other, &coming).run();
-    if (first == nullptr) { return nullptr; }
-    auto second = Culler(composition, time, workspace, cancel, other, &leaving).run();
-    if (second == nullptr) { return nullptr; }
     const auto later = blending.front()->share(time) > .5;
+    const auto any = [](const std::vector<char>& side) { return std::find(side.begin(), side.end(), 1) != side.end(); };
+    // Only a side something is taken from is worked out: a line that comes
+    // from nothing, or goes to it, has one.
+    const auto culled = [&](const std::vector<char>& without, bool wanted) { return wanted ? Culler(composition, time, workspace, cancel, other, &without).run() : std::make_unique<Frame>(); };
+    auto first = culled(coming, any(leaving) || !later);
+    if (first == nullptr) { return nullptr; }
+    auto second = culled(leaving, any(coming) || later);
+    if (second == nullptr) { return nullptr; }
     auto frame = std::make_unique<Frame>();
     const auto merge = [&](std::vector<Frame::Entry> Frame::* list) {
         auto& into = (*frame).*list;
