@@ -57,7 +57,7 @@ inline Heights heightsFrom(const sound::Spectrum& spectrum, const std::vector<fl
     made.levels.assign(made.frames * Heights::pitches, 0);
     ParallelWork(threads).forEach(Heights::pitches, [&](std::size_t pitch) {
         const auto frequency = Heights::lowest * std::pow(Heights::highest / Heights::lowest, static_cast<double>(pitch) / (Heights::pitches - 1));
-        const auto place = std::clamp(std::log2(frequency / 30) * 6, 0.0, static_cast<double>(sound::bandCount - 1) - 1.0e-6);
+        const auto place = std::clamp(sound::bandOf(frequency), 0.0, static_cast<double>(sound::bandCount - 1) - 1.0e-6);
         const auto band = static_cast<std::size_t>(place);
         const auto share = static_cast<float>(place - static_cast<double>(band));
         // A look long enough to hear low notes hears a drum coming: this much later is when it lands.

@@ -21,6 +21,8 @@ inline constexpr double rate = 240, analysisRate = 24000;
 inline constexpr std::size_t hop = 100, bandCount = 51;
 // Six bands to an octave, from 30 Hz.
 inline double bandFrequency(std::size_t band) { return 30 * std::pow(2.0, static_cast<double>(band) / 6); }
+// And back: which band a frequency is in, or how far between two.
+inline double bandOf(double frequency) { return std::log2(frequency / 30) * 6; }
 
 // How loud each band is at each moment, in dB: kept in 65536ths of `span`, as an
 // hour of it is 44 million.
@@ -107,7 +109,7 @@ inline std::vector<Weights> weightsFor(std::size_t size, double from, double to)
         double sum = 0;
         for (std::size_t bin = 0; bin <= size / 2; ++bin) {
             const auto frequency = static_cast<double>(bin) * analysisRate / static_cast<double>(size);
-            const auto away = std::abs(std::log2(std::max(frequency, 1.0) / 30) * 6 - static_cast<double>(band));
+            const auto away = std::abs(bandOf(std::max(frequency, 1.0)) - static_cast<double>(band));
             if (away >= 1) { continue; }
             weights.parts.emplace_back(bin, 1 - away);
             sum += 1 - away;
@@ -270,7 +272,7 @@ inline std::vector<double> rises(const Spectrum& spectrum, const Range& range) {
     for (std::size_t frame = 0; frame < spectrum.frames; ++frame) {
         for (std::size_t index = 0; index < bands.size(); ++index) {
             const auto frequency = bandFrequency(bands[index]);
-            const std::size_t lag = frequency < 180 ? 6 : frequency < 1400 ? 4 : 3;
+            const std::size_t lag = frequency < Spectrum::lows ? 6 : frequency < Spectrum::middles ? 4 : 3;
             each[index] = std::max(0.0, static_cast<double>(spectrum.at(frame, bands[index])) - (frame >= lag ? spectrum.at(frame - lag, bands[index]) : opening[index]));
         }
         std::nth_element(each.begin(), each.begin() + static_cast<std::ptrdiff_t>(middle), each.end());
