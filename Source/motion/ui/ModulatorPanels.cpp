@@ -751,12 +751,7 @@ void MotionRoutingPanel::showModulateMenu() {
         auto& document = processor.document;
         if (result == spinItem) {
             auto modulator = motion::ui::newModulator(document.project(), ModulationWaveform::saw);
-            const auto& modulators = document.project().modulators;
-            for (int number = 1;; ++number) {
-                const std::string base = property == "orbit" ? "Orbit" : property.starts_with("rotation.") ? "Spin" : "Cycle";
-                modulator.name = number == 1 ? base : base + " " + std::to_string(number);
-                if (std::none_of(modulators.begin(), modulators.end(), [&modulator](const auto& item) { return item.name == modulator.name; })) { break; }
-            }
+            modulator.name = motion::numberedName(document.project(), property == "orbit" ? "Orbit" : property.starts_with("rotation.") ? "Spin" : "Cycle", false);
             modulator.shape.tempoSync = true;
             modulator.shape.beatsPerCycle = 4;
             const motion::ModulationRoute route {0, 0, id, property, motion::Document::routeAmount(document.project(), id, property, modulator.shape), motion::ModulationMode::add};

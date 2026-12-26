@@ -140,6 +140,16 @@ std::vector<std::pair<Id, std::string>> audioTracks(const ProjectType& project) 
 template <typename ProjectType>
 bool hasSound(const ProjectType& project) { return !audioTracks(project).empty(); }
 
+// What a new modulator is called: `base`, with a number after it when others
+// have the name ("Orbit 2"), or from the first of them ("LFO 1") when `counted`.
+// `itself` is one already here that doesn't count.
+inline std::string numberedName(const Composition& composition, const std::string& base, bool counted, Id itself = 0) {
+    for (int number = 1;; ++number) {
+        const auto name = number == 1 && !counted ? base : base + " " + std::to_string(number);
+        if (std::none_of(composition.modulators.begin(), composition.modulators.end(), [&](const auto& item) { return item.id != itself && item.name == name; })) { return name; }
+    }
+}
+
 // A Music modulator whose track has gone listens to everything again. Over the
 // whole project: one inside a composition may listen to a track outside it.
 template <typename ProjectType>

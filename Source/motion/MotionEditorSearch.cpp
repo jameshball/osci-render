@@ -1945,12 +1945,7 @@ void MotionEditor::indexGoals() {
             }
             motion::Modulator modulator;
             modulator.id = document.newId();
-            const auto& existing = document.project().modulators;
-            auto unique = name;
-            for (int number = 2; std::any_of(existing.begin(), existing.end(), [&unique](const auto& item) { return juce::String(item.name) == unique; }); ++number) {
-                unique = name + " " + juce::String(number);
-            }
-            modulator.name = unique.toStdString();
+            modulator.name = motion::numberedName(document.project(), name.toStdString(), false);
             modulator.shape = shape;
             std::vector<motion::ModulationRoute> routes;
             for (const auto& each : drives) {

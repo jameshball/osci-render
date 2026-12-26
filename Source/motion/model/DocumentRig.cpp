@@ -188,10 +188,7 @@ juce::Result Document::orbitCamera(Id camera, double beats, double phase, Id& mo
     turn.shape.tempoSync = true;
     turn.shape.beatsPerCycle = beats;
     turn.shape.phase = phase - std::floor(phase);
-    for (int number = 1;; ++number) {
-        turn.name = number == 1 ? std::string("Orbit") : "Orbit " + std::to_string(number);
-        if (std::none_of(current.modulators.begin(), current.modulators.end(), [&turn](const auto& item) { return item.name == turn.name; })) { break; }
-    }
+    turn.name = numberedName(current, "Orbit", false);
     const ModulationRoute route {newId(), turn.id, camera, "orbit", halfTurn, ModulationMode::add};
     if (!turn.valid() || !route.valid()) { return juce::Result::fail("Couldn't set up the orbit."); }
     edit("Orbit camera", [turn, route](Project& updated) {

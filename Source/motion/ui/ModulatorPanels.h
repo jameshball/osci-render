@@ -152,19 +152,11 @@ inline juce::String trackListenedTo(const Project& project, const Modulation& sh
 // gently, so what it moves doesn't tremble; a hit quickly.
 inline double startingFall(MusicFollows follows) { return follows == MusicFollows::loudness ? .6 : .28; }
 
-// A new modulator of `waveform`, named for its kind and numbered past the
-// project's others ("LFO 2").
 // The name a modulator starts with, numbered after the first of it; one that
 // listens to one track is named for that.
 inline std::string startingName(const Project& project, const Modulator& modulator) {
-    const auto taken = [&](const std::string& name) { return std::any_of(project.modulators.begin(), project.modulators.end(), [&](const auto& item) { return item.id != modulator.id && item.name == name; }); };
     const auto track = trackListenedTo(project, modulator.shape);
-    const auto base = track.isNotEmpty() ? track.toStdString() : modulatorKindName(modulator).toStdString();
-    if (track.isNotEmpty() && !taken(base)) { return base; }
-    for (int number = track.isNotEmpty() ? 2 : 1;; ++number) {
-        const auto name = base + " " + std::to_string(number);
-        if (!taken(name)) { return name; }
-    }
+    return numberedName(project, (track.isNotEmpty() ? track : modulatorKindName(modulator)).toStdString(), track.isEmpty(), modulator.id);
 }
 // Whether it still has such a name, rather than one it was given.
 inline bool hasStartingName(const Project& project, const Modulator& modulator) {
@@ -173,6 +165,8 @@ inline bool hasStartingName(const Project& project, const Modulator& modulator) 
     return (track.isNotEmpty() && name == base) || (name.startsWith(base + " ") && name.substring(base.length() + 1).containsOnly("0123456789"));
 }
 
+// A new modulator of `waveform`, named for its kind and numbered past the
+// project's others ("LFO 2").
 inline Modulator newModulator(const Project& project, ModulationWaveform waveform, MusicFollows follows = MusicFollows::loudness) {
     Modulator modulator;
     modulator.shape.waveform = waveform;
@@ -322,12 +316,12 @@ private:
     motion::style::Disclosure more {"More modulator settings"};
     bool showMore = false;
     motion::ui::Chip hertz {"Hz"}, beatsChip {"Beats"};
-    // How loud the music is, or where it hits; which part of it; and what
-    // that part sounds like.
     // Which track of sound it listens to, once there is a choice.
     juce::Label listensTitle;
     juce::ComboBox listensTo;
     std::vector<std::pair<motion::Id, std::string>> listed;
+    // How loud the music is, or where it hits; which part of it; and what
+    // that part sounds like.
     motion::ui::SegmentedControl follows {"Music follows", {"Loudness", "Hits", "Steps"}};
     motion::ui::SoundPicture sound {processor};
     motion::ui::SegmentedControl band {"Soundtrack band", juce::StringArray(motion::modulationBandNames.data(), static_cast<int>(motion::modulationBandNames.size()))};
