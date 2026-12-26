@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../model/Digest.h"
 #include "../model/PreparedAudio.h"
 #include "../model/CompositionExpansion.h"
 #include "../model/PropertySpecs.h"
@@ -8,7 +9,6 @@
 #include "../model/SoundHits.h"
 #include "ClipBlends.h"
 #include <atomic>
-#include <bit>
 
 namespace motion {
 // Built with each prepared composition, off the audio thread. Sampling owns no
@@ -62,35 +62,29 @@ public:
     // The same for two that sound the same: which sounds, when, and how loud,
     // so what was heard in one needn't be heard again in the next.
     std::uint64_t fingerprint() const {
-        std::uint64_t result = 14695981039346656037ull;
-        const auto add = [&result](auto... values) {
-            for (const auto value : {static_cast<double>(values)...}) {
-                result = (result ^ std::bit_cast<std::uint64_t>(value == 0 ? 0.0 : value)) * 1099511628211ull;
-                result ^= result >> 29;
-            }
-        };
-        const auto addClock = [&add](const ClipTiming& clock) {
-            add(clock.start, clock.end(), clock.offset, clock.rate);
+        Digest digest;
+        const auto addClock = [&digest](const ClipTiming& clock) {
+            digest.add(clock.start, clock.end(), clock.offset, clock.rate);
             if (!clock.warp.has_value()) { return; }
             // In beats: as it falls all the way along, whatever the tempo does.
-            add(clock.warp->inputOffset, clock.warp->inputScale, clock.warp->startBeat, clock.warp->secondsPerBeat);
-            for (int step = 0; step <= 256; ++step) { add(clock.localTime(clock.start + clock.duration() * step / 256)); }
+            digest.add(clock.warp->inputOffset, clock.warp->inputScale, clock.warp->startBeat, clock.warp->secondsPerBeat);
+            for (int step = 0; step <= 256; ++step) { digest.add(clock.localTime(clock.start + clock.duration() * step / 256)); }
         };
-        const auto addCurve = [&add](const Curve& curve) {
-            add(curve.base, curve.keyframes().size());
-            for (const auto& key : curve.keyframes()) { add(key.time, key.value, static_cast<int>(key.interpolation), key.incomingSlope, key.outgoingSlope, key.incomingInfluence, key.outgoingInfluence, key.wobble, key.settle, key.height); }
+        const auto addCurve = [&digest](const Curve& curve) {
+            digest.add(curve.base, curve.keyframes().size());
+            for (const auto& key : curve.keyframes()) { digest.add(key.time, key.value, static_cast<int>(key.interpolation), key.incomingSlope, key.outgoingSlope, key.incomingInfluence, key.outgoingInfluence, key.wobble, key.settle, key.height); }
         };
         for (const auto& clip : clips) {
             addClock(clip.clock);
-            add(clip.audio->serial(), clip.mix.size(), clip.fades.size());
+            digest.add(clip.audio->serial(), clip.mix.size(), clip.fades.size());
             for (const auto& stage : clip.mix) {
                 addClock(stage.clock);
                 addCurve(stage.gain);
                 addCurve(stage.pan);
             }
-            for (const auto& fade : clip.fades) { add(fade.start, fade.end, fade.in ? 1 : 0); }
+            for (const auto& fade : clip.fades) { digest.add(fade.start, fade.end, fade.in ? 1 : 0); }
         }
-        return result;
+        return digest.value();
     }
     bool silent() const { return clips.empty(); }
 
@@ -179,7 +173,7 @@ SoundtrackEnvelopes soundtrackBandEnvelopes(double duration, const Sampler& samp
             return output;
         }
     };
-    constexpr double rate = 240, analysisRate = 24000;
+    using sound::analysisRate, sound::rate;
     constexpr int perBin = static_cast<int>(analysisRate / rate), windowBins = 6;
     constexpr std::size_t bandCount = 3;
     std::array<std::array<Biquad, 2>, bandCount> filters {{

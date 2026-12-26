@@ -1,11 +1,11 @@
 #pragma once
 
+#include "../model/Digest.h"
 #include "../model/Particles.h"
 #include "../model/PreparedSource.h"
 #include "HiddenLineShapes.h"
 #include "../../../modules/osci_file_import/third_party/chinese_postman/ParallelWork.h"
 #include <atomic>
-#include <bit>
 #include <functional>
 #include <map>
 #include <memory>
@@ -259,32 +259,25 @@ struct Drawn {
 };
 
 inline std::uint64_t fingerprint(const Swarm& swarm, double until, double frameRate) {
-    std::uint64_t result = 14695981039346656037ull;
-    const auto add = [&result](double value) {
-        const auto bits = std::bit_cast<std::uint64_t>(value == 0 ? 0.0 : value);
-        result = (result ^ bits) * 1099511628211ull;
-        result ^= result >> 29;
-    };
-    const auto addAll = [&](const Vec3& value) { add(value.x); add(value.y); add(value.z); };
-    add(until);
-    add(swarm.period);
-    add(frameRate);
+    Digest digest;
+    const auto addAll = [&digest](const Vec3& value) { digest.add(value.x, value.y, value.z); };
+    digest.add(until, swarm.period, frameRate);
     if (swarm.figure != nullptr) {
         for (const auto& line : swarm.figure->lines) {
-            add(static_cast<double>(line.size()));
+            digest.add(line.size());
             for (const auto& point : line) { addAll(point); }
         }
     }
     for (const auto& numbers : swarm.numbers) {
-        for (const auto value : {numbers.trail, numbers.fade, numbers.fadeIn, numbers.endSize, numbers.twinkle, numbers.spin, numbers.beam, numbers.bounce, static_cast<double>(numbers.look), numbers.flat ? 1.0 : 0.0}) { add(value); }
+        digest.add(numbers.trail, numbers.fade, numbers.fadeIn, numbers.endSize, numbers.twinkle, numbers.spin, numbers.beam, numbers.bounce, static_cast<int>(numbers.look), numbers.flat ? 1 : 0);
         addAll(numbers.colour);
         addAll(numbers.ends);
     }
     for (const auto& flight : swarm.flights) {
-        for (const auto value : {flight.birth, flight.life, flight.id, flight.gravity, flight.air, flight.wander, flight.wanderSpeed, flight.size, flight.sized, std::isfinite(flight.lands) ? flight.lands : -1.0, static_cast<double>(flight.numbers), static_cast<double>(flight.hops.size())}) { add(value); }
+        digest.add(flight.birth, flight.life, flight.id, flight.gravity, flight.air, flight.wander, flight.wanderSpeed, flight.size, flight.sized, std::isfinite(flight.lands) ? flight.lands : -1.0, flight.numbers, flight.hops.size());
         for (const auto& value : {flight.from, flight.velocity, flight.down, flight.axes[0], flight.axes[1], flight.axes[2]}) { addAll(value); }
     }
-    return result;
+    return digest.value();
 }
 
 // The frames up to `until`, at `frameRate`; what is still in use somewhere

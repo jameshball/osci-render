@@ -2,6 +2,7 @@
 
 #include "../model/Animation.h"
 #include "../model/ClipTiming.h"
+#include "../model/Digest.h"
 #include "../model/GeneratorDrawing.h"
 #include "../model/PreparedSource.h"
 #include "../model/SoundHits.h"
@@ -10,7 +11,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <cmath>
 #include <memory>
 #include <span>
@@ -88,17 +88,17 @@ inline std::shared_ptr<const Heights> heightsOf(const std::shared_ptr<const soun
     const auto frames = spectrum->frames / static_cast<std::size_t>(sound::rate / Heights::rate);
     const auto keepsAt = [&](double time) { return static_cast<float>(std::exp(-1 / Heights::rate / std::max(.01, spec.clamp(fall.evaluate(clock.localTime(time)))))); };
     std::vector<float> keeps;
-    std::uint64_t key = 14695981039346656037ull;
-    const auto add = [&key](float value) { key = (key ^ std::bit_cast<std::uint32_t>(value)) * 1099511628211ull; };
+    Digest digest;
     const auto steady = fall.steady();
     if (steady) {
-        add(keepsAt(0));
+        digest.add(keepsAt(0));
     } else {
         for (std::size_t frame = 0; frame < frames; ++frame) {
             keeps.push_back(keepsAt(static_cast<double>(frame) / Heights::rate));
-            add(keeps.back());
+            digest.add(keeps.back());
         }
     }
+    const auto key = digest.value();
     struct Made {
         std::weak_ptr<const sound::Spectrum> from;
         std::uint64_t key = 0;
