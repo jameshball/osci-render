@@ -88,17 +88,25 @@ private:
     // is, and a kept recording is in the project first. Not if it can't be kept.
     void withRecordings(std::function<void()> then);
     juce::Component::SafePointer<osci::ComponentOverlay> recordingQuestion;
-    // Runs `then` once every import has ended.
-    void afterImporting(std::function<void()> then);
+    // Runs `then` once every import has ended, after whatever waits already,
+    // and only if the same project is still open. `kept`: it waits for a
+    // recording to be kept, and doesn't go on if it can't be.
+    struct AfterImports {
+        std::uint64_t generation = 0;
+        std::function<void()> then;
+        bool kept = false;
+    };
+    void afterImporting(std::function<void()> then, bool kept = false);
     void continueAfterImports();
-    std::function<void()> afterImports;
+    std::vector<AfterImports> afterImports;
     // Whether the app can quit at once; if not, it asks, and quits itself.
     bool mayQuit();
     // Everything asked: it quits.
     bool quitting = false;
-    // Told that what is in the Scene's editor can't be used as it is: quitting
-    // again leaves without it.
-    bool toldEditsLeft = false;
+    // When it last said that what is in the Scene's editor can't be used as it
+    // is: quitting again soon after leaves without it.
+    double toldEditsLeft = 0;
+    bool justToldEditsLeft() const { return toldEditsLeft > 0 && juce::Time::getMillisecondCounterHiRes() - toldEditsLeft < 15000; }
     // Runs `then` at once when nothing would be lost, else once the user
     // agrees to discard the unsaved changes; `doing` says what discards them.
     void afterDiscarding(const juce::String& doing, std::function<void()> then);

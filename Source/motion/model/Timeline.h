@@ -45,6 +45,17 @@ struct ClipBlend {
     bool operator==(const ClipBlend&) const = default;
 };
 
+// How a clip comes in out of nothing at its start, or goes to nothing at its
+// end: it opens out of a dot, or closes to one; brightens or dims; or is drawn
+// or rubbed out. Sound always fades. An end that blends with another clip does
+// that instead, and keeps this for when it doesn't.
+struct ClipFade {
+    // In its clip's own time base, as its duration is; 0 for none.
+    double length = 0;
+    ClipBlend how {BlendKind::fade};
+    bool operator==(const ClipFade&) const = default;
+};
+
 // How a clip of lyrics or subtitles changes from line to line: at once, a
 // letter at a time, drawn as the last is rubbed out, by moving its lines, or
 // by fading.
@@ -73,6 +84,7 @@ struct Clip {
     std::shared_ptr<const LuaClipBake> luaBake;
     // How it comes in where it overlaps the clip before it.
     ClipBlend blend;
+    ClipFade fadeIn, fadeOut;
     // Lyrics' and subtitles' only.
     LineChange lines = LineChange::cut;
     // A clip of particles' only.
@@ -140,6 +152,8 @@ struct Clip {
         // Content keeps its seconds: author it at the placement's own tempo.
         next.contentBpm = tempo.averageBpm(next.start, next.end());
         next.offset = before.offset * (next.contentBpm / 60);
+        next.fadeIn.length = tempo.beats(before.start + fadeIn.length) - next.start;
+        next.fadeOut.length = tempo.beats(before.end()) - tempo.beats(std::max(0.0, before.end() - fadeOut.length));
         // Reciprocal conversion can expand a touching interval by one ULP.
         // Move only inward, and check the actual start + duration endpoint:
         // accepting an overlap tolerance would also permit real overlaps.
@@ -168,6 +182,7 @@ struct Clip {
             && !(asset != 0 && composition != 0)
             && id != 0 && std::isfinite(start) && start >= 0.0 && std::isfinite(duration)
             && duration > 0.0 && std::isfinite(end()) && end() > start && std::isfinite(offset)
+            && std::isfinite(fadeIn.length) && fadeIn.length >= 0 && std::isfinite(fadeOut.length) && fadeOut.length >= 0
             && std::isfinite(rate) && rate > 0.0;
     }
 
@@ -220,6 +235,9 @@ struct Clip {
         right.offset = offset + (projectTime - start) * rate;
         right.start = projectTime;
         right.duration = spanUntil(projectTime, end());
+        // Each half keeps the end it has.
+        left.fadeOut = {};
+        right.fadeIn = {};
         if (!(left.duration > 0) || !(right.duration > 0)) { return std::nullopt; }
         return std::make_pair(std::move(left), std::move(right));
     }
@@ -299,6 +317,38 @@ struct Track {
             const auto& [before, from] = timings[index - 1];
             const auto& [after, to] = timings[index];
             if (before.end() - after.start > shortestBlend) { found.push_back({from, to, after.start, before.end()}); }
+        }
+        return found;
+    }
+    // Where each clip comes in out of nothing or goes to nothing, in seconds:
+    // where it doesn't blend instead, and no longer than there is room for.
+    struct Fade {
+        Id clip = 0;
+        bool in = false;
+        double start = 0, end = 0;
+        ClipBlend how;
+    };
+    std::vector<Fade> fades(const Tempo& tempo) const {
+        std::vector<Fade> found;
+        if (std::none_of(clips.begin(), clips.end(), [](const Clip& clip) { return clip.fadeIn.length > 0 || clip.fadeOut.length > 0; })) { return found; }
+        const auto blends = overlaps(tempo);
+        for (const auto& clip : clips) {
+            if (!(clip.fadeIn.length > 0 || clip.fadeOut.length > 0)) { continue; }
+            const auto timing = clip.timing(tempo);
+            auto from = timing.start, to = timing.end();
+            auto comes = clip.fadeIn.length, goes = clip.fadeOut.length;
+            if (clip.timeBase == ClipTimeBase::beats) {
+                comes = tempo.seconds(clip.start + comes) - timing.start;
+                goes = timing.end() - tempo.seconds(std::max(0.0, clip.end() - goes));
+            }
+            for (const auto& blend : blends) {
+                if (blend.to == clip.id) { from = blend.end; comes = 0; }
+                if (blend.from == clip.id) { to = blend.start; goes = 0; }
+            }
+            const auto room = std::max(0.0, to - from);
+            const auto fits = comes + goes > room ? room / (comes + goes) : 1.0;
+            if (comes * fits > shortestBlend) { found.push_back({clip.id, true, from, from + comes * fits, clip.fadeIn.how}); }
+            if (goes * fits > shortestBlend) { found.push_back({clip.id, false, to - goes * fits, to, clip.fadeOut.how}); }
         }
         return found;
     }

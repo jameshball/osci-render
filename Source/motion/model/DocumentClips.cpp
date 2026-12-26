@@ -1156,4 +1156,58 @@ juce::Result Document::setClipBlend(Id clip, ClipBlend blend) {
     }
     return juce::Result::ok();
 }
+
+juce::Result Document::fadeClip(Project& project, Id clip, bool in, double seconds, ClipBlend how) {
+    how.pieces = std::clamp(how.pieces, 1, ClipBlend::mostPieces);
+    const auto tempo = project.tempo();
+    const auto* track = findClipTrack(project, clip);
+    const auto* found = findClip(project, clip);
+    if (track == nullptr || found == nullptr) { return juce::Result::fail("The clip no longer exists."); }
+    if (track->locked) { return juce::Result::fail("Unlock the track to change how its clips come and go."); }
+    if (!std::isfinite(seconds)) { return juce::Result::fail("That isn't a length of time."); }
+    const auto timing = found->timing(tempo);
+    auto from = timing.start, to = timing.end();
+    for (const auto& blend : track->overlaps(tempo)) {
+        if (in ? blend.to == clip : blend.from == clip) { return juce::Result::fail("It blends with another clip there."); }
+        if (blend.to == clip) { from = blend.end; }
+        if (blend.from == clip) { to = blend.start; }
+    }
+    const auto fadeOver = [&](bool start, double length, ClipBlend way) {
+        ClipFade fade {length, way};
+        if (length > 0 && found->timeBase == ClipTimeBase::beats) { fade.length = std::max(0.0, start ? tempo.beats(timing.start + length) - found->start : found->end() - tempo.beats(timing.end() - length)); }
+        return fade;
+    };
+    // The other end keeps its own, as much of it as there was room for.
+    auto other = in ? found->fadeOut : found->fadeIn;
+    for (const auto& fade : track->fades(tempo)) {
+        if (fade.clip != clip || fade.in == in) { continue; }
+        (in ? to : from) = in ? fade.start : fade.end;
+        const auto fitted = fadeOver(!in, fade.end - fade.start, fade.how);
+        if (fitted.length < other.length - 1.0e-9) { other = fitted; }
+    }
+    seconds = std::clamp(seconds, 0.0, std::max(0.0, to - from));
+    const auto fade = fadeOver(in, seconds > Track::shortestBlend ? seconds : 0.0, how);
+    if ((in ? found->fadeIn : found->fadeOut) == fade) { return juce::Result::ok(); }
+    auto& changed = *changeClip(project, clip);
+    changed.fadeIn = in ? fade : other;
+    changed.fadeOut = in ? other : fade;
+    return juce::Result::ok();
+}
+
+juce::Result Document::setClipFade(Id clip, bool in, double seconds, ClipBlend how) {
+    auto candidate = project();
+    const auto made = fadeClip(candidate, clip, in, seconds, how);
+    if (made.failed()) { return made; }
+    const auto changed = std::pair(findClip(candidate, clip)->fadeIn, findClip(candidate, clip)->fadeOut);
+    const auto before = in ? findClip(project(), clip)->fadeIn : findClip(project(), clip)->fadeOut, after = in ? changed.first : changed.second;
+    if (before == after) { return juce::Result::ok(); }
+    const juce::String end(in ? "in" : "out");
+    const auto apply = [clip, changed](Project& project) { std::tie(changeClip(project, clip)->fadeIn, changeClip(project, clip)->fadeOut) = changed; };
+    if (before.length > 0 && after.length > 0 && before.how.kind == after.how.kind) {
+        editCoalesced("Change fade " + end, "fade." + end + "." + juce::String(clip), apply);
+    } else {
+        edit((!(after.length > 0) ? "Remove fade " : before.length > 0 ? "Change fade " : "Fade ") + end, apply);
+    }
+    return juce::Result::ok();
+}
 }

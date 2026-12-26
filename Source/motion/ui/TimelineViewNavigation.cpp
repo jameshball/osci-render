@@ -186,6 +186,7 @@ double MotionTimelineView::edgeSpeed(int x) const {
 
 int* MotionTimelineView::dragOrigin() {
     auto* clip = active<ClipDrag>();
+    auto* fade = active<FadeDrag>();
     auto* marker = active<MarkerDrag>();
     auto* key = active<KeyDrag>();
     auto* cameraKey = active<CameraKeyDrag>();
@@ -193,7 +194,7 @@ int* MotionTimelineView::dragOrigin() {
     auto* end = active<EndDrag>();
     auto* clips = active<ClipMarquee>();
     auto* keys = active<KeyMarquee>();
-    return clip != nullptr ? &clip->downX : marker != nullptr ? &marker->downX : key != nullptr ? &key->downX : cameraKey != nullptr ? &cameraKey->downX
+    return clip != nullptr ? &clip->downX : fade != nullptr ? &fade->downX : marker != nullptr ? &marker->downX : key != nullptr ? &key->downX : cameraKey != nullptr ? &cameraKey->downX
          : cut != nullptr ? &cut->downX : end != nullptr ? &end->downX : clips != nullptr ? &clips->start.x : keys != nullptr ? &keys->start.x : nullptr;
 }
 

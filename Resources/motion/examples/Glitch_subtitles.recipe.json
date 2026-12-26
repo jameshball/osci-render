@@ -1,0 +1,256 @@
+{
+ "name": "Glitch subtitles",
+ "description": "Subtitle files, each with its own way for one line to give way to the next, and a font and size for any word. Glitch tears the globe at every line. Open one to write your own.",
+ "picture": 2.6,
+ "duration": 25.6,
+ "fps": 60,
+ "bpm": 75,
+ "timeDisplay": "beats",
+ "beam": {
+  "intensity": 15,
+  "persistence": 0.25,
+  "glow": 0.35,
+  "afterglow": 0.4
+ },
+ "objects": [
+  {
+   "name": "Glitch",
+   "file": "Glitch_subtitles/Glitch.lrc",
+   "track": "Subtitles",
+   "start": 0,
+   "duration": 3.2,
+   "lines": "cut",
+   "typography": {
+    "align": "centre",
+    "bold": true,
+    "wrap": 10,
+    "lineSpacing": 1.05
+   },
+   "properties": {
+    "scale.x": 0.95,
+    "scale.y": 0.95,
+    "solid": 100,
+    "beam": 3
+   },
+   "effects": [
+    {
+     "type": "glitch",
+     "properties": {
+      "strength": 0,
+      "slide": 0.55,
+      "bands": 14,
+      "split": 1,
+      "rate": 15
+     }
+    }
+   ]
+  },
+  {
+   "name": "Fonts",
+   "file": "Glitch_subtitles/Fonts.lrc",
+   "track": "Subtitles",
+   "start": 3.2,
+   "duration": 4.800000000000001,
+   "lines": "cut",
+   "typography": {
+    "align": "centre",
+    "bold": false,
+    "wrap": 10,
+    "lineSpacing": 1.05
+   },
+   "properties": {
+    "scale.x": 0.95,
+    "scale.y": 0.95,
+    "solid": 100,
+    "beam": 3
+   }
+  },
+  {
+   "name": "Typed",
+   "file": "Glitch_subtitles/Typed.lrc",
+   "track": "Subtitles",
+   "start": 8.0,
+   "duration": 3.2,
+   "lines": "type",
+   "typography": {
+    "align": "centre",
+    "bold": false,
+    "wrap": 10,
+    "lineSpacing": 1.05
+   },
+   "properties": {
+    "scale.x": 0.95,
+    "scale.y": 0.95,
+    "solid": 100,
+    "beam": 3,
+    "lyrics.in": 0.7,
+    "lyrics.out": 0.3
+   }
+  },
+  {
+   "name": "Drawn",
+   "file": "Glitch_subtitles/Drawn.lrc",
+   "track": "Subtitles",
+   "start": 11.2,
+   "duration": 3.2,
+   "lines": "draw",
+   "typography": {
+    "align": "centre",
+    "bold": false,
+    "wrap": 10,
+    "lineSpacing": 1.05
+   },
+   "properties": {
+    "scale.x": 0.95,
+    "scale.y": 0.95,
+    "solid": 100,
+    "beam": 3,
+    "lyrics.in": 0.7,
+    "lyrics.out": 0.3
+   }
+  },
+  {
+   "name": "Morphed",
+   "file": "Glitch_subtitles/Morphed.lrc",
+   "track": "Subtitles",
+   "start": 14.4,
+   "duration": 4.800000000000001,
+   "lines": "morph",
+   "typography": {
+    "align": "centre",
+    "bold": true,
+    "wrap": 10,
+    "lineSpacing": 1.05
+   },
+   "properties": {
+    "scale.x": 0.95,
+    "scale.y": 0.95,
+    "solid": 100,
+    "beam": 3,
+    "lyrics.in": 0.55,
+    "lyrics.out": 0.3
+   }
+  },
+  {
+   "name": "Faded",
+   "file": "Glitch_subtitles/Faded.lrc",
+   "track": "Subtitles",
+   "start": 19.2,
+   "duration": 3.2,
+   "lines": "fade",
+   "typography": {
+    "align": "centre",
+    "bold": false,
+    "wrap": 10,
+    "lineSpacing": 1.05
+   },
+   "properties": {
+    "scale.x": 0.95,
+    "scale.y": 0.95,
+    "solid": 100,
+    "beam": 3,
+    "lyrics.in": 0.55,
+    "lyrics.out": 0.3
+   }
+  },
+  {
+   "name": "Sung",
+   "file": "Glitch_subtitles/Sung.lrc",
+   "track": "Subtitles",
+   "start": 22.4,
+   "duration": 3.2,
+   "lines": "cut",
+   "typography": {
+    "align": "centre",
+    "bold": true,
+    "wrap": 10,
+    "lineSpacing": 1.05
+   },
+   "properties": {
+    "scale.x": 0.95,
+    "scale.y": 0.95,
+    "solid": 100,
+    "beam": 3,
+    "lyrics.unsung": 25
+   }
+  },
+  {
+   "name": "Globe",
+   "generator": "sphere",
+   "properties": {
+    "rotation.x": -20,
+    "generator.radius": 1.15,
+    "generator.segments": 12,
+    "generator.rings": 8,
+    "colour.hue": 210,
+    "colour.saturation": 75,
+    "opacity": 45,
+    "position.z": -1.6
+   },
+   "effects": [
+    {
+     "type": "glitch",
+     "properties": {
+      "strength": 0,
+      "slide": 0.35,
+      "bands": 6,
+      "split": 0.6,
+      "rate": 15
+     }
+    }
+   ]
+  }
+ ],
+ "modulators": [
+  {
+   "name": "Tear",
+   "waveform": "saw",
+   "beats": 2,
+   "routes": [
+    {
+     "to": "Globe",
+     "effect": "Glitch",
+     "property": "strength",
+     "amount": -1
+    },
+    {
+     "to": "Glitch",
+     "effect": "Glitch",
+     "property": "strength",
+     "amount": -1
+    }
+   ]
+  },
+  {
+   "name": "Never the same twice",
+   "waveform": "held noise",
+   "beats": 2,
+   "routes": [
+    {
+     "to": "Glitch",
+     "effect": "Glitch",
+     "property": "bands",
+     "amount": 9
+    },
+    {
+     "to": "Globe",
+     "effect": "Glitch",
+     "property": "slide",
+     "amount": 0.3
+    }
+   ]
+  },
+  {
+   "name": "Turn",
+   "waveform": "saw",
+   "beats": 32.0,
+   "routes": [
+    {
+     "to": "Globe",
+     "property": "rotation.y",
+     "amount": 180
+    }
+   ]
+  }
+ ]
+}

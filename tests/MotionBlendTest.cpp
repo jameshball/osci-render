@@ -193,6 +193,124 @@ public:
             expect(made.document.setBlendLength(made.first, 1).failed(), "nothing blends into it");
         }
 
+        beginTest("A clip comes out of nothing and goes to nothing, for as long as there's room, where it doesn't blend");
+        {
+            Made made;
+            auto& document = made.document;
+            const auto fades = [&] { return document.project().tracks[0].fades(document.project().tempo()); };
+            expect(fades().empty());
+            expect(document.setClipFade(made.first, true, 1, {motion::BlendKind::draw}).wasOk() && document.setClipFade(made.first, false, 5, {motion::BlendKind::fade}).wasOk());
+            expect(fades().size() == 2 && fades()[0].in && nearly(fades()[0].start, 0) && nearly(fades()[0].end, 1) && nearly(fades()[1].start, 1) && nearly(fades()[1].end, 3), "as much as the other end leaves");
+            expect(document.setClipFade(made.first, true, .5, {motion::BlendKind::draw}).wasOk() && document.setClipFade(made.first, true, .75, {motion::BlendKind::draw}).wasOk());
+            expect(made.undo.undo() && nearly(fades()[0].end, 1), "changing how long is one step");
+            expect(made.undo.redo() && nearly(fades()[0].end, .75));
+
+            juce::UndoManager other;
+            motion::Document reopened(other);
+            expect(reopened.load(document.save()).wasOk());
+            expect(motion::findClip(reopened.project(), made.first)->fadeIn == motion::findClip(document.project(), made.first)->fadeIn && motion::findClip(reopened.project(), made.first)->fadeOut == motion::findClip(document.project(), made.first)->fadeOut, "saved and opened again");
+
+            // Blending there, it does that instead, and has its own back after.
+            std::vector<motion::Id> blended;
+            expect(document.blendClips({made.first, made.second}, 1, blended).wasOk());
+            expect(fades().size() == 1 && fades()[0].in);
+            expect(document.setClipFade(made.first, false, 1, {}).failed() && document.setClipFade(made.second, true, 1, {}).failed());
+            expect(document.removeBlend(made.second).wasOk() && fades().size() == 2);
+
+            // Cut in two, each half keeps the end it has.
+            expect(document.splitClip(made.first, 1.5).wasOk());
+            const auto halves = fades();
+            expect(halves.size() == 2 && halves[0].clip == made.first && halves[0].in && halves[1].clip != made.first && !halves[1].in);
+            expect(document.setClipFade(made.first, true, 0, {}).wasOk() && fades().size() == 1, "no length is none");
+        }
+
+        beginTest("Fades with no room left share what there is, and keep it when one changes");
+        {
+            Made made;
+            auto& document = made.document;
+            const auto fades = [](const motion::Document& of) { return of.project().tracks[0].fades(of.project().tempo()); };
+            document.edit("Fade", [&](motion::Project& project) {
+                auto& clip = *motion::changeClip(project, made.first);
+                clip.fadeIn.length = clip.fadeOut.length = 6;
+            });
+            expect(fades(document).size() == 2 && nearly(fades(document)[0].end, 1.5) && nearly(fades(document)[1].start, 1.5));
+            juce::UndoManager other;
+            motion::Document reopened(other);
+            expect(reopened.load(document.save()).wasOk() && nearly(motion::findClip(reopened.project(), made.first)->fadeIn.length, 6), "as they were, saved and opened again");
+            expect(document.setClipFade(made.first, true, 1, {}).wasOk());
+            expect(nearly(fades(document)[0].end, 1) && nearly(fades(document)[1].start, 1.5), "the other stays where it was");
+            expect(made.undo.undo() && nearly(fades(document)[0].end, 1.5));
+        }
+
+        beginTest("Musical clips come and go in beats");
+        {
+            // A beat that isn't exact in seconds: no fade is still none.
+            Made made;
+            for (const auto start : {1.6180339887, 1.7071067812, 1.9318516526}) {
+                made.document.edit("Musical", [&](motion::Project& project) {
+                    project.bpm = 90;
+                    auto& musical = *motion::changeClip(project, made.first);
+                    musical.timeBase = motion::ClipTimeBase::beats;
+                    musical.start = start;
+                    musical.duration = 1.3;
+                });
+                for (const auto in : {true, false}) {
+                    expect(made.document.setClipFade(made.first, in, .3, {}).wasOk() && made.document.setClipFade(made.first, in, 0, {}).wasOk());
+                    const auto* clip = motion::findClip(made.document.project(), made.first);
+                    expect(clip->valid() && clip->fadeIn.length == 0 && clip->fadeOut.length == 0);
+                }
+            }
+        }
+        {
+            motion::Track track;
+            auto clip = clipAt(1, 2, 4);
+            clip.fadeIn.length = clip.fadeOut.length = 1;
+            expect(clip.anchorToBeats(motion::Tempo(120)));
+            expect(nearly(clip.fadeIn.length, 2) && nearly(clip.fadeOut.length, 2));
+            track.clips = {clip};
+            const auto slower = track.fades(motion::Tempo(60));
+            expect(slower.size() == 2 && nearly(slower[0].start, 4) && nearly(slower[0].end, 6) && nearly(slower[1].start, 10) && nearly(slower[1].end, 12), "twice as long at half the tempo");
+        }
+
+        beginTest("Out of nothing: nothing at first, all of it once it's there");
+        {
+            for (const auto solid : {false, true}) {
+                for (const auto kind : {motion::BlendKind::morph, motion::BlendKind::fade, motion::BlendKind::draw}) {
+                    auto project = solid ? turningSolids(kind) : blending(kind);
+                    auto& clips = project.tracks.change(0).clips;
+                    clips.pop_back();
+                    clips[0].fadeIn = clips[0].fadeOut = {1, {kind}};
+                    const motion::PreparedComposition prepared(project);
+                    expectEquals(static_cast<int>(prepared.blends.size()), 2);
+                    const auto name = juce::String(motion::blendKindNames[static_cast<std::size_t>(kind)]) + (solid ? ", solid" : "");
+                    const auto whole = blendAt(prepared, .9999), leaving = blendAt(prepared, 3.0001);
+                    expect(blendAt(prepared, .001).size() < 20 && blendAt(prepared, 3.999).size() < 20, name + " starts and ends with nothing");
+                    expect(whole.size() > 100 && leaving.size() > 100 && blendAt(prepared, 2).empty(), name + " is itself in between");
+                    if (!solid) { expect(farthest(pictureOf(prepared, 0, 1), whole) < .012 && farthest(whole, pictureOf(prepared, 0, 1)) < .012, name + " is all there, where it belongs"); }
+                    if (kind == motion::BlendKind::morph) { expect(widest(blendAt(prepared, .3)) < widest(whole) * .6, name + " opens out"); }
+                    for (double time = 1.0 / 60; kind == motion::BlendKind::morph && !solid && time < 1; time += 1.0 / 60) {
+                        const auto before = blendAt(prepared, time), now = blendAt(prepared, time + 1.0 / 60);
+                        if (time > .2 && time < .97) { expect(farthest(now, before) < .12, "steady at " + juce::String(time)); }
+                    }
+                }
+            }
+        }
+
+        beginTest("A composition comes and goes with all that's in it");
+        {
+            juce::UndoManager undo;
+            motion::Document document(undo);
+            document.reset(blending(motion::BlendKind::morph));
+            const auto& clips = document.project().tracks[0].clips;
+            motion::Id instance = 0;
+            expect(document.createComposition({clips[0].id, clips[1].id}, "Inside", instance).wasOk());
+            // Over the blend inside it.
+            expect(document.setClipFade(instance, true, 3, {motion::BlendKind::fade}).wasOk());
+            const motion::PreparedComposition prepared(document.project());
+            expectEquals(static_cast<int>(prepared.blends.size()), 2);
+            expect(blendAt(prepared, .001).size() < 20 && blendAt(prepared, 2.5).size() > 100 && blendAt(prepared, 3.5).size() > 100);
+        }
+
         beginTest("A tempo change can't make clips blend that didn't");
         {
             juce::UndoManager undo;

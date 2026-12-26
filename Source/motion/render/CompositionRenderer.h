@@ -275,7 +275,7 @@ struct PreparedComposition {
             // A light and a drawing can't turn into each other: lit by a light
             // of no strength yet, the drawing would go black. Each is as it is.
             std::erase_if(turning, [&](const StageBlend& blend) {
-                if (blend.key.size() != stages.size() + 1) { return false; }
+                if (blend.key.size() != stages.size() + 1 || blend.alone()) { return false; }
                 const auto lights = [&](Id id) {
                     const auto* other = findClip(scopeOf(stages, stages.size() - 1), id);
                     const auto drawn = other != nullptr && other->composition == 0 ? findAsset(project.assets, other->asset) : nullptr;
@@ -302,7 +302,7 @@ struct PreparedComposition {
             const auto lasts = item.source != nullptr && item.source->frameCount() > 1 ? item.source->duration() : 0.0;
             constexpr double hair = 1.0e-6;
             // Its own blends, not those of what holds it.
-            const auto itsOwn = [&](const StageBlend& blend) { return blend.key.size() == stages.size() + 1; };
+            const auto itsOwn = [&](const StageBlend& blend) { return blend.key.size() == stages.size() + 1 && !blend.alone(); };
             // One that goes round and round, a short loop, goes on doing so.
             const auto loops = [&] {
                 auto from = item.start, to = item.end;
@@ -363,6 +363,7 @@ struct PreparedComposition {
                     joined.kind = blend.how.kind;
                     joined.pieces = blend.how.pieces;
                     joined.depth = blend.key.size();
+                    joined.single = blend.alone();
                     (blend.edge.in ? joined.to : joined.from).push_back(clips.size());
                     made.blendsIn = made.blendsIn || (blend.edge.in && made.start >= blend.edge.start && made.start < blend.edge.end);
                 }
@@ -462,7 +463,7 @@ struct PreparedComposition {
             }
         }, cancel);
         for (auto& [key, blend] : blendsByKey) {
-            if (blend.line || (!blend.from.empty() && !blend.to.empty())) { blends.push_back(std::move(blend)); }
+            if (blend.line || blend.single || (!blend.from.empty() && !blend.to.empty())) { blends.push_back(std::move(blend)); }
         }
         // What is inside a clip blends before the clip does.
         std::stable_sort(blends.begin(), blends.end(), [](const auto& a, const auto& b) { return a.depth > b.depth; });

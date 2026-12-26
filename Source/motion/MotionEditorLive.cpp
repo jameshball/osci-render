@@ -218,7 +218,7 @@ void MotionEditor::withRecordings(std::function<void()> then) {
     // One that has stopped is still being made into a video.
     const auto preparing = std::any_of(pendingImports.begin(), pendingImports.end(), [](const auto& task) { return task->capture; });
     if (recording.empty()) {
-        if (preparing) { afterImporting(std::move(then)); } else { then(); }
+        if (preparing) { afterImporting(std::move(then), true); } else { then(); }
         return;
     }
     const juce::Component::SafePointer<MotionEditor> owner(this);
@@ -235,7 +235,7 @@ void MotionEditor::withRecordings(std::function<void()> then) {
                     return;
                 }
             }
-            owner->afterImporting(then);
+            owner->afterImporting(then, true);
         });
     sheet->addAlternative(one ? "Discard it" : "Discard them", [owner, recording, then] {
         if (owner == nullptr) { return; }
@@ -314,7 +314,7 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
             if (std::none_of(sources.begin(), sources.end(), [&](const auto& source) { return source->liveIdentity == identity; })) { return; }
             if (result.failed()) {
                 // Whatever was waiting for it doesn't go on without it.
-                owner->afterImports = nullptr;
+                std::erase_if(owner->afterImports, [](const auto& waiting) { return waiting.kept; });
                 owner->statusBar.show(result.getErrorMessage());
                 return;
             }

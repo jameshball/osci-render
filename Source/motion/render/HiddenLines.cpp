@@ -1343,23 +1343,35 @@ std::unique_ptr<Frame> cull(const PreparedComposition& composition, double time,
     for (std::size_t index = 0; index < leaving.size(); ++index) {
         if (leaving[index] != 0 && coming[index] != 0) { leaving[index] = coming[index] = 0; }
     }
-    const auto later = blending.front()->share(time) > .5;
+    // The side of each that is the farther off, which hides nothing of the rest.
+    std::vector<char> farther(composition.clips.size(), 0);
+    bool early = false, late = false;
+    for (const auto* blend : blending) {
+        const auto over = blend->share(time) > .5;
+        (over ? late : early) = true;
+        for (const auto index : over ? blend->from : blend->to) { farther[index] = static_cast<char>(leaving[index] != 0 || coming[index] != 0); }
+    }
     const auto any = [](const std::vector<char>& side) { return std::find(side.begin(), side.end(), 1) != side.end(); };
     // Only a side something is taken from is worked out: a line that comes
     // from nothing, or goes to it, has one.
     const auto culled = [&](const std::vector<char>& without, bool wanted) { return wanted ? Culler(composition, time, workspace, cancel, other, &without).run() : std::make_unique<Frame>(); };
-    auto first = culled(coming, any(leaving) || !later);
+    auto first = culled(coming, any(leaving) || !late);
     if (first == nullptr) { return nullptr; }
-    auto second = culled(leaving, any(coming) || later);
+    auto second = culled(leaving, any(coming) || !early);
     if (second == nullptr) { return nullptr; }
+    // Blends on different sides of half way leave what neither pass has.
+    auto third = culled(farther, early && late);
+    if (third == nullptr) { return nullptr; }
+    const auto* rest = !late ? first.get() : !early ? second.get() : third.get();
     auto frame = std::make_unique<Frame>();
     const auto merge = [&](std::vector<Frame::Entry> Frame::* list) {
         auto& into = (*frame).*list;
-        for (auto& entry : (*first).*list) {
-            if (leaving[entry.clip] != 0 || !later) { into.push_back(std::move(entry)); }
-        }
-        for (auto& entry : (*second).*list) {
-            if (coming[entry.clip] != 0 || (later && leaving[entry.clip] == 0)) { into.push_back(std::move(entry)); }
+        for (auto* pass : {first.get(), second.get(), third.get()}) {
+            const auto& own = pass == first.get() ? leaving : coming;
+            for (auto& entry : (*pass).*list) {
+                const auto blends = leaving[entry.clip] != 0 || coming[entry.clip] != 0;
+                if (blends ? pass != third.get() && own[entry.clip] != 0 : pass == rest) { into.push_back(std::move(entry)); }
+            }
         }
         std::stable_sort(into.begin(), into.end(), [](const auto& a, const auto& b) { return a.clip < b.clip; });
     };

@@ -114,6 +114,8 @@
               resource="1" file="Resources/motion/examples/Text_animations.osci-motion"/>
         <FILE id="ExPrBlends" name="Blends.osci-motion" compile="0" resource="1"
               file="Resources/motion/examples/Blends.osci-motion"/>
+        <FILE id="ExPrGlitchSub" name="Glitch_subtitles.osci-motion" compile="0"
+              resource="1" file="Resources/motion/examples/Glitch_subtitles.osci-motion"/>
         <FILE id="ExPrLogoSting" name="Logo_sting.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/Logo_sting.osci-motion"/>
         <FILE id="ExPrDragonCurve" name="Dragon_curve.osci-motion" compile="0"
@@ -124,6 +126,8 @@
               file="Resources/motion/examples/Jelly_hop.osci-motion"/>
         <FILE id="ExPrFireworks" name="Fireworks.osci-motion" compile="0" resource="1"
               file="Resources/motion/examples/Fireworks.osci-motion"/>
+        <FILE id="ExPrMusicRing" name="Music_ring.osci-motion" compile="0"
+              resource="1" file="Resources/motion/examples/Music_ring.osci-motion"/>
         <FILE id="ExPrBeatCuts" name="Beat_cuts.osci-motion" compile="0" resource="1"
               file="Resources/motion/examples/Beat_cuts.osci-motion"/>
         <FILE id="ExPrSynthwave" name="Synthwave_drive.osci-motion" compile="0"
@@ -864,6 +868,8 @@
               file="Source/motion/ui/ClipTimingPanel.h"/>
         <FILE id="MotuiBlendPanelh" name="BlendPanel.h" compile="0" resource="0"
               file="Source/motion/ui/BlendPanel.h"/>
+        <FILE id="MotuiBlendCurveh" name="BlendCurve.h" compile="0" resource="0"
+              file="Source/motion/ui/BlendCurve.h"/>
         <FILE id="MotuiCompositionGizmoh" name="CompositionGizmo.h" compile="0"
               resource="0" file="Source/motion/ui/CompositionGizmo.h"/>
         <FILE id="MotuiCompositionPanelh" name="CompositionPanel.h" compile="0"
@@ -1003,6 +1009,8 @@
               resource="0" file="Source/motion/ui/TimelineViewClips.cpp"/>
         <FILE id="MotuiTimelineViewBlendscpp" name="TimelineViewBlends.cpp"
               compile="1" resource="0" file="Source/motion/ui/TimelineViewBlends.cpp"/>
+        <FILE id="MotuiTimelineViewFadescpp" name="TimelineViewFades.cpp" compile="1"
+              resource="0" file="Source/motion/ui/TimelineViewFades.cpp"/>
         <FILE id="MotuiTimelineViewKeyscpp" name="TimelineViewKeys.cpp" compile="1"
               resource="0" file="Source/motion/ui/TimelineViewKeys.cpp"/>
         <FILE id="MotuiTimelineViewLinescpp" name="TimelineViewLines.cpp" compile="1"

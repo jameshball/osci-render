@@ -94,6 +94,8 @@ inline juce::File appFFmpeg() {
 //   (objects naming the same "track" share it, one after another, and blend where they overlap: "blend" is "morph",
 //   "fade", "draw" or {"kind": "morph", "pieces": 24}; "offset" starts one that far into its
 //   source, "rate" plays it faster or slower)
+//   {"name": "Star", "generator": "star", "in": 0.5, "out": {"kind": "morph", "seconds": 1}}   (comes in out of nothing, and goes to
+//   nothing: "fade", "draw", or "morph", which opens out of a dot, in "pieces")
 //   "effects": [{"type": "vortex", "properties": {"strength": 1}, "keys": {"strength": [[0, 1], [2, 0]]}}]
 // "effects" on the recipe itself apply to everything. Several cameras, cut
 // between in time (each cut {"camera", "start", "duration"}):
@@ -410,7 +412,7 @@ private:
     }
 
     juce::Result addObject(const juce::var& object) {
-        const auto known = onlyHas(object, {"name", "generator", "file", "text", "typography", "preset", "start", "duration", "offset", "rate", "track", "blend", "lines", "particles", "group", "properties", "keys", "effects", "fractalDepth", "bake", "raster"});
+        const auto known = onlyHas(object, {"name", "generator", "file", "text", "typography", "preset", "start", "duration", "offset", "rate", "track", "blend", "in", "out", "lines", "particles", "group", "properties", "keys", "effects", "fractalDepth", "bake", "raster"});
         if (known.failed()) { return known; }
         auto asset = std::make_shared<Asset>();
         asset->id = next++;
@@ -503,16 +505,18 @@ private:
         // How it comes in where it overlaps the clip before it on its track:
         // "morph", "fade" or "draw", or {"kind": "morph", "pieces": 24}.
         if (object.hasProperty("blend")) {
-            const auto& blend = object["blend"];
-            if (blend.isObject()) {
-                const auto blendKnown = onlyHas(blend, {"kind", "pieces"});
-                if (blendKnown.failed()) { return juce::Result::fail("blend: " + blendKnown.getErrorMessage()); }
+            const auto read = blendFrom(object["blend"], "blend", {"kind", "pieces"}, clip.blend);
+            if (read.failed()) { return read; }
+        }
+        for (const auto& [name, fade] : {std::pair("in", &clip.fadeIn), std::pair("out", &clip.fadeOut)}) {
+            if (!object.hasProperty(name)) { continue; }
+            const auto& given = object[name];
+            if (given.isObject()) {
+                const auto read = blendFrom(given, name, {"kind", "seconds", "pieces"}, fade->how);
+                if (read.failed()) { return read; }
             }
-            const auto kind = enumNamed<BlendKind>(blendKindNames, (blend.isObject() ? blend.getProperty("kind", blendKindNames[0]) : blend).toString().toStdString());
-            if (!kind.has_value()) { return juce::Result::fail("A blend is morph, fade or draw."); }
-            clip.blend.kind = *kind;
-            clip.blend.pieces = static_cast<int>(number(blend, "pieces", clip.blend.pieces));
-            if (clip.blend.pieces < 1 || clip.blend.pieces > ClipBlend::mostPieces) { return juce::Result::fail("A morph has 1 to 200 pieces."); }
+            fade->length = given.isObject() ? number(given, "seconds", 1) : number(object, name, 0);
+            if (!std::isfinite(fade->length) || fade->length < 0) { return juce::Result::fail("How long a clip takes to come in or go out is 0 or more seconds."); }
         }
         if (object.hasProperty("particles")) {
             const auto& chosen = object["particles"];
@@ -684,6 +688,21 @@ private:
             project.routes.push_back(route);
         }
         project.modulators.push_back(modulator);
+        return juce::Result::ok();
+    }
+
+    // "morph", "fade" or "draw", or an object with that as its "kind" and how
+    // many "pieces".
+    static juce::Result blendFrom(const juce::var& given, const juce::String& name, std::initializer_list<const char*> fields, ClipBlend& blend) {
+        if (given.isObject()) {
+            const auto known = onlyHas(given, fields);
+            if (known.failed()) { return juce::Result::fail(name + ": " + known.getErrorMessage()); }
+        }
+        const auto kind = enumNamed<BlendKind>(blendKindNames, (given.isObject() ? given.getProperty("kind", blendKindNames[static_cast<std::size_t>(blend.kind)]) : given).toString().toStdString());
+        if (!kind.has_value()) { return juce::Result::fail("\"" + name + "\" is by morph, fade or draw."); }
+        blend.kind = *kind;
+        blend.pieces = static_cast<int>(number(given, "pieces", blend.pieces));
+        if (blend.pieces < 1 || blend.pieces > ClipBlend::mostPieces) { return juce::Result::fail("A morph has 1 to 200 pieces."); }
         return juce::Result::ok();
     }
 

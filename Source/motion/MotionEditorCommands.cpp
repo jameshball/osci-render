@@ -120,7 +120,7 @@ void MotionEditor::registerCommands() {
     // Graph's keys, or the timeline's keys or clips. Paste needs a copy.
     const auto anySelection = [this] { return graphShown() ? curveEditor.hasSelectedKeys() : timeline.hasSelectedKeys() || timeline.hasSelectedClips(); };
     for (const auto* name : {"Cut", "Copy"}) { menus.setMenuItemEnabled(editMenu, name, anySelection); }
-    menus.setMenuItemEnabled(editMenu, "Delete", [this, anySelection] { return anySelection() || (!graphShown() && (timeline.hasPickedRows() || timeline.selectedBlend().has_value() || selectionIsCamera())); });
+    menus.setMenuItemEnabled(editMenu, "Delete", [this, anySelection] { return anySelection() || (!graphShown() && (timeline.hasPickedRows() || timeline.selectedBlend().has_value() || timeline.selectedFade().has_value() || selectionIsCamera())); });
     menus.setMenuItemEnabled(editMenu, "Ripple delete", [this] { return !graphShown() && timeline.hasSelectedClips(); });
     menus.setMenuItemEnabled(editMenu, "Paste", [this] { return !std::holds_alternative<std::monostate>(clipboard); });
     menus.addMenuSeparator(editMenu);
@@ -143,6 +143,11 @@ void MotionEditor::registerCommands() {
     });
     addCommand(clipMenu, "Blend clips", juce::KeyPress(), {}, [this] { timeline.blendSelection(); });
     menus.setMenuItemEnabled(clipMenu, "Blend clips", [this] { return timeline.canBlendSelection(); });
+    for (const auto in : {true, false}) {
+        const juce::String name(in ? "Fade in" : "Fade out");
+        addCommand(clipMenu, name, juce::KeyPress(), {}, [this, in] { timeline.fadeSelection(in); });
+        menus.setMenuItemEnabled(clipMenu, name, [this, in] { return timeline.canFadeSelection(in); });
+    }
     addCommand(clipMenu, "Group tracks", juce::KeyPress('g', command, 0), "Cmd+G", [this] { timeline.groupSelectedTracks(); });
     addCommand(clipMenu, "Ungroup", juce::KeyPress('g', command | juce::ModifierKeys::shiftModifier, 0), "Cmd+Shift+G", [this] { timeline.ungroupSelected(); });
     // After Effects' Pre-compose keys; Final Cut's and CapCut's Alt+G works too.

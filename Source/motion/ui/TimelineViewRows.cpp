@@ -211,25 +211,32 @@ void MotionTimelineView::paintRow(juce::Graphics& g, int visible) {
     const auto opacity = !motion::trackIsAudible(project, tracks[static_cast<std::size_t>(index)]) ? 0.38f : 1.0f;
     const auto& track = tracks[static_cast<std::size_t>(index)];
     const auto overlaps = track.overlaps(project.tempo());
+    const auto fades = track.fades(project.tempo());
     for (const auto& clip : track.clips) {
         // Only clips in the repainted region: during playback, the playhead's strip.
         if (!g.clipRegionIntersects(clipBounds(clip, index))) { continue; }
-        const auto ends = blendEnds(clip.id, index, overlaps);
+        const auto ends = blendEnds(clip.id, index, overlaps, fades);
+        const auto body = clipBounds(clip, index).toFloat().reduced(1, 3);
+        if (ends.comes || ends.goes) { paintFadeGhost(g, body, ends, clipColour(clip, track), opacity); }
         juce::Graphics::ScopedSaveState seen(g);
-        if (ends.any()) { g.reduceClipRegion(seenBody(clipBounds(clip, index).toFloat().reduced(1, 3), ends)); }
+        if (ends.any()) { g.reduceClipRegion(seenBody(body, ends)); }
         paintClip(g, clip, track, index, opacity, ends);
     }
     for (const auto& overlap : overlaps) {
         const auto bounds = blendBounds(overlap, index);
         if (!g.clipRegionIntersects(bounds)) { continue; }
-        paintBlend(g, {overlap, index, bounds}, overlaps, opacity);
+        paintBlend(g, {overlap, index, bounds}, overlaps, fades, opacity);
+    }
+    for (const auto& fade : fades) {
+        if (g.clipRegionIntersects(fadeBounds(fade, index).expanded(4, 0))) { paintFade(g, fade, index, opacity); }
     }
     // Chosen or under the pointer, all that is seen of a clip is outlined, its
     // curves included, over what is beside it.
     for (const auto& clip : track.clips) {
-        if (overlaps.empty() || (clip.id != hoveredClip && !selectedClips.contains(clip.id))) { continue; }
-        const auto ends = blendEnds(clip.id, index, overlaps);
+        if (clip.id != hoveredClip && !selectedClips.contains(clip.id)) { continue; }
+        const auto ends = blendEnds(clip.id, index, overlaps, fades);
         if (ends.any()) { paintBlendedOutline(g, clip, track, index, ends, opacity); }
+        paintFadeDots(g, clip, track, index, ends);
     }
 }
 

@@ -283,6 +283,13 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
             if (clip.quaternionRotation) { item->setAttribute("quaternionRotation", true); }
             if (clip.blend.kind != ClipBlend {}.kind) { item->setAttribute("blend", blendKindNames[static_cast<std::size_t>(clip.blend.kind)]); }
             if (clip.blend.pieces != ClipBlend {}.pieces) { item->setAttribute("blendPieces", clip.blend.pieces); }
+            for (const auto& [name, fade] : {std::pair("fadeIn", &clip.fadeIn), std::pair("fadeOut", &clip.fadeOut)}) {
+                if (!(fade->length > 0)) { continue; }
+                const juce::String of(name);
+                item->setAttribute(of, exactNumber(fade->length));
+                if (fade->how.kind != ClipFade {}.how.kind) { item->setAttribute(of + "Kind", blendKindNames[static_cast<std::size_t>(fade->how.kind)]); }
+                if (fade->how.pieces != ClipBlend {}.pieces) { item->setAttribute(of + "Pieces", fade->how.pieces); }
+            }
             if (clip.particles != ParticleChoice {}) {
                 item->setAttribute("particles", particles::wayNames[static_cast<std::size_t>(clip.particles.way)]);
                 item->setAttribute("particleLook", particles::lookNames[static_cast<std::size_t>(clip.particles.look)]);
@@ -521,14 +528,13 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
             clip.rate = item->getDoubleAttribute("rate", 1);
             clip.spatialPath = item->getBoolAttribute("spatialPath", false);
             clip.quaternionRotation = item->getBoolAttribute("quaternionRotation", false);
-            if (item->hasAttribute("blend")) {
-                const auto kind = enumNamed<BlendKind>(blendKindNames, item->getStringAttribute("blend").toStdString());
-                if (kind.has_value()) {
-                    clip.blend.kind = *kind;
-                } else {
-                    notes.note("Blend this version doesn't have, made a morph", clipName);
-                }
-            }
+            const auto readKind = [&](const juce::String& attribute, BlendKind& kind, const char* unknown) {
+                if (!item->hasAttribute(attribute)) { return; }
+                const auto named = enumNamed<BlendKind>(blendKindNames, item->getStringAttribute(attribute).toStdString());
+                if (!named.has_value()) { notes.note(unknown, clipName); }
+                kind = named.value_or(kind);
+            };
+            readKind("blend", clip.blend.kind, "Blend this version doesn't have, made a morph");
             if (item->hasAttribute("particles")) {
                 const auto way = enumNamed<particles::Way>(particles::wayNames, item->getStringAttribute("particles").toStdString());
                 const auto look = enumNamed<particles::Look>(particles::lookNames, item->getStringAttribute("particleLook").toStdString());
@@ -551,6 +557,14 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
                 } else {
                     notes.note("Way for lines to change this version doesn't have, made a cut", clipName);
                 }
+            }
+            for (const auto& [name, fade] : {std::pair("fadeIn", &clip.fadeIn), std::pair("fadeOut", &clip.fadeOut)}) {
+                const juce::String of(name);
+                if (!item->hasAttribute(of)) { continue; }
+                const auto length = item->getDoubleAttribute(of);
+                fade->length = std::isfinite(length) ? std::max(0.0, length) : 0.0;
+                fade->how.pieces = std::clamp(item->getIntAttribute(of + "Pieces", ClipBlend {}.pieces), 1, ClipBlend::mostPieces);
+                readKind(of + "Kind", fade->how.kind, "Way to come in or go out this version doesn't have, made a fade");
             }
             clip.blend.pieces = std::clamp(item->getIntAttribute("blendPieces", ClipBlend {}.pieces), 1, ClipBlend::mostPieces);
             const auto found = findAsset(assets, clip.asset);

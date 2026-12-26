@@ -11,11 +11,12 @@
 // the foot. Applying (the header's button or Cmd+Return) bakes and closes.
 class MotionLuaSourceEditor final : public juce::Component, public motion::ui::SceneEditing, private juce::CodeDocument::Listener {
 public:
-    bool edited() const override { return model.getCode() != original || !(baking.currentSettings() == originalSettings); }
+    // What couldn't be baked isn't in the project, changed since or not.
+    bool edited() const override { return failed || model.getCode() != original || !(baking.currentSettings() == originalSettings); }
     void finish() override { baking.bakeButton().triggerClick(); }
 
     MotionLuaSourceEditor(const juce::String& code, const juce::String& title, motion::BakeSettings settings, bool editing, const juce::String& preparationError)
-        : model("motion-source-draft", "Lua source", code), editor(model, editorOptions()), baking(settings), original(code), originalSettings(settings), sourceName(title), mode(editing ? "Editing" : "New Lua source") {
+        : model("motion-source-draft", "Lua source", code), editor(model, editorOptions()), baking(settings), original(code), originalSettings(settings), sourceName(title), mode(editing ? "Editing" : "New Lua source"), failed(preparationError.isNotEmpty()) {
         setName("Lua source editor");
         setWantsKeyboardFocus(true);
         cancelButton.setButtonText("Cancel");
@@ -216,6 +217,7 @@ private:
     const juce::String original;
     const motion::BakeSettings originalSettings;
     const juce::String sourceName, mode;
+    const bool failed;
     juce::Rectangle<int> titleArea, footer, strip;
     juce::Component codeFrame;
     juce::Label problem;

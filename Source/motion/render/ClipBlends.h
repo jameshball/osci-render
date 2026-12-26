@@ -41,9 +41,12 @@ struct StageBlend {
     BlendEdge edge;
     ClipBlend how;
     std::vector<Id> key;
+    // Out of nothing, or into it: no clip is 0.
+    bool alone() const { return key.back() == 0 || key[key.size() - 2] == 0; }
 };
 
-// Every blend the stages of a leaf take part in, outermost first. A blend
+// Every blend the stages of a leaf take part in, outermost first, and where
+// each comes out of nothing or goes to it. A blend
 // that started before what holds it, or ends after, keeps its own length.
 inline std::vector<StageBlend> stageBlends(const std::vector<CompositionStage>& stages) {
     std::vector<StageBlend> found;
@@ -57,6 +60,15 @@ inline std::vector<StageBlend> stageBlends(const std::vector<CompositionStage>& 
                 StageBlend blend {{stage.scopeClock.projectTime(overlap.start), stage.scopeClock.projectTime(overlap.end), in}, to->blend, path};
                 blend.key.push_back(overlap.from);
                 blend.key.push_back(overlap.to);
+                found.push_back(std::move(blend));
+            }
+        }
+        if (stage.clip->fadeIn.length > 0 || stage.clip->fadeOut.length > 0) {
+            for (const auto& fade : stage.track->fades(stage.tempo)) {
+                if (fade.clip != stage.clip->id) { continue; }
+                StageBlend blend {{stage.scopeClock.projectTime(fade.start), stage.scopeClock.projectTime(fade.end), fade.in}, fade.how, path};
+                blend.key.push_back(fade.in ? 0 : fade.clip);
+                blend.key.push_back(fade.in ? fade.clip : 0);
                 found.push_back(std::move(blend));
             }
         }
@@ -78,7 +90,9 @@ struct PreparedBlend {
     // A line of lyrics, which may come from nothing or go to it; and typed,
     // whole letters at a steady pace.
     bool line = false, letters = false;
-    bool active(double time) const { return time >= start && time < end && (line ? !from.empty() || !to.empty() : !from.empty() && !to.empty()); }
+    // A clip by itself, coming out of nothing or going to it.
+    bool single = false;
+    bool active(double time) const { return time >= start && time < end && (line || single ? !from.empty() || !to.empty() : !from.empty() && !to.empty()); }
     double share(double time) const {
         const auto progress = (time - start) / (end - start);
         return letters ? std::clamp(progress, 0.0, 1.0) : easeBlend(progress);
@@ -86,7 +100,7 @@ struct PreparedBlend {
     // Turning into nothing, or out of it. It keeps its whole share of the beam,
     // and what there is of it dims to match, so a few letters are no brighter
     // than the line they become.
-    bool alone() const { return line && (from.empty() || to.empty()); }
+    bool alone() const { return (line || single) && (from.empty() || to.empty()); }
     // A clip of either side.
     std::size_t any() const { return from.empty() ? to.front() : from.front(); }
     // What a morph is the same in all along (see BlendDrawer), kept from its

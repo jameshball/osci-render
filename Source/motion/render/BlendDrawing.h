@@ -50,6 +50,8 @@ public:
         } else if (blend.kind == BlendKind::fade) {
             for (const auto& stroke : from) { addLine(lines, stroke.points, 1 - share); }
             for (const auto& stroke : to) { addLine(lines, stroke.points, share); }
+        } else if (blend.single) {
+            open(lines, blend, from.empty() ? to : from, from.empty() ? share : 1 - share);
         } else {
             morph(lines, blend, from, to, time, share);
         }
@@ -544,6 +546,46 @@ private:
         }
         swapPairs(goes, 40, cost);
         return goes;
+    }
+
+    // A picture opening out of a dot in its middle, `share` of the way: in
+    // pieces, each setting off in its own time. A solid's lines come and go as
+    // it turns, so it opens all at once.
+    void open(Lines& lines, const PreparedBlend& blend, std::vector<Stroke> strokes, double share) const {
+        if (strokes.empty()) { return; }
+        const auto whole = turns(blend.from) || turns(blend.to);
+        Vec3 low = strokes.front().points.front().at, high = low;
+        double total = 0;
+        for (const auto& stroke : strokes) {
+            total += stroke.length();
+            for (const auto& point : stroke.points) {
+                low = {std::min(low.x, point.at.x), std::min(low.y, point.at.y), std::min(low.z, point.at.z)};
+                high = {std::max(high.x, point.at.x), std::max(high.y, point.at.y), std::max(high.z, point.at.z)};
+            }
+        }
+        const auto dot = (low + high) / 2;
+        // How long each piece takes to get where it goes, of the whole.
+        constexpr double taking = .6;
+        const auto opened = [&](std::vector<Point> points, double turn) {
+            const auto along = whole ? share : easeBlend((share - turn * (1 - taking)) / taking);
+            for (auto& point : points) { point.at = dot + (point.at - dot) * along; }
+            return points;
+        };
+        std::vector<std::vector<Point>> made;
+        if (whole || strokes.size() >= mostPieces) {
+            for (const auto& stroke : strokes) { made.push_back(opened(stroke.points, std::fmod(static_cast<double>(made.size()) * .6180339887, 1.0))); }
+        } else {
+            for (const auto& each : cuts(strokes, std::clamp(static_cast<std::size_t>(std::max(1, blend.pieces)), strokes.size(), mostPieces), 0)) {
+                made.push_back(opened(pieceOf(strokes, each).points, std::fmod(static_cast<double>(made.size()) * .6180339887, 1.0)));
+            }
+        }
+        // As bright as all of it will be, or the dot would burn.
+        double drawn = 0;
+        for (const auto& points : made) {
+            for (std::size_t index = 1; index < points.size(); ++index) { drawn += (points[index].at - points[index - 1].at).length(); }
+        }
+        const auto gain = std::min(1.0, share * 8) * (.6 + .4 * std::min(1.0, total > 0 ? drawn / total : 0.0));
+        for (const auto& points : made) { addLine(lines, points, gain); }
     }
 
     void morph(Lines& lines, const PreparedBlend& blend, std::vector<Stroke> from, std::vector<Stroke> to, double time, double share) const;

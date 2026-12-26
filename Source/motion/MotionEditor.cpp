@@ -797,7 +797,12 @@ void MotionEditor::changeListenerCallback(juce::ChangeBroadcaster* source) {
 }
 
 void MotionEditor::refreshFromDocument() {
-    if (shownBurst.has_value() && motion::findClip(processor.document.project(), shownBurst->clip) == nullptr) {
+    // Wherever in the project it is now.
+    const auto holdsBurst = [this] {
+        const auto& project = processor.document.mainProject();
+        return motion::findClip(project, shownBurst->clip) != nullptr || std::any_of(project.definitions.begin(), project.definitions.end(), [this](const auto& definition) { return motion::findClip(*definition, shownBurst->clip) != nullptr; });
+    };
+    if (shownBurst.has_value() && !holdsBurst()) {
         if (!processor.playing.load() && std::abs(processor.position.load() - shownBurst->to) < .01) { processor.seek(shownBurst->from); }
         shownBurst.reset();
     }
@@ -1102,8 +1107,10 @@ void MotionEditor::refreshInspector() {
     // A blend chosen on the timeline: how one clip becomes the next.
     const auto blend = selection == 0 ? timeline.selectedBlend() : std::nullopt;
     const auto* blendTrack = blend.has_value() ? motion::findClipTrack(processor.document.project(), blend->to) : nullptr;
-    const auto pictures = blendTrack != nullptr && blendTrack->kind == motion::TrackKind::visual;
-    blendPanel.setClip(pictures ? blend->to : 0);
+    // Or one end of a clip, coming out of nothing or going to it.
+    const auto fade = selection == 0 && !blend.has_value() ? timeline.selectedFade() : std::nullopt;
+    const auto blending = blendTrack != nullptr || fade.has_value();
+    if (fade.has_value()) { blendPanel.setEnd(fade->clip, fade->in); } else { blendPanel.setClip(blendTrack != nullptr ? blend->to : 0); }
     // A camera's rig leads its Properties where a clip's timing would. Set
     // once: a panel taken out and put back loses the keyboard.
     const auto camera = selectionIsCamera();
@@ -1111,8 +1118,8 @@ void MotionEditor::refreshInspector() {
     const auto scopeSelected = selection != 0 && selection == processor.document.project().beam.id;
     if (camera) {
         propertyInspector.setLead(&cameraRig, [this] { return cameraRig.preferredHeight(); });
-    } else if (blendTrack != nullptr) {
-        propertyInspector.setLead(pictures ? &blendPanel : nullptr, [this] { return blendPanel.preferredHeight(); });
+    } else if (blending) {
+        propertyInspector.setLead(&blendPanel, [this] { return blendPanel.preferredHeight(); });
     } else if (scopeSelected) {
         propertyInspector.setLead(nullptr, {});
     } else {
@@ -1121,7 +1128,7 @@ void MotionEditor::refreshInspector() {
     // The Scope has no effects; its fixed options follow its rows instead.
     if (scopeSelected) {
         propertyInspector.setTrail(&scopePanel, [this] { return scopePanel.preferredHeight(); }, {}, true);
-    } else if (blendTrack != nullptr) {
+    } else if (blending) {
         propertyInspector.setTrail(nullptr, {});
     } else if (selection == 0) {
         // The composition's effects, then the project's description.
@@ -1149,7 +1156,10 @@ void MotionEditor::refreshInspector() {
         owner = selection;
     }
     if (blendTrack != nullptr) {
-        heading = std::pair<juce::String, juce::String>(juce::String(motion::findClip(project, blend->from)->name) + " into " + juce::String(motion::findClip(project, blend->to)->name), pictures ? "Blend" : "Crossfade");
+        heading = std::pair<juce::String, juce::String>(juce::String(motion::findClip(project, blend->from)->name) + " into " + juce::String(motion::findClip(project, blend->to)->name), blendTrack->kind == motion::TrackKind::visual ? "Blend" : "Crossfade");
+        owner.reset();
+    } else if (fade.has_value()) {
+        heading = std::pair<juce::String, juce::String>(juce::String(motion::findClip(project, fade->clip)->name) + (fade->in ? " comes in" : " goes out"), fade->in ? "Start" : "End");
         owner.reset();
     }
     propertyInspector.setHeading(heading);

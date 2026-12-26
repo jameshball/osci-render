@@ -385,6 +385,8 @@ private:
         const auto are = [&](const std::vector<std::size_t>& clips) { return !clips.empty() && std::all_of(clips.begin(), clips.end(), [&](std::size_t each) { return composition.clips[each].particles != nullptr; }) ? 1.0 : 0.0; };
         for (const auto& blend : composition.blends) {
             if (!blend.active(time) || blend.any() != index) { continue; }
+            // Out of nothing, or into it, it is what it is all along.
+            if (blend.alone()) { return are({blend.any()}); }
             const auto share = blend.share(time);
             return are(blend.from) * (1 - share) + are(blend.to) * share;
         }

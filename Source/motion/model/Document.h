@@ -379,6 +379,10 @@ public:
     juce::Result removeBlend(Id clip);
     // How `clip` comes in where it overlaps the one before it.
     juce::Result setClipBlend(Id clip, ClipBlend blend);
+    // How a clip comes in out of nothing (`in`), or goes to nothing, over
+    // `seconds`: as much of them as it has; 0 for not at all.
+    juce::Result setClipFade(Id clip, bool in, double seconds, ClipBlend how);
+    static juce::Result fadeClip(Project& project, Id clip, bool in, double seconds, ClipBlend how);
     // How a clip of lyrics changes from line to line.
     juce::Result setLineChange(Id clip, LineChange change);
     juce::Result duplicateClip(Id sourceId, Id& duplicateId);

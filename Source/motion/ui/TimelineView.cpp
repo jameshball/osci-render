@@ -65,6 +65,7 @@ void MotionTimelineView::setSelection(motion::Id id) {
         // Picked from elsewhere (the Scene, the library): keys selected here
         // would otherwise go on being what Delete or Cut acts on.
         chosenBlend = 0;
+        chosenFade = {};
         selectedLine.reset();
         selectedKeys.clear();
         selectedClips.clear();
@@ -285,6 +286,7 @@ void MotionTimelineView::deleteSelection() {
     if (selectedLine.has_value()) { deleteSelectedLine(); return; }
     if (!selectedKeys.empty()) { deleteSelectedKeys(); return; }
     if (!selectedClips.empty()) { deleteSelectedClips(false); return; }
+    if (removeSelectedFade()) { return; }
     if (selectedBlend().has_value()) {
         const auto clip = chosenBlend;
         selectClip(0);
@@ -895,6 +897,13 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
         showBlendMenu(blend->overlap.to);
         return;
     }
+    const auto fade = fadeAt(event.getPosition());
+    if (event.mods.isPopupMenu() && fade.has_value() && fade->fade.end > fade->fade.start) {
+        const FadeRef ref {fade->fade.clip, fade->fade.in};
+        selectFade(ref);
+        showFadeMenu(ref);
+        return;
+    }
     if (event.mods.isPopupMenu()) {
         int row = 0;
         const auto* clip = clipAt(event.getPosition(), row);
@@ -928,6 +937,10 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
     }
     if (blend.has_value() && !event.mods.isShiftDown() && !event.mods.isCommandDown() && (tool == Tool::move || tool == Tool::ripple)) {
         blendDown(*blend, event);
+        return;
+    }
+    if (fade.has_value() && !event.mods.isShiftDown() && !event.mods.isCommandDown()) {
+        fadeDown(*fade, event);
         return;
     }
     if (beamDown(event)) { return; }
@@ -1099,6 +1112,7 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
         hoveredBlend = over;
     }
     if (blend.has_value()) {
+        if (hoveredFade != FadeRef {}) { hoveredFade = {}; repaint(blend->bounds.withX(0).withWidth(getWidth())); }
         setHover(0, 0, event.x);
         const auto locked = processor.document.project().tracks[static_cast<std::size_t>(blend->row)].locked;
         setMouseCursor(!locked && blendEdgeAt(*blend, event.getPosition()) != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
@@ -1106,6 +1120,7 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
         setTooltip(blendName(blend->overlap) + "\n" + grid.durationLabel(blend->overlap.start, blend->overlap.end) + ". Drag either end to change how long it takes");
         return;
     }
+    if (hoverFade(event)) { return; }
     // A share's edge belongs to the clip (or group row) under the pointer.
     const auto beamTarget = beamEdgeAt(event.getPosition());
     if (beamTarget.has_value()) {
@@ -1166,6 +1181,7 @@ void MotionTimelineView::mouseExit(const juce::MouseEvent&) {
     setHover(0, 0, beamPointer);
     hoverJoin(std::nullopt);
     if (hoveredBlend != 0) { hoveredBlend = 0; repaint(); }
+    if (hoveredFade != FadeRef {}) { hoveredFade = {}; repaint(); }
     if (addHover) { addHover = false; repaint(addCameraBounds()); }
 }
 
@@ -1224,6 +1240,7 @@ void MotionTimelineView::mouseDrag(const juce::MouseEvent& event) {
     }
     if (active<KeyDrag>() != nullptr) { dragKeys(event.x, event.mods); return; }
     if (active<LineDrag>() != nullptr) { dragLine(event.x, event.mods); return; }
+    if (active<FadeDrag>() != nullptr) { fadeDragged(event); return; }
     auto* clipMarquee = active<ClipMarquee>();
     if (clipMarquee != nullptr) {
         clipMarquee->area = juce::Rectangle<int>(clipMarquee->start, event.getPosition());
@@ -1332,6 +1349,7 @@ void MotionTimelineView::mouseDoubleClick(const juce::MouseEvent& event) {
     }
     // A blend is about both its clips: neither opens.
     if ((tool == Tool::move || tool == Tool::ripple) && blendAt(event.getPosition()).has_value()) { return; }
+    if (fadeAt(event.getPosition()).has_value()) { return; }
     int row = 0;
     const auto* clip = clipAt(event.getPosition(), row);
     if (clip != nullptr && clip->composition != 0 && onEnterComposition) { onEnterComposition(clip->id); return; }
@@ -1401,7 +1419,7 @@ bool MotionTimelineView::keyPressed(const juce::KeyPress& key) {
         repaint();
         return true;
     }
-    if ((key.getKeyCode() == juce::KeyPress::deleteKey || key.getKeyCode() == juce::KeyPress::backspaceKey) && (selectedLine.has_value() || !selectedKeys.empty() || selectedBlend().has_value())) {
+    if ((key.getKeyCode() == juce::KeyPress::deleteKey || key.getKeyCode() == juce::KeyPress::backspaceKey) && (selectedLine.has_value() || !selectedKeys.empty() || selectedBlend().has_value() || selectedFade().has_value())) {
         deleteSelection();
         return true;
     }
@@ -1458,7 +1476,7 @@ bool MotionTimelineView::keyPressed(const juce::KeyPress& key) {
 }
 
 void MotionTimelineView::cancelClipGesture() {
-    if (active<ClipDrag>() != nullptr || active<MarkerDrag>() != nullptr) {
+    if (active<ClipDrag>() != nullptr || active<FadeDrag>() != nullptr || active<MarkerDrag>() != nullptr) {
         endDocumentDrag(false);
     } else if (active<Scrub>() != nullptr) {
         gesture = {};
@@ -1475,6 +1493,9 @@ juce::String MotionTimelineView::dragLabel() const {
             // A ripple trim takes one clip; the others take every selected clip.
             if (ripple || selectedClips.size() <= 1) { return motion::clipStep(action, {drag.original.name}); }
             return motion::clipStep(action, processor.document.project(), std::vector<motion::Id>(selectedClips.begin(), selectedClips.end()));
+        } else if constexpr (std::is_same_v<Drag, FadeDrag>) {
+            const auto had = drag.end > drag.start;
+            return juce::String(!fadeOf(drag.ref).has_value() ? "Remove fade " : had ? "Change fade " : "Fade ") + (drag.ref.in ? "in" : "out");
         } else if constexpr (std::is_same_v<Drag, MarkerDrag>) {
             return "Move marker";
         } else if constexpr (std::is_same_v<Drag, KeyDrag>) {
@@ -1525,6 +1546,7 @@ bool MotionTimelineView::endDocumentDrag(bool commit) {
 void MotionTimelineView::notifySelection(motion::Id id) {
     selected = id;
     chosenBlend = 0;
+    chosenFade = {};
     const juce::ScopedValueSetter<bool> notification(notifyingSelection, true);
     if (onSelection) { onSelection(id); }
     repaint();

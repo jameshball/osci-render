@@ -35,7 +35,6 @@ void MotionEditor::closeSceneEditor() {
     }
     removeChildComponent(sceneEditor.get());
     sceneEditor.reset();
-    toldEditsLeft = false;
     assetLibrary.setEditingSource(false);
     textPreviewDue = 0;
     luaPreviewDue = 0;
@@ -59,26 +58,31 @@ bool MotionEditor::sceneEditsLeft() const {
     return editing != nullptr && editing->edited();
 }
 
-void MotionEditor::afterImporting(std::function<void()> then) {
-    afterImports = std::move(then);
+void MotionEditor::afterImporting(std::function<void()> then, bool kept) {
+    afterImports.push_back({processor.document.generation(), std::move(then), kept});
     const juce::Component::SafePointer<MotionEditor> owner(this);
     juce::Timer::callAfterDelay(100, [owner] { if (owner != nullptr) { owner->continueAfterImports(); } });
 }
 
 void MotionEditor::continueAfterImports() {
-    if (!afterImports || !pendingImports.empty()) { return; }
-    const auto then = std::exchange(afterImports, nullptr);
-    then();
+    if (afterImports.empty() || !pendingImports.empty()) { return; }
+    const auto next = std::move(afterImports.front());
+    afterImports.erase(afterImports.begin());
+    // What it does (a new project) may take this editor away.
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    if (next.generation == processor.document.generation()) { next.then(); }
+    if (owner != nullptr) { owner->continueAfterImports(); }
 }
 
 bool MotionEditor::mayQuit() {
     const auto recording = std::any_of(processor.document.mainProject().assets.begin(), processor.document.mainProject().assets.end(), [this](const auto& asset) { return liveCapturing(asset->id); })
         || std::any_of(pendingImports.begin(), pendingImports.end(), [](const auto& task) { return task->capture; });
-    if (quitting || (!recording && !sceneEditsLeft())) { return true; }
+    if (quitting || (!recording && !sceneEditsLeft() && afterImports.empty())) { return true; }
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const auto leave = [owner] {
-        if (owner == nullptr) { return; }
-        if (owner->sceneEditsLeft() && !std::exchange(owner->toldEditsLeft, true)) {
+        if (owner == nullptr || owner->quitting) { return; }
+        if (owner->sceneEditsLeft() && !owner->justToldEditsLeft()) {
+            owner->toldEditsLeft = juce::Time::getMillisecondCounterHiRes();
             owner->statusBar.show("What you're editing in the Scene can't be used as it is. Quit again to leave without it.", MotionStatusBar::Kind::warning);
             return;
         }
@@ -95,7 +99,8 @@ bool MotionEditor::mayQuit() {
 
 void MotionEditor::withSceneEdits(std::function<void()> then) {
     if (!sceneEditsLeft()) {
-        then();
+        // A save still waiting for its edits comes first.
+        if (afterImports.empty()) { then(); } else { afterImporting(std::move(then)); }
         return;
     }
     // It closes and is put in the project in calls of their own, and text and
@@ -106,7 +111,7 @@ void MotionEditor::withSceneEdits(std::function<void()> then) {
         if (owner == nullptr) { return; }
         then();
         // Not after another project has opened, nor where quitting has said so.
-        if (owner != nullptr && owner->sceneEditsLeft() && !owner->toldEditsLeft) { owner->sayEditsLeft(); }
+        if (owner != nullptr && owner->sceneEditsLeft() && !owner->justToldEditsLeft()) { owner->sayEditsLeft(); }
     });
 }
 

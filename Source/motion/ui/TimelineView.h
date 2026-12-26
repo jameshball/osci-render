@@ -141,10 +141,15 @@ public:
     // The blend chosen on the timeline: two clips that overlap on a track,
     // and when they do. None once an edit has parted them.
     std::optional<motion::Track::Overlap> selectedBlend() const;
-    std::function<void()> onBlendSelected;
+    // The end of a clip that comes out of nothing or goes to it, chosen.
+    std::optional<motion::Track::Fade> selectedFade() const;
+    std::function<void()> onBlendSelected; // or a fade
     // Blends the selected clips wherever they meet end to end.
     void blendSelection();
     bool canBlendSelection() const;
+    // Brings the selected clips in out of nothing (`in`), or takes them out.
+    void fadeSelection(bool in);
+    bool canFadeSelection(bool in) const;
     // Where a dropped file lands: the snapped time under the pointer and the
     // track there (0 for empty space); nothing outside the track area.
     std::optional<std::pair<double, motion::Id>> dropTarget(juce::Point<int> point) const;
@@ -388,8 +393,10 @@ private:
         return ticks;
     }
     // Where a clip blends in, and out: what is seen of it stops at their curves.
+    // Or where it comes out of nothing, or goes to it.
     struct BlendEnds {
         std::optional<juce::Rectangle<float>> in, out;
+        bool comes = false, goes = false;
         bool any() const { return in.has_value() || out.has_value(); }
     };
     // `ends`: where it blends. Its name goes where it plays by itself.
@@ -760,7 +767,33 @@ private:
     std::optional<BlendSpot> blendAt(juce::Point<int> position) const;
     std::optional<BlendSpot> overlapAt(juce::Point<int> position) const;
     static bool underCurve(const BlendSpot& blend, juce::Point<int> position);
-    BlendEnds blendEnds(motion::Id clip, int row, const std::vector<motion::Track::Overlap>& overlaps) const;
+    BlendEnds blendEnds(motion::Id clip, int row, const std::vector<motion::Track::Overlap>& overlaps, const std::vector<motion::Track::Fade>& fades) const;
+    // One end of a clip: its start (`in`) or its end.
+    struct FadeRef {
+        motion::Id clip = 0;
+        bool in = false;
+        bool operator==(const FadeRef&) const = default;
+    };
+    struct FadeSpot {
+        motion::Track::Fade fade;
+        int row = 0;
+        juce::Rectangle<int> bounds;
+        // On the end that is dragged to make it longer, or the dot that makes one.
+        bool handle = false;
+    };
+    juce::Rectangle<int> fadeBounds(const motion::Track::Fade& fade, int row) const;
+    std::optional<FadeSpot> fadeOf(FadeRef ref) const;
+    std::optional<FadeSpot> fadeAt(juce::Point<int> position) const;
+    static bool hasRoom(const BlendEnds& ends, juce::Rectangle<int> bounds, bool in);
+    bool hoverFade(const juce::MouseEvent& event);
+    void fadeDown(const FadeSpot& spot, const juce::MouseEvent& event);
+    void fadeDragged(const juce::MouseEvent& event);
+    void selectFade(FadeRef ref);
+    bool removeSelectedFade();
+    void showFadeMenu(FadeRef ref);
+    void paintFadeGhost(juce::Graphics& g, juce::Rectangle<float> bounds, const BlendEnds& ends, juce::Colour base, float opacity) const;
+    void paintFade(juce::Graphics& g, const motion::Track::Fade& fade, int row, float opacity) const;
+    void paintFadeDots(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int row, const BlendEnds& ends) const;
     static juce::Path seenBody(juce::Rectangle<float> bounds, const BlendEnds& ends);
     void paintBlendShade(juce::Graphics& g, juce::Rectangle<float> bounds, const BlendEnds& ends, juce::Colour base, float opacity) const;
     void paintBlendedOutline(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int row, const BlendEnds& ends, float opacity) const;
@@ -772,7 +805,9 @@ private:
     void blendDown(const BlendSpot& blend, const juce::MouseEvent& event);
     void selectBlend(motion::Id clip);
     void showBlendMenu(motion::Id clip);
-    void paintBlend(juce::Graphics& g, const BlendSpot& blend, const std::vector<motion::Track::Overlap>& overlaps, float opacity) const;
+    // How to blend (1 to 3, for pictures), and 9 to remove it.
+    static juce::PopupMenu blendKindMenu(const motion::Track& track, motion::BlendKind kind, const char* remove);
+    void paintBlend(juce::Graphics& g, const BlendSpot& blend, const std::vector<motion::Track::Overlap>& overlaps, const std::vector<motion::Track::Fade>& fades, float opacity) const;
     juce::String blendName(const motion::Track::Overlap& overlap) const;
     // Where two clips meet end to end, near the pointer: rested on, a button
     // to blend them.
@@ -788,6 +823,7 @@ private:
     void blendJoin(const Join& join);
     // The second clip of the blend chosen, and of the one under the pointer.
     motion::Id chosenBlend = 0, hoveredBlend = 0;
+    FadeRef chosenFade, hoveredFade;
     std::optional<Join> restingJoin;
     bool joinShown = false;
     juce::TimedCallback joinRest {[this] {
@@ -926,6 +962,12 @@ private:
         Mode mode = Mode::move;
         int downX = 0;
     };
+    struct FadeDrag {
+        FadeRef ref;
+        double start = 0, end = 0;
+        motion::ClipBlend how;
+        int downX = 0;
+    };
     struct MarkerDrag {
         motion::Id marker = 0;
         double originalTime = 0;
@@ -962,11 +1004,11 @@ private:
     // Middle-dragging grabs the view: time follows sideways, tracks up and down.
     struct Pan { juce::Point<int> down; double scrollTime; int scrollY; };
     // The one gesture under way, if any; starting another replaces it.
-    std::variant<std::monostate, ClipDrag, KeyDrag, LineDrag, BeamDrag, LoopDrag, EndDrag, BarDrag, HeightDrag, CutDrag, CameraKeyDrag, TrackDrag, MarkerDrag, Scrub, NamesResize, Pan, KeyMarquee, ClipMarquee> gesture;
+    std::variant<std::monostate, ClipDrag, FadeDrag, KeyDrag, LineDrag, BeamDrag, LoopDrag, EndDrag, BarDrag, HeightDrag, CutDrag, CameraKeyDrag, TrackDrag, MarkerDrag, Scrub, NamesResize, Pan, KeyMarquee, ClipMarquee> gesture;
     template <typename T> T* active() { return std::get_if<T>(&gesture); }
     template <typename T> const T* active() const { return std::get_if<T>(&gesture); }
-    // A clip or marker drag, or a scrub: what cancelClipGesture() ends.
-    bool clipGesture() const { return active<ClipDrag>() != nullptr || active<MarkerDrag>() != nullptr || active<Scrub>() != nullptr; }
+    // A clip, fade or marker drag, or a scrub: what cancelClipGesture() ends.
+    bool clipGesture() const { return active<ClipDrag>() != nullptr || active<FadeDrag>() != nullptr || active<MarkerDrag>() != nullptr || active<Scrub>() != nullptr; }
     // The clip, or group row, under the pointer: its beam share shows.
     motion::Id hoveredClip = 0;
     int hoveredEdge = -1;

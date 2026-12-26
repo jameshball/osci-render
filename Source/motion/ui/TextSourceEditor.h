@@ -15,11 +15,12 @@
 // clip's Properties.
 class MotionTextSourceEditor final : public juce::Component, public motion::ui::SceneEditing {
 public:
-    // A new text is in the project as it's typed.
-    bool edited() const override { return !creating && (text.getText() != original || !(currentSettings() == originalSettings)); }
+    // A new text is in the project as it's typed. What couldn't be prepared
+    // isn't, changed since or not.
+    bool edited() const override { return !creating && (failed || text.getText() != original || !(currentSettings() == originalSettings)); }
     void finish() override {
         if (!doneButton.isEnabled()) {
-            if (text.getText() == original && currentSettings() == originalSettings && onCancel) { onCancel(); }
+            if (!edited() && onCancel) { onCancel(); }
             return;
         }
         if (onDone) { onDone(text.getText(), currentSettings()); }
@@ -29,7 +30,7 @@ public:
     // `creating`: a new text, in the project from its first letter (as a
     // drawing is from its first stroke); Done ends the typing.
     MotionTextSourceEditor(const juce::String& initial, const juce::String& title, motion::TextSettings initialSettings, const juce::String& preparationError, bool creating = false, std::function<std::vector<juce::Range<int>>(const juce::String&)> aside = {})
-        : original(initial), originalSettings(initialSettings), creating(creating) {
+        : original(initial), originalSettings(initialSettings), creating(creating), failed(preparationError.isNotEmpty()) {
         setName("Text editor");
         setWantsKeyboardFocus(true);
         cancelButton.setButtonText("Cancel");
@@ -412,7 +413,7 @@ private:
     void changed(bool notify = true) {
         const auto content = text.getText();
         // A new text is in the project already: Done keeps whatever is there.
-        doneButton.setEnabled(content.trim().isNotEmpty() && !tooLong(content.length()) && (creating || content != original || currentSettings() != originalSettings));
+        doneButton.setEnabled(content.trim().isNotEmpty() && !tooLong(content.length()) && (creating || edited()));
         if (notify) { error.clear(); }
         refreshControls();
         if (notify) {
@@ -427,7 +428,7 @@ private:
 
     const juce::String original;
     const motion::TextSettings originalSettings;
-    const bool creating;
+    const bool creating, failed;
     juce::String error;
     juce::StringArray families;
     static constexpr int barInset = 2, footerHeight = 26;

@@ -644,6 +644,7 @@ void MotionEditor::importEnded(const std::shared_ptr<ImportState>& task) {
     juce::MessageManager::callAsync([owner] {
         if (owner == nullptr || !owner->pendingImports.empty()) { return; }
         owner->continueAfterImports();
+        if (owner == nullptr) { return; }
         if (owner->queuedSourceSettings.has_value()) {
             const auto queued = *owner->queuedSourceSettings;
             owner->queuedSourceSettings.reset();
