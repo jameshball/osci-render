@@ -545,6 +545,8 @@
             file="Source/motion/cli/PropertyReference.h"/>
       <FILE id="MotCliScope" name="ScopeRender.h" compile="0" resource="0"
             file="Source/motion/cli/ScopeRender.h"/>
+      <FILE id="MotMotionEditorSourceEditorscpp" name="MotionEditorSourceEditors.cpp"
+            compile="1" resource="0" file="Source/motion/MotionEditorSourceEditors.cpp"/>
       <FILE id="MotMotionEditorSourcescpp" name="MotionEditorSources.cpp"
             compile="1" resource="0" file="Source/motion/MotionEditorSources.cpp"/>
       <FILE id="MotMotionEditorLivecpp" name="MotionEditorLive.cpp" compile="1"
@@ -610,6 +612,8 @@
               resource="0" file="Source/motion/import/TimedTextFiles.h"/>
         <FILE id="MotimportTimedTextFilescpp" name="TimedTextFiles.cpp" compile="1"
               resource="0" file="Source/motion/import/TimedTextFiles.cpp"/>
+        <FILE id="MotimportTemporaryFileh" name="TemporaryFile.h" compile="0"
+              resource="0" file="Source/motion/import/TemporaryFile.h"/>
         <FILE id="MotimportSourceDecodingcpp" name="SourceDecoding.cpp" compile="1"
               resource="0" file="Source/motion/import/SourceDecoding.cpp"/>
         <FILE id="MotimportSourceDecodingh" name="SourceDecoding.h" compile="0"
