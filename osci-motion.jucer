@@ -929,6 +929,8 @@
               resource="0" file="Source/motion/ui/PropertyEditing.h"/>
         <FILE id="MotuiPropertyInspectorcpp" name="PropertyInspector.cpp" compile="1"
               resource="0" file="Source/motion/ui/PropertyInspector.cpp"/>
+        <FILE id="MotuiPropertyInspectorParticlescpp" name="PropertyInspectorParticles.cpp"
+              compile="1" resource="0" file="Source/motion/ui/PropertyInspectorParticles.cpp"/>
         <FILE id="MotuiFlyouth" name="Flyout.h" compile="0" resource="0" file="Source/motion/ui/Flyout.h"/>
         <FILE id="MotuiModeBarh" name="ModeBar.h" compile="0" resource="0"
               file="Source/motion/ui/ModeBar.h"/>
