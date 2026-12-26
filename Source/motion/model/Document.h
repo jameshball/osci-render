@@ -543,6 +543,11 @@ public:
     // Another way for them to come out, from a good start for it; or what each
     // is drawn as, or comes out of. A step each.
     juce::Result setParticleWay(Id clip, particles::Way way);
+    // Bursts of particles at each of the music's hits: `modulator`, a Music
+    // modulator on hits, sets how many there are. Or once, as the clip starts:
+    // what set them off is taken away, unless it moves something else too.
+    juce::Result burstWithMusic(Id clip, Modulator modulator);
+    juce::Result burstOnce(Id clip);
     juce::Result setParticleLook(Id clip, particles::Look look);
     juce::Result setParticleSource(Id clip, Id from);
     juce::Result setParticlesDrawnAs(Id clip, Id drawing);

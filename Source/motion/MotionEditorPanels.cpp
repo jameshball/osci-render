@@ -456,6 +456,7 @@ void MotionEditor::setUpProperties() {
     };
     effectStack.onModulate = [this](motion::Id id, const std::string& property) { modulate(id, property, false); };
     effectStack.onShowOwner = [this](motion::Id id) { select(id); };
+    propertyInspector.onMusicWanted = [this](motion::Id particles) { chooseMusicFor(particles); };
     propertyInspector.onRouteModulator = [this](motion::Id modulator, motion::Id target, std::vector<std::string> properties) {
         const auto result = processor.document.routeModulator(modulator, target, properties);
         if (result.failed()) { statusBar.show(result.getErrorMessage()); return; }

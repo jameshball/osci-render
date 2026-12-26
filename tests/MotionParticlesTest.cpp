@@ -448,6 +448,40 @@ public:
             expect(particles::figureOf(nothing, 0, [](motion::Vec3 at) { return at; }) == nullptr);
         }
 
+        beginTest("A burst set to follow the music makes what it needs, and going back takes it away");
+        {
+            auto project = playing({{.7, 1.0f}, {2.2, 1.0f}}, 7);
+            project.modulators.clear();
+            project.routes.clear();
+            const auto clip = project.tracks[0].clips[0].id;
+            project.tracks.change(0).clips[0].properties["particles.many"] = motion::Curve(84);
+            juce::UndoManager undo;
+            motion::Document document(undo);
+            document.reset(project);
+            const auto many = [&] { return motion::findClip(document.project(), clip)->properties.at("particles.many").base; };
+            const auto setOff = [&] { return motion::burstsSetOffBy(document.project(), *motion::findClip(document.project(), clip)).size(); };
+            motion::Modulator music;
+            music.name = "Hits 1";
+            music.shape.waveform = motion::ModulationWaveform::soundtrack;
+            music.shape.follows = motion::MusicFollows::hits;
+            expect(document.burstWithMusic(clip, music).wasOk());
+            expect(setOff() == 1 && document.project().modulators.size() == 1 && many() == 40, "a modulator on its hits, and fewer in each");
+            expect(undo.undo() && setOff() == 0 && document.project().modulators.empty() && many() == 84, "one step");
+            expect(undo.redo());
+            expect(document.burstOnce(clip).wasOk());
+            expect(setOff() == 0 && document.project().modulators.empty() && document.project().routes.empty());
+            // One that moves something else as well stays.
+            expect(undo.undo());
+            const auto shared = document.project().modulators.front().id;
+            document.edit("Route", [&](motion::Project& edited) { edited.routes.push_back({document.newId(), shared, clip, "position.y", .2, motion::ModulationMode::add}); });
+            expect(document.burstOnce(clip).wasOk());
+            expect(setOff() == 0 && document.project().modulators.size() == 1 && document.project().routes.size() == 1);
+            // How many someone chose is left alone, and only a burst can.
+            document.edit("Set", [&](motion::Project& edited) { motion::changeClip(edited, clip)->properties["particles.many"] = motion::Curve(120); });
+            expect(document.burstWithMusic(clip, music).wasOk() && many() == 120);
+            expect(document.setParticleWay(clip, particles::Way::jet).wasOk() && document.burstWithMusic(clip, music).failed());
+        }
+
         beginTest("The music sets off a burst at each hit, wherever its clip is, and louder ones are bigger");
         {
             std::vector<std::pair<double, float>> kicks;

@@ -18,6 +18,7 @@ namespace motion::ui::pictures {
 // What a surface tile shows: its lines, and faintly the ball they are on.
 struct Picture {
     juce::Path lines, context;
+    bool filled = false; // a chip's: an icon, rather than lines
 };
 
 enum class SurfaceLook { edges, outline, spiral, noise, slices, rings };

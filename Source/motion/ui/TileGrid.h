@@ -58,6 +58,17 @@ public:
         for (auto& tile : tiles) { tile->setEnabled(!locked); }
     }
     juce::Button& tile(std::size_t index) { return *tiles[index]; }
+    // A tile whose name says what it does now.
+    void rename(std::size_t index, const juce::String& name, const juce::String& tooltip) {
+        auto& tile = *tiles[index];
+        if (tile.choice.name == name && tile.choice.tooltip == tooltip) { return; }
+        tile.choice.name = name;
+        tile.choice.tooltip = tooltip;
+        tile.setTooltip(tooltip);
+        tile.setName(getName() + ": " + name);
+        tile.setTitle(tile.getName());
+        tile.repaint();
+    }
     const juce::String& nameOf(std::size_t index) const { return tiles[index]->choice.name; }
 
     // Pictures no taller than `pictureHeight`, closer to the tile's edge and
@@ -152,8 +163,12 @@ private:
                 auto area = getLocalBounds().reduced(motion::style::padding, 0);
                 const auto icon = area.removeFromLeft(static_cast<int>(motion::style::iconSmall)).toFloat().withSizeKeepingCentre(motion::style::iconSmall, motion::style::iconSmall).translated(0, down ? .5f : 0);
                 g.setColour(ink);
-                g.strokePath(choice.picture.lines, juce::PathStrokeType(1.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
-                    juce::AffineTransform::scale(icon.getWidth() * .5f).translated(icon.getCentre()));
+                const auto placed = juce::AffineTransform::scale(icon.getWidth() * .5f).translated(icon.getCentre());
+                if (choice.picture.filled) {
+                    g.fillPath(choice.picture.lines, placed);
+                } else {
+                    g.strokePath(choice.picture.lines, juce::PathStrokeType(1.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded), placed);
+                }
                 area.removeFromLeft(6);
                 if (paintsCorner()) { paintCorner(g, area.removeFromRight(28).toFloat(), juce::Justification::centredRight); }
                 g.setFont(motion::style::body());

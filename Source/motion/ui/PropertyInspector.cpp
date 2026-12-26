@@ -2,6 +2,7 @@
 #include "SourceKind.h"
 #include "../model/KeyEdit.h"
 #include "DocumentMenu.h"
+#include "ModulatorPanels.h"
 #include "../model/LightPresets.h"
 #include "../../parser/FileFormatRegistry.h"
 
@@ -634,6 +635,7 @@ void MotionPropertyInspector::build() {
     presetTiles.reset();
     lineTiles.reset();
     wayTiles.reset();
+    whenTiles.reset();
     outTiles.reset();
     lookList.reset();
     sourceList.reset();
@@ -870,6 +872,19 @@ void MotionPropertyInspector::addParticleChoices() {
         {"Drift", "Hanging about in an area", particlePicture(Way::drift)}}, 4, motion::ui::TileGrid::Look::pictures, true);
     wayTiles->setCompact(46, 0, 0);
     wayTiles->onClick = [this](std::size_t index) { processor.document.setParticleWay(target, static_cast<Way>(index)); };
+    auto note = motion::icons::path(motion::icons::Icon::note);
+    note.applyTransform(note.getTransformToScaleToFit(-.8f, -.8f, 1.6f, 1.6f, true));
+    whenTiles = std::make_unique<motion::ui::TileGrid>("Bursts", std::vector<motion::ui::TileGrid::Choice> {
+        {"Once", "As the clip starts", particlePicture(Way::burst)},
+        {"With the music", "At each of the music's hits", {note, {}, true}}}, 2, motion::ui::TileGrid::Look::chips, true);
+    whenTiles->onClick = [this](std::size_t index) {
+        if (index == 1) {
+            burstWithMusic();
+            return;
+        }
+        const auto* clip = motion::findClip(processor.document.project(), target);
+        if (clip != nullptr && !motion::burstsSetOffBy(processor.document.project(), *clip).empty()) { processor.document.burstOnce(target); }
+    };
     outTiles = std::make_unique<motion::ui::TileGrid>("Come out", std::vector<motion::ui::TileGrid::Choice> {
         {"Where each ends", "All at once, where each of those lands or goes out", particlePicture(Way::burst)},
         {"All along its way", "Steadily, along the way each of those goes", particlePicture(Way::jet)}}, 2, motion::ui::TileGrid::Look::chips, true);
@@ -889,7 +904,31 @@ void MotionPropertyInspector::addParticleChoices() {
         const auto index = sourceList->list.getSelectedItemIndex();
         if (index >= 0 && index < static_cast<int>(sources.size())) { processor.document.setParticleSource(target, sources[static_cast<std::size_t>(index)]); }
     };
-    for (auto* child : std::initializer_list<juce::Component*> {wayTiles.get(), outTiles.get(), lookList.get(), sourceList.get()}) { content.addAndMakeVisible(child); }
+    for (auto* child : std::initializer_list<juce::Component*> {wayTiles.get(), whenTiles.get(), outTiles.get(), lookList.get(), sourceList.get()}) { content.addAndMakeVisible(child); }
+}
+
+// One song: it follows that. Several tracks of sound: which. None: one is chosen first.
+void MotionPropertyInspector::burstWithMusic() {
+    const auto& document = processor.document;
+    const auto tracks = motion::audioTracks(document.project());
+    if (tracks.empty()) {
+        if (onMusicWanted) { onMusicWanted(target); }
+        return;
+    }
+    if (tracks.size() == 1) {
+        motion::ui::burstWithMusic(processor.document, target, 0);
+        return;
+    }
+    const auto* clip = motion::findClip(document.project(), target);
+    if (clip == nullptr) { return; }
+    const auto setOff = motion::burstsSetOffBy(document.project(), *clip);
+    const auto now = setOff.empty() ? std::nullopt : std::optional(setOff.front()->shape.track);
+    juce::PopupMenu menu;
+    menu.addItem(1, "All the music", true, now == motion::Id(0));
+    for (std::size_t index = 0; index < tracks.size(); ++index) { menu.addItem(static_cast<int>(index) + 2, juce::String(tracks[index].second), true, now == tracks[index].first); }
+    motion::ui::showDocumentMenu(menu, *this, document, juce::PopupMenu::Options().withTargetComponent(&whenTiles->tile(1)).withMinimumWidth(whenTiles->tile(1).getWidth()), [this, tracks, particles = target](int result) {
+        motion::ui::burstWithMusic(processor.document, particles, result == 1 ? motion::Id(0) : tracks[static_cast<std::size_t>(result) - 2].first);
+    });
 }
 
 bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& found, double time) {
@@ -908,6 +947,18 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
     };
     show(*wayTiles, !out);
     show(*outTiles, out);
+    // What sets a burst off shows here however it was connected.
+    show(*whenTiles, !out && chosen.way == Way::burst);
+    if (whenTiles->isVisible()) {
+        const auto setOff = motion::burstsSetOffBy(project, *clip);
+        const auto song = !motion::audioTracks(processor.document.project()).empty();
+        const auto listened = setOff.empty() ? juce::String() : motion::ui::trackListenedTo(processor.document.project(), setOff.front()->shape);
+        whenTiles->setState(0, setOff.empty());
+        whenTiles->setState(1, !setOff.empty());
+        whenTiles->rename(1, listened.isNotEmpty() ? "With " + listened : song ? juce::String("With the music") : juce::String(juce::CharPointer_UTF8("With the music\xe2\x80\xa6")),
+            song ? "At each of the music's hits" : "Choose some music, and burst at each of its hits");
+        whenTiles->setLocked(found.locked);
+    }
     for (std::size_t index = 0; index < motion::particles::wayNames.size(); ++index) { wayTiles->setState(index, index == static_cast<std::size_t>(chosen.way)); }
     outTiles->setState(0, chosen.way != Way::jet);
     outTiles->setState(1, chosen.way == Way::jet);
@@ -1083,7 +1134,7 @@ void MotionPropertyInspector::layoutContent() {
         noSong.setBounds(motion::style::padding, y, inner, 32);
         y += 32 + motion::style::padding;
     }
-    for (auto* tiles : {wayTiles.get(), outTiles.get()}) {
+    for (auto* tiles : {wayTiles.get(), whenTiles.get(), outTiles.get()}) {
         if (tiles == nullptr || !tiles->isVisible()) { continue; }
         const auto height = tiles->heightFor(inner);
         tiles->setBounds(motion::style::padding, y, inner, height);

@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Particles: added from Add source, each way they can come out, what they are drawn as, one coming out of another, and off a drawing's lines."""
+import json
+import math
+import struct
 import subprocess
 import time
+import wave
 
 from PIL import Image
 from jucewright_osci_browser.cli import parse_args
@@ -40,7 +44,24 @@ def lit(image):
     return sum(1 for value in image.crop((1380, 160, 2240, 1140)).convert("L").getdata() if value > 90)
 
 
+def chosen(name):
+    tree = [json.loads(command("snapshot", "--json", "--full"))]
+    while tree:
+        node = tree.pop()
+        if isinstance(node, dict):
+            if node.get("name") == name and node.get("visible", True):
+                if not node.get("checked"):
+                    raise RuntimeError(name + " should be chosen")
+                return
+            tree.extend(node.values())
+        elif isinstance(node, list):
+            tree.extend(node)
+    raise RuntimeError(name + " isn't shown")
+
+
 def add():
+    # A modulator made just before opened its own tab.
+    step("sources", "click", "--name", "Sources", "--class", "osci::TabBar::Tab", "--exact")
     step("open Add source", "click", "--name", "Add source", "--exact")
     step("add particles", "click", "--name", "Particles", "--role", "menuItem", "--exact")
     session.wait_for_undo("Add particles", 10)
@@ -100,6 +121,38 @@ try:
     save("as-cats")
     step("as dots again", "select-option", "--name", "Drawn as", "--class", "juce::ComboBox", "--exact", "--text", "Dot")
     session.wait_for_undo("Change what particles are drawn as", 5)
+    # A burst goes off with the music at a click, and says which it follows.
+    for name in ("Drums", "Voice"):
+        with wave.open(str(session.artifact_dir / f"{name}.wav"), "wb") as sound:
+            sound.setparams((1, 2, 24000, 0, "NONE", ""))
+            for step_at in range(8):
+                sound.writeframes(b"".join(struct.pack("<h", int(20000 * math.exp(-n / 900) * math.sin(n / 12))) for n in range(12000)))
+    add()
+    time.sleep(1)
+    save("once")
+    chosen("Bursts: Once")
+    step("a song", "drop-files", "--file", session.artifact_dir / "Drums.wav", "--class", "MotionEditor", "--exact")
+    session.wait_for_undo("Import audio", 20)
+    add()
+    step("with the music", "click", "--name", "Bursts: With the music", "--exact")
+    session.wait_for_undo("Burst with the music", 5)
+    chosen("Bursts: With the music")
+    time.sleep(1)
+    save("with-music")
+    step("another", "drop-files", "--file", session.artifact_dir / "Voice.wav", "--class", "MotionEditor", "--exact")
+    session.wait_for_undo("Import audio", 20)
+    add()
+    step("which music", "click", "--name", "Bursts: With the music", "--exact")
+    time.sleep(.5)
+    step("which screenshot", "screenshot", "--source", "native", "--file", session.artifact_dir / "which.png")
+    step("the drums", "click", "--name", "Drums.wav", "--role", "menuItem", "--exact")
+    session.wait_for_undo("Burst with the music", 5)
+    chosen("Bursts: With Drums")
+    time.sleep(1)
+    save("with-drums")
+    step("once again", "click", "--name", "Bursts: Once", "--exact")
+    session.wait_for_undo("Burst once", 5)
+    chosen("Bursts: Once")
     print("Motion particles smoke passed")
 except Exception:
     save("failed")

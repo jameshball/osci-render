@@ -316,6 +316,23 @@ void MotionEditor::chooseSourceFile() {
     });
 }
 
+void MotionEditor::chooseMusicFor(motion::Id particles) {
+    chooser = std::make_unique<juce::FileChooser>("Choose some music", processor.getLastOpenedDirectory(), osci::files::audioWildcard());
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [owner, particles](const juce::FileChooser& chosen) {
+        if (owner == nullptr || chosen.getResult() == juce::File()) { return; }
+        const auto file = chosenFile(chosen.getResult());
+        if (!file.existsAsFile()) {
+            owner->statusBar.show(noFileAt(file));
+            return;
+        }
+        // From the start, where a song goes.
+        SourceRequest request {file, 0, owner->processor.document.generation(), {}};
+        request.bursts = particles;
+        owner->beginSourceImport(std::move(request));
+    });
+}
+
 void MotionEditor::addBlenderSource() {
     auto& document = processor.document;
     // The add-on's own port, or the first no other Blender source uses.
@@ -861,6 +878,10 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             owner->assetLibrary.refresh();
             owner->assetLibrary.selectAsset(asset->id);
             owner->select(clip.id);
+            if (asset->audio != nullptr && motion::findClip(document.project(), request.bursts) != nullptr) {
+                motion::ui::burstWithMusic(document, request.bursts, 0);
+                owner->select(request.bursts);
+            }
             if (asset->audio != nullptr) { owner->offerTempoFrom(clip.id, asset->audio); }
             if (asset->lyrics != nullptr) {
                 const auto count = static_cast<int>(asset->lyrics->lines.size());

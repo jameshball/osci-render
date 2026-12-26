@@ -181,6 +181,21 @@ inline Modulator newModulator(const Project& project, ModulationWaveform wavefor
     modulator.name = startingName(project, modulator);
     return modulator;
 }
+
+// Sets a clip's bursts of particles off at the hits of `track` (0: all the
+// music). One already set off listens to that instead.
+inline juce::Result burstWithMusic(Document& document, Id clip, Id track) {
+    const auto& project = document.project();
+    const auto* found = findClip(project, clip);
+    if (found == nullptr) { return juce::Result::fail("The clip no longer exists."); }
+    const auto already = burstsSetOffBy(project, *found);
+    auto modulator = already.empty() ? newModulator(project, ModulationWaveform::soundtrack, MusicFollows::hits) : *already.front();
+    const auto unnamed = already.empty() || hasStartingName(project, modulator);
+    if (!already.empty() && modulator.shape.track == track) { return juce::Result::ok(); }
+    modulator.shape.track = track;
+    if (unnamed) { modulator.name = startingName(project, modulator); }
+    return already.empty() ? document.burstWithMusic(clip, modulator) : document.setModulator(modulator);
+}
 }
 
 // Library tab: the composition's shared modulators as cards, the selected one

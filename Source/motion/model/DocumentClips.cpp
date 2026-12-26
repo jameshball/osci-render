@@ -1073,6 +1073,33 @@ juce::Result Document::setParticleWay(Id clip, particles::Way way) {
     });
 }
 
+juce::Result Document::burstWithMusic(Id clip, Modulator modulator) {
+    const auto* found = findClip(project(), clip);
+    if (found == nullptr || found->particles.way != particles::Way::burst) { return juce::Result::fail("Choose Burst first."); }
+    modulator.id = newId();
+    // A loud hit throws half as many again.
+    const ModulationRoute route {newId(), modulator.id, clip, "particles.many", 20, ModulationMode::add};
+    if (!modulator.valid() || !route.valid()) { return juce::Result::fail("Invalid modulator settings."); }
+    return changeParticles(*this, clip, "Burst with the music", [&modulator, &route](Project& project, Clip& changed) {
+        project.modulators.push_back(modulator);
+        project.routes.push_back(route);
+        // Bursts overlap, so each is smaller than one alone, unless it was set.
+        auto& many = changed.properties["particles.many"];
+        if (many.steady() && many.base == particles::startOf(particles::Way::burst).many) { many = Curve(40); }
+    });
+}
+
+juce::Result Document::burstOnce(Id clip) {
+    return changeParticles(*this, clip, "Burst once", [clip](Project& project, Clip& changed) {
+        std::set<Id> setOff;
+        for (const auto* modulator : burstsSetOffBy(project, changed)) { setOff.insert(modulator->id); }
+        std::erase_if(project.routes, [&](const auto& route) { return route.target == clip && route.property == "particles.many" && setOff.contains(route.modulator); });
+        std::erase_if(project.modulators, [&](const auto& modulator) {
+            return setOff.contains(modulator.id) && std::none_of(project.routes.begin(), project.routes.end(), [&modulator](const auto& route) { return route.modulator == modulator.id; });
+        });
+    });
+}
+
 juce::Result Document::setParticleLook(Id clip, particles::Look look) {
     const auto* found = findClip(project(), clip);
     if (found != nullptr && found->particles.look == look) { return juce::Result::ok(); }

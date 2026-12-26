@@ -59,6 +59,8 @@ public:
 
     // Modulators dragged from the library route to the field or row dropped on.
     std::function<void(motion::Id modulator, motion::Id target, std::vector<std::string> properties)> onRouteModulator;
+    // Bursts of particles are to follow the music, and there isn't any.
+    std::function<void(motion::Id particles)> onMusicWanted;
     // While a modulator hovers a field or row, the route it would make (none
     // when it leaves), so its effect shows before the drop.
     struct RouteRequest { motion::Id modulator = 0, target = 0; std::vector<std::string> properties; };
@@ -149,7 +151,8 @@ private:
     // How lyrics change from line to line.
     std::unique_ptr<motion::ui::TileGrid> lineTiles;
     // How particles come out; or, where they come out of others, where from.
-    std::unique_ptr<motion::ui::TileGrid> wayTiles, outTiles;
+    std::unique_ptr<motion::ui::TileGrid> wayTiles, whenTiles, outTiles;
+    void burstWithMusic();
     // A choice from a list, on a row like any other's.
     struct ListRow : juce::Component {
         ListRow(const juce::String& name, const juce::String& tooltip);

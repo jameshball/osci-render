@@ -148,6 +148,7 @@ private:
         juce::String undoName; // what the change is called in Undo, if not by its kind
         motion::Id relink = 0; // source replaced in place by this file
         motion::Id track = 0;  // dropped on this timeline track (0: a new track)
+        motion::Id bursts = 0; // particles to burst with this song
     };
     void beginSourceImport(SourceRequest request, motion::BakeSettings settings = {}, motion::RasterSettings rasterSettings = {});
     void moveEffectTo(motion::Id effect, motion::Id owner, bool copy);
@@ -184,6 +185,8 @@ private:
     void showLiveSettings(motion::Id id);
     void chooseSourceFile();
     bool importSourceFile(const juce::File& file, motion::Id relink, std::optional<std::pair<double, motion::Id>> placement = std::nullopt);
+    // A song for particles to burst with.
+    void chooseMusicFor(motion::Id particles);
     void importSourceFiles(juce::Array<juce::File> files, std::optional<std::pair<double, motion::Id>> placement);
     void replaceSourceFile(motion::Id asset);
     std::deque<SourceRequest> preparationRequests;
