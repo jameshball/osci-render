@@ -1122,10 +1122,10 @@ juce::Result Document::setParticleWay(Id clip, particles::Way way) {
         const auto out = comesOutOfParticles(project.assets, project, changed);
         startParticles(changed, particles::startOf(way, out));
         // One that only makes sense out of another stays with it, as does a clip.
-        if (out || look == particles::Look::clip) { changed.particles.look = look; }
         if (look == particles::Look::clip) {
-            changed.properties["particles.size"] = Curve(.12);
-            changed.properties["particles.many"] = Curve(std::min(24.0, changed.properties["particles.many"].base));
+            drawParticlesAs(changed, changed.particles.drawnAs);
+        } else if (out) {
+            changed.particles.look = look;
         }
     });
 }
@@ -1177,14 +1177,12 @@ juce::Result Document::setParticlesDrawnAs(Id clip, Id drawing) {
     if (found != nullptr && found->particles.look == particles::Look::clip && found->particles.drawnAs == drawing) { return juce::Result::ok(); }
     if (drawn == nullptr || !hasOwnLines(project().assets, *drawn)) { return juce::Result::fail("Particles can be drawn as a clip with lines of its own."); }
     return changeParticles(*this, clip, "Change what particles are drawn as", [drawing](Project&, Clip& changed) {
-        // Big enough to tell what each is, and few enough for the beam to draw.
-        if (changed.particles.look != particles::Look::clip) {
-            changed.properties["particles.size"] = Curve(.12);
-            const auto many = changed.properties.find("particles.many");
-            if (many != changed.properties.end() && many->second.keyframes().empty() && many->second.base > 24) { many->second = Curve(24); }
+        // Another clip instead is as many, and as big, as the last was.
+        if (changed.particles.look == particles::Look::clip) {
+            changed.particles.drawnAs = drawing;
+        } else {
+            drawParticlesAs(changed, drawing);
         }
-        changed.particles.look = particles::Look::clip;
-        changed.particles.drawnAs = drawing;
     });
 }
 

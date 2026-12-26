@@ -540,10 +540,10 @@ private:
                 if (clip.particles.from == 0) { return juce::Result::fail("There is no object \"" + from + "\" before this one for particles to come out of."); }
             }
             Document::startParticles(clip, particles::startOf(static_cast<particles::Way>(way - particles::wayNames.begin()), comesOutOfParticles(project.assets, project, clip)));
-            clip.particles.look = drawnAs != nullptr ? particles::Look::clip : static_cast<particles::Look>(look - particles::lookNames.begin());
             if (drawnAs != nullptr) {
-                clip.particles.drawnAs = drawnAs->id;
-                clip.properties["particles.size"] = Curve(.12);
+                Document::drawParticlesAs(clip, drawnAs->id);
+            } else {
+                clip.particles.look = static_cast<particles::Look>(look - particles::lookNames.begin());
             }
             clip.particles.seed = static_cast<int>(number(chosen, "seed", clip.particles.seed));
         }

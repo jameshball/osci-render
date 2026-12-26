@@ -320,6 +320,14 @@ void Document::startParticles(Clip& clip, const particles::Dials& dials) {
     for (const auto* channel : {"particles.ends.hue", "particles.ends.saturation", "particles.ends.brightness"}) { clip.properties.erase(channel); }
 }
 
+void Document::drawParticlesAs(Clip& clip, Id drawing) {
+    clip.particles.look = particles::Look::clip;
+    clip.particles.drawnAs = drawing;
+    clip.properties["particles.size"] = Curve(.12);
+    const auto many = clip.properties.find("particles.many");
+    if (many != clip.properties.end() && many->second.keyframes().empty() && many->second.base > 24) { many->second = Curve(24); }
+}
+
 Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
     Clip clip;
     clip.id = id;

@@ -559,6 +559,9 @@ public:
     static bool hasOwnLength(const Asset& asset);
     // Gives a clip of particles these dials, and the colours that go with them.
     static void startParticles(Clip& clip, const particles::Dials& dials);
+    // Draws each of a clip's particles as another clip: big enough to tell what
+    // it is, and few enough for the beam to draw.
+    static void drawParticlesAs(Clip& clip, Id drawing);
     // Another way for them to come out, from a good start for it; or what each
     // is drawn as, or comes out of. A step each.
     juce::Result setParticleWay(Id clip, particles::Way way);
