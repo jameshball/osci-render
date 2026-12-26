@@ -45,11 +45,11 @@ double sampleRateOf(const juce::ArgumentList& args) {
 // The frames asked for: --at=times (seconds, comma separated), or --frames=N
 // evenly over the composition (8 unless asked). A time past `last` (the last
 // frame's start) is the last frame.
-std::vector<double> timesOf(const juce::ArgumentList& args, double duration, double last) {
+std::vector<double> timesOf(const juce::ArgumentList& args, double duration, double last, double frameRate) {
     const auto at = args.getValueForOption("--at");
     if (at.isNotEmpty()) {
         std::vector<double> times;
-        for (const auto& time : juce::StringArray::fromTokens(at, ",", {})) { times.push_back(motion::Stretches::within(time.getDoubleValue(), last)); }
+        for (const auto& time : juce::StringArray::fromTokens(at, ",", {})) { times.push_back(motion::Stretches::frameStart(motion::Stretches::within(time.getDoubleValue(), last), frameRate)); }
         return times;
     }
     const auto count = args.getValueForOption("--frames");
@@ -57,7 +57,7 @@ std::vector<double> timesOf(const juce::ArgumentList& args, double duration, dou
 }
 
 std::vector<double> timesOf(const juce::ArgumentList& args, const Composition& composition) {
-    return timesOf(args, composition.duration(), motion::Stretches::lastFrame(composition.duration(), composition.frameRate));
+    return timesOf(args, composition.duration(), motion::Stretches::lastFrame(composition.duration(), composition.frameRate), composition.frameRate);
 }
 
 Composition open(const juce::File& file, double sampleRate) {
@@ -230,7 +230,7 @@ void render(const juce::ArgumentList& args) {
         // spread over the frames' starts: half a frame on from the last is
         // still within the video.
         const auto last = motion::Stretches::lastFrame(composition.duration(), composition.frameRate);
-        const auto times = timesOf(args, last, last);
+        const auto times = timesOf(args, last, last, composition.frameRate);
         const auto given = args.getValueForOption("--video");
         const auto whole = given.isNotEmpty() || args.containsOption("--whole");
         const auto folder = fileArgument(previews);
@@ -391,7 +391,7 @@ void diff(const juce::ArgumentList& args) {
     const auto rate = sampleRateOf(args);
     auto first = open(one, rate), second = open(other, rate);
     const auto last = std::min(motion::Stretches::lastFrame(first.duration(), first.frameRate), motion::Stretches::lastFrame(second.duration(), second.frameRate));
-    const auto times = timesOf(args, std::min(first.duration(), second.duration()), last);
+    const auto times = timesOf(args, std::min(first.duration(), second.duration()), last, first.frameRate);
     first.bakeAt(times);
     second.bakeAt(times);
     int differing = 0;

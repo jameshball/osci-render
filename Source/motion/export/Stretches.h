@@ -21,6 +21,13 @@ struct Stretches {
     // The start of a composition's last frame: the latest time a clip ending
     // with the composition still draws.
     static double lastFrame(double duration, double frameRate) { return std::max(0.0, duration - 1 / (frameRate > 0 ? frameRate : 60.0)); }
+    // A time typed a hair short of a frame (1.9833 for 119 / 60) is that frame,
+    // not the end of the one before; any other stays as it is.
+    static double frameStart(double time, double frameRate) {
+        const auto rate = frameRate > 0 ? frameRate : 60.0;
+        const auto nearest = std::round(time * rate);
+        return std::abs(time * rate - nearest) < .01 ? nearest / rate : time;
+    }
     // `lead` seconds up to each time (kept within `duration`), and two frames
     // (at `frameRate`) past it, so the frame at the time is drawn whole.
     static Stretches upTo(const std::vector<double>& times, double frameRate, double duration, double lead = .3) {

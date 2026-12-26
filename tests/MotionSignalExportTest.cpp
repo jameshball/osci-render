@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../Source/motion/export/Stretches.h"
 #include "../Source/motion/render/SampleClock.h"
 #include "../Source/motion/export/SignalExporter.h"
 #include "../Source/motion/render/BeamRenderer.h"
@@ -12,6 +13,15 @@ public:
     void runTest() override {
         juce::TemporaryFile directory(".motion-signal-export-tests");
         const auto created = directory.getFile().createDirectory();
+        beginTest("A time a hair short of a frame is that frame, and any other stays as it is");
+        {
+            using motion::Stretches;
+            expectEquals(Stretches::frameStart(1.9833, 60), 119.0 / 60);
+            expectEquals(Stretches::frameStart(Stretches::lastFrame(1.999999, 60), 60), 119.0 / 60);
+            expectEquals(Stretches::frameStart(1.99, 60), 1.99);
+            expectEquals(Stretches::frameStart(0, 0), 0.0);
+        }
+
         beginTest("The playhead moves at the playback speed, loops and ends at any speed, and plays on past a loop it started after");
         {
             const auto run = [](double speed, std::int64_t from, int samples, std::int64_t loopStart, std::int64_t loopEnd, std::int64_t duration) {
