@@ -201,10 +201,11 @@ inline Place placeOf(const Shape& shape, int index, int row, double time) {
     Place place;
     const auto local = shape.clock.localTime(time);
     if (shape.kind == GeneratorKind::bars) {
-        const auto bars = std::min(static_cast<int>(std::lround(shape.value(0, local))), shape.across), rows = static_cast<int>(std::lround(shape.value(6, local)));
+        namespace bar = generator_specs::bar_index;
+        const auto bars = std::min(static_cast<int>(std::lround(shape.value(bar::count, local))), shape.across), rows = static_cast<int>(std::lround(shape.value(bar::rows, local)));
         if (index >= bars || row >= rows) { return place; }
-        const auto width = shape.value(1, local), tall = shape.value(2, local), depth = shape.value(3, local);
-        const auto bend = Bend::of(width, shape.value(5, local));
+        const auto width = shape.value(bar::width, local), tall = shape.value(bar::height, local), depth = shape.value(bar::depth, local);
+        const auto bend = Bend::of(width, shape.value(bar::bend, local));
         const auto each = width / bars, share = (index + .5) / bars - .5;
         // Rows are as far apart as reads as a street between them.
         const auto apart = depth * 3, back = row * apart;
@@ -217,18 +218,19 @@ inline Place placeOf(const Shape& shape, int index, int row, double time) {
         // The rows about the clip's middle, unless they go all round it.
         if (bend.flat() || round < 1) { place.at.z += (rows - 1) * apart / 2 * (1 - round) * (bend.angle < 0 ? -1 : 1); }
         place.turn = -bend.turnAt(share);
-        place.size = {each * (1 - shape.value(4, local) / 100), std::max(leastHeight, tall * shape.height(time - row * rowDelay, pitch)), depth};
+        place.size = {each * (1 - shape.value(bar::gap, local) / 100), std::max(leastHeight, tall * shape.height(time - row * rowDelay, pitch)), depth};
         place.at.y = -tall / 2;
         place.tall = tall > 0 ? std::min(1.0, place.size.y / tall) : 0.0;
         return place;
     }
-    const auto lines = shape.value(0, local), depth = shape.value(2, local);
+    namespace ridge = generator_specs::ridge_index;
+    const auto lines = shape.value(ridge::count, local), depth = shape.value(ridge::depth, local);
     const auto newest = std::floor(time * ridgesPerSecond);
     const auto number = newest - row;
     const auto age = time * ridgesPerSecond - number;
     if (age >= lines) { return place; }
-    const auto width = shape.value(1, local), tall = shape.value(3, local);
-    const auto bend = Bend::of(width, shape.value(4, local));
+    const auto width = shape.value(ridge::width, local), tall = shape.value(ridge::height, local);
+    const auto bend = Bend::of(width, shape.value(ridge::bend, local));
     place.shown = true;
     place.heard = number / ridgesPerSecond;
     place.back = depth * age / lines;
@@ -287,9 +289,9 @@ inline std::array<int, 2> mostOf(const Shape& shape, int room = mostBars) {
         if (!curve.steady() && (curve.linked() || curve.drivers != nullptr)) { return static_cast<int>(std::lround(shape.specs[index].maximum)); }
         return static_cast<int>(std::lround(std::max(1.0, shape.specs[index].clamp(curve.most()))));
     };
-    if (shape.kind != GeneratorKind::bars) { return {1, std::clamp(most(0) + 1, 1, room)}; }
-    const auto bars = std::min(most(0), room);
-    return {bars, std::clamp(most(6), 1, std::max(1, room / bars))};
+    if (shape.kind != GeneratorKind::bars) { return {1, std::clamp(most(generator_specs::ridge_index::count) + 1, 1, room)}; }
+    const auto bars = std::min(most(generator_specs::bar_index::count), room);
+    return {bars, std::clamp(most(generator_specs::bar_index::rows), 1, std::max(1, room / bars))};
 }
 
 // What every block is drawn as: 1 each way, standing on the ground.

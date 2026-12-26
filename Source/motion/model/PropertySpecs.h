@@ -95,7 +95,7 @@ consteval std::size_t specIndex(const std::array<PropertySpec, size>& specs, std
     }
     throw "No such property";
 }
-inline constexpr auto colourIndex = specIndex(objectPropertySpecs, "colour.hue"), opacityIndex = specIndex(objectPropertySpecs, "opacity"), anchorIndex = specIndex(objectPropertySpecs, "anchor.x"), beamIndex = specIndex(objectPropertySpecs, "beam"),
+inline constexpr auto scaleIndex = specIndex(objectPropertySpecs, "scale.x"), colourIndex = specIndex(objectPropertySpecs, "colour.hue"), opacityIndex = specIndex(objectPropertySpecs, "opacity"), anchorIndex = specIndex(objectPropertySpecs, "anchor.x"), beamIndex = specIndex(objectPropertySpecs, "beam"),
                       litIndex = specIndex(objectPropertySpecs, "lit"), reflectsIndex = specIndex(objectPropertySpecs, "reflects"), solidIndex = specIndex(objectPropertySpecs, "solid");
 // The Lines properties: edges, outline, the four patterns (in Pattern order:
 // spiral, noise, slices, rings), the fill's detail, and how
@@ -177,6 +177,7 @@ inline constexpr auto lyricPropertySpecs = std::to_array<PropertySpec>({
     // How bright words are before they are sung.
     {"lyrics.unsung", "Unsung words", "Unsung words", "", 0, 100, 100, 1, 0, "%"},
 });
+inline constexpr auto lyricInIndex = specIndex(lyricPropertySpecs, "lyrics.in"), lyricOutIndex = specIndex(lyricPropertySpecs, "lyrics.out"), lyricUnsungIndex = specIndex(lyricPropertySpecs, "lyrics.unsung");
 
 // Hatching: the scene shaded by a Hilbert curve over the frame, denser where
 // more light falls, rather than by brightness. Hatch detail is how many of

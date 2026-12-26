@@ -83,6 +83,11 @@ struct PreparedBeam {
 inline hidden::Reach scopeReach(int width = 1, int height = 1) { return hidden::Reach::ofCanvas(width, height, VisualiserGeometry::signalGain); }
 inline hidden::Reach squareScope() { return scopeReach(); }
 
+// Which of a clip's own properties each of its particles has as it is born:
+// where it is, how it is turned and scaled, and its colour. The rest, its
+// opacity and share of the beam, act on all of them at once.
+constexpr bool bornWith(std::size_t property) { return property <= scaleIndex + 2 || (property >= colourIndex && property < colourIndex + 3); }
+
 struct PreparedComposition {
     // `sharedLoudness`: the project's soundtrack loudness by band, as far as
     // already built (a bake's, for its workers), so it is not built again.
@@ -308,29 +313,28 @@ struct PreparedComposition {
             particles::Emitter emitter;
             emitter.until = timing.localTime(timing.end());
             emitter.seed = clip.particles.seed;
-            // What moves it or its colour; its opacity and share of the beam act on all at once.
-            emitter.steady = std::all_of(curves->begin(), curves->begin() + 9, [](const Curve& curve) { return curve.steady(); })
-                && std::all_of(curves->begin() + colourIndex, curves->begin() + colourIndex + 3, [](const Curve& curve) { return curve.steady(); })
-                && std::all_of(dialled->begin(), dialled->end(), [](const Curve& curve) { return curve.steady(); });
+            emitter.steady = std::all_of(dialled->begin(), dialled->end(), [](const Curve& curve) { return curve.steady(); });
+            for (std::size_t index = 0; index < curves->size(); ++index) { emitter.steady = emitter.steady && (!bornWith(index) || (*curves)[index].steady()); }
             emitter.dials = [curves, dialled, another, choice = clip.particles](double time) {
+                namespace dial = generator_specs::particle_index;
                 const auto value = [&](std::size_t index) { return generator_specs::particles[index].clamp((*dialled)[index].evaluate(time)); };
                 particles::Dials dials;
                 dials.way = choice.way;
                 dials.look = choice.look;
-                dials.many = value(0);
-                dials.area = {value(1), value(2), value(3)};
-                dials.reaches = value(4);
-                dials.wide = value(5);
-                dials.weight = value(6);
-                dials.lasts = value(7);
-                dials.tail = value(8);
-                dials.size = value(9);
+                dials.many = value(dial::many);
+                dials.area = {value(dial::width), value(dial::height), value(dial::depth)};
+                dials.reaches = value(dial::reaches);
+                dials.wide = value(dial::wide);
+                dials.weight = value(dial::weight);
+                dials.lasts = value(dial::lasts);
+                dials.tail = value(dial::tail);
+                dials.size = value(dial::size);
                 dials.colour = {(*curves)[colourIndex].evaluate(time), std::clamp((*curves)[colourIndex + 1].evaluate(time), 0.0, 100.0), std::clamp((*curves)[colourIndex + 2].evaluate(time), 0.0, 100.0)};
-                dials.ends = another ? particles::Hue {value(10), value(11), value(12)} : dials.colour;
-                dials.hollow = value(13);
-                dials.swirl = value(14);
-                if (value(15) > generator_specs::noFloor) { dials.floor = value(15); }
-                dials.bounce = value(16);
+                dials.ends = another ? particles::Hue {value(dial::endsHue), value(dial::endsSaturation), value(dial::endsBrightness)} : dials.colour;
+                dials.hollow = value(dial::hollow);
+                dials.swirl = value(dial::swirl);
+                if (value(dial::lowest) > generator_specs::noFloor) { dials.floor = value(dial::lowest); }
+                dials.bounce = value(dial::bounce);
                 return dials;
             };
             emitter.pose = [curves, spatial](double time) {
@@ -401,14 +405,14 @@ struct PreparedComposition {
                     item.awaitsSound = !heard;
                     // Already where, and the colour, they were born.
                     for (std::size_t index = 0; index < objectPropertySpecs.size(); ++index) {
-                        if (index < 9 || (index >= colourIndex && index < colourIndex + 3) || (index >= anchorIndex && index < anchorIndex + 3)) { item.curves[index] = Curve(objectPropertySpecs[index].defaultValue); }
+                        if (bornWith(index) || (index >= anchorIndex && index < anchorIndex + 3)) { item.curves[index] = Curve(objectPropertySpecs[index].defaultValue); }
                     }
                     item.spatial.reset();
                 } else if (generator->category == GeneratorCategory::music) {
                     // The editor's shapes stand still until what plays has listened to the song.
                     const auto wait = purpose != CompositionPurpose::editorGeometry;
                     if (loudness.spectrum == nullptr) { loudness.spectrum = Heard::all().spectrum(soundtrack, duration, cancel, wait); }
-                    const auto fall = parameters.size() - 1;
+                    const auto fall = generator->kind == GeneratorKind::bars ? generator_specs::bar_index::fall : generator_specs::ridge_index::fall;
                     bool exact = true;
                     auto heights = music::heightsOf(loudness.spectrum, parameters[fall], generator->parameters[fall], item.clock, wait, &exact);
                     played = std::make_shared<const music::Shape>(music::Shape {generator->kind, generator->parameters, parameters, item.clock, std::move(heights), !exact || loudness.spectrum == nullptr});
@@ -482,12 +486,12 @@ struct PreparedComposition {
                     drivers.drive(curve, scopeOf(stages, stages.size() - 1), leaf.scopeClock, clip.id, spec.id, &spec);
                     return [curve = std::move(curve), spec](double time) { return spec.clamp(curve.evaluate(time)); };
                 };
-                const auto waiting = timeOf(lyricPropertySpecs[2]);
+                const auto waiting = timeOf(lyricPropertySpecs[lyricUnsungIndex]);
                 for (const auto& picture : asset->lyricPictures) { unsung.push_back(static_cast<float>(waiting(picture.start) / 100)); }
                 const auto cuts = clip.lines == LineChange::cut;
                 lined = !cuts || std::any_of(unsung.begin(), unsung.end(), [](float level) { return level < 1; });
                 const std::function<double(double)> atOnce = [](double) { return 0.0; };
-                if (lined) { plan = planLyrics(asset->lyricPictures, clip.lines, cuts ? atOnce : timeOf(lyricPropertySpecs[0]), cuts ? atOnce : timeOf(lyricPropertySpecs[1])); }
+                if (lined) { plan = planLyrics(asset->lyricPictures, clip.lines, cuts ? atOnce : timeOf(lyricPropertySpecs[lyricInIndex]), cuts ? atOnce : timeOf(lyricPropertySpecs[lyricOutIndex])); }
             }
             const auto addWhole = [&](PreparedClip&& made) {
                 // A glitch tears the lines as they are drawn: which are hidden,

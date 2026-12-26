@@ -157,6 +157,13 @@ inline constexpr auto particles = std::to_array<PropertySpec>({
     {"particles.floor", "Floor", "Floor", "", noFloor, 10, noFloor, .01, 2, ""},
     {"particles.bounce", "Bounce", "Bounce", "", 0, 100, 0, 1, 0, "%"},
 });
+// Where each is among them, and below among a music shape's.
+namespace particle_index {
+inline constexpr auto many = specIndex(particles, "particles.many"), width = specIndex(particles, "particles.area.x"), height = specIndex(particles, "particles.area.y"), depth = specIndex(particles, "particles.area.z"),
+                      reaches = specIndex(particles, "particles.far"), wide = specIndex(particles, "particles.wide"), weight = specIndex(particles, "particles.weight"), lasts = specIndex(particles, "particles.lasts"), tail = specIndex(particles, "particles.tail"),
+                      size = specIndex(particles, "particles.size"), endsHue = specIndex(particles, "particles.ends.hue"), endsSaturation = specIndex(particles, "particles.ends.saturation"), endsBrightness = specIndex(particles, "particles.ends.brightness"),
+                      hollow = specIndex(particles, "particles.hollow"), swirl = specIndex(particles, "particles.swirl"), lowest = specIndex(particles, "particles.floor"), bounce = specIndex(particles, "particles.bounce");
+}
 // Shapes made from the soundtrack (see MusicShape.h). Bend: how far round a
 // circle a row goes, 360 all the way. Fall: how long a bar takes to go most of
 // the way down.
@@ -170,6 +177,10 @@ inline constexpr auto bars = std::to_array<PropertySpec>({
     {"generator.rows", "Rows", "Rows", "", 1, 12, 4, 1, 0, ""},
     {"generator.fall", "Fall", "Fall", "", .02, 5, .16, .01, 2, "s"},
 });
+namespace bar_index {
+inline constexpr auto count = specIndex(bars, "generator.bars"), width = specIndex(bars, "generator.width"), height = specIndex(bars, "generator.height"), depth = specIndex(bars, "generator.depth"),
+                      gap = specIndex(bars, "generator.gap"), bend = specIndex(bars, "generator.bend"), rows = specIndex(bars, "generator.rows"), fall = specIndex(bars, "generator.fall");
+}
 inline constexpr auto landscape = std::to_array<PropertySpec>({
     {"generator.lines", "Lines", "Lines", "", 2, 80, 30, 1, 0, ""},
     {"generator.width", "Width", "Width", "", 0, 20, 1.9, .01, 3, ""},
@@ -178,6 +189,10 @@ inline constexpr auto landscape = std::to_array<PropertySpec>({
     {"generator.bend", "Bend", "Bend", "", -360, 360, 0, 1, 0, "°"},
     {"generator.fall", "Fall", "Fall", "", .02, 5, .12, .01, 2, "s"},
 });
+namespace ridge_index {
+inline constexpr auto count = specIndex(landscape, "generator.lines"), width = specIndex(landscape, "generator.width"), depth = specIndex(landscape, "generator.depth"), height = specIndex(landscape, "generator.height"),
+                      bend = specIndex(landscape, "generator.bend"), fall = specIndex(landscape, "generator.fall");
+}
 // A light's colour is its clip's Colour, dimmed by its Opacity. Intensity
 // scales it; Range is how far a point or spot light reaches, fading to
 // nothing there; Cone is a spot light's full angle, and Edge softness how much

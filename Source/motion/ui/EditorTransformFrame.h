@@ -35,7 +35,7 @@ struct Affine {
 // properties from X, at `time`: none when any is not a usable number.
 template <typename PropertyMap>
 std::optional<Affine> evaluate(const PropertyMap& properties, double time) {
-    constexpr auto positionIndex = specIndex(objectPropertySpecs, "position.x"), rotationIndex = specIndex(objectPropertySpecs, "rotation.x"), scaleIndex = specIndex(objectPropertySpecs, "scale.x");
+    constexpr auto positionIndex = specIndex(objectPropertySpecs, "position.x"), rotationIndex = specIndex(objectPropertySpecs, "rotation.x");
     constexpr auto radians = std::numbers::pi / 180.0;
     bool usable = true;
     const auto vector = [&](std::size_t first, double unit) {

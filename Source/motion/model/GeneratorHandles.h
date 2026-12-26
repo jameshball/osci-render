@@ -200,12 +200,14 @@ inline std::vector<Handle> handles(const GeneratorDefinition& definition, std::s
         case GeneratorKind::bars:
         case GeneratorKind::landscape: {
             const auto barred = definition.kind == GeneratorKind::bars;
-            const std::size_t height = barred ? 2 : 3;
+            namespace bar = generator_specs::bar_index;
+            namespace ridge = generator_specs::ridge_index;
+            const auto width = barred ? bar::width : ridge::width, height = barred ? bar::height : ridge::height;
             // A bent one's ends aren't where its width would say. Scrolled on, a
             // side steps how many bars or lines, and the top how many rows.
-            const auto straight = value(barred ? 5 : 4) == 0;
-            if (straight) { result.push_back(point({-value(1) / 2, 0, 0}, {1}, name(1), 0, Vec3 {1, 0, 0})); }
-            const auto counted = !straight ? std::optional<std::size_t>(0) : barred ? std::optional<std::size_t>(6) : std::nullopt;
+            const auto straight = value(barred ? bar::bend : ridge::bend) == 0;
+            if (straight) { result.push_back(point({-value(width) / 2, 0, 0}, {width}, name(width), barred ? bar::count : ridge::count, Vec3 {1, 0, 0})); }
+            const auto counted = !straight ? std::optional(barred ? bar::count : ridge::count) : barred ? std::optional(bar::rows) : std::nullopt;
             result.push_back(point({0, value(height) / 2, 0}, {height}, name(height), counted, Vec3 {0, 1, 0}));
             break;
         }

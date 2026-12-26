@@ -16,7 +16,7 @@ struct Handles {
 };
 
 namespace handle_detail {
-enum Dial : std::size_t { many, width, height, depth, reaches, wide, weight, lasts, tail };
+using namespace generator_specs::particle_index;
 inline Vec3 thrown(double angle, double length) { return {length * std::sin(angle), length * std::cos(angle), 0}; }
 inline double half(double wide) { return wide / 2 * std::numbers::pi / 180; }
 // Off to one side, so it can be told from the middle one.
