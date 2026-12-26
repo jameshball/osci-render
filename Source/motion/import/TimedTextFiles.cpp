@@ -301,15 +301,14 @@ Read readCues(const juce::String& content, const juce::String& kind) {
     return finished(std::move(text), unread, kind);
 }
 
-// The words of an .ass line: \N a new row, \k how long each syllable is
-// sung for, in hundredths; drawings (\p) aren't words.
-//
-// How its words are set, beside most of the file's: `size` is what \fs
+// How an .ass line's words are set, beside most of the file's: `size` is what \fs
 // counts from, 0 where it isn't known.
 struct AssStyle {
     LetterStyle look;
     double size = 0;
 };
+// The words of an .ass line: \N a new row, \k how long each syllable is
+// sung for, in hundredths; drawings (\p) aren't words.
 void readAssText(const juce::String& marked, TimedLine& line, const AssStyle& style, double usual) {
     if (tooLongToRead(marked, line)) { return; }
     auto time = line.start;

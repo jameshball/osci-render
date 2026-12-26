@@ -578,11 +578,9 @@ void MotionPropertyInspector::build() {
             if (text.trim().equalsIgnoreCase("none") || text.trim().isEmpty()) { return motion::generator_specs::noFloor; }
             return text.getDoubleValue();
         }}); }
-        if (spec.axis.size() > 1) { editor.setPrefix(juce::String(spec.axis.data(), spec.axis.size())); }
-        if (spec.axis.size() == 1) {
-            editor.setPrefix(juce::String(spec.axis.data(), spec.axis.size()));
-            editor.setAxisColour(motion::style::axisColour(spec.axis, osci::Colours::textMuted()));
-        }
+        if (!spec.axis.empty()) { editor.setPrefix(juce::String(spec.axis.data(), spec.axis.size())); }
+        // Only one letter is an axis; more is a name.
+        if (spec.axis.size() == 1) { editor.setAxisColour(motion::style::axisColour(spec.axis, osci::Colours::textMuted())); }
         const std::string property(spec.id);
         // Undo names the property: "Undo Change Position X".
         const auto change = "Change " + juce::String(spec.label.data(), spec.label.size());

@@ -144,12 +144,12 @@ public:
     std::function<void()> onCancel, onChanged;
     juce::String currentText() const { return text.getText(); }
     const motion::TextSettings& currentSettings() const { return text.current(); }
-    // The name the header shows (a new text's follows its first line).
     // What its name ends in: .txt, or a lyric file's own.
     void setFileKind(const juce::String& extension) {
         fileKind = extension;
         repaint();
     }
+    // The name the header shows (a new text's follows its first line).
     void setSourceName(const juce::String& name) {
         if (name == sourceName) { return; }
         sourceName = name;

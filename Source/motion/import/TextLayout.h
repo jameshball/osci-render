@@ -177,7 +177,7 @@ inline juce::StringArray wrapped(const juce::StringArray& lines, int wrap) {
             int cut = -1;
             // The last place it may break, a letter past the end at most: a space there is dropped.
             for (int index = std::min(wrap, rest.length() - 1); index > 0 && cut < 0; --index) {
-                if (juce::CharacterFunctions::isWhitespace(rest[index]) || (index < wrap + 1 && index > 0 && (unspaced(rest[index]) && unspaced(rest[index - 1])))) { cut = index; }
+                if (juce::CharacterFunctions::isWhitespace(rest[index]) || (unspaced(rest[index]) && unspaced(rest[index - 1]))) { cut = index; }
             }
             // One long word is left whole: up to where it ends.
             for (int index = wrap; index < rest.length() && cut < 0; ++index) {
@@ -289,7 +289,8 @@ inline juce::GlyphArrangement rows(const TextSettings& settings, const juce::Str
     return all;
 }
 
-// "Nothing here can draw 😀 or ☕": what to say of letters left out.
+// What to say of letters left out: "😀 and ☕ can't be drawn as lines, so
+// they're left out."
 inline juce::String missingMessage(const juce::String& missing) {
     if (missing.isEmpty()) { return {}; }
     juce::StringArray letters;
