@@ -13,6 +13,8 @@ inline constexpr std::array<const char*, 4> wayNames {"burst", "jet", "fall", "d
 // What each is drawn as.
 enum class Look { dot, glitter, snowflake, circle, ripple, clip };
 inline constexpr std::array<const char*, 6> lookNames {"dot", "glitter", "snowflake", "circle", "ripple", "clip"};
+// As they're listed; the clips they can be drawn as follow by their own names.
+inline constexpr std::array<const char*, 5> lookLabels {"Dot", "Glitter", "Snowflake", "Circle", "Ripple"};
 }
 
 // The most clips of particles one can come out of, each out of the next.

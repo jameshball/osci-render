@@ -888,7 +888,7 @@ void MotionPropertyInspector::addParticleChoices() {
         {"All along its way", "Steadily, along the way each of those goes", particlePicture(Way::jet)}}, 2, motion::ui::TileGrid::Look::chips, true);
     outTiles->onClick = [this](std::size_t index) { processor.document.setParticleWay(target, index == 0 ? Way::burst : Way::jet); };
     lookList = std::make_unique<ListRow>("Drawn as", "What each one is drawn as");
-    lookList->list.addItemList({"Dot", "Glitter", "Snowflake", "Circle", "Ripple"}, 1);
+    lookList->list.addItemList(juce::StringArray(motion::particles::lookLabels.data(), firstFigure), 1);
     lookList->list.onChange = [this] {
         const auto id = lookList->list.getSelectedId();
         if (id > firstFigure) {
@@ -996,7 +996,7 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
     if (drawings != figures || drawingNames != listedFigures) {
         figures = drawings;
         lookList->list.clear(juce::dontSendNotification);
-        lookList->list.addItemList({"Dot", "Glitter", "Snowflake", "Circle", "Ripple"}, 1);
+        lookList->list.addItemList(juce::StringArray(motion::particles::lookLabels.data(), firstFigure), 1);
         if (!figures.empty()) { lookList->list.addSeparator(); }
         lookList->list.addItemList(drawingNames, firstFigure + 1);
     }
