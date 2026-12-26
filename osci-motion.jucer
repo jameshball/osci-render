@@ -975,6 +975,8 @@
               resource="0" file="Source/motion/ui/TimelineViewBeam.cpp"/>
         <FILE id="MotuiTimelineViewClipscpp" name="TimelineViewClips.cpp" compile="1"
               resource="0" file="Source/motion/ui/TimelineViewClips.cpp"/>
+        <FILE id="MotuiTimelineViewBlendscpp" name="TimelineViewBlends.cpp"
+              compile="1" resource="0" file="Source/motion/ui/TimelineViewBlends.cpp"/>
         <FILE id="MotuiTimelineViewKeyscpp" name="TimelineViewKeys.cpp" compile="1"
               resource="0" file="Source/motion/ui/TimelineViewKeys.cpp"/>
         <FILE id="MotuiTimelineViewLinescpp" name="TimelineViewLines.cpp" compile="1"
