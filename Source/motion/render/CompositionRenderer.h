@@ -321,20 +321,11 @@ struct PreparedComposition {
                 particles::Dials dials;
                 dials.way = choice.way;
                 dials.look = choice.look;
-                dials.many = value(dial::many);
+                for (const auto& field : particles::dialFields) { dials.*field.dial = value(field.index); }
                 dials.area = {value(dial::width), value(dial::height), value(dial::depth)};
-                dials.reaches = value(dial::reaches);
-                dials.wide = value(dial::wide);
-                dials.weight = value(dial::weight);
-                dials.lasts = value(dial::lasts);
-                dials.tail = value(dial::tail);
-                dials.size = value(dial::size);
                 dials.colour = {(*curves)[colourIndex].evaluate(time), std::clamp((*curves)[colourIndex + 1].evaluate(time), 0.0, 100.0), std::clamp((*curves)[colourIndex + 2].evaluate(time), 0.0, 100.0)};
                 dials.ends = another ? particles::Hue {value(dial::endsHue), value(dial::endsSaturation), value(dial::endsBrightness)} : dials.colour;
-                dials.hollow = value(dial::hollow);
-                dials.swirl = value(dial::swirl);
                 if (value(dial::lowest) > generator_specs::noFloor) { dials.floor = value(dial::lowest); }
-                dials.bounce = value(dial::bounce);
                 return dials;
             };
             emitter.pose = [curves, spatial](double time) {

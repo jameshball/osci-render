@@ -311,10 +311,9 @@ bool Document::hasOwnLength(const Asset& asset) {
 void Document::startParticles(Clip& clip, const particles::Dials& dials) {
     clip.particles.way = dials.way;
     clip.particles.look = dials.look;
+    for (const auto& field : particles::dialFields) { clip.properties[std::string(generator_specs::particles[field.index].id)] = Curve(dials.*field.dial); }
     for (const auto& [property, value] : std::initializer_list<std::pair<const char*, double>> {
-             {"particles.many", dials.many}, {"particles.area.x", dials.area.x}, {"particles.area.y", dials.area.y}, {"particles.area.z", dials.area.z},
-             {"particles.far", dials.reaches}, {"particles.wide", dials.wide}, {"particles.weight", dials.weight}, {"particles.lasts", dials.lasts}, {"particles.tail", dials.tail}, {"particles.size", dials.size},
-             {"particles.hollow", dials.hollow}, {"particles.swirl", dials.swirl}, {"particles.floor", dials.floor.value_or(generator_specs::noFloor)}, {"particles.bounce", dials.bounce},
+             {"particles.area.x", dials.area.x}, {"particles.area.y", dials.area.y}, {"particles.area.z", dials.area.z}, {"particles.floor", dials.floor.value_or(generator_specs::noFloor)},
              {"colour.hue", dials.colour.hue}, {"colour.saturation", dials.colour.saturation}, {"colour.brightness", dials.colour.brightness}}) { clip.properties[property] = Curve(value); }
     // As the colour they start in, until they are given another.
     for (const auto* channel : {"particles.ends.hue", "particles.ends.saturation", "particles.ends.brightness"}) { clip.properties.erase(channel); }

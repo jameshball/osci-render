@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Generators.h"
 #include "ParticleChoice.h"
 #include "Vec3.h"
 #include <algorithm>
@@ -53,6 +54,18 @@ struct Dials {
     Hue colour {33, 86, 100}, ends {33, 86, 100};
     bool operator==(const Dials&) const = default;
 };
+
+// The dials that are a setting each, and which; the area, the floor and the
+// colours are made of several, or are more than a number.
+struct DialField {
+    std::size_t index;
+    double Dials::*dial;
+};
+inline constexpr auto dialFields = [] {
+    namespace at = generator_specs::particle_index;
+    return std::to_array<DialField>({{at::many, &Dials::many}, {at::reaches, &Dials::reaches}, {at::wide, &Dials::wide}, {at::weight, &Dials::weight}, {at::lasts, &Dials::lasts},
+        {at::tail, &Dials::tail}, {at::size, &Dials::size}, {at::hollow, &Dials::hollow}, {at::swirl, &Dials::swirl}, {at::bounce, &Dials::bounce}});
+}();
 
 // A good start for each way they can come out; smaller and fewer for one that
 // comes out of another.
