@@ -23,6 +23,8 @@ struct Holder {
         place.anchor = {pose.anchor[0], pose.anchor[1], pose.anchor[2]};
         return place;
     }
+    // Whether it is in one place throughout.
+    bool still() const { return spatial == nullptr && std::all_of(curves.begin(), curves.end(), [](const Curve& curve) { return curve.steady(); }); }
 };
 
 // The most of a drawing's frames, and of the moments of what's in a group,
@@ -147,6 +149,8 @@ inline void giveBodies(std::vector<PreparedClip>& clips) {
         }
     }
     for (auto& [name, object] : objects) {
+        // What never moves never wobbles: no need to follow it all along to find that out.
+        if (std::all_of(object.holders.begin(), object.holders.end(), [](const Holder& holder) { return holder.still(); })) { continue; }
         const auto own = [holder = object.holders.front()](double time) { return holder.at(time); };
         const auto placed = [holders = object.holders](double time) {
             auto place = holders.front().at(time);
@@ -159,7 +163,7 @@ inline void giveBodies(std::vector<PreparedClip>& clips) {
         const auto levels = levelsOf(clip);
         eachJelly(clip, [&](PreparedEffect& effect, std::size_t level, bool outside, const std::optional<ClipTiming>& clock) {
             const auto found = objects.find(levels[level].first);
-            effect.body = found != objects.end() && found->second.body->moves() ? found->second.body : nullptr;
+            effect.body = found != objects.end() && found->second.body != nullptr && found->second.body->moves() ? found->second.body : nullptr;
             effect.outside = outside;
             effect.clock = clock;
         });
