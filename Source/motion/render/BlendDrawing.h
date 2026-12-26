@@ -75,6 +75,15 @@ private:
         }
     };
     static Point between(const Point& a, const Point& b, double share) { return {a.at + (b.at - a.at) * share, mixed(a.colour, b.colour, static_cast<float>(share)), a.spent + (b.spent - a.spent) * share}; }
+    // The point `place` along a line whose points are each `along` it.
+    static Point pointAlong(const std::vector<Point>& points, const std::vector<double>& along, double place) {
+        const auto next = std::upper_bound(along.begin(), along.end(), place);
+        if (next == along.begin()) { return points.front(); }
+        if (next == along.end()) { return points.back(); }
+        const auto index = static_cast<std::size_t>(next - along.begin());
+        const auto step = along[index] - along[index - 1];
+        return between(points[index - 1], points[index], step > 0 ? (place - along[index - 1]) / step : 0.0);
+    }
 
     // A line drawn without lifting the beam, and how far along it each point is.
     struct Stroke {
@@ -97,14 +106,7 @@ private:
             along.push_back(length() + step);
             points.push_back(point);
         }
-        Point at(double distance) const {
-            const auto next = std::upper_bound(along.begin(), along.end(), distance);
-            if (next == along.begin()) { return points.front(); }
-            if (next == along.end()) { return points.back(); }
-            const auto index = static_cast<std::size_t>(next - along.begin());
-            const auto step = along[index] - along[index - 1];
-            return between(points[index - 1], points[index], step > 0 ? (distance - along[index - 1]) / step : 0.0);
-        }
+        Point at(double distance) const { return pointAlong(points, along, distance); }
     };
 
     std::optional<Point> place(const PreparedClip& clip, const osci::Point& raw, double time) const {
@@ -258,14 +260,7 @@ private:
     struct Piece {
         std::vector<Point> points;
         std::vector<double> along;
-        Point at(double share) const {
-            const auto next = std::upper_bound(along.begin(), along.end(), share);
-            if (next == along.begin()) { return points.front(); }
-            if (next == along.end()) { return points.back(); }
-            const auto index = static_cast<std::size_t>(next - along.begin());
-            const auto step = along[index] - along[index - 1];
-            return between(points[index - 1], points[index], step > 0 ? (share - along[index - 1]) / step : 0.0);
-        }
+        Point at(double share) const { return pointAlong(points, along, share); }
         void reverse() {
             std::reverse(points.begin(), points.end());
             std::reverse(along.begin(), along.end());
@@ -334,6 +329,24 @@ private:
         return cut(stroke, cutAt.from * stroke.length(), cutAt.to * stroke.length());
     }
 
+    // Of what each `goes` to, any two that would do better between them the
+    // other way round swap, until none would.
+    template <typename Cost>
+    static void swapPairs(std::vector<std::size_t>& goes, int rounds, const Cost& cost) {
+        for (int round = 0; round < rounds; ++round) {
+            bool swapped = false;
+            for (std::size_t a = 0; a < goes.size(); ++a) {
+                for (std::size_t b = a + 1; b < goes.size(); ++b) {
+                    if (cost(a, goes[b]) + cost(b, goes[a]) < cost(a, goes[a]) + cost(b, goes[b]) - 1.0e-9) {
+                        std::swap(goes[a], goes[b]);
+                        swapped = true;
+                    }
+                }
+            }
+            if (!swapped) { break; }
+        }
+    }
+
     // Which piece of the second picture each of the first goes to.
     struct Plan {
         std::vector<Cut> from, to;
@@ -374,21 +387,7 @@ private:
             plan.goes[each.from] = each.to;
             taken[each.to] = 1;
         }
-        // Then any two that would both do better the other way round swap.
-        for (int round = 0; round < 30; ++round) {
-            bool swapped = false;
-            for (std::size_t a = 0; a < count; ++a) {
-                for (std::size_t b = a + 1; b < count; ++b) {
-                    const auto now = apart(starts[a], ends[plan.goes[a]]) + apart(starts[b], ends[plan.goes[b]]);
-                    const auto other = apart(starts[a], ends[plan.goes[b]]) + apart(starts[b], ends[plan.goes[a]]);
-                    if (other < now - 1.0e-9) {
-                        std::swap(plan.goes[a], plan.goes[b]);
-                        swapped = true;
-                    }
-                }
-            }
-            if (!swapped) { break; }
-        }
+        swapPairs(plan.goes, 30, [&](std::size_t a, std::size_t b) { return apart(starts[a], ends[b]); });
         for (std::size_t a = 0; a < count; ++a) { plan.cost += apart(starts[a], ends[plan.goes[a]]); }
         return plan;
     }
@@ -564,18 +563,7 @@ private:
             goes[a] = best;
             taken[best] = 1;
         }
-        for (int round = 0; round < 40; ++round) {
-            bool swapped = false;
-            for (std::size_t a = 0; a < count; ++a) {
-                for (std::size_t b = a + 1; b < count; ++b) {
-                    if (cost(a, goes[b]) + cost(b, goes[a]) < cost(a, goes[a]) + cost(b, goes[b]) - 1.0e-9) {
-                        std::swap(goes[a], goes[b]);
-                        swapped = true;
-                    }
-                }
-            }
-            if (!swapped) { break; }
-        }
+        swapPairs(goes, 40, cost);
         return goes;
     }
 
