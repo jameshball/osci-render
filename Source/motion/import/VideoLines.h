@@ -198,7 +198,7 @@ private:
         }
     };
 
-    explicit VideoLines(Request wantedRequest) : request(std::move(wantedRequest)), offsets(request.frames), sizes(request.frames, 0), last(request.frames - 1), writing("osci-motion lines " + request.key) {}
+    explicit VideoLines(Request wantedRequest) : request(std::move(wantedRequest)), offsets(request.frames), timesLost(request.frames), sizes(request.frames, 0), last(request.frames - 1), writing("osci-motion lines " + request.key) {}
 
     // A frame that didn't come back as it was written: it is made again, unless
     // that goes on happening.
@@ -206,7 +206,7 @@ private:
         auto was = offset;
         if (!offsets[index].compare_exchange_strong(was, 0)) { return; }
         madeCount.fetch_sub(1, std::memory_order_relaxed);
-        if (tracing && lostCount.fetch_add(1) < mostLost) { return; }
+        if (tracing && timesLost[index].fetch_add(1) < mostLost) { return; }
         giveUp(tracing ? "This computer's disk keeps losing the video's lines."
             : holding || ownCopy ? "Some of the video's lines are damaged, and making them again needs FFmpeg." : "Some of the video's lines are damaged. Close any other osci-motion and open the project again.");
     }
@@ -332,7 +332,12 @@ private:
             if (input == nullptr) { input = videoFile(); }
             failures = traceFrom(input->getFile().exists() ? input->getFile() : request.file, from) ? 0 : failures + 1;
         }
-        if (failures >= 3) { gaveUp.store(true, std::memory_order_release); }
+        if (failures < 3) { return; }
+        if (request.data == nullptr && !request.file.existsAsFile()) {
+            giveUp(request.file.getFileName() + " isn't where it was, and some of its frames haven't been made on this computer yet.");
+        } else {
+            gaveUp.store(true, std::memory_order_release);
+        }
     }
     // The video's bytes as a file for FFmpeg, for as long as it is read.
     std::unique_ptr<juce::TemporaryFile> videoFile() const {
@@ -437,7 +442,13 @@ private:
         auto files = folder().findChildFiles(juce::File::findFiles, false, "*.lines");
         std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
         juce::int64 total = 0;
+        const auto yesterday = juce::Time::getCurrentTime() - juce::RelativeTime::days(1);
         for (const auto& file : files) {
+            // A copy of its own that a program didn't live to take away.
+            if (file.getFileNameWithoutExtension().containsChar('-') && file.getLastModificationTime() < yesterday) {
+                file.deleteFile();
+                continue;
+            }
             total += file.getSize();
             if (total > mostBytes && open.find(file.getFileNameWithoutExtension()) == open.end()) { file.deleteFile(); }
         }
@@ -446,13 +457,13 @@ private:
     const Request request;
     // Where each frame is in the file, 0 until it is made; sizes are set first.
     std::vector<std::atomic<std::uint64_t>> offsets;
+    // How often each didn't read back; past this many, the disk is at fault.
+    static constexpr int mostLost = 3;
+    std::vector<std::atomic<std::uint8_t>> timesLost;
     std::vector<std::uint32_t> sizes;
     std::atomic<std::uint64_t> last, wanted {0}, madeCount {0};
     std::atomic<std::uint32_t> wantedAt {0};
     std::atomic<bool> stopping {false}, gaveUp {false};
-    // Frames that didn't read back; past this many, the disk is at fault.
-    static constexpr int mostLost = 64;
-    std::atomic<int> lostCount {0};
     // Held by the program that writes to the shared file, until it closes it.
     juce::InterProcessLock writing;
     juce::File path;

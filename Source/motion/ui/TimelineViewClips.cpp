@@ -495,7 +495,7 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
     const auto badgesWidth = (effects ? 32.0f : 0.0f) + badgeWidth;
     // Slipped or stretched, one of lyrics shows its name and by how much.
     const auto measured = active && (tool == Tool::slip || tool == Tool::stretch);
-    const auto worded = paintClipLines(g, clip, track, bounds, hovered ? base.brighter(.1f) : base, opacity, !measured, clear.getRight() - badgesWidth);
+    const auto worded = paintClipLines(g, clip, track, bounds, hovered ? base.brighter(.1f) : base, opacity, !measured);
     if (active) {
         g.setColour(motion::style::accent().withAlpha(opacity));
         g.drawRoundedRectangle(bounds.reduced(.75f), motion::style::radiusControl, 1.5f);
@@ -511,6 +511,7 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
         g.fillRoundedRectangle(bounds.getRight() - 5, bounds.getY() + 6, 2, bounds.getHeight() - 12, 1);
     }
     const auto shareShown = !audio && paintBeamShare(g, clip.id, beamArea(clip, index), bounds, opacity);
+    if (worded) { paintClipWords(g, clip, bounds, hovered ? base.brighter(.1f) : base, opacity, shareShown, clear.getRight() - badgesWidth); }
     // Every clip's name sits in the same band at its top, clear of the key
     // ticks along its foot and the waveform below, so names line up along a
     // row.

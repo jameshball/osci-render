@@ -6,7 +6,8 @@
 // them off, what each is drawn as, and only the settings that do something.
 
 MotionPropertyInspector::ListRow::ListRow(const juce::String& name, const juce::String& tooltip) {
-    setName(name);
+    // The list has the name: what looks for it by that finds the list.
+    setName(name + " row");
     list.setName(name);
     list.setTitle(name);
     list.setTooltip(tooltip);
@@ -16,7 +17,7 @@ MotionPropertyInspector::ListRow::ListRow(const juce::String& name, const juce::
 void MotionPropertyInspector::ListRow::paint(juce::Graphics& g) {
     g.setFont(motion::style::caption());
     g.setColour(osci::Colours::textMuted());
-    g.drawText(getName(), getLocalBounds(), juce::Justification::centredLeft);
+    g.drawText(list.getName(), getLocalBounds(), juce::Justification::centredLeft);
 }
 void MotionPropertyInspector::ListRow::resized() {
     const motion::style::PropertyGrid grid(getWidth());
@@ -86,6 +87,7 @@ void MotionPropertyInspector::burstWithMusic() {
     const auto now = setOff.empty() ? std::nullopt : std::optional(setOff.front()->shape.track);
     juce::PopupMenu menu;
     menu.addItem(1, "All the music", true, now == motion::Id(0));
+    menu.addSeparator();
     for (std::size_t index = 0; index < tracks.size(); ++index) { menu.addItem(static_cast<int>(index) + 2, juce::String(tracks[index].second), true, now == tracks[index].first); }
     motion::ui::showDocumentMenu(menu, *this, document, juce::PopupMenu::Options().withTargetComponent(&whenTiles->tile(1)).withMinimumWidth(whenTiles->tile(1).getWidth()), [this, tracks, particles = target](int result) {
         motion::ui::burstWithMusic(processor.document, particles, result == 1 ? motion::Id(0) : tracks[static_cast<std::size_t>(result) - 2].first);
@@ -117,7 +119,7 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
         whenTiles->setState(0, setOff.empty());
         whenTiles->setState(1, !setOff.empty());
         whenTiles->rename(1, listened.isNotEmpty() ? "With " + listened : song ? juce::String("With the music") : juce::String(juce::CharPointer_UTF8("With the music\xe2\x80\xa6")),
-            song ? "At each of the music's hits" : "Choose some music, and burst at each of its hits");
+            listened.isNotEmpty() ? "At each hit of " + listened : song ? juce::String("At each of the music's hits") : juce::String("Choose some music, and burst at each of its hits"));
         whenTiles->setLocked(found.locked);
     }
     for (std::size_t index = 0; index < motion::particles::wayNames.size(); ++index) { wayTiles->setState(index, index == static_cast<std::size_t>(chosen.way)); }

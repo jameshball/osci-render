@@ -9,6 +9,7 @@ void LabelledScrub::setup(juce::Component& owner, const juce::String& text, cons
     field.setName(name);
     field.setTitle(name);
     field.setSpec(spec);
+    field.setTooltip(propertyHelp(spec.id));
     owner.addAndMakeVisible(label);
     owner.addAndMakeVisible(field);
 }
@@ -115,6 +116,7 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
     name.setName("Modulator name");
     name.setTitle("Modulator name");
     name.setFont(motion::style::title());
+    name.setMinimumHorizontalScale(1.0f);
     name.setEditable(false, true);
     name.setTooltip("Double-click to rename");
     // An empty name leaves it as it was; one too long to save says so.
@@ -168,6 +170,9 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
     listensTo.setName("Listens to");
     listensTo.setTitle("Listens to");
     listensTo.setJustificationType(juce::Justification::centredRight);
+    for (auto* child : listensTo.getChildren()) {
+        if (auto* shown = dynamic_cast<juce::Label*>(child)) { shown->setMinimumHorizontalScale(1.0f); }
+    }
     listensTo.setTooltip("Everything you hear, or one track by itself. A track you've muted still counts");
     listensTo.onChange = [this] {
         const auto index = listensTo.getSelectedId() - 2;
@@ -175,7 +180,7 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
         reshape([track](auto& modulator) { modulator.shape.track = track; });
     };
     content.addAndMakeVisible(listensTo);
-    follows.setTooltip("Loudness: how loud it is, moment to moment. Hits: a jump each time something hits, falling away after it. Steps: on by the amount at each hit, and staying there");
+    follows.explain({"How loud it is, moment to moment", "Jumps each time something hits, then falls away", "Moves on by the amount at each hit, and stays there"});
     follows.onChange = [this](int index) { reshape([index](auto& modulator) { modulator.shape.follows = static_cast<motion::MusicFollows>(index); }); };
     content.addAndMakeVisible(follows);
     content.addChildComponent(sound);
@@ -333,7 +338,9 @@ void MotionModulatorLibrary::resized() {
             const auto each = (area.getWidth() + 2) / 4;
             for (std::size_t index = 0; index < shapes.size(); ++index) {
                 const auto column = static_cast<int>(index % 4), line = static_cast<int>(index / 4);
-                shapes[index]->setBounds(area.getX() + column * each, area.getY() + line * 30, index + 1 == shapes.size() ? 2 * each - 2 : each - 2, 28);
+                const auto left = area.getX() + column * each;
+                // The last of each row takes what whole pixels leave over.
+                shapes[index]->setBounds(left, area.getY() + line * 30, column == 3 || index + 1 == shapes.size() ? area.getRight() - left : each - 2, 28);
             }
             area.removeFromTop(60);
             area.removeFromTop(motion::style::gap);

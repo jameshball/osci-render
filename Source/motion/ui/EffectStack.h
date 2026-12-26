@@ -4,6 +4,7 @@
 #include "PropertyEditing.h"
 #include "DocumentMenu.h"
 #include "MotionIcons.h"
+#include "PropertyHelp.h"
 #include "ScrubField.h"
 #include "Chip.h"
 #include "FormControls.h"

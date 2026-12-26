@@ -13,7 +13,6 @@
 // colours, places on the screen and comments are left.
 namespace motion::timedtext {
 
-inline const juce::String extension = ".lyrics";
 bool isFile(const juce::String& extension);
 // For a file chooser: "*.lrc;*.srt".
 inline juce::String wildcard() { return "*.lrc;*.srt;*.vtt;*.ass;*.ssa"; }

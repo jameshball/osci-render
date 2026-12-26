@@ -50,6 +50,9 @@ struct SceneItem {
     double response = 1;
     // Its own colour this frame (see tintOf).
     std::array<float, 3> tint {};
+    // `drawing` when it was made for this frame alone: its source doesn't keep
+    // it, so what takes part of one of its lines must.
+    std::shared_ptr<const PreparedDrawing> own;
 };
 
 // A clip's own colour, as its chain and the composition's effects colour a

@@ -126,7 +126,9 @@ private:
 
         Vec3 place(double scopeTime, double along) const {
             if (source == nullptr) { return {}; }
-            const auto local = clock.localTime(std::clamp(scopeTime, clock.start, std::nextafter(clock.end(), clock.start)));
+            // From where what it shows begins, which is before it does when
+            // it was cut in two: what came off it then is still in the air.
+            const auto local = clock.localTime(std::clamp(scopeTime, std::min(clock.start, clock.projectTime(0)), std::nextafter(clock.end(), clock.start)));
             const auto point = applyEffects(effects, source->sampleFrame(source->frameIndex(local), along), local);
             const auto at = TransformPose::at(curves, local, spatial.get()).apply(point, false);
             return {at.x, at.y, at.z};

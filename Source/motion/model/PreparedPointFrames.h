@@ -122,6 +122,8 @@ public:
     bool isStreamed() const { return window != nullptr; }
     // Why its frames can't be had, if they can't.
     std::string failure() const { return origin != nullptr && origin->failed() ? origin->whyFailed() : std::string(); }
+    // How many a thread that waits for them (see Waiting) has gone without.
+    std::uint32_t refused() const { return refusals.load(std::memory_order_relaxed); }
 
     // A frame of its own for the render thread, with how many of its points
     // are dark before each one.
@@ -262,9 +264,12 @@ private:
     bool read(std::size_t index, PointSample* destination) const {
         // Made in a moment, from where it is asked for.
         for (int waited = 0; !origin->read(index, destination); ++waited) {
-            if (origin->failed()) { return false; }
-            origin->want(index);
             const auto& wait = waits();
+            if (origin->failed()) {
+                if (wait.on) { refusals.fetch_add(1, std::memory_order_relaxed); }
+                return false;
+            }
+            origin->want(index);
             if (!wait.on) { ++late(); }
             if (!wait.on || waited > 10000 || (wait.cancel != nullptr && wait.cancel->load())) { return false; }
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -319,6 +324,7 @@ private:
         return darkBefore[stride] != darkBefore[start] || darkBefore[end - stride] != darkBefore[0];
     }
     const std::uint64_t identity = nextSerial();
+    mutable std::atomic<std::uint32_t> refusals {0};
     const double rate;
     const std::size_t frames, stride;
     const bool explicitColour;

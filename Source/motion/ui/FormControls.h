@@ -15,6 +15,11 @@ public:
     }
 
     std::function<void(int)> onChange;
+    // What each segment does, said of the one under the pointer.
+    void explain(juce::StringArray each) { explanations = std::move(each); }
+    juce::String getTooltip() override {
+        return explanations.isEmpty() ? SettableTooltipClient::getTooltip() : explanations[segmentAt(getMouseXYRelative().x)];
+    }
     int getSelected() const { return selected; }
     void setSelected(int index, juce::NotificationType notification = juce::dontSendNotification) {
         index = std::clamp(index, 0, labels.size() - 1);
@@ -170,7 +175,7 @@ private:
         }
         return labels.size() - 1;
     }
-    juce::StringArray labels;
+    juce::StringArray labels, explanations;
     int selected = 0;
 };
 

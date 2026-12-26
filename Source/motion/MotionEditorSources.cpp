@@ -275,9 +275,12 @@ void MotionEditor::loadProject(const juce::File& file, bool example) {
             if (!notes.empty()) {
                 juce::String message = "Some of it couldn't be used as it was:\n";
                 for (const auto& line : notes.lines()) { message << juce::String(juce::CharPointer_UTF8("\xe2\x80\xa2 ")) << line << "\n"; }
-                message << "\nSaving keeps the project as it opened now.";
-                // Videos wait only for FFmpeg, usually: it is fetched if so.
-                motion::ui::MessageSheet::show(*owner, "Opened, with some changes", message, "OK", [owner] { if (owner != nullptr) { owner->prepareVideos(); } }, file.getFileName());
+                message << "\nSaving keeps the project as it is now. What was kept stays in it.";
+                // Videos wait only for FFmpeg, usually: it is fetched if so,
+                // however the sheet is closed.
+                motion::ui::Sheet::show(*owner, std::make_unique<motion::ui::MessageSheet>("Opened, with some changes", message, "OK", std::function<void()> {}, file.getFileName()), [owner] {
+                    if (owner != nullptr) { owner->prepareVideos(); }
+                });
             }
         });
     });
@@ -416,6 +419,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                         asset->linked = request.replacement->linked;
                     }
                     result = request.uniqueClip != 0 ? juce::Result::ok() : motion::decodeAsset(*asset, &task->cancelled, &task->progress, videoDecoder);
+                    if (result.wasOk() && request.settingsChange && asset->missing) { result = juce::Result::fail(asset->linked.getFileName() + " went before it could be made again. Find it in Sources first."); }
                 } else if (motion::linksFromDisk(request.file)) {
                     // Large sound or video: linked where it is, not read in.
                     asset->linked = request.file;
@@ -554,7 +558,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             if (asset->audio != nullptr) { owner->offerTempoFrom(clip.id, asset->audio); }
             if (asset->lyrics != nullptr) {
                 const auto count = static_cast<int>(asset->lyrics->lines.size());
-                auto said = asset->name + " added: " + juce::String(count) + (count == 1 ? " line" : " lines") + (song.has_value() ? ", starting with " + song->first : juce::String()) + ".";
+                auto said = asset->name + " added: " + juce::String(count) + (count == 1 ? " line" : " lines") + (song.has_value() ? ", lined up with the start of " + song->first : juce::String()) + ".";
                 if (task->unread > 0) { said << " " << task->unread << (task->unread == 1 ? " more had no time it could read." : " more had no times it could read."); }
                 owner->statusBar.show(said, task->unread > 0 ? MotionStatusBar::Kind::warning : MotionStatusBar::Kind::notice);
             }
@@ -603,6 +607,12 @@ void MotionEditor::applySourceSettings(motion::Id id, motion::RasterSettings set
     if (motion::texture::isSource(found->extension)) {
         const auto changed = processor.document.setTextureSettings(id, settings);
         if (changed.failed()) { statusBar.show(changed.getErrorMessage()); }
+        sourceSettings.clearPending();
+        return;
+    }
+    // It's made again from its file, so without that it stays as it is.
+    if (found->isLinked() && !found->linked.existsAsFile()) {
+        statusBar.show(found->linked.getFileName() + " isn't where it was. Find it in Sources first, then change this.", MotionStatusBar::Kind::warning);
         sourceSettings.clearPending();
         return;
     }

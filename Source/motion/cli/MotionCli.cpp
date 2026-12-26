@@ -33,6 +33,11 @@ juce::StringArray positional(const juce::ArgumentList& args) {
     return found;
 }
 
+bool isNumber(const juce::String& text) {
+    const auto trimmed = text.trim();
+    return trimmed.isNotEmpty() && trimmed.containsOnly("0123456789.-+eE") && trimmed.containsAnyOf("0123456789");
+}
+
 // --rate, or 0: the project's own (48 kHz times its ratio).
 double sampleRateOf(const juce::ArgumentList& args) {
     const auto text = args.getValueForOption("--rate");
@@ -47,12 +52,16 @@ double sampleRateOf(const juce::ArgumentList& args) {
 // frame's start) is the last frame.
 std::vector<double> timesOf(const juce::ArgumentList& args, double duration, double last, double frameRate) {
     const auto at = args.getValueForOption("--at");
-    if (at.isNotEmpty()) {
+    if (args.containsOption("--at")) {
         std::vector<double> times;
-        for (const auto& time : juce::StringArray::fromTokens(at, ",", {})) { times.push_back(motion::Stretches::frameStart(motion::Stretches::within(time.getDoubleValue(), last), frameRate)); }
+        for (const auto& time : juce::StringArray::fromTokens(at, ",", {})) {
+            if (!isNumber(time)) { juce::ConsoleApplication::fail("--at takes times in seconds, with commas between: --at=1.5,3"); }
+            times.push_back(motion::Stretches::frameStart(motion::Stretches::within(time.getDoubleValue(), last), frameRate));
+        }
         return times;
     }
     const auto count = args.getValueForOption("--frames");
+    if (args.containsOption("--frames") && (!isNumber(count) || count.getIntValue() < 1)) { juce::ConsoleApplication::fail("--frames takes how many, from 1 up: --frames=12"); }
     return frameTimes(duration, count.isEmpty() ? 8 : std::max(1, count.getIntValue()));
 }
 
@@ -166,6 +175,8 @@ void video(const juce::ArgumentList& args) {
     const auto project = fileArgument(files[0]);
     if (!project.existsAsFile()) { juce::ConsoleApplication::fail("There is no project at " + project.getFullPathName() + "."); }
     const auto out = args.getValueForOption("--out");
+    const auto folder = out.isNotEmpty() ? fileArgument(out).getParentDirectory() : project.getParentDirectory();
+    if (!folder.isDirectory()) { juce::ConsoleApplication::fail("There is no folder at " + folder.getFullPathName() + "."); }
     renderVideo(args, project, out.isNotEmpty() ? fileArgument(out) : project.getSiblingFile(sceneName(project) + videoExtension(project)));
 }
 
@@ -221,6 +232,7 @@ void render(const juce::ArgumentList& args) {
     auto composition = open(project, sampleRateOf(args));
     const auto previews = args.getValueForOption("--previews");
     const auto out = args.getValueForOption("--out");
+    if (previews.isEmpty() && args.containsOption("--previews|--sheet|--frames|--at|--whole|--video")) { juce::ConsoleApplication::fail("Pictures go in a folder: name it with --previews=folder."); }
     if (out.isNotEmpty() && !fileArgument(out).hasFileExtension(".wav")) { juce::ConsoleApplication::fail("The signal is a WAV file: name --out with .wav."); }
     if (previews.isNotEmpty()) {
         // The Scope's picture, from a video the app renders: of only a short
@@ -284,6 +296,7 @@ void points(const juce::ArgumentList& args) {
     const auto files = positional(args);
     if (files.size() != 1) { juce::ConsoleApplication::fail("points takes one project."); }
     const auto file = fileArgument(files[0]);
+    if (!file.existsAsFile()) { juce::ConsoleApplication::fail("There is no project at " + file.getFullPathName() + "."); }
     motion::ProjectFile read;
     const auto opened = motion::cli::Recipe::isRecipe(file) ? motion::cli::Recipe::read(file, read.project) : motion::ProjectFile::read(file, read);
     if (opened.failed()) { juce::ConsoleApplication::fail(opened.getErrorMessage()); }
@@ -463,6 +476,7 @@ void check(const juce::ArgumentList& args) {
             ++changed;
         }
     }
+    if (same + changed + added + failed == 0) { juce::ConsoleApplication::fail("There are no projects or recipes in " + folder.getFullPathName() + "."); }
     say(juce::String(same) + " same, " + juce::String(changed) + (update ? " updated, " : " changed, ") + juce::String(added) + " new, " + juce::String(failed) + " failed");
     if (failed > 0 || (changed > 0 && !update)) { juce::ConsoleApplication::fail({}); }
 }
@@ -522,13 +536,13 @@ int run(const juce::ArgumentList& arguments) {
         "Renders the project to video with the app, as Export does.", {}, video});
     app.addCommand({"stats", "stats <project> [--frames=N | --at=t1,t2] [--json] [--rate=Hz]",
         "Each frame's beam in numbers: drawn and travelled length, brightness, a fingerprint of its samples.", {}, stats});
-    app.addCommand({"diff", "diff <a.wav> <b.wav> [--tolerance=1e-4] | diff <a> <b> [--frames=N | --at=t1,t2]",
+    app.addCommand({"diff", "diff <a.wav> <b.wav> [--tolerance=1e-4] | diff <a> <b> [--frames=N | --at=t1,t2] [--rate=Hz]",
         "Compares two signals sample by sample, or two projects frame by frame.", {}, diff});
     app.addCommand({"frame", "frame <project> [--frames=N | --at=t1,t2] [--rate=Hz]",
         "What a baked frame is made of: each clip's drawing and what each mirror shows, with length and pieces.", {}, frame});
-    app.addCommand({"points", "points <project> [--frames=N | --at=t1,t2]",
+    app.addCommand({"points", "points <project> [--frames=N | --at=t1,t2] [--rate=Hz]",
         "Where the corners of each clip's shapes are on screen (-1 to 1 across the picture), as JSON.", {}, points});
-    app.addCommand({"check", "check <folder> [--update] [--frames=N] [--rate=Hz]",
+    app.addCommand({"check", "check <folder> [--update] [--frames=N | --at=t1,t2] [--rate=Hz]",
         "Draws every project and recipe under a folder and compares each with the stats kept beside it.", {}, check});
     const auto named = arguments[0].text;
     const auto& commands = app.getCommands();
@@ -539,6 +553,19 @@ int run(const juce::ArgumentList& arguments) {
     if (arguments.containsOption("--help|-h")) {
         help(app, named, arguments);
         return 0;
+    }
+    // An option it doesn't have would be passed over without a word.
+    for (const auto& command : commands) {
+        if (!isNamed(command, named)) { continue; }
+        for (int index = 1; index < arguments.size(); ++index) {
+            const auto option = arguments[index].text.upToFirstOccurrenceOf("=", false, false);
+            if (!option.startsWith("--")) { continue; }
+            const auto known = juce::StringArray::fromTokens(command.argumentDescription, " []|=", {});
+            if (!known.contains(option)) {
+                std::cerr << named << " has no " << option << ". \"osci-motion help " << named << "\" lists what it has." << std::endl;
+                return 1;
+            }
+        }
     }
     return app.findAndRunCommand(arguments, true);
 }

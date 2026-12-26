@@ -43,7 +43,7 @@ juce::Rectangle<float> MotionTimelineView::lineBounds(const motion::ClipTiming& 
     return {left + .5f, rows.getStart(), std::max(1.5f, right - left - 1), rows.getLength()};
 }
 
-bool MotionTimelineView::paintClipLines(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, juce::Rectangle<float> bounds, juce::Colour colour, float opacity, bool words, float wordsEnd) const {
+bool MotionTimelineView::paintClipLines(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, juce::Rectangle<float> bounds, juce::Colour colour, float opacity, bool words) const {
     const auto& project = processor.document.project();
     const auto lines = linesOf(project, clip);
     if (lines == nullptr) { return false; }
@@ -65,13 +65,35 @@ bool MotionTimelineView::paintClipLines(juce::Graphics& g, const motion::Clip& c
         if (block.isEmpty() || block.getRight() < repainted.getX() || block.getX() > repainted.getRight()) { continue; }
         g.setColour(colour.withAlpha(opacity));
         g.fillRect(block);
-        if (!worded) { continue; }
-        // Words of a line starting off to the left stay in view.
-        const auto left = std::max(block.getX(), static_cast<float>(namesWidth)) + 7;
-        g.setColour(juce::Colours::white.withAlpha(.9f * std::max(opacity, .6f)));
-        drawFading(g, inOneRow(line.text), block.withRight(std::min(block.getRight(), wordsEnd)).withLeft(std::min(left, std::min(block.getRight(), wordsEnd))).withTrimmedRight(3).withHeight(std::min(bounds.getHeight() - 6, 20.0f)), colour.withAlpha(opacity));
     }
     return worded;
+}
+
+void MotionTimelineView::paintClipWords(juce::Graphics& g, const motion::Clip& clip, juce::Rectangle<float> bounds, juce::Colour colour, float opacity, bool plated, float end) const {
+    const auto& project = processor.document.project();
+    const auto lines = linesOf(project, clip);
+    if (lines == nullptr) { return; }
+    const auto timing = clip.timing(project.tempo());
+    const auto repainted = g.getClipBounds().toFloat();
+    const auto fill = colour.withAlpha(opacity);
+    const auto height = std::min(bounds.getHeight() - 6, 20.0f);
+    g.setFont(motion::style::body());
+    for (const auto& line : lines->lines) {
+        const auto block = lineBounds(timing, line, {bounds.getY(), bounds.getBottom()});
+        if (block.isEmpty() || block.getRight() < repainted.getX() || block.getX() > repainted.getRight()) { continue; }
+        // Words of a line starting off to the left stay in view.
+        const auto right = std::min(block.getRight(), end);
+        const auto area = block.withRight(right).withLeft(std::min(std::max(block.getX(), static_cast<float>(namesWidth)) + 7, right)).withTrimmedRight(3).withHeight(height);
+        const auto text = inOneRow(line.text);
+        // Over a beam share they sit on the line's own colour, as a name does.
+        if (plated && area.getWidth() >= 4) {
+            const auto width = std::min(juce::TextLayout::getStringWidth(g.getCurrentFont(), text) + 6, area.getWidth() + 3);
+            g.setColour(fill);
+            g.fillRoundedRectangle(area.withX(area.getX() - 3).withWidth(width).withSizeKeepingCentre(width, g.getCurrentFont().getHeight() + 2), 3);
+        }
+        g.setColour(juce::Colours::white.withAlpha(.9f * std::max(opacity, .6f)));
+        drawFading(g, text, area, fill);
+    }
 }
 
 void MotionTimelineView::paintLinesLane(juce::Graphics& g, const Row& row, int y, int height) const {

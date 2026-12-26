@@ -89,7 +89,7 @@ void MotionTimelineView::showBlendMenu(motion::Id clip) {
         menu.addSeparator();
     }
     menu.addItem(motion::style::menuItem("Remove blend", 9, "Delete").setEnabled(!track->locked));
-    motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withMousePosition(), [this, clip, blend = found->blend](int result) mutable {
+    motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, clip, blend = found->blend](int result) mutable {
         if (result == 9) {
             selectClip(0);
             report(processor.document.removeBlend(clip));

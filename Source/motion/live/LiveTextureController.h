@@ -274,7 +274,7 @@ public:
         const auto sender = texture::decode(asset->data);
         const auto* session = findSession(asset->liveIdentity);
         const auto dot = juce::String::fromUTF8(" \xc2\xb7 ");
-        if (session != nullptr && session->input->capturing()) { return "Recording" + dot + juce::String(juce::roundToInt(session->input->captureSeconds())) + " s"; }
+        if (session != nullptr && session->input->capturing()) { return "Recording" + dot + juce::String(recordedFor(session->input->captureSeconds())); }
         if (isCamera) { return session != nullptr && session->on ? juce::String() : juce::String("Off. Turn it on in Properties"); }
         if (session == nullptr && sessions.size() >= maximumInputs) { return "osci-motion receives at most 16 live pictures at once. Remove one to receive this one."; }
         if (session == nullptr || !session->input->connected()) {
@@ -293,7 +293,7 @@ public:
 
     juce::Result beginCapture(Id id, const juce::File& encoder, LiveRecording::Place place) {
         for (const auto& session : sessions) {
-            if (session.input->capturing()) { return juce::Result::fail("Finish or cancel the current capture first."); }
+            if (session.input->capturing()) { return juce::Result::fail("Finish or discard the recording under way first."); }
         }
         const auto* session = sessionFor(id);
         if (session == nullptr || !session->input->connected()) { return juce::Result::fail("The picture isn't arriving yet, so there's nothing to record."); }
@@ -376,7 +376,7 @@ private:
             return;
         }
         const auto& lens = session.input->shared();
-        if (!look || lens == nullptr) { return; }
+        if (!look || lens == nullptr || lens->opening()) { return; }
         const auto state = lens->state();
         if (state == camera::State::unplugged || state == camera::State::failed) {
             const auto& devices = cameras();

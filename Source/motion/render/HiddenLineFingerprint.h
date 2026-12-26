@@ -43,6 +43,13 @@ public:
             }
         }
         if (blending) {
+            // How much of the beam each side takes.
+            for (const auto& blend : composition.blends) {
+                if (!blend.active(time)) { continue; }
+                for (const auto* side : {&blend.from, &blend.to}) {
+                    for (const auto index : *side) { add(composition.clips[index].active(time) ? composition.clips[index].beam(time) : 0.0); }
+                }
+            }
             // Which tear each glitch in one is on.
             for (const auto& [index, clip] : composition.torn) {
                 if (!clip.active(time)) { continue; }
@@ -84,7 +91,7 @@ public:
             const auto* drawing = clip.source != nullptr ? clip.source->drawingAt(frame) : nullptr;
             const auto* points = clip.source != nullptr ? clip.source->pointFrames() : nullptr;
             add(drawing != nullptr ? static_cast<double>(drawing->serial()) : -2.0 - static_cast<double>(frame), points != nullptr ? static_cast<double>(points->serial()) : 0.0);
-            if (clip.particles != nullptr && clip.particles->swarm != nullptr) { add(static_cast<double>(clip.particles->source->sharedDrawingAt(0)->serial()), static_cast<double>(clip.particles->frameAt(clip.localTime(time)))); }
+            if (clip.particles != nullptr && clip.particles->swarm != nullptr) { add(static_cast<double>(clip.particles->source->sharedDrawingAt(0)->serial()), static_cast<double>(clip.particles->frameAt(clip.particlesAt(time)))); }
             // A copy Delay makes is posed as the clip was a moment before.
             const auto drawn = clip.drawnAt(time);
             add(clip.brightness(time));

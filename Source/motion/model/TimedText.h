@@ -8,6 +8,11 @@
 #include <numeric>
 #include <vector>
 
+namespace motion::timedtext {
+// What a source of lyrics or subtitles is kept as, whatever file it came from.
+inline const juce::String extension = ".lyrics";
+}
+
 namespace motion {
 class PreparedSource;
 

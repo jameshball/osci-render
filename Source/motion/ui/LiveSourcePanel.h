@@ -21,7 +21,8 @@ public:
         setButtonText(text);
         const auto whole = detail.isEmpty() ? text : text + motion::style::dot() + detail;
         setTitle(whole);
-        setTooltip(chooses ? whole + "\n\nClick to choose another" : whole);
+        // Said again only where it's cut short.
+        setTooltip(juce::TextLayout::getStringWidth(motion::style::body(), whole) > static_cast<float>(getWidth() - 48) ? whole : juce::String());
         setInterceptsMouseClicks(chooses, chooses);
         setWantsKeyboardFocus(chooses);
         repaint();
@@ -127,15 +128,15 @@ public:
         };
         addChildComponent(listen);
         record.setButtonText("Record");
-        record.setName("Record capture");
-        record.setTitle("Record capture");
+        record.setName("Record live source");
+        record.setTitle("Record live source");
         keep.setButtonText("Stop and keep");
         keep.setName("Stop and keep");
         keep.setTitle("Stop and keep");
-        keep.setTooltip("Stop recording and add the capture as a source");
+        keep.setTooltip("Stop recording and add the recording as a source");
         discard.setButtonText("Discard");
-        discard.setName("Discard capture");
-        discard.setTitle("Discard capture");
+        discard.setName("Discard recording");
+        discard.setTitle("Discard recording");
         motion::style::makeQuiet(discard, true);
         for (auto* button : std::initializer_list<juce::Button*> {&record, &keep}) {
             button->onClick = [this] {
@@ -217,7 +218,7 @@ public:
             // A recording keeps the source as it is until it's kept.
             for (auto* control : std::initializer_list<juce::Component*> {&port, &policy, &listen}) { control->setEnabled(!recording); }
             record.setEnabled(!isBlender || isListening);
-            record.setTooltip(isBlender && !isListening ? "Listen to record what Blender sends" : "Records what arrives, as a new source export can draw");
+            if (isBlender) { record.setTooltip(isListening ? "Records what Blender sends into this project, to use without it" : "Listen to record what Blender sends"); }
             if (!isTimerRunning()) { startTimerHz(4); }
         } else {
             stopTimer();
@@ -358,8 +359,7 @@ private:
     }
     void timerCallback() override { refresh(); }
     juce::String elapsed() const {
-        const auto seconds = recordingSince > 0 ? static_cast<int>((juce::Time::getMillisecondCounterHiRes() - recordingSince) / 1000.0) : 0;
-        return juce::String(seconds / 60) + ":" + juce::String(seconds % 60).paddedLeft('0', 2);
+        return motion::recordedFor(recordingSince > 0 ? (juce::Time::getMillisecondCounterHiRes() - recordingSince) / 1000.0 : 0.0);
     }
     const motion::Asset* liveAsset() const {
         const auto& project = processor.document.project();

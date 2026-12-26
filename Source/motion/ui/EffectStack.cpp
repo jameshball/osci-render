@@ -195,6 +195,7 @@ MotionEffectStack::Card::Card(MotionEffectStack& owner, motion::Id effectId) : s
         row->field.setSpec(motion::effectPropertySpec(parameter));
         row->field.setName("Effect " + juce::String(parameter.id));
         row->field.setTitle(juce::String(parameter.name));
+        row->field.setTooltip(motion::ui::propertyHelp(definition->id + "." + parameter.id));
         row->field.getProperties().set("routeTarget", juce::String(static_cast<juce::int64>(id)));
         row->field.getProperties().set("routeProperties", juce::String(parameter.id));
         row->key.setName("Key effect " + juce::String(parameter.id));

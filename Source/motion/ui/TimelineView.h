@@ -493,7 +493,9 @@ private:
     // Where a line is drawn, empty if its clip doesn't show it.
     juce::Rectangle<float> lineBounds(const motion::ClipTiming& timing, const motion::TimedLine& line, juce::Range<float> rows) const;
     // The lines inside their clip; true if their words show, in place of its name.
-    bool paintClipLines(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, juce::Rectangle<float> bounds, juce::Colour colour, float opacity, bool words, float wordsEnd) const;
+    bool paintClipLines(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, juce::Rectangle<float> bounds, juce::Colour colour, float opacity, bool words) const;
+    // Those words, over whatever is drawn on the clip; `plated`, on its colour.
+    void paintClipWords(juce::Graphics& g, const motion::Clip& clip, juce::Rectangle<float> bounds, juce::Colour colour, float opacity, bool plated, float end) const;
     void paintLinesLane(juce::Graphics& g, const Row& row, int y, int height) const;
     void paintLineLabel(juce::Graphics& g) const;
     std::optional<LinePlace> linePlace(const LineRef& ref) const;

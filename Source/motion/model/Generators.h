@@ -184,8 +184,8 @@ inline constexpr auto count = specIndex(bars, "generator.bars"), width = specInd
 inline constexpr auto landscape = std::to_array<PropertySpec>({
     {"generator.lines", "Lines", "Lines", "", 2, 80, 30, 1, 0, ""},
     {"generator.width", "Width", "Width", "", 0, 20, 1.9, .01, 3, ""},
-    {"generator.depth", "Depth", "Depth", "", 0, 20, 1.7, .01, 3, ""},
     {"generator.height", "Height", "Height", "", 0, 20, .38, .01, 3, ""},
+    {"generator.depth", "Depth", "Depth", "", 0, 20, 1.7, .01, 3, ""},
     {"generator.bend", "Bend", "Bend", "", -360, 360, 0, 1, 0, "°"},
     {"generator.fall", "Fall", "Fall", "", .02, 5, .12, .01, 2, "s"},
 });

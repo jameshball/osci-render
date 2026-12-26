@@ -171,7 +171,7 @@ public:
         auto page = motion::style::sceneEditor::page(getLocalBounds());
         // The type bar spans the page under the header: the font and its
         // style, alignment, then spacing. A narrow Scene folds it onto two
-        // lines.
+        // lines, and a narrower one onto three.
         constexpr int cell = motion::icons::ToolStrip::cell, groupGap = motion::icons::ToolStrip::groupGap;
         const int fieldsWidth = 34 + 58 + 8 + 56 + 58 + (wrap.isVisible() ? 8 + 38 + 46 : 0);
         constexpr int styleWidth = 2 * cell, alignWidth = 3 * cell;
@@ -179,7 +179,8 @@ public:
         const int oneLine = 150 + sizeWidth + groupGap + styleWidth + groupGap + alignWidth + groupGap + fieldsWidth;
         const auto room = page.getWidth() - 2 * motion::style::sceneEditor::inset;
         twoLines = room < oneLine;
-        bar = page.removeFromTop((twoLines ? 2 : 1) * cell + 2 * barInset);
+        const auto threeLines = twoLines && room < alignWidth + groupGap + fieldsWidth;
+        bar = page.removeFromTop((threeLines ? 3 : twoLines ? 2 : 1) * cell + 2 * barInset);
         separators.clear();
         const auto separate = [&](juce::Rectangle<int>& line) {
             separators.push_back(juce::Rectangle<float>(static_cast<float>(line.getX() + groupGap / 2), static_cast<float>(line.getY() + 5), 1.0f, static_cast<float>(cell - 10)));
@@ -191,8 +192,8 @@ public:
             line.removeFromLeft(8);
             trackingCaption.setBounds(line.removeFromLeft(56).withTrimmedRight(4));
             tracking.setBounds(line.removeFromLeft(58).reduced(0, 3));
-            if (!wrap.isVisible()) { return; }
-            line.removeFromLeft(8);
+        };
+        const auto wrapping = [&](juce::Rectangle<int>& line) {
             wrapCaption.setBounds(line.removeFromLeft(38).withTrimmedRight(4));
             wrap.setBounds(line.removeFromLeft(46).reduced(0, 3));
         };
@@ -208,8 +209,22 @@ public:
         auto second = twoLines ? inner.removeFromTop(cell) : first;
         if (!twoLines) { separate(second); }
         for (auto* button : {&alignLeft, &alignCentre, &alignRight}) { button->setBounds(second.removeFromLeft(cell)); }
-        separate(second);
-        spacing(second);
+        if (threeLines) {
+            // Wrap beside the alignment, which it goes with, and spacing below.
+            if (wrap.isVisible()) {
+                separate(second);
+                wrapping(second);
+            }
+            auto third = inner.removeFromTop(cell);
+            spacing(third);
+        } else {
+            separate(second);
+            spacing(second);
+            if (wrap.isVisible()) {
+                second.removeFromLeft(8);
+                wrapping(second);
+            }
+        }
         footer = page.removeFromBottom(footerHeight);
         auto foot = footer.reduced(inset, 0);
         clear.setBounds(foot.removeFromLeft(clear.idealWidth()));

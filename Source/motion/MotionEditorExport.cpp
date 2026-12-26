@@ -88,11 +88,11 @@ bool MotionEditor::waitsForCapture(bool video, std::function<void()> exportWitho
     // Blender's sources play in Blender; a shared picture plays in its app.
     const auto blender = std::all_of(live.begin(), live.end(), [](const auto& source) { return !motion::texture::isSource(source->extension); });
     const auto message = blender
-        ? "Export draws every frame offline, so it can't wait for Blender to send them. Record a capture of " + (many ? "each of them" : names[0]) + " while it plays in Blender: its clips then draw the capture, and you can export."
-        : "Export draws every frame offline, so it can't wait for live sources. Record a capture of " + (many ? "each of them" : names[0]) + " while it plays: its clips then draw the capture, and you can export.";
+        ? "Export draws every frame offline, so it can't wait for Blender to send them. Record " + (many ? "each of them" : names[0]) + " while it plays in Blender: its clips then draw the recording, and you can export."
+        : "Export draws every frame offline, so it can't wait for live sources. Record " + (many ? "each of them" : names[0]) + " while it plays: its clips then draw the recording, and you can export.";
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const auto first = live.front()->id;
-    auto sheet = std::make_unique<motion::ui::MessageSheet>("Capture before exporting", message, "Record capture", [owner, first, video] {
+    auto sheet = std::make_unique<motion::ui::MessageSheet>("Record before exporting", message, "Record", [owner, first, video] {
         if (owner == nullptr) { return; }
         owner->captureForExport = first;
         owner->captureForExportGeneration = owner->processor.document.generation();
@@ -428,7 +428,7 @@ void MotionEditor::continueCommandLineRender() {
         return;
     }
     // Nothing waits for Blender here: live sources are left out, and said so.
-    for (const auto& source : processor.document.liveSourcesInUse()) { std::cerr << "osci-motion: leaving out " << source->name << ", a live source; capture it to render it." << std::endl; }
+    for (const auto& source : processor.document.liveSourcesInUse()) { std::cerr << "osci-motion: leaving out " << source->name << ", a live source. Record it in the app to render it." << std::endl; }
     const auto project = motion::Document::withoutLiveSources(processor.document.mainProject());
     auto config = exportConfiguration(project);
     if (!commandLineRender.hasFileExtension(config.fileExtension)) {

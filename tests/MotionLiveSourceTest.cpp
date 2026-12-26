@@ -46,7 +46,7 @@ public:
         juce::TemporaryFile destination(".wav");
         const std::atomic<bool> cancel{false};
         const auto result = motion::SignalExporter::write(composition, destination.getFile(), 48000, cancel);
-        expect(result.failed() && result.getErrorMessage().contains("Capture live sources"));
+        expect(result.failed() && result.getErrorMessage().contains("Record live sources"));
         expect(!destination.getFile().existsAsFile());
         beginTest("One borrowed set stays stable through publisher churn until the next block");
         motion::LiveSourceExchange exchange;

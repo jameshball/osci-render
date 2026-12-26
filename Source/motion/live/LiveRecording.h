@@ -82,8 +82,9 @@ public:
         // written is used itself if that can't be done: on a full disk, say.
         osci::Subprocess wrap;
         const auto wrapped = wrap.start(juce::StringArray {ffmpeg.getFullPathName(), "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", written.getFullPathName(), "-c", "copy", video.getFullPathName()}, osci::Subprocess::Output::discard) && wrap.wait(60000) && wrap.exitedCleanly();
-        if (!wrapped) { written.moveFileTo(video); }
-        if (!video.existsAsFile() || !video.loadFileAsData(data) || data.isEmpty()) { return juce::Result::fail("Nothing arrived while recording."); }
+        // Read where it is: on Windows it may still be held open.
+        const auto& kept = wrapped ? video : written;
+        if (!kept.existsAsFile() || !kept.loadFileAsData(data) || data.isEmpty()) { return juce::Result::fail("Nothing arrived while recording."); }
         if (data.getSize() > maximumSourceBytes) { return juce::Result::fail("The recording is too large to keep."); }
         return juce::Result::ok();
     }
@@ -154,7 +155,8 @@ private:
             encoder.close(0);
             return;
         }
-        if (!encoder.close(30000) && failure.isEmpty() && why.load() != CaptureEnding::stopped) { failure = "FFmpeg couldn't finish the recording."; }
+        // What it had already written plays, however it ended.
+        if (!encoder.close(30000) && failure.isEmpty() && count < static_cast<juce::int64>(frameRate)) { failure = "FFmpeg couldn't finish the recording."; }
     }
     // Plain H.264 anything can read, small whatever the room looks like, with
     // a whole picture every second so jumping about in it is quick.

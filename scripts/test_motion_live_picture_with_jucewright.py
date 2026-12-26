@@ -74,16 +74,16 @@ try:
     step("Hilbert", "set-value", "--name", "Image trace mode", "--exact", "Hilbert")
     time.sleep(2)
     step("hilbert screenshot", "screenshot", "--file", session.artifact_dir / "hilbert.png", "--scale", "2")
-    step("record", "click", "--name", "Record capture", "--exact")
+    step("record", "click", "--name", "Record live source", "--exact")
     time.sleep(3)
     step("recording screenshot", "screenshot", "--file", session.artifact_dir / "recording.png", "--scale", "2")
     step("stop and keep", "click", "--name", "Stop and keep", "--exact")
-    session.wait_for_undo("Capture live source", 60)
+    session.wait_for_undo("Add " + sender["name"] + " recording", 60)
     time.sleep(.5)
     step("captured screenshot", "screenshot", "--file", session.artifact_dir / "captured.png", "--scale", "2")
     # The sending app quitting mid-capture ends it there, and it is kept by itself.
     step("open live source", "dblclick", "--class", "juce::ListBox::RowComponent", "--name", sender["name"], "--exact", "--position", "60,20")
-    step("record again", "click", "--name", "Record capture", "--exact")
+    step("record again", "click", "--name", "Record live source", "--exact")
     time.sleep(2)
     server = subprocess.run(["ps", "-axo", "comm="], capture_output=True, text=True).stdout
     server = next(line for line in server.splitlines() if line.endswith("/Simple Server"))
@@ -91,7 +91,7 @@ try:
     # only stops sending looks paused, and its capture goes on).
     subprocess.run(["osascript", "-e", 'quit app "Simple Server"'], check=True)
     try:
-        command("wait-for-text", "stopped sending, so its capture ended there.", "--timeout-ms", "20000")
+        command("wait-for-text", "stopped sending, so its recording ended there.", "--timeout-ms", "20000")
         step("sender gone screenshot", "screenshot", "--file", session.artifact_dir / "sender-gone.png", "--scale", "2")
     finally:
         subprocess.Popen(["open", "-g", "-a", server.split("/Contents/MacOS/")[0]])

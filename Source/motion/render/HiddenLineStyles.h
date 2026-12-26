@@ -241,6 +241,12 @@ struct Styled {
     }
 };
 
+// What keeps an item's drawing for as long as anything needs it.
+inline std::shared_ptr<const void> keeperOf(const SceneItem& item) {
+    if (item.styled != nullptr) { return item.styled->drawing; }
+    return item.own != nullptr ? std::shared_ptr<const void>(item.own) : item.source;
+}
+
 // Draws a surface in its style, placed in the scene for the frame (see
 // Styled::place), as `eye` sees it. `nearSideOnly`: what is laid on a closed
 // surface's far side from the eye is left out, as lines hidden there would

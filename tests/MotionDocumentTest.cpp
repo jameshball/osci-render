@@ -2838,8 +2838,14 @@ public:
             invalid = document.save();
             invalid.getChildByName("asset")->removeChildElement(invalid.getChildByName("asset")->getChildByName("video-cache"), true);
             motion::LoadNotes missingNotes;
-            expect(loaded.load(invalid, &missingNotes).wasOk() && !missingNotes.empty());
-            expect(loaded.project().assets.empty());
+            expect(loaded.load(invalid, &missingNotes).wasOk());
+            // Without them, or with an empty place for them (it was traced again
+            // once its file had gone), it's made again: never left out.
+            expect(loaded.project().assets.size() == 1 && loaded.project().assets.front()->source != nullptr && loaded.project().assets.front()->source->frameCount() == 48 && loaded.project().assets.front()->bakeKey == asset->bakeKey);
+            auto* emptied = new juce::XmlElement("video-cache");
+            emptied->setAttribute("key", "");
+            invalid.getChildByName("asset")->addChildElement(emptied);
+            expect(loaded.load(invalid, &missingNotes).wasOk() && loaded.project().assets.size() == 1);
             if (juce::String(name) == "motion.mp4") {
                 reference = asset;
                 juce::TemporaryFile exported(".wav"); std::atomic<bool> cancel {false};

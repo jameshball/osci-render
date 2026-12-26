@@ -94,14 +94,23 @@ void tidy(TimedLine& line) {
     juce::String text;
     std::vector<TimedLine::Sung> sung;
     StyledParts parts;
+    std::optional<double> next;
     int at = 0;
     for (const auto& row : juce::StringArray::fromTokens(line.text, "\n", "")) {
         const auto lead = row.length() - row.trimStart().length();
         const auto kept = row.trim();
         const auto before = text.isEmpty() ? 0 : text.length() + 1;
+        const auto held = std::exchange(next, std::nullopt);
         for (const auto& word : line.sung) {
-            if (word.letter >= at && word.letter <= at + row.length() && kept.isNotEmpty()) { sung.push_back({before + std::clamp(word.letter - at - lead, 0, kept.length() - 1), word.time}); }
+            if (word.letter < at || word.letter > at + row.length()) { continue; }
+            // A time after a row's last word is the next row's, or says when
+            // that word stops: it's no word of its own.
+            const auto letter = word.letter - at - lead;
+            if (letter < kept.length()) { sung.push_back({before + std::max(letter, 0), word.time}); } else { next = word.time; }
         }
+        // The row's own first, where its first word has one.
+        if (held.has_value() && kept.isNotEmpty()) { sung.push_back({before, *held}); }
+        if (kept.isEmpty() && !next.has_value()) { next = held; }
         for (auto part : styled::within(line.parts, at + lead, at + lead + kept.length())) {
             part.start += before;
             parts.push_back(std::move(part));
@@ -133,21 +142,37 @@ Read finished(TimedText text, int unread, const juce::String& kind) {
     return {std::move(text), unread, {}};
 }
 
-// Whether there's so much of it that no line could be this long, its marks
-// aside. Enough is kept for `finished` to say so.
-bool tooLongToRead(const juce::String& marked, TimedLine& line) {
-    if (marked.length() <= TimedText::longestLine * 10) { return false; }
-    line.text << marked.substring(0, TimedText::longestLine + 1);
-    return true;
-}
+// A line with its marks, each letter as quick to reach as the first: a drawing
+// in one can run to a million.
+class Marked {
+public:
+    explicit Marked(const juce::String& text) {
+        letters.reserve(static_cast<std::size_t>(text.length()));
+        for (auto at = text.getCharPointer(); !at.isEmpty();) { letters.push_back(at.getAndAdvance()); }
+    }
+    int length() const { return static_cast<int>(letters.size()); }
+    juce::juce_wchar operator[](int index) const { return letters[static_cast<std::size_t>(index)]; }
+    int indexOfChar(int from, juce::juce_wchar letter) const {
+        const auto found = std::find(letters.begin() + from, letters.end(), letter);
+        return found != letters.end() ? static_cast<int>(found - letters.begin()) : -1;
+    }
+    juce::String substring(int from, int to) const {
+        const auto end = std::min(to, length());
+        return from < end ? juce::String(juce::CharPointer_UTF32(letters.data() + from), static_cast<std::size_t>(end - from)) : juce::String();
+    }
+
+private:
+    std::vector<juce::juce_wchar> letters;
+};
 
 // Tags such as <v Ann> and {\an8} gone, and the few letters HTML spells out; a
 // tag that is a time says when the word after it is sung, and <b>, <i> and
 // <font> how words are set.
-void readMarked(const juce::String& marked, TimedLine& line, bool braces) {
-    if (tooLongToRead(marked, line)) { return; }
+void readMarked(const juce::String& text, TimedLine& line, bool braces) {
+    const Marked marked(text);
     Marks marks(!braces);
     marks.finish(line.text.length(), line.parts);
+    auto written = line.text.length();
     for (int index = 0; index < marked.length();) {
         const auto letter = marked[index];
         const auto closing = letter == '<' ? '>' : braces && letter == '{' ? '}' : 0;
@@ -170,7 +195,7 @@ void readMarked(const juce::String& marked, TimedLine& line, bool braces) {
         if (letter == '&') {
             bool spelled = false;
             for (const auto& [name, meant] : std::initializer_list<std::pair<const char*, const char*>> {{"&amp;", "&"}, {"&lt;", "<"}, {"&gt;", ">"}, {"&nbsp;", " "}, {"&quot;", "\""}, {"&#39;", "'"}, {"&lrm;", ""}, {"&rlm;", ""}}) {
-                if (marked.substring(index).startsWithIgnoreCase(name)) {
+                if (marked.substring(index, index + 8).startsWithIgnoreCase(name)) {
                     line.text << meant;
                     index += static_cast<int>(std::strlen(name));
                     spelled = true;
@@ -180,6 +205,8 @@ void readMarked(const juce::String& marked, TimedLine& line, bool braces) {
             if (spelled) { continue; }
         }
         line.text << juce::String::charToString(letter);
+        // Enough for `finished` to say it's too long.
+        if (++written > TimedText::longestLine) { break; }
         ++index;
     }
     marks.finish(line.text.length(), line.parts);
@@ -309,9 +336,10 @@ struct AssStyle {
 };
 // The words of an .ass line: \N a new row, \k how long each syllable is
 // sung for, in hundredths; drawings (\p) aren't words.
-void readAssText(const juce::String& marked, TimedLine& line, const AssStyle& style, double usual) {
-    if (tooLongToRead(marked, line)) { return; }
+void readAssText(const juce::String& text, TimedLine& line, const AssStyle& style, double usual) {
+    const Marked marked(text);
     auto time = line.start;
+    int written = 0;
     bool drawing = false, sings = false;
     auto look = style.look;
     int from = 0;
@@ -356,7 +384,11 @@ void readAssText(const juce::String& marked, TimedLine& line, const AssStyle& st
             index += 2;
             continue;
         }
-        if (!drawing) { line.text << juce::String::charToString(letter); }
+        if (!drawing) {
+            line.text << juce::String::charToString(letter);
+            // Enough for `finished` to say it's too long.
+            if (++written > TimedText::longestLine) { break; }
+        }
         ++index;
     }
     finish();

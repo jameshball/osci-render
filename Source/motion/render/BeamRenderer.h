@@ -367,13 +367,28 @@ private:
         // A few particles with the whole beam to themselves are no brighter
         // than they are among many.
         double wanted = 0;
-        auto particles = layerCount > 0 && !composition.scope.xyOnly;
-        for (std::size_t index = 0; index < layerCount; ++index) {
-            wanted += (*layers)[index].share;
-            particles = particles && (*layers)[index].clip != nullptr && (*layers)[index].clip->particles != nullptr;
+        // How far all of it is particles: part of the way where some turn into
+        // something else, or something into them.
+        auto particles = layerCount > 0 && !composition.scope.xyOnly ? 1.0 : 0.0;
+        for (std::size_t index = 0; index < layerCount && particles > 0; ++index) {
+            const auto& layer = (*layers)[index];
+            wanted += layer.share;
+            particles = std::min(particles, layer.clip == nullptr ? 0.0 : layer.world && !layer.yields ? particlesIn(composition, *layer.clip, time) : layer.clip->particles != nullptr ? 1.0 : 0.0);
         }
-        planGain = particles ? static_cast<float>(std::clamp(wanted / particles::enough, 0.0, 1.0)) : 1.0f;
+        planGain = static_cast<float>(1 - particles * (1 - std::clamp(wanted / particles::enough, 0.0, 1.0)));
         finishPlan(composition, first, end, rate);
+    }
+
+    // How much of a blend that `clip` stands for is particles, now.
+    static double particlesIn(const PreparedComposition& composition, const PreparedClip& clip, double time) {
+        const auto index = static_cast<std::size_t>(&clip - composition.clips.data());
+        const auto are = [&](const std::vector<std::size_t>& clips) { return !clips.empty() && std::all_of(clips.begin(), clips.end(), [&](std::size_t each) { return composition.clips[each].particles != nullptr; }) ? 1.0 : 0.0; };
+        for (const auto& blend : composition.blends) {
+            if (!blend.active(time) || blend.any() != index) { continue; }
+            const auto share = blend.share(time);
+            return are(blend.from) * (1 - share) + are(blend.to) * share;
+        }
+        return clip.particles != nullptr ? 1.0 : 0.0;
     }
 
     // Lengths and endpoints from probes; appends the layer.
@@ -460,14 +475,16 @@ private:
         // for more of them helps only while they fit: past that they ask for
         // less, down to an ordinary object's part.
         for (std::size_t i = 0; i < layerCount; ++i) {
-            if (items[i].clip == nullptr || items[i].clip->particles == nullptr || items[i].world || items[i].coarse <= total) { continue; }
+            if (items[i].clip == nullptr || items[i].clip->particles == nullptr || items[i].yields || items[i].coarse <= total) { continue; }
             items[i].share = std::max(std::min(items[i].share, 1.0), items[i].share * static_cast<double>(total) / static_cast<double>(items[i].coarse));
         }
-        double weighed = 0;
-        for (std::size_t i = 0; i < layerCount; ++i) { weighed += items[i].length * items[i].share; }
-        for (std::size_t i = 0; i < layerCount && weighed > 0; ++i) {
-            if (items[i].clip == nullptr || items[i].clip->particles == nullptr || items[i].world) { continue; }
-            const auto fair = static_cast<std::int64_t>(static_cast<double>(total) * items[i].length * items[i].share / weighed);
+        // Their part by length: how much more or less they ask for comes after,
+        // as for everything.
+        double lengths = 0;
+        for (std::size_t i = 0; i < layerCount; ++i) { lengths += items[i].length; }
+        for (std::size_t i = 0; i < layerCount && lengths > 0; ++i) {
+            if (items[i].clip == nullptr || items[i].clip->particles == nullptr || items[i].yields) { continue; }
+            const auto fair = static_cast<std::int64_t>(static_cast<double>(total) * items[i].length / lengths);
             if (floors[i] > fair) { floors[i] = std::max<std::int64_t>(3, std::min(items[i].coarse, fair)); }
         }
         // The jumps between layers in travel order: the order stays as it

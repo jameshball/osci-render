@@ -36,7 +36,7 @@ juce::String titleIn(const juce::String& path, const juce::String& text) {
     if (path == addSource + "Generate" || path.startsWith(addSource + "Generate" + separator)) {
         return "Add " + text;
     }
-    if (path == addSource + "Light" || path == addSource + "Mirror") {
+    if (path == addSource + "Light" || path == addSource + "Mirror" || path == addSource + "Music" || (path == "Add source" && text == "Particles")) {
         return "Add " + text;
     }
     if (path == addSource + "Light" + separator + "Presets") {

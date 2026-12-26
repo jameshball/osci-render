@@ -269,21 +269,6 @@ struct PreparedComposition {
             for (std::size_t index = stages.size() - 1; index > 0; --index) {
                 item.ancestors.push_back(prepareStage(stages[index - 1], index == 1, scopeOf(stages, index - 1)));
             }
-            // A light lights what the Scope draws and is never drawn there
-            // itself; the Scene shows its picture.
-            if (generator != nullptr && generator->category == GeneratorCategory::light && purpose != CompositionPurpose::editorGeometry) {
-                PreparedLight light;
-                light.kind = generator->kind;
-                light.specs = generator->parameters;
-                light.parameters = std::move(parameters);
-                item.source.reset();
-                for (const auto& blend : stageBlends(stages)) { item.fades.push_back(blend.edge); }
-                light.clip = std::move(item);
-                lights.push_back(std::move(light));
-                return;
-            }
-            item.light = generator != nullptr && generator->category == GeneratorCategory::light;
-            item.rootEffects = carried;
             // What it turns into or out of. A live source and a light only
             // fade: what they are is not known ahead.
             auto turning = stageBlends(stages);
@@ -299,12 +284,37 @@ struct PreparedComposition {
                 };
                 return lights(blend.key[blend.key.size() - 2]) != lights(blend.key.back());
             });
+            // A light lights what the Scope draws and is never drawn there
+            // itself; the Scene shows its picture.
+            if (generator != nullptr && generator->category == GeneratorCategory::light && purpose != CompositionPurpose::editorGeometry) {
+                PreparedLight light;
+                light.kind = generator->kind;
+                light.specs = generator->parameters;
+                light.parameters = std::move(parameters);
+                item.source.reset();
+                for (const auto& blend : turning) { item.fades.push_back(blend.edge); }
+                light.clip = std::move(item);
+                lights.push_back(std::move(light));
+                return;
+            }
+            item.light = generator != nullptr && generator->category == GeneratorCategory::light;
+            item.rootEffects = carried;
             const auto lasts = item.source != nullptr && item.source->frameCount() > 1 ? item.source->duration() : 0.0;
+            constexpr double hair = 1.0e-6;
+            // Its own blends, not those of what holds it.
+            const auto itsOwn = [&](const StageBlend& blend) { return blend.key.size() == stages.size() + 1; };
+            // One that goes round and round, a short loop, goes on doing so.
+            const auto loops = [&] {
+                auto from = item.start, to = item.end;
+                for (const auto& blend : turning) {
+                    if (itsOwn(blend)) { (blend.edge.in ? from : to) = (blend.edge.start + blend.edge.end) / 2; }
+                }
+                return lasts > 0 && std::floor((item.clock.localTime(from) + hair) / lasts) < std::floor((item.clock.localTime(to) - hair) / lasts);
+            };
+            const auto keepsOn = !(lasts > 0) || !(item.clock.rate > 0) || loops();
             for (const auto& blend : turning) {
-                // Its own, not one of what holds it.
-                if (!(lasts > 0) || blend.key.size() != stages.size() + 1 || !(item.clock.rate > 0)) { continue; }
+                if (keepsOn || !itsOwn(blend)) { continue; }
                 // Which time round it is on where the clips would have met.
-                constexpr double hair = 1.0e-6;
                 const auto met = item.clock.localTime((blend.edge.start + blend.edge.end) / 2);
                 const auto round = std::floor((blend.edge.in ? met + hair : met - hair) / lasts) * lasts;
                 const auto kept = item.waits.value_or(juce::Range<double>(item.clock.localTime(item.start), item.clock.localTime(item.end)));
@@ -354,7 +364,7 @@ struct PreparedComposition {
                     joined.pieces = blend.how.pieces;
                     joined.depth = blend.key.size();
                     (blend.edge.in ? joined.to : joined.from).push_back(clips.size());
-                    made.blendsIn = made.blendsIn || (blend.edge.in && made.start >= blend.edge.start);
+                    made.blendsIn = made.blendsIn || (blend.edge.in && made.start >= blend.edge.start && made.start < blend.edge.end);
                 }
                 clips.push_back(std::move(made));
             };

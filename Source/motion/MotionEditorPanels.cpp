@@ -748,9 +748,16 @@ void MotionEditor::setUpGraph() {
     keyPanel.onTime = [this](double time) { curveEditor.setActiveKeyTime(time); };
     keyPanel.onValue = [this](double value) { curveEditor.setActiveKeyValue(value); };
     keyPanel.onInterpolation = [this](motion::Interpolation interpolation) { curveEditor.setSelectedInterpolation(interpolation); };
-    keyPanel.onBegin = [this] { processor.document.beginHeld({}); };
+    // The selection goes with a key as it's moved, and back with it.
+    keyPanel.onBegin = [this] {
+        curveEditor.rememberSelection();
+        processor.document.beginHeld({});
+    };
     keyPanel.onEnd = [this] { processor.document.endHeld(); };
-    keyPanel.onCancel = [this] { processor.document.cancelHeld(); };
+    keyPanel.onCancel = [this] {
+        processor.document.cancelHeld();
+        curveEditor.recallSelection();
+    };
     keyPanel.onShape = [this](motion::Interpolation shape, const char* setting, const std::function<void(motion::Keyframe&)>& change) { curveEditor.shapeSelected(shape, setting, change); };
     keyPanel.onEase = [this] { curveEditor.easeSelected(true, true); };
     curveEditor.onSelectionChanged = [this] { refreshKeyPanel(); };

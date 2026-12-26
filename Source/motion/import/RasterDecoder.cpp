@@ -78,9 +78,9 @@ static std::size_t canvasBytes(std::uint32_t width, std::uint32_t height) {
 struct Cursor {
     const Byte* data;
     std::size_t size, position = 0;
-    Byte byte() { if (position >= size) { throw Failure("Raster data is truncated."); } return data[position++]; }
+    Byte byte() { if (position >= size) { throw Failure("Its data is cut short."); } return data[position++]; }
     unsigned word() { const auto lo = byte(); return lo | (static_cast<unsigned>(byte()) << 8); }
-    void skip(std::size_t count) { if (count > size - position) { throw Failure("Raster data is truncated."); } position += count; }
+    void skip(std::size_t count) { if (count > size - position) { throw Failure("Its data is cut short."); } position += count; }
 };
 static Palette palette(Cursor& input, unsigned count) {
     Palette result {};

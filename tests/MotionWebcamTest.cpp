@@ -17,6 +17,8 @@ public:
     std::map<juce::String, std::unique_ptr<std::atomic<State>>> states;
     std::vector<Open> opened;
     int openedEver = 0;
+    // What one that was unplugged is as it's opened again: a real one takes a while.
+    State again = State::running;
 
     std::vector<Device> devices() override { return plugged; }
     std::unique_ptr<Stream> open(const juce::String& id, Receive receive) override {
@@ -31,7 +33,7 @@ public:
         };
         ++openedEver;
         const auto there = std::any_of(plugged.begin(), plugged.end(), [&](const auto& device) { return device.id == id; });
-        if (!there) { of(id).store(State::unplugged); } else if (of(id).load() == State::unplugged) { of(id).store(State::running); }
+        if (!there) { of(id).store(State::unplugged); } else if (of(id).load() == State::unplugged) { of(id).store(again); }
         opened.push_back({id, std::move(receive), &of(id)});
         return std::make_unique<Held>(*this, id);
     }
@@ -149,7 +151,16 @@ public:
             expect(gone->on && gone->state == State::unplugged && !gone->connected);
             expect(controller.webcamsOn().empty(), "nothing is seeing anyone");
             cameras.plugged.insert(cameras.plugged.begin(), {"Front", "front"});
-            juce::Thread::sleep(1100);
+            cameras.again = State::starting;
+            const auto before = cameras.openedEver;
+            for (int look = 0; look < 3; ++look) {
+                juce::Thread::sleep(600);
+                controller.poll();
+            }
+            expect(cameras.openedEver == before + 1, "left to open, however long it takes");
+            expect(controller.webcam(first)->state == State::unplugged, "still why there's no picture");
+            cameras.of("front").store(State::running);
+            cameras.again = State::running;
             controller.poll();
             expect(controller.webcam(first)->state == State::running, "plugged back in");
         }

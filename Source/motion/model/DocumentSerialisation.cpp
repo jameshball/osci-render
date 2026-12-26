@@ -1040,11 +1040,10 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
             const auto* cache = item->getChildByName("video-cache");
             // None for one played from disk: made again from the video.
             const auto streamed = cache != nullptr && cache->getStringAttribute("key").isNotEmpty() && cache->getAllSubText().isEmpty();
-            if (cache == nullptr || (!streamed && (!readBase64(cache->getAllSubText(), asset->bakedData, BakedSourceArchive::maximumCompressedBytes) || asset->bakedData.getSize() == 0))) {
-                leaveOut("Video whose prepared frames are missing (import it again)");
-                continue;
-            }
-            asset->bakeKey = cache->getStringAttribute("key");
+            const auto held = streamed || (cache != nullptr && readBase64(cache->getAllSubText(), asset->bakedData, BakedSourceArchive::maximumCompressedBytes) && asset->bakedData.getSize() > 0);
+            // Without them (damaged, or never made as its file had gone), it
+            // is made again from the video once that's there.
+            if (held) { asset->bakeKey = cache->getStringAttribute("key"); } else { asset->bakedData.reset(); }
         }
         if (luaSource) {
             auto* bake = item->getChildByName("bake");
@@ -1067,7 +1066,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
         // Another computer may be able to: it lacks FFmpeg, or a font.
         if (result.failed()) {
             keepUnprepared(*asset, result.getErrorMessage());
-            notes.note("Source that couldn't be prepared, kept drawing nothing until it can be", asset->name + " (" + result.getErrorMessage().trimCharactersAtEnd(".") + ")");
+            notes.note("Kept, but can't be drawn on this computer yet", asset->name + " (" + result.getErrorMessage().trimCharactersAtEnd(".") + ")");
         }
         if (asset->missing) {
             const auto what = asset->audio != nullptr ? "silent" : asset->bakedData.getSize() > 0 && asset->source != nullptr && asset->source->pointFrames() != nullptr ? "drawn from the frames the project keeps" : "drawing nothing";

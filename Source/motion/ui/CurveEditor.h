@@ -110,6 +110,7 @@ private:
     std::vector<KeyRef> dragSelection() const;
     void restoreDragSelection();
     void adoptSelection(std::vector<KeyRef> keys, bool hasPrimary);
+    std::pair<std::vector<KeyRef>, std::optional<double>> remembered;
     std::optional<KeyRef> primaryKey() const {
         return selectedTime.has_value() ? std::optional<KeyRef>(KeyRef { propertyName, *selectedTime }) : std::nullopt;
     }
@@ -300,6 +301,14 @@ public:
         bool editable = false;
     };
     std::optional<ActiveKey> activeKey() const;
+    // The selection as it is, and back to it: a key moved and put back is
+    // still the one chosen.
+    void rememberSelection() { remembered = {companions, selectedTime}; }
+    void recallSelection() {
+        std::tie(companions, selectedTime) = remembered;
+        refresh();
+        selectionChanged();
+    }
     // Moves the active key or sets its value; a field's edits within a
     // second merge into one undo step. A move onto another key is refused.
     void setActiveKeyTime(double projectTime);

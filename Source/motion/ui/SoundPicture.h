@@ -64,7 +64,7 @@ public:
         // Each column a moment, each row a band.
         const auto range = soundRange(shape.band);
         const auto across = std::max(1, getWidth());
-        const juce::Colour ink(0xffb8d4ea);
+        const auto ink = motion::style::motionPath();
         juce::Image picture(juce::Image::ARGB, across, static_cast<int>(sound::bandCount), true);
         {
             // Open all along, rather than for each point of it; closed before it's drawn.
@@ -101,7 +101,7 @@ public:
         g.setColour(juce::Colours::black.withAlpha(.35f));
         g.fillRect(line);
         const auto values = traced();
-        if (values != nullptr) {
+        if (values != nullptr && !nothingHits) {
             juce::Path path;
             // Steps only go up: as far as they do in view, from the foot.
             const auto steps = shape.follows == MusicFollows::steps;
@@ -116,9 +116,14 @@ public:
             g.setColour(motion::style::key());
             g.strokePath(path, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved));
         }
-        if (nothingHits) { words("Nothing hits here"); }
         g.setColour(juce::Colours::white.withAlpha(.8f));
-        g.fillRect(juce::Rectangle<float>(static_cast<float>(across) / 2, 0, 1, static_cast<float>(getHeight())));
+        g.fillRect(juce::Rectangle<float>(static_cast<float>(across) / 2, 0, 1, nothingHits ? area.getBottom() : static_cast<float>(getHeight())));
+        if (nothingHits) {
+            // Where its line would be.
+            g.setColour(osci::Colours::textMuted());
+            g.setFont(motion::style::caption());
+            g.drawText("Nothing hits here", line, juce::Justification::centred);
+        }
     }
 
 private:

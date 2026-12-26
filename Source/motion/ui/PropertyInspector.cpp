@@ -41,6 +41,7 @@ MotionPropertyInspector::MotionPropertyInspector(MotionProcessor& owner)
     title.setFont(motion::style::title());
     title.setName("Inspector title");
     title.setBorderSize({});
+    title.setMinimumHorizontalScale(1.0f);
     kind.setBorderSize({});
     title.onTextChange = [this] {
         const auto text = title.getText().trim();
@@ -565,6 +566,7 @@ void MotionPropertyInspector::build() {
         editor.setName(juce::String(spec.id.data(), spec.id.size()));
         editor.setTitle(juce::String(spec.label.data(), spec.label.size()));
         editor.setComponentID("motion." + juce::String(spec.id.data(), spec.id.size()));
+        editor.setTooltip(motion::ui::propertyHelp(spec.id));
         if (spec.id == "beam") {
             editor.setTooltip("This object's share of the beam's time, as a multiple of its even share: more draws it slower and brighter; 0 leaves it out");
         }
@@ -697,7 +699,7 @@ void MotionPropertyInspector::build() {
         content.addAndMakeVisible(*surfaceTiles);
     }
     if (lists("particles.many")) { addParticleChoices(); }
-    if (lists("lyrics.in")) {
+    if (lists("lyrics.unsung")) {
         using motion::LineChange;
         using motion::ui::pictures::linePicture;
         lineTiles = std::make_unique<motion::ui::TileGrid>("Lines", std::vector<motion::ui::TileGrid::Choice> {

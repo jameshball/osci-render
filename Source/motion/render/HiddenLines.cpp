@@ -95,9 +95,9 @@ private:
             if (drawing != nullptr) { exact.push_back({index, std::move(drawing)}); }
         }
     }
-    const PreparedDrawing* exactOf(std::size_t clip) const {
+    std::shared_ptr<const PreparedDrawing> exactOf(std::size_t clip) const {
         const auto found = std::find_if(exact.begin(), exact.end(), [clip](const auto& entry) { return entry.clip == clip; });
-        return found != exact.end() ? found->drawing.get() : nullptr;
+        return found != exact.end() ? found->drawing : nullptr;
     }
     // Those that lost no lines are whole in the frame.
     std::unique_ptr<Frame> withExact(std::unique_ptr<Frame> frame) {
@@ -117,12 +117,13 @@ private:
             const auto& clip = composition.clips[index];
             if (!clip.active(time) || !clip.visible(time) || clip.liveIdentity != nullptr || clip.source == nullptr) { continue; }
             const auto sourceFrame = clip.source->frameIndex(clip.sourceTime(time));
-            const auto* own = exactOf(index);
-            const auto* drawing = own != nullptr ? own : clip.source->drawingAt(sourceFrame);
+            auto own = exactOf(index);
+            const auto* drawing = own != nullptr ? own.get() : clip.source->drawingAt(sourceFrame);
             const auto* points = clip.source->pointFrames();
             if (drawing == nullptr && points == nullptr) { continue; }
             const auto bent = bends(clip) || std::any_of(clip.ancestors.begin(), clip.ancestors.end(), [](const auto& stage) { return bends(stage); }) || bends(clip.rootEffects);
             items.push_back({index, &clip, clip.source, drawing, points, sourceFrame, bent, clip.reflects(time)});
+            items.back().own = std::move(own);
             items.back().solid = clip.solid(time);
             items.back().response = clip.lit(time);
             items.back().tint = tintOf(composition, clip, time);
@@ -753,7 +754,7 @@ private:
                 if (line) {
                     kept.push_back({std::make_unique<osci::Line>(shape->nextVector(static_cast<float>(a)), shape->nextVector(static_cast<float>(b))), true, normalsOf(surface, index).part(a, b), brightness, outline, laid});
                 } else {
-                    kept.push_back({std::make_unique<ShapePart>(*shape, item.styled != nullptr ? std::shared_ptr<const void>(item.styled->drawing) : std::shared_ptr<const void>(item.source), static_cast<float>(a), static_cast<float>(b)), true, normalsOf(surface, index).part(a, b), brightness, outline, laid});
+                    kept.push_back({std::make_unique<ShapePart>(*shape, keeperOf(item), static_cast<float>(a), static_cast<float>(b)), true, normalsOf(surface, index).part(a, b), brightness, outline, laid});
                 }
             };
             eachRun([&](double a, double b, double brightness) { keep(a, b, brightnessOf(shape) * brightness); });

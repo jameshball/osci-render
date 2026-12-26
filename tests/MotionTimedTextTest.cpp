@@ -41,6 +41,15 @@ public:
 
         beginTest(".lrc: words with times, a chorus with several, and two languages at once");
         {
+            // A time after a line's last word says when that word stops, and is no word of its own.
+            const auto closed = read("[00:00.50]<00:00.50>Fold <00:01.20>paper<00:01.80>\n[00:03.00]Next\n", ".lrc");
+            expect(closed.text.lines.size() == 2 && closed.text.lines[0].text == "Fold paper" && closed.text.lines[0].sung.size() == 2);
+            const juce::String events = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+            const auto rows = read(events + "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k50}Hello {\\k50}\\Nworld\n", ".ass");
+            expect(rows.text.lines.size() == 1 && rows.text.lines[0].text == "Hello\nworld" && rows.text.lines[0].sung.size() == 2, "a time before a row's break is the next row's");
+            if (rows.text.lines.size() == 1 && rows.text.lines[0].sung.size() == 2) { expect(rows.text.lines[0].sung[1].letter == 6 && std::abs(rows.text.lines[0].sung[1].time - 1.5) < 1.0e-6); }
+            const auto sign = read(events + "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Plain words\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\p1}" + juce::String::repeatedString("m 0 0 l 10 20 ", 20000) + "\n", ".ass");
+            expect(sign && sign.text.lines.size() == 1 && sign.text.lines[0].text == "Plain words", "however long, a drawing isn't words");
             const auto song = read("[00:30.00][00:10.00]<00:30.00>Oh <00:31.25>my\n[00:50.00]Hello\n[00:50.00]Bonjour\n", ".lrc");
             expectEquals(static_cast<int>(song.text.lines.size()), 3);
             check(song.text.lines[0], 10, 18, "Oh my");

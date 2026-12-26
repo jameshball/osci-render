@@ -5,6 +5,7 @@
 #include "DocumentMenu.h"
 #include "../model/ModulationGraph.h"
 #include "MotionIcons.h"
+#include "PropertyHelp.h"
 #include "ScrubField.h"
 #include "FormControls.h"
 #include "SoundPicture.h"

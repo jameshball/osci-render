@@ -426,6 +426,9 @@ struct PreparedClip : PreparedClipStage {
         const auto local = localTime(time);
         return waits.has_value() ? std::clamp(local, waits->getStart(), waits->getEnd()) : local;
     }
+    // When its particles are drawn as they are: none have come before it began,
+    // which it may be before as it blends in.
+    double particlesAt(double time) const { return std::max(0.0, sourceTime(time)); }
     // Whether this copy draws at a time (every effect's copy within the count
     // it makes then).
     bool copyShows(double time) const {
@@ -448,7 +451,7 @@ struct PreparedClip : PreparedClipStage {
     // Its drawing now, where its source has only one near it (see
     // particles::Drawn); null for any other. Not for the audio thread.
     std::shared_ptr<const PreparedDrawing> exactDrawing(double time) const {
-        return particles != nullptr && particles->swarm != nullptr ? particles->drawingAt(localTime(time)) : nullptr;
+        return particles != nullptr && particles->swarm != nullptr ? particles->drawingAt(particlesAt(time)) : nullptr;
     }
     // Whether the beam draws it at all: opacity dims a clip through its
     // colour, and only a fully transparent one gives up its beam time.
@@ -462,7 +465,7 @@ struct PreparedClip : PreparedClipStage {
     double beam(double time) const {
         double value = 1;
         eachLayer(drawnAt(time), [&](const auto& layer, double at) { value *= TransformPose::beamAt(layer, at); });
-        if (particles != nullptr) { value *= particles->shareAt(localTime(time)); }
+        if (particles != nullptr) { value *= particles->shareAt(particlesAt(time)); }
         return std::isfinite(value) ? value : 0.0;
     }
     // How opaque it is: its own Opacity times its groups' and its nested

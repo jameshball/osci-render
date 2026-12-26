@@ -82,6 +82,8 @@ public:
         const auto now = stream != nullptr ? stream->state() : State::failed;
         return now == State::starting && retrying.has_value() ? *retrying : now;
     }
+    // Still opening: whoever tries it again leaves it to finish.
+    bool opening() const { return stream != nullptr && stream->state() == State::starting; }
     // Tried again: plugged back in, or let go by the app that had it.
     void reopen() {
         if (stream != nullptr) { retrying = state(); }

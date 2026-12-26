@@ -18,8 +18,14 @@ struct SignalDiff {
     double firstAt = -1;
 
     static juce::Result compare(const juce::File& one, const juce::File& other, double tolerance, SignalDiff& diff) {
+        for (const auto& file : {one, other}) {
+            if (!file.existsAsFile()) { return juce::Result::fail("There is no signal at " + file.getFullPathName() + "."); }
+        }
         juce::WavAudioFormat wav;
-        auto open = [&wav](const juce::File& file) { return std::unique_ptr<juce::AudioFormatReader>(wav.createReaderFor(file.createInputStream().release(), true)); };
+        auto open = [&wav](const juce::File& file) { 
+            auto stream = file.createInputStream();
+            return std::unique_ptr<juce::AudioFormatReader>(stream != nullptr ? wav.createReaderFor(stream.release(), true) : nullptr);
+        };
         const auto first = open(one), second = open(other);
         if (first == nullptr || second == nullptr) { return juce::Result::fail("Couldn't read " + (first == nullptr ? one : other).getFileName() + " as WAV."); }
         if (first->numChannels != second->numChannels || first->sampleRate != second->sampleRate) {

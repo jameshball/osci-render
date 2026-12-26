@@ -107,8 +107,8 @@ public:
         const auto next = words.indexOfChar(caret, '\n');
         const auto row = getTextBounds({start, next >= 0 ? next : words.length()}).getBounds();
         if (row.isEmpty()) { return; }
-        const auto band = row.withX(0).withWidth(getWidth()).expanded(0, 3);
-        g.setColour(juce::Colours::white.withAlpha(.05f));
+        const auto band = row.withX(0).withWidth(getWidth()).expanded(0, 3).getIntersection(getLocalBounds());
+        g.setColour(motion::style::hoverFill());
         g.fillRoundedRectangle(band.toFloat(), motion::style::radiusControl);
     }
 

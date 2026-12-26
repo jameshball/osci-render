@@ -63,7 +63,7 @@ inline const std::vector<EffectDefinition>& effectCatalog() {
         // Copies of the whole object as it was moments before, each further
         // back by Spacing and fainter by Fade: a trail on the oscilloscope
         // itself, where Persistence only lingers on the screen.
-        { EffectKind::delay, "delay", "Delay", {{"strength", "Strength", 1, 0, 1}, {"copies", "Copies", 4, 2, 12, 0}, {"spacing", "Spacing", 0.1, 0.01, 1, 2, " s"}, {"fade", "Fade", 0.3, 0, 1}} },
+        { EffectKind::delay, "delay", "Delay", {{"strength", "Strength", 1, 0, 1}, {"copies", "Copies", 4, 2, 12, 0}, {"spacing", "Spacing", 0.1, 0.01, 1, 2, "s"}, {"fade", "Fade", 0.3, 0, 1}} },
         // Bands across the picture torn sideways, each by its own amount and
         // differently Rate times a second, its lines parted into red, green
         // and blue. Torn is how many of the bands go.
@@ -72,7 +72,7 @@ inline const std::vector<EffectDefinition>& effectCatalog() {
         // leaning as it sets off and stops, wound as it turns. It answers how
         // the object moves, so one that stays put stays as it is. Wobble and
         // Settles in are a Spring key's.
-        { EffectKind::jelly, "jelly", "Jelly", {{"strength", "Strength", 1, 0, 1}, {"wobble", "Wobble", 65, 0, 90, 0, "%"}, {"settle", "Settles in", 1, 0.05, 5, 2, " s"}} }
+        { EffectKind::jelly, "jelly", "Jelly", {{"strength", "Strength", 1, 0, 1}, {"wobble", "Wobble", 65, 0, 90, 0, "%"}, {"settle", "Settles in", 1, 0.05, 5, 2, "s"}} }
     };
     return catalog;
 }

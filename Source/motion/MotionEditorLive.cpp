@@ -161,7 +161,7 @@ bool MotionEditor::liveCapturing(motion::Id id) {
 juce::Result MotionEditor::recordLiveCapture(motion::Id id) {
     if (liveCapturing(id)) { return keepLiveCapture(id); }
     if (std::any_of(pendingImports.begin(), pendingImports.end(), [](const auto& task) { return task->capture; })) {
-        return juce::Result::fail("Wait for the previous capture to finish preparing.");
+        return juce::Result::fail("Wait for the last recording to finish preparing.");
     }
     const auto source = motion::findAsset(processor.document.mainProject().assets, id);
     if (source == nullptr || source->liveIdentity == nullptr) { return juce::Result::fail("The source changed. Reopen its settings."); }
@@ -215,7 +215,7 @@ void MotionEditor::cancelLiveCapture(motion::Id id) {
 
 juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
     const auto source = motion::findAsset(processor.document.mainProject().assets, id);
-    if (source == nullptr || source->liveIdentity == nullptr) { return juce::Result::fail("There is no capture to keep."); }
+    if (source == nullptr || source->liveIdentity == nullptr) { return juce::Result::fail("There is no recording to keep."); }
     // Each kind of source makes its capture's file its own way, on a worker;
     // the rest is the same for all.
     std::function<juce::Result(motion::Asset&, const std::atomic<bool>&)> make;
@@ -236,7 +236,7 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
         };
     } else {
         auto recording = processor.blenderInputs().finishCapture(id);
-        if (recording == nullptr) { return juce::Result::fail("There is no capture to keep."); }
+        if (recording == nullptr) { return juce::Result::fail("There is no recording to keep."); }
         if (recording->failure != motion::BlenderCapture::Failure::none) { return juce::Result::fail(recording->error()); }
         ending = recording->ending;
         extension = ".blender-capture";
@@ -252,7 +252,7 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
     const auto generation = processor.document.generation();
     auto task = std::make_shared<ImportState>();
     task->capture = true;
-    task->name = source->name + (motion::texture::isSource(source->extension) ? " recording" : " capture");
+    task->name = source->name + " recording";
     task->generation = generation;
     pendingImports.push_back(task);
     const juce::Component::SafePointer<MotionEditor> owner(this);
@@ -260,11 +260,11 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
         auto asset = std::make_shared<motion::Asset>();
         asset->name = task->name;
         asset->extension = extension;
-        auto result = juce::Result::fail("Capture cancelled.");
+        auto result = juce::Result::fail("Recording cancelled.");
         try {
             result = make(*asset, task->cancelled);
             if (result.wasOk()) { result = motion::decodeAsset(*asset, &task->cancelled, &task->progress); }
-        } catch (const std::exception& error) { result = juce::Result::fail("Couldn't keep the capture: " + juce::String(error.what())); }
+        } catch (const std::exception& error) { result = juce::Result::fail("Couldn't keep the recording: " + juce::String(error.what())); }
         juce::MessageManager::callAsync([owner, id, identity, generation, task, asset, result, why] {
             if (owner == nullptr) { return; }
             owner->importEnded(task);
@@ -274,7 +274,7 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
             if (std::none_of(sources.begin(), sources.end(), [&](const auto& source) { return source->liveIdentity == identity; })) { return; }
             if (result.failed()) { owner->statusBar.show(result.getErrorMessage()); return; }
             asset->id = document.newId();
-            document.edit("Capture live source", [&](motion::Project& project) { project.assets.push_back(asset); });
+            document.edit("Add " + task->name, [&](motion::Project& project) { project.assets.push_back(asset); });
             owner->assetLibrary.refresh();
             owner->assetLibrary.selectAsset(asset->id);
             owner->libraryTabs.setSelectedIndex(0);
@@ -316,13 +316,13 @@ void MotionEditor::captured(motion::Id live, motion::Id capture, const juce::Str
         const auto video = captureForVideo;
         const auto mode = captureForSignal;
         const auto stretches = captureForSignalStretches;
-        statusBar.show(first + "The capture now draws in place of " + name, MotionStatusBar::Kind::notice, video ? "Export video" : "Export audio", [owner, video, mode, stretches] {
+        statusBar.show(first + "The recording now draws in place of " + name, MotionStatusBar::Kind::notice, video ? "Export video" : "Export audio", [owner, video, mode, stretches] {
             if (owner == nullptr) { return; }
             if (video) { owner->exportVideo(); } else { owner->exportSignal(mode, false, stretches); }
         });
         return;
     }
-    statusBar.show(first + "Captured " + name, MotionStatusBar::Kind::notice, "Use in its clips", [owner, live, capture] {
+    statusBar.show(first + "Recorded " + name, MotionStatusBar::Kind::notice, "Use in its clips", [owner, live, capture] {
         if (owner == nullptr) { return; }
         const auto used = owner->processor.document.drawSourceInstead(live, capture);
         if (used.failed()) { owner->statusBar.show(used.getErrorMessage()); }

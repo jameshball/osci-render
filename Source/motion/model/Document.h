@@ -51,6 +51,8 @@ struct Asset {
     juce::String missingLetters;
     // Lyrics' or subtitles' lines, read from its data when decoded.
     std::shared_ptr<const TimedText> lyrics;
+    // One of lyrics or subtitles, whether or not it could be prepared here.
+    bool hasLines() const { return lyrics != nullptr || extension.equalsIgnoreCase(timedtext::extension); }
     // As they are drawn, in order; none where nothing shows.
     std::vector<LyricPicture> lyricPictures;
     // Those lines as set in its font, for arrangeLyrics().

@@ -262,7 +262,7 @@ public:
         if (webcam.isVisible()) {
             const auto centre = static_cast<float>(webcam.getBounds().getCentreY());
             g.setColour(motion::style::accent());
-            g.fillEllipse(juce::Rectangle<float>(7, 7).withCentre({static_cast<float>(webcam.getX()) + 3.5f, centre}));
+            g.fillEllipse(juce::Rectangle<float>(7, 7).withCentre({static_cast<float>(webcam.getX()) + 7.5f, centre}));
             g.setColour(motion::style::hairline());
             g.fillRect(juce::Rectangle<float>(1, 10).withCentre({static_cast<float>(webcam.getRight()) + 4.0f, centre}));
         }
@@ -284,7 +284,7 @@ public:
         const auto statsWidth = juce::roundToInt(juce::TextLayout::getStringWidth(stats.getFont(), stats.getText())) + 8;
         stats.setBounds(area.removeFromRight(std::min(statsWidth, area.getWidth() / 2)));
         if (webcam.isVisible()) {
-            const auto width = juce::roundToInt(juce::TextLayout::getStringWidth(motion::style::buttonFont(webcam), webcam.getButtonText())) + 24;
+            const auto width = juce::roundToInt(juce::TextLayout::getStringWidth(motion::style::buttonFont(webcam), webcam.getButtonText())) + 32;
             area.removeFromRight(8);
             webcam.setBounds(area.removeFromRight(width).withSizeKeepingCentre(width, 20));
         }

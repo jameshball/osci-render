@@ -30,7 +30,7 @@ public:
     static juce::Result write(const PreparedComposition& composition, const juce::File& destination, double sampleRate, const std::atomic<bool>& cancel, std::atomic<double>* progress = nullptr, const hidden::Bake* baked = nullptr, const Stretches* stretches = nullptr, OutputMode mode = OutputMode::xyrgb) {
         if (beamOutputChannels(mode) == 0) { return juce::Result::fail("Choose XY, XYZ or XYRGB to export the beam."); }
         for (const auto& clip : composition.clips) {
-            if (clip.liveIdentity != nullptr) { return juce::Result::fail("Capture live sources before exporting the signal."); }
+            if (clip.liveIdentity != nullptr) { return juce::Result::fail("Record live sources before exporting the signal."); }
         }
         if (composition.preparationError.isNotEmpty()) { return juce::Result::fail(composition.preparationError); }
         // Every frame's hidden lines are removed before it is drawn.
@@ -60,10 +60,16 @@ public:
         };
         const auto duration = stretches != nullptr ? stretches->duration() : composition.duration;
         // A video whose frames can't be had would be left out without a word.
-        const auto problem = [&composition] {
-            for (const auto& clip : composition.clips) {
-                const auto why = clip.source != nullptr && clip.source->pointFrames() != nullptr ? clip.source->pointFrames()->failure() : std::string();
-                if (!why.empty()) { return juce::String(why); }
+        // Only for those it asks for: one that's damaged or gone past what is
+        // drawn, or whose file has moved, may have all of them.
+        std::vector<std::pair<const PreparedPointFrames*, std::uint32_t>> videos;
+        for (const auto& clip : composition.clips) {
+            const auto* frames = clip.source != nullptr ? clip.source->pointFrames() : nullptr;
+            if (frames != nullptr && frames->isStreamed()) { videos.push_back({frames, frames->refused()}); }
+        }
+        const auto problem = [&videos] {
+            for (const auto& [frames, before] : videos) {
+                if (frames->refused() != before) { return juce::String(frames->failure()); }
             }
             return juce::String();
         };

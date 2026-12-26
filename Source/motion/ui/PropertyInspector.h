@@ -10,6 +10,7 @@
 #include "PropertyRow.h"
 
 #include "../MotionProcessor.h"
+#include "PropertyHelp.h"
 #include "ScrubField.h"
 #include "../model/PropertyList.h"
 #include "../model/ColourSpace.h"

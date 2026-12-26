@@ -372,6 +372,46 @@ public:
             expect(heights.size() == 2 && heights[1] < heights[0], "it falls from one to the next");
         }
 
+        beginTest("What shows of them round something solid outlives the frame it was worked out for");
+        {
+            motion::Project project;
+            project.duration = 240;
+            project.assets = {motion::test::generatorAsset(1, "particles"), motion::test::generatorAsset(4, "box")};
+            auto snow = motion::Document::makeClip(11, *project.assets[0], 0, 240);
+            motion::Document::startParticles(snow, particles::startOf(Way::fall));
+            snow.particles.look = Look::snowflake;
+            snow.properties["position.z"] = motion::Curve(-1);
+            auto box = motion::Document::makeClip(12, *project.assets[1], 0, 240);
+            box.properties["solid"] = motion::Curve(100);
+            motion::Track first, second;
+            first.id = 2;
+            first.clips.push_back(box);
+            second.id = 3;
+            second.clips.push_back(snow);
+            project.tracks.push_back(first);
+            project.tracks.push_back(second);
+            const motion::PreparedComposition prepared(project, 48000);
+            const auto time = 100.0;
+            expect(prepared.clips.at(1).particles->swarm != nullptr);
+            motion::hidden::Baker::bakeFrames(*prepared.hiddenLines, 48000, {time, time + 1.0 / 60, time + 2.0 / 60}, std::atomic<bool> {false});
+            const auto* frame = prepared.hiddenLines->at(time);
+            const auto* baked = frame != nullptr ? frame->drawing(1) : nullptr;
+            const auto exact = prepared.clips[1].exactDrawing(time);
+            expect(baked != nullptr && exact != nullptr && !baked->empty() && baked->shapeCount() != exact->shapeCount(), "some of it is behind the box");
+            int astray = 0;
+            for (std::size_t index = 0; baked != nullptr && index < baked->shapeCount(); ++index) {
+                const auto at = baked->shape(index)->nextVector(.5f);
+                auto nearest = 1.0e9f;
+                for (std::size_t whole = 0; whole < exact->shapeCount(); ++whole) {
+                    const auto a = exact->shape(whole)->nextVector(0), b = exact->shape(whole)->nextVector(1);
+                    const auto along = std::clamp(((at.x - a.x) * (b.x - a.x) + (at.y - a.y) * (b.y - a.y)) / std::max(1.0e-12f, (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)), 0.0f, 1.0f);
+                    nearest = std::min(nearest, std::hypot(at.x - a.x - along * (b.x - a.x), at.y - a.y - along * (b.y - a.y)));
+                }
+                astray += nearest < 1.0e-4f ? 0 : 1;
+            }
+            expectEquals(astray, 0, "each is part of a line of its own");
+        }
+
         beginTest("A few are no brighter than they are among many");
         {
             const auto brightest = [&](double many) {

@@ -47,7 +47,7 @@ inline const PropertySpec* clipPropertySpec(TrackKind kind, const Asset* asset, 
     if (spec != nullptr || asset == nullptr) { return spec; }
     if (asset->extension.equalsIgnoreCase(".lua")) { return findPropertySpec(luaSliderSpecs, id); }
     if (isFractal(asset->extension)) { return findPropertySpec(fractalPropertySpecs, id); }
-    if (asset->lyrics != nullptr) { return findPropertySpec(lyricPropertySpecs, id); }
+    if (asset->hasLines()) { return findPropertySpec(lyricPropertySpecs, id); }
     const auto* generator = generatorOf(*asset);
     return generator != nullptr ? findPropertySpec(generator->parameters, id) : nullptr;
 }
@@ -82,7 +82,7 @@ inline std::vector<ListedProperty> propertiesOf(const Project& project, Id id, b
         depth.defaultValue = asset->fractalDepth;
         listed.push_back({depth, "Fractal", true});
     }
-    if (asset != nullptr && asset->lyrics != nullptr) {
+    if (asset != nullptr && asset->hasLines()) {
         // The times do nothing where one line cuts to the next.
         for (const auto& spec : lyricPropertySpecs) { listed.push_back({spec, "Lyrics", true, clip->lines != LineChange::cut || spec.id == "lyrics.unsung"}); }
     }
