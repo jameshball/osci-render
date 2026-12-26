@@ -811,25 +811,30 @@ void MotionTimelineView::showBlendMenu(motion::Id clip) {
     if (found == nullptr || track == nullptr) { return; }
     juce::PopupMenu menu;
     if (track->kind == motion::TrackKind::visual) {
-        const std::array<const char*, 3> names {"Morph", "Fade", "Draw"};
-        for (int index = 0; index < 3; ++index) { menu.addItem(1 + index, names[static_cast<std::size_t>(index)], !track->locked, index == static_cast<int>(found->blend.kind)); }
+        for (std::size_t index = 0; index < motion::blendKindLabels.size(); ++index) { menu.addItem(static_cast<int>(index) + 1, motion::blendKindLabels[index], !track->locked, index == static_cast<std::size_t>(found->blend.kind)); }
         menu.addSeparator();
     }
     menu.addItem(motion::style::menuItem("Remove blend", 9, "Delete").setEnabled(!track->locked));
-    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe = juce::Component::SafePointer<MotionTimelineView>(this), clip](int result) {
-        if (safe == nullptr || result == 0) { return; }
-        auto& document = safe->processor.document;
-        const auto* current = motion::findClip(document.project(), clip);
-        if (current == nullptr) { return; }
+    motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withMousePosition(), [this, clip, blend = found->blend](int result) mutable {
         if (result == 9) {
-            safe->selectClip(0);
-            safe->report(document.removeBlend(clip));
+            selectClip(0);
+            report(processor.document.removeBlend(clip));
             return;
         }
-        auto blend = current->blend;
         blend.kind = static_cast<motion::BlendKind>(result - 1);
-        safe->report(document.setClipBlend(clip, blend));
+        report(processor.document.setClipBlend(clip, blend));
     });
+}
+
+// How far through a blend is, falling over `area` from the first to the second.
+static juce::Path easeCurve(juce::Rectangle<float> area, int steps) {
+    juce::Path curve;
+    for (int step = 0; step <= steps; ++step) {
+        const auto along = static_cast<float>(step) / static_cast<float>(steps);
+        const juce::Point<float> at(area.getX() + area.getWidth() * along, area.getY() + area.getHeight() * static_cast<float>(motion::easeBlend(along)));
+        if (step == 0) { curve.startNewSubPath(at); } else { curve.lineTo(at); }
+    }
+    return curve;
 }
 
 // Over both clips, lighter: how far through it is, falling from the first to
@@ -847,19 +852,12 @@ void MotionTimelineView::paintBlend(juce::Graphics& g, const BlendSpot& blend, j
     g.setColour(lit.withAlpha(opacity));
     g.fillRoundedRectangle(bounds, motion::style::radiusControl);
     const auto audio = track.kind == motion::TrackKind::audio;
-    const std::array<const char*, 3> names {"Morph", "Fade", "Draw"};
-    const juce::String name = audio ? "Fade" : names[static_cast<std::size_t>(into->blend.kind)];
+    const juce::String name = motion::blendKindLabels[static_cast<std::size_t>(audio ? motion::BlendKind::fade : into->blend.kind)];
     const auto named = bounds.getWidth() > juce::TextLayout::getStringWidth(motion::style::caption(), name) + 14.0f && bounds.getHeight() >= 22.0f;
     if (bounds.getWidth() >= 6) {
         const auto top = bounds.getY() + (named ? 15.0f : 4.0f), foot = bounds.getBottom() - 4.0f;
         const auto left = bounds.getX() + 2, right = bounds.getRight() - 2;
-        juce::Path curve;
-        constexpr int steps = 24;
-        for (int step = 0; step <= steps; ++step) {
-            const auto along = static_cast<float>(step) / steps;
-            const juce::Point<float> at(left + (right - left) * along, top + (foot - top) * static_cast<float>(motion::easeBlend(along)));
-            if (step == 0) { curve.startNewSubPath(at); } else { curve.lineTo(at); }
-        }
+        const auto curve = easeCurve(juce::Rectangle<float>::leftTopRightBottom(left, top, right, foot), 24);
         auto under = curve;
         under.lineTo(right, bounds.getBottom() - 2);
         under.lineTo(left, bounds.getBottom() - 2);
@@ -919,15 +917,8 @@ void MotionTimelineView::paintJoin(juce::Graphics& g) const {
     g.fillRoundedRectangle(bounds.expanded(1), motion::style::radiusControl + 1);
     g.setColour(osci::Colours::text());
     g.fillRoundedRectangle(bounds, motion::style::radiusControl);
-    juce::Path curve;
-    const auto area = bounds.reduced(4.0f, 4.5f);
-    for (int step = 0; step <= 12; ++step) {
-        const auto along = static_cast<float>(step) / 12;
-        const juce::Point<float> at(area.getX() + area.getWidth() * along, area.getY() + area.getHeight() * static_cast<float>(motion::easeBlend(along)));
-        if (step == 0) { curve.startNewSubPath(at); } else { curve.lineTo(at); }
-    }
     g.setColour(osci::Colours::veryDark());
-    g.strokePath(curve, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath(easeCurve(bounds.reduced(4.0f, 4.5f), 12), juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 // About two beats, or a second in a project that isn't in time.

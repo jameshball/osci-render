@@ -34,6 +34,8 @@ struct LuaClipBake;
 // drawn. Audio always crossfades.
 enum class BlendKind { morph, fade, draw };
 inline constexpr std::array<const char*, 3> blendKindNames {"morph", "fade", "draw"};
+// As they are shown.
+inline constexpr std::array<const char*, 3> blendKindLabels {"Morph", "Fade", "Draw"};
 struct ClipBlend {
     static constexpr int mostPieces = 200;
     BlendKind kind = BlendKind::morph;
