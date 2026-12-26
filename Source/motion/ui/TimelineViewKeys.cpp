@@ -217,12 +217,12 @@ void MotionTimelineView::addKeyAt(const Row& lane, int x, juce::ModifierKeys mod
 void MotionTimelineView::showKeyMenu() {
     if (selectedKeys.empty()) { return; }
     juce::PopupMenu menu;
-    const char* names[] = {"Hold", "Linear", "Auto", "Bezier", "Spring", "Hop"};
-    const auto shapes = static_cast<int>(motion::interpolationCount) - (canHop() ? 0 : 1);
-    for (int index = 0; index < shapes; ++index) {
-        juce::PopupMenu::Item item(names[index]);
-        item.itemID = index + 1;
-        item.image = motion::ui::menu_icons::interpolation(static_cast<motion::Interpolation>(index));
+    for (std::size_t index = 0; index < motion::interpolationCount; ++index) {
+        const auto interpolation = static_cast<motion::Interpolation>(index);
+        if (interpolation == motion::Interpolation::hop && !canHop()) { continue; }
+        juce::PopupMenu::Item item(motion::interpolationLabels[index]);
+        item.itemID = static_cast<int>(index) + 1;
+        item.image = motion::ui::menu_icons::interpolation(interpolation);
         menu.addItem(std::move(item));
     }
     menu.addSeparator();

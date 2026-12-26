@@ -73,16 +73,17 @@ inline double segmentSlope(const Curve& curve, std::size_t from, std::size_t at)
     const auto& end = keys[from + 1];
     const auto span = end.time - start.time, straight = (end.value - start.value) / span;
     if (start.interpolation == Interpolation::linear) { return straight; }
-    if (start.interpolation == Interpolation::hop) { return straight + (at == from ? 4.5 : -4.5) * start.height * span; }
+    if (start.interpolation == Interpolation::hop) { return straight + (at == from ? 1 : -1) * start.hopSlope(span); }
     if (start.interpolation == Interpolation::cubic) { return at == from ? start.outgoingSlope : end.incomingSlope; }
     return curve.automaticSlope(at);
 }
 
-// The interpolation a choice gives a key of a property: only what goes up and
-// down hops, while sideways goes straight. Nothing where the choice isn't for
-// that property.
+// Whether a property hops: only what goes up and down does.
+inline bool hops(std::string_view property) { return property == "position.y"; }
+// The interpolation a choice gives a key of a property: along with a hop,
+// sideways goes straight. Nothing where the choice isn't for that property.
 inline std::optional<Interpolation> interpolationFor(std::string_view property, Interpolation choice) {
-    if (choice != Interpolation::hop || property == "position.y") { return choice; }
+    if (choice != Interpolation::hop || hops(property)) { return choice; }
     return property == "position.x" || property == "position.z" ? std::optional(Interpolation::linear) : std::nullopt;
 }
 

@@ -4,6 +4,7 @@
 #include "Id.h"
 #include "Modulators.h"
 #include "Tempo.h"
+#include <array>
 #include <map>
 #include <memory>
 #include <algorithm>
@@ -36,6 +37,8 @@ inline bool sameTime(double a, double b) { return std::abs(a - b) <= timeToleran
 // as a thing thrown under gravity goes.
 enum class Interpolation { hold, linear, smooth, cubic, spring, hop };
 inline constexpr std::size_t interpolationCount = 6;
+// As they are shown.
+inline constexpr std::array<const char*, interpolationCount> interpolationLabels {"Hold", "Linear", "Auto", "Bezier", "Spring", "Hop"};
 // Whether the value stays where it is until the next key.
 inline bool waits(Interpolation interpolation) { return interpolation == Interpolation::hold || interpolation == Interpolation::spring; }
 
@@ -71,7 +74,9 @@ struct Keyframe {
     static constexpr double leastPeak = .05;
     // How far a hop over `span` seconds goes above the straight line, at `t`
     // of the way (9 units a second squared, about a scene's gravity).
-    double hopRise(double span, double t) const { return height * 4.5 * span * span * t * (1 - t); }
+    double hopRise(double span, double t) const { return hopSlope(span) * span * t * (1 - t); }
+    // How fast it goes up from the key, beside the straight line; it comes down as fast.
+    double hopSlope(double span) const { return height * 4.5 * span; }
     static bool validInfluence(double value) { return std::isfinite(value) && value > 0.0 && value <= 1.0; }
     bool valid() const {
         return std::isfinite(time) && std::isfinite(value) && std::isfinite(incomingSlope) && std::isfinite(outgoingSlope)

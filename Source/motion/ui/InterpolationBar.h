@@ -14,14 +14,13 @@ class MotionInterpolationBar final : public juce::Component {
 public:
     MotionInterpolationBar() {
         setName("Key interpolation");
-        const std::array<const char*, motion::interpolationCount> names {"Hold", "Linear", "Auto", "Bezier", "Spring", "Hop"};
         const std::array<const char*, motion::interpolationCount> tips {"Hold: keep the value until the next key", "Linear: a straight line to the next key",
             "Auto: a smooth curve through the keys that never overshoots", "Bezier: a curve shaped by the key's handles",
             "Spring: jump here from the last key, a bit too far, and settle", "Hop: up and over, landing on the next key"};
         for (std::size_t index = 0; index < buttons.size(); ++index) {
             auto& button = buttons[index];
             button.interpolation = static_cast<motion::Interpolation>(index);
-            button.setName(juce::String(names[index]) + " interpolation");
+            button.setName(juce::String(motion::interpolationLabels[index]) + " interpolation");
             button.setTitle(button.getName());
             button.setTooltip(tips[index]);
             button.onClick = [this, index] { if (onInterpolation) { onInterpolation(static_cast<motion::Interpolation>(index)); } };

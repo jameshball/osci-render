@@ -783,7 +783,7 @@ private:
                 if (parts->size() > 2) {
                     const auto interpolation = interpolationNamed((*parts)[2].toString());
                     if (!interpolation.has_value()) { return juce::Result::fail("Keys interpolate by hold, linear, smooth, cubic, spring or hop, not \"" + (*parts)[2].toString() + "\"."); }
-                    if (*interpolation == Interpolation::hop && name.toString() != "position.y") { return juce::Result::fail("Only position.y hops, not " + name.toString() + "."); }
+                    if (*interpolation == Interpolation::hop && !keyedit::hops(name.toString().toStdString())) { return juce::Result::fail("Only position.y hops, not " + name.toString() + "."); }
                     keyframe.interpolation = *interpolation;
                     const auto setting = [parts](int index, double usual) { return parts->size() > index ? static_cast<double>((*parts)[index]) : usual; };
                     if (*interpolation == Interpolation::spring) {

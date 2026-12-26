@@ -541,7 +541,7 @@ MotionCurveEditor::KeySelection MotionCurveEditor::keySelection() const {
         if (key == nullptr) { continue; }
         ++result.count;
         result.present[static_cast<std::size_t>(key->interpolation)] = true;
-        result.hops = result.hops || motion::keyedit::interpolationFor(ref.property, motion::Interpolation::hop) == motion::Interpolation::hop;
+        result.hops = result.hops || motion::keyedit::hops(ref.property);
         // The primary comes last. One with nothing to spring from, or nothing
         // to hop to, has no settings to show.
         if (!shapePoint(*clip, *curve, *key).has_value()) { continue; }
@@ -1717,14 +1717,15 @@ void MotionCurveEditor::showKeyMenu() {
     }
     const auto editable = !clip->locked;
     juce::PopupMenu menu;
-    const char* labels[] = { "Hold", "Linear", "Auto", "Bezier", "Spring", "Hop" };
-    const auto shapes = static_cast<int>(motion::interpolationCount) - (keySelection().hops ? 0 : 1);
-    for (int i = 0; i < shapes; ++i) {
-        juce::PopupMenu::Item item(labels[i]);
-        item.itemID = i + 1;
+    const auto hops = keySelection().hops;
+    for (std::size_t index = 0; index < motion::interpolationCount; ++index) {
+        const auto interpolation = static_cast<motion::Interpolation>(index);
+        if (interpolation == motion::Interpolation::hop && !hops) { continue; }
+        juce::PopupMenu::Item item(motion::interpolationLabels[index]);
+        item.itemID = static_cast<int>(index) + 1;
         item.isEnabled = editable;
-        item.isTicked = static_cast<int>(key->interpolation) == i;
-        item.image = motion::ui::menu_icons::interpolation(static_cast<motion::Interpolation>(i));
+        item.isTicked = key->interpolation == interpolation;
+        item.image = motion::ui::menu_icons::interpolation(interpolation);
         menu.addItem(std::move(item));
     }
     menu.addSeparator();

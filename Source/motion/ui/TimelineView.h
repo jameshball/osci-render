@@ -118,7 +118,7 @@ public:
 
     bool hasSelectedKeys() const { return !selectedKeys.empty(); }
     // Whether any selected key goes up and down, and so can hop.
-    bool canHop() const { return std::any_of(selectedKeys.begin(), selectedKeys.end(), [](const auto& key) { return key.property == "position.y"; }); }
+    bool canHop() const { return std::any_of(selectedKeys.begin(), selectedKeys.end(), [](const auto& key) { return motion::keyedit::hops(key.property); }); }
     bool hasSelectedClips() const { return !selectedClips.empty(); }
     // A line of lyrics; its clip is selected with it.
     bool hasSelectedLine() const { return selectedLine.has_value(); }
