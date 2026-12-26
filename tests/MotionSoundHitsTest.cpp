@@ -38,13 +38,13 @@ public:
 
         beginTest("Hiss, a held chord and silence never hit");
         {
-            std::vector<float> chord(static_cast<std::size_t>(6 * sound::analysisRate));
-            for (std::size_t index = 0; index < chord.size(); ++index) {
-                for (const auto frequency : {110.0, 220.0, 330.0, 440.0, 1760.0}) { chord[index] += static_cast<float>(.1 * std::sin(2 * std::numbers::pi * frequency * static_cast<double>(index) / sound::analysisRate)); }
+            std::vector<float> held(static_cast<std::size_t>(6 * sound::analysisRate));
+            for (std::size_t index = 0; index < held.size(); ++index) {
+                for (const auto frequency : {110.0, 220.0, 330.0, 440.0, 1760.0}) { held[index] += static_cast<float>(.1 * std::sin(2 * std::numbers::pi * frequency * static_cast<double>(index) / sound::analysisRate)); }
             }
             for (const auto band : {ModulationBand::all, ModulationBand::bass, ModulationBand::mids, ModulationBand::highs}) {
                 expect(found(hiss(6, .1f), band).empty() && found(std::vector<float>(48000), band).empty());
-                expect(found(chord, band).size() <= 1, "but for where it starts");
+                expect(found(held, band).size() <= 1, "but for where it starts");
             }
         }
 
@@ -71,6 +71,65 @@ public:
                 expect(std::any_of(found.begin(), found.end(), [wanted](const auto& hit) { return std::abs(hit.time - wanted) < .0167; }), "the one at " + juce::String(wanted));
             }
             for (std::size_t index = 1; index < found.size(); ++index) { expect(found[index].time > found[index - 1].time); }
+        }
+
+        beginTest("Loud hits seconds apart are found over a held chord or hiss, and its ripples aren't");
+        {
+            for (const auto held : {true, false}) {
+                auto mono = held ? chord(24) : hiss(24, .002f);
+                for (int beat = 0; beat < 6; ++beat) {
+                    addKick(mono, 2 + beat * 4);
+                    addHat(mono, 2 + beat * 4);
+                }
+                for (const auto band : {ModulationBand::all, ModulationBand::bass, ModulationBand::highs}) {
+                    const auto hits = found(mono, band);
+                    for (int beat = 0; beat < 6; ++beat) { expect(hitAt(hits, 2 + beat * 4), "the one at " + juce::String(2 + beat * 4)); }
+                    expect(hits.size() <= 7, "but for where the chord starts");
+                }
+            }
+        }
+
+        beginTest("A hit on the first sample is found, or just after it");
+        {
+            for (const auto first : {0.0, .004, .01}) {
+                auto mono = hiss(4, .001f);
+                for (int beat = 0; beat < 8; ++beat) {
+                    addKick(mono, first + beat * .5);
+                    addHat(mono, first + beat * .5);
+                }
+                for (const auto band : {ModulationBand::all, ModulationBand::bass, ModulationBand::highs}) {
+                    const auto hits = found(mono, band);
+                    expectEquals(static_cast<int>(hits.size()), 8);
+                    expect(hitAt(hits, first) && sound::jumpsFrom(hits, 4, .28)[3] > .5f, "the one at " + juce::String(first));
+                }
+            }
+        }
+
+        beginTest("A drum over a held chord isn't found before it hits");
+        {
+            auto mono = chord(12);
+            for (int beat = 1; beat < 24; ++beat) { addKick(mono, beat * .5); }
+            for (const auto band : {ModulationBand::all, ModulationBand::bass}) {
+                const auto hits = found(mono, band);
+                for (int beat = 1; beat < 24; ++beat) {
+                    const auto early = std::any_of(hits.begin(), hits.end(), [&](const auto& hit) { return hit.time > beat * .5 - .1 && hit.time < beat * .5 - .009; });
+                    expect(hitAt(hits, beat * .5) && !early, "the one at " + juce::String(beat * .5));
+                }
+            }
+        }
+
+        beginTest("A song that goes on past the end doesn't hit where it is cut off");
+        {
+            // Cut at each quarter of a wave of a held note, after a few drums.
+            for (int quarter = 0; quarter < 4; ++quarter) {
+                std::vector<float> mono(static_cast<std::size_t>(5 * sound::analysisRate) + static_cast<std::size_t>(quarter) * 100);
+                for (std::size_t index = 0; index < mono.size(); ++index) { mono[index] = .4f * static_cast<float>(std::sin(2 * std::numbers::pi * 60 * static_cast<double>(index) / sound::analysisRate)); }
+                for (int beat = 1; beat < 9; ++beat) { addHat(mono, beat * .5); }
+                for (const auto band : {ModulationBand::all, ModulationBand::bass, ModulationBand::mids, ModulationBand::highs}) {
+                    const auto hits = found(mono, band);
+                    expect(hits.empty() || hits.back().time < 4.6, juce::String(quarter));
+                }
+            }
         }
 
         beginTest("A Music modulator on hits drives a property, is saved, and an old one is as it was");
@@ -114,6 +173,17 @@ public:
     }
 
 private:
+    static bool hitAt(const std::vector<motion::sound::Hit>& hits, double wanted) {
+        return std::any_of(hits.begin(), hits.end(), [wanted](const auto& hit) { return std::abs(hit.time - wanted) < .0125; });
+    }
+    // Notes that beat against each other as they are held.
+    static std::vector<float> chord(double seconds) {
+        std::vector<float> mono(static_cast<std::size_t>(seconds * motion::sound::analysisRate));
+        for (std::size_t index = 0; index < mono.size(); ++index) {
+            for (const auto frequency : {110.0, 164.8, 220.0, 277.2, 440.0}) { mono[index] += .08f * static_cast<float>(std::sin(2 * std::numbers::pi * frequency * static_cast<double>(index) / motion::sound::analysisRate + frequency)); }
+        }
+        return mono;
+    }
     static std::vector<float> hiss(double seconds, float level) {
         juce::Random random(3);
         std::vector<float> mono(static_cast<std::size_t>(seconds * motion::sound::analysisRate));
