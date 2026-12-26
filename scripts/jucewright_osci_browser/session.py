@@ -456,7 +456,9 @@ class BrowserSession:
 
         destination = support_directory / "osci-render" / executable_name
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
+        # On a Mac the copy shares the original's space on disk.
+        if sys.platform != "darwin" or subprocess.run(["cp", "-c", str(source), str(destination)], capture_output=True).returncode != 0:
+            shutil.copy2(source, destination)
         return str(destination)
 
     @staticmethod
