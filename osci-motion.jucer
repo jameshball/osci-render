@@ -670,6 +670,8 @@
         <FILE id="MotionDoc" name="Document.cpp" compile="1" resource="0" file="Source/motion/model/Document.cpp"/>
         <FILE id="MotionDocClips" name="DocumentClips.cpp" compile="1" resource="0"
               file="Source/motion/model/DocumentClips.cpp"/>
+        <FILE id="MotmodelDocumentParticlescpp" name="DocumentParticles.cpp"
+              compile="1" resource="0" file="Source/motion/model/DocumentParticles.cpp"/>
         <FILE id="MotionDocSources" name="DocumentSources.cpp" compile="1"
               resource="0" file="Source/motion/model/DocumentSources.cpp"/>
         <FILE id="MotionDocRig" name="DocumentRig.cpp" compile="1" resource="0"

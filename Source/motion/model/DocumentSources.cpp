@@ -308,25 +308,6 @@ bool Document::hasOwnLength(const Asset& asset) {
     return asset.audio != nullptr || (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".lua") || asset.extension.equalsIgnoreCase(".blender-capture") || asset.extension.equalsIgnoreCase(texture::captureExtension) || osci::files::isVideo(asset.extension)));
 }
 
-void Document::startParticles(Clip& clip, const particles::Dials& dials) {
-    clip.particles.way = dials.way;
-    clip.particles.look = dials.look;
-    for (const auto& field : particles::dialFields) { clip.properties[std::string(generator_specs::particles[field.index].id)] = Curve(dials.*field.dial); }
-    for (const auto& [property, value] : std::initializer_list<std::pair<const char*, double>> {
-             {"particles.area.x", dials.area.x}, {"particles.area.y", dials.area.y}, {"particles.area.z", dials.area.z}, {"particles.floor", dials.floor.value_or(generator_specs::noFloor)},
-             {"colour.hue", dials.colour.hue}, {"colour.saturation", dials.colour.saturation}, {"colour.brightness", dials.colour.brightness}}) { clip.properties[property] = Curve(value); }
-    // As the colour they start in, until they are given another.
-    for (const auto* channel : {"particles.ends.hue", "particles.ends.saturation", "particles.ends.brightness"}) { clip.properties.erase(channel); }
-}
-
-void Document::drawParticlesAs(Clip& clip, Id drawing) {
-    clip.particles.look = particles::Look::clip;
-    clip.particles.drawnAs = drawing;
-    clip.properties["particles.size"] = Curve(.12);
-    const auto many = clip.properties.find("particles.many");
-    if (many != clip.properties.end() && many->second.keyframes().empty() && many->second.base > 24) { many->second = Curve(24); }
-}
-
 Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
     Clip clip;
     clip.id = id;
