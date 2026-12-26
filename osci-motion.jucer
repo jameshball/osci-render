@@ -614,6 +614,8 @@
               resource="0" file="Source/motion/import/TimedTextFiles.cpp"/>
         <FILE id="MotimportTemporaryFileh" name="TemporaryFile.h" compile="0"
               resource="0" file="Source/motion/import/TemporaryFile.h"/>
+        <FILE id="MotimportLyricDecodingcpp" name="LyricDecoding.cpp" compile="1"
+              resource="0" file="Source/motion/import/LyricDecoding.cpp"/>
         <FILE id="MotimportSourceDecodingcpp" name="SourceDecoding.cpp" compile="1"
               resource="0" file="Source/motion/import/SourceDecoding.cpp"/>
         <FILE id="MotimportSourceDecodingh" name="SourceDecoding.h" compile="0"

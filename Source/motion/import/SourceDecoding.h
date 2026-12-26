@@ -14,6 +14,9 @@ void keepUnprepared(Asset& asset, const juce::String& why);
 // (see TimedTextFiles.h), centred and wrapped unless its settings say. How many
 // lines had no time to read goes in `unread`.
 juce::Result lyricsFromFile(Asset& asset, int* unread = nullptr);
+// Lyrics or subtitles in the plain form, set in their font and drawn: what
+// decodeAsset does with them.
+juce::Result prepareLyrics(Asset& asset, const std::atomic<bool>* cancel, std::atomic<double>* progress);
 // Gives decoded lyrics' lines other times, or leaves some out. Quick enough
 // for a drag: no letter is set again.
 juce::Result arrangeLyrics(Asset& asset, const ArrangedLines& arranged);

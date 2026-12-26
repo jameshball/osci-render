@@ -144,6 +144,8 @@
             resource="0" file="Source/motion/render/HiddenLines.cpp"/>
       <FILE id="MotionTimedFiles" name="TimedTextFiles.cpp" compile="1" resource="0"
             file="Source/motion/import/TimedTextFiles.cpp"/>
+      <FILE id="MotionLyricDec" name="LyricDecoding.cpp" compile="1" resource="0"
+            file="Source/motion/import/LyricDecoding.cpp"/>
       <FILE id="MotionSrcDec" name="SourceDecoding.cpp" compile="1" resource="0"
             file="Source/motion/import/SourceDecoding.cpp"/>
       <FILE id="MotionRasterDecoderCpp" name="RasterDecoder.cpp" compile="1"
