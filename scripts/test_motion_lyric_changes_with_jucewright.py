@@ -1,49 +1,14 @@
 #!/usr/bin/env python3
 """How lyrics change from line to line: chosen in Properties, seen part way through a change, undone."""
-import subprocess
 import time
+from jucewright_osci_browser.driver import Driver, lit
 
-from PIL import Image
-from jucewright_osci_browser.cli import parse_args
-from jucewright_osci_browser.session import BrowserSession
-
-session = BrowserSession(parse_args())
-if session.build_app_requested:
-    session.build_app()
-if not session.find_jucewright():
-    session.build_jucewright()
-keep = session.keep_app
-session.keep_app = False
-session.launch_app("motion-lyric-changes")
-session.keep_app = keep
-
-
-def command(*args):
-    result = subprocess.run(session.cli(*args), capture_output=True, text=True)
-    if result.returncode != 0:
-        raise RuntimeError(f"{args}: {result.stdout}{result.stderr}")
-    return result.stdout
-
-
-def step(label, *args):
-    if not session.run_step(label, session.cli(*args)):
-        raise RuntimeError(label)
-
-
-def save(name):
-    path = session.artifact_dir / f"{name}.png"
-    command("screenshot", "--file", path)
-    return Image.open(path).convert("RGB")
-
-
-def lit(image, box=(690, 80, 1120, 570)):
-    return sum(1 for value in image.crop(box).convert("L").getdata() if value > 90)
-
-
+app = Driver.start("motion-lyric-changes")
+session, command, step, save = app.session, app.command, app.step, app.save
 words = session.artifact_dir / "Paper boats.lrc"
 words.write_text("[00:01.00]Fold the paper\n[00:03.00]City rain\n[00:05.00]\n", encoding="utf-8")
 
-try:
+with app:
     command("wait-for-locator", "--class", "MotionEditor", "--exact")
     step("resize workspace", "resize-window", "--w", 1440, "--h", 900)
     step("import the words", "drop-files", "--file", words, "--class", "MotionEditor", "--exact")
@@ -86,9 +51,3 @@ try:
     if not waiting < whole * .8:
         raise RuntimeError(f"Unsung words should be dimmer: {waiting} of {whole}")
     print("Motion lyric changes smoke passed")
-except Exception:
-    save("failed")
-    raise
-finally:
-    if not keep:
-        session.stop_app()

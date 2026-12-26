@@ -1,46 +1,13 @@
 #!/usr/bin/env python3
 """Keys that spring and hop: chosen in the Graph, its menu, the Timeline and search, shaped by fields and by the dot."""
-import json
 import struct
-import subprocess
 import time
 import xml.etree.ElementTree as ET
 from PIL import Image
-from jucewright_osci_browser.cli import parse_args
-from jucewright_osci_browser.session import BrowserSession
+from jucewright_osci_browser.driver import Driver
 
-session = BrowserSession(parse_args())
-if session.build_app_requested:
-    session.build_app()
-if not session.find_jucewright():
-    session.build_jucewright()
-keep = session.keep_app
-session.keep_app = False
-session.launch_app("motion-spring-hop")
-session.keep_app = keep
-
-
-def command(*args):
-    return subprocess.run(session.cli(*args), capture_output=True, text=True, check=True).stdout
-
-
-def step(label, *args):
-    if not session.run_step(label, session.cli(*args)):
-        raise RuntimeError(label)
-
-
-def nodes(value):
-    if isinstance(value, dict):
-        yield value
-        for child in value.values():
-            yield from nodes(child)
-    elif isinstance(value, list):
-        for child in value:
-            yield from nodes(child)
-
-
-def find(predicate):
-    return next((n for n in nodes(json.loads(command("snapshot", "--json", "--full"))) if predicate(n)), None)
+app = Driver.start("motion-spring-hop")
+session, command, step, find = app.session, app.command, app.step, app.find
 
 
 def wait_undo(text):
@@ -132,7 +99,7 @@ def drag(label, start, by):
     step(label, "drag-xy", round(start[0]), round(start[1]), round(start[0] + by[0]), round(start[1] + by[1]), "--steps", 10)
 
 
-try:
+with app:
     command("wait-for-locator", "--class", "MotionEditor", "--exact")
     session.open_project(project)
     command("wait-for-value", "--component-name", "Composition name", "--hidden", "--value", "Spring study", "--timeout-ms", 60000)
@@ -221,5 +188,3 @@ try:
         time.sleep(0.4)
         check(f"searched for {words}", saved("position.y")[1].get("interpolation"), wanted)
     print("Springs and hops from the Graph's bar, their fields for every key, the dot, undo, the Timeline and search passed.", flush=True)
-finally:
-    session.stop_app()

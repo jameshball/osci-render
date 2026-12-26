@@ -1,42 +1,15 @@
 #!/usr/bin/env python3
 """Bars and Landscape: added from Add source under Music, flat with no song, standing up with one, and bent into a ring."""
-import subprocess
 import math
-import struct
 import time
-import wave
+from jucewright_osci_browser.driver import Driver, write_tone
 
-from PIL import Image
-from jucewright_osci_browser.cli import parse_args
-from jucewright_osci_browser.session import BrowserSession
-
-session = BrowserSession(parse_args())
-if session.build_app_requested:
-    session.build_app()
-if not session.find_jucewright():
-    session.build_jucewright()
-keep = session.keep_app
-session.keep_app = False
-session.launch_app("motion-music-shapes")
-session.keep_app = keep
-
-
-def command(*args):
-    result = subprocess.run(session.cli(*args), capture_output=True, text=True)
-    if result.returncode != 0:
-        raise RuntimeError(f"{args}: {result.stdout}{result.stderr}")
-    return result.stdout
-
-
-def step(label, *args):
-    if not session.run_step(label, session.cli(*args)):
-        raise RuntimeError(label)
+app = Driver.start("motion-music-shapes")
+session, command, step = app.session, app.command, app.step
 
 
 def save(name):
-    path = session.artifact_dir / f"{name}.png"
-    command("screenshot", "--file", path, "--scale", "2")
-    return Image.open(path).convert("RGB")
+    return app.save(name, scale=2)
 
 
 def tallest(image):
@@ -47,11 +20,7 @@ def tallest(image):
 
 # A second of a low note, then one with a high note too, over and over.
 song = session.artifact_dir / "song.wav"
-with wave.open(str(song), "wb") as out:
-    out.setnchannels(1)
-    out.setsampwidth(2)
-    out.setframerate(24000)
-    out.writeframes(b"".join(struct.pack("<h", int(9000 * (math.sin(i * 2 * math.pi * 90 / 24000) * (i % 12000 < 6000) + math.sin(i * 2 * math.pi * 3000 / 24000) * (i % 24000 > 12000)))) for i in range(24000 * 8)))
+write_tone(song, lambda i: 9000 * (math.sin(i * 2 * math.pi * 90 / 24000) * (i % 12000 < 6000) + math.sin(i * 2 * math.pi * 3000 / 24000) * (i % 24000 > 12000)), 8)
 
 
 def add(name):
@@ -61,7 +30,7 @@ def add(name):
     session.wait_for_undo("Add " + name.lower(), 10)
 
 
-try:
+with app:
     command("wait-for-locator", "--class", "MotionEditor", "--exact")
     step("resize workspace", "resize-window", "--w", 1440, "--h", 900)
     add("Bars")
@@ -87,9 +56,3 @@ try:
     time.sleep(3)
     save("landscape")
     print("Motion music shapes smoke passed")
-except Exception:
-    save("failed")
-    raise
-finally:
-    if not keep:
-        session.stop_app()

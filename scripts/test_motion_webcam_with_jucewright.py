@@ -2,20 +2,12 @@
 """Add a webcam and use it: on once added, drawn as a sketch, turned off and on,
 another camera chosen (one the system is blocking), recorded, and off when the
 project opens again. The cameras are made up, so nobody is asked anything."""
-import json
-import math
-import subprocess
 import time
-from pathlib import Path
 from PIL import Image, ImageDraw
-from jucewright_osci_browser.cli import parse_args
-from jucewright_osci_browser.session import BrowserSession
+from jucewright_osci_browser.driver import Driver, lit
 
-session = BrowserSession(parse_args())
-if session.build_app_requested:
-    session.build_app()
-if not session.find_jucewright():
-    session.build_jucewright()
+app = Driver()
+session, command, step, find, expect, save = app.session, app.command, app.step, app.find_all, app.expect, app.save
 
 # Someone at a desk, in front of a wall.
 seen = session.artifact_dir / "seen.png"
@@ -36,50 +28,11 @@ draw.line([(645, 310), (632, 392), (656, 396)], fill=(150, 104, 84), width=7)
 draw.arc((590, 400, 692, 470), 15, 165, fill=(130, 58, 56), width=9)
 picture.save(seen)
 
-keep = session.keep_app
-session.keep_app = False
-session.launch_app("motion-webcam", env={"OSCI_MOTION_AUTOMATION_CAMERA": str(seen)})
-session.keep_app = keep
-
-
-def command(*args, check=True):
-    result = subprocess.run(session.cli(*[str(arg) for arg in args]), capture_output=True, text=True)
-    if check and result.returncode != 0:
-        raise RuntimeError(f"{args}: {result.stdout}{result.stderr}")
-    return result.stdout
-
-
-def step(label, *args):
-    if not session.run_step(label, session.cli(*[str(arg) for arg in args])):
-        raise RuntimeError(label)
-
-
-def nodes(value):
-    if isinstance(value, dict):
-        yield value
-        for child in value.values():
-            yield from nodes(child)
-    elif isinstance(value, list):
-        for child in value:
-            yield from nodes(child)
-
-
-def find(**wanted):
-    tree = json.loads(command("snapshot", "--json", "--full"))
-    return [node for node in nodes(tree) if all(node.get(key) == value for key, value in wanted.items())]
+app.launch("motion-webcam", env={"OSCI_MOTION_AUTOMATION_CAMERA": str(seen)})
 
 
 def shown(name):
     return any(node.get("visible") for node in find(componentName=name))
-
-
-def expect(what, test, seconds=8):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if test():
-            return
-        time.sleep(.2)
-    raise RuntimeError(what)
 
 
 def line():
@@ -88,19 +41,7 @@ def line():
     return (found[0].get("title") or found[0].get("name") or "") if found else ""
 
 
-def save(name):
-    path = session.artifact_dir / f"{name}.png"
-    command("screenshot", "--file", path)
-    return Image.open(path).convert("RGB")
-
-
-def lit(image):
-    """How much of the Preview is drawn on."""
-    preview = image.crop((690, 80, 1120, 570)).convert("L")
-    return sum(1 for value in preview.getdata() if value > 90)
-
-
-try:
+with app:
     command("wait-for-locator", "--class", "MotionEditor", "--exact")
     step("resize workspace", "resize-window", "--w", 1440, "--h", 900)
     step("open source menu", "click", "--name", "Add source", "--exact")
@@ -163,9 +104,3 @@ try:
     step("undo", "click", "--name", "Undo", "--exact")
     expect("Back to the desk camera, still on", lambda: line().startswith("Desk Camera") and shown("Webcam on"))
     print("Motion webcam smoke passed")
-except Exception:
-    save("failed")
-    raise
-finally:
-    if not keep:
-        session.stop_app()

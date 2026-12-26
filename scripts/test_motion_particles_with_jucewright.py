@@ -1,62 +1,25 @@
 #!/usr/bin/env python3
 """Particles: added from Add source, each way they can come out, what they are drawn as, one coming out of another, and off a drawing's lines."""
-import json
 import math
-import struct
-import subprocess
 import time
-import wave
+from jucewright_osci_browser.driver import Driver, lit, write_tone
 
-from PIL import Image
-from jucewright_osci_browser.cli import parse_args
-from jucewright_osci_browser.session import BrowserSession
-
-session = BrowserSession(parse_args())
-if session.build_app_requested:
-    session.build_app()
-if not session.find_jucewright():
-    session.build_jucewright()
-keep = session.keep_app
-session.keep_app = False
-session.launch_app("motion-particles")
-session.keep_app = keep
-
-
-def command(*args):
-    result = subprocess.run(session.cli(*args), capture_output=True, text=True)
-    if result.returncode != 0:
-        raise RuntimeError(f"{args}: {result.stdout}{result.stderr}")
-    return result.stdout
-
-
-def step(label, *args):
-    if not session.run_step(label, session.cli(*args)):
-        raise RuntimeError(label)
+app = Driver.start("motion-particles")
+session, command, step = app.session, app.command, app.step
+# The Preview, in a picture twice the size.
+PREVIEW = (1380, 160, 2240, 1140)
 
 
 def save(name):
-    path = session.artifact_dir / f"{name}.png"
-    command("screenshot", "--file", path, "--scale", "2")
-    return Image.open(path).convert("RGB")
-
-
-def lit(image):
-    return sum(1 for value in image.crop((1380, 160, 2240, 1140)).convert("L").getdata() if value > 90)
+    return app.save(name, scale=2)
 
 
 def chosen(name):
-    tree = [json.loads(command("snapshot", "--json", "--full"))]
-    while tree:
-        node = tree.pop()
-        if isinstance(node, dict):
-            if node.get("name") == name and node.get("visible", True):
-                if not node.get("checked"):
-                    raise RuntimeError(name + " should be chosen")
-                return
-            tree.extend(node.values())
-        elif isinstance(node, list):
-            tree.extend(node)
-    raise RuntimeError(name + " isn't shown")
+    node = app.find(lambda each: each.get("visible", True), name=name)
+    if node is None:
+        raise RuntimeError(name + " isn't shown")
+    if not node.get("checked"):
+        raise RuntimeError(name + " should be chosen")
 
 
 def add():
@@ -73,17 +36,17 @@ def choose(way):
     time.sleep(1.2)
 
 
-try:
+with app:
     command("wait-for-locator", "--class", "MotionEditor", "--exact")
     step("resize workspace", "resize-window", "--w", 1440, "--h", 900)
     add()
     step("half a second in", "click-xy", 187 + 35, 635)
     time.sleep(1.5)
-    if lit(save("burst")) < 300:
+    if lit(save("burst"), PREVIEW) < 300:
         raise RuntimeError("A new burst should show")
     for way in ("Jet", "Fall", "Drift"):
         choose(way)
-        if lit(save(way.lower())) < 100:
+        if lit(save(way.lower()), PREVIEW) < 100:
             raise RuntimeError(way + " should show")
     choose("Burst")
     # In the Scene: the circle pulled out to throw them further, and the end of
@@ -123,10 +86,7 @@ try:
     session.wait_for_undo("Change what particles are drawn as", 5)
     # A burst goes off with the music at a click, and says which it follows.
     for name in ("Drums", "Voice"):
-        with wave.open(str(session.artifact_dir / f"{name}.wav"), "wb") as sound:
-            sound.setparams((1, 2, 24000, 0, "NONE", ""))
-            for step_at in range(8):
-                sound.writeframes(b"".join(struct.pack("<h", int(20000 * math.exp(-n / 900) * math.sin(n / 12))) for n in range(12000)))
+        write_tone(session.artifact_dir / f"{name}.wav", lambda i: 20000 * math.exp(-(i % 12000) / 900) * math.sin(i % 12000 / 12), 4)
     add()
     time.sleep(1)
     save("once")
@@ -154,9 +114,3 @@ try:
     session.wait_for_undo("Burst once", 5)
     chosen("Bursts: Once")
     print("Motion particles smoke passed")
-except Exception:
-    save("failed")
-    raise
-finally:
-    if not keep:
-        session.stop_app()

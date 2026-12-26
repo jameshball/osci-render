@@ -1,45 +1,10 @@
 #!/usr/bin/env python3
 """The composition's end is dragged by its handle: out, back to its last clip where it stops, and undone."""
-import json
-import subprocess
-import sys
 import time
-from pathlib import Path
-from jucewright_osci_browser.cli import parse_args
-from jucewright_osci_browser.session import BrowserSession
+from jucewright_osci_browser.driver import Driver
 
-session = BrowserSession(parse_args())
-if session.build_app_requested:
-    session.build_app()
-if not session.find_jucewright():
-    session.build_jucewright()
-keep = session.keep_app
-session.keep_app = False
-session.launch_app("motion-composition-end")
-session.keep_app = keep
-
-
-def command(*args):
-    return subprocess.run(session.cli(*[str(arg) for arg in args]), capture_output=True, text=True, check=True).stdout
-
-
-def step(label, *args):
-    if not session.run_step(label, session.cli(*[str(arg) for arg in args])):
-        raise RuntimeError(label)
-
-
-def nodes(value):
-    if isinstance(value, dict):
-        yield value
-        for child in value.values():
-            yield from nodes(child)
-    elif isinstance(value, list):
-        for child in value:
-            yield from nodes(child)
-
-
-def find(**wanted):
-    return [node for node in nodes(json.loads(command("snapshot", "--json", "--full"))) if all(node.get(key) == value for key, value in wanted.items())]
+app = Driver.start("motion-composition-end")
+session, command, step, find = app.session, app.command, app.step, app.find_all
 
 
 def duration():
@@ -58,14 +23,9 @@ def expect(wanted, label):
     raise RuntimeError(f"{label}: the duration is {shown!r}, not {wanted!r}")
 
 
-recipe = session.artifact_dir / "end.recipe.json"
-project = session.artifact_dir / "end.osci-motion"
-recipe.write_text(json.dumps({"name": "End", "duration": 12, "bpm": 120, "sampleRate": 192000, "objects": [
-    {"name": "Flower", "generator": "rose", "track": "Shapes", "start": 0, "duration": 6}]}))
-app = Path(session.app_path)
-executable = app / "Contents/MacOS" / app.stem if app.suffix == ".app" else app
-subprocess.run([str(executable), "make", str(recipe), f"--out={project}"], check=True, capture_output=True)
-try:
+project = app.make({"name": "End", "duration": 12, "bpm": 120, "sampleRate": 192000, "objects": [
+    {"name": "Flower", "generator": "rose", "track": "Shapes", "start": 0, "duration": 6}]}, "end")
+with app:
     command("wait-for-locator", "--class", "MotionEditor", "--exact")
     session.open_project(project)
     command("wait-for-value", "--component-name", "Composition name", "--hidden", "--value", "End", "--timeout-ms", 60000)
@@ -88,5 +48,3 @@ try:
     step("undo it", "press", "cmd+z", "--class", "MotionTimelineView")
     expect("6", "undone")
     print("Motion composition end smoke passed")
-finally:
-    session.stop_app()
