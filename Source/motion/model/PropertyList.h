@@ -38,6 +38,20 @@ inline bool projectHasLight(const Project& whole) {
     return holdsLight(whole) || std::any_of(whole.definitions.begin(), whole.definitions.end(), [&](const auto& definition) { return definition != nullptr && holdsLight(*definition); });
 }
 
+// One of the properties a clip on a track of this kind can have: its kind's,
+// and what its source adds (a script's sliders, an L-system's depth, lyrics'
+// times, a generator's parameters). `asset` is null for a composition's. What
+// opens, and what a clip keeps when its source is replaced, both go by this.
+inline const PropertySpec* clipPropertySpec(TrackKind kind, const Asset* asset, std::string_view id) {
+    const auto* spec = findPropertySpec(kind == TrackKind::audio ? std::span<const PropertySpec>(audioPropertySpecs) : objectPropertySpecs, id);
+    if (spec != nullptr || asset == nullptr) { return spec; }
+    if (asset->extension.equalsIgnoreCase(".lua")) { return findPropertySpec(luaSliderSpecs, id); }
+    if (isFractal(asset->extension)) { return findPropertySpec(fractalPropertySpecs, id); }
+    if (asset->lyrics != nullptr) { return findPropertySpec(lyricPropertySpecs, id); }
+    const auto* generator = generatorOf(*asset);
+    return generator != nullptr ? findPropertySpec(generator->parameters, id) : nullptr;
+}
+
 // A target's properties in the order Properties shows them: what makes it
 // first (an L-system's depth, a generator's numbers, a light's colour, a
 // script's sliders), then its kind's. A property its source can't use (a

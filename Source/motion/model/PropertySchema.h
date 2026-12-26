@@ -48,6 +48,12 @@ inline const PropertySpec* findPropertySpec(std::span<const PropertySpec> specs,
     return nullptr;
 }
 
+// Whether a clip stores a property only once it is edited, rather than from
+// the start: a script's slider, an L-system's depth, lyrics' times.
+inline bool storedOnceEdited(std::string_view id) {
+    return findPropertySpec(luaSliderSpecs, id) != nullptr || findPropertySpec(fractalPropertySpecs, id) != nullptr || findPropertySpec(lyricPropertySpecs, id) != nullptr;
+}
+
 // Effects declare their own parameter ranges in the catalogue.
 inline PropertySpec effectPropertySpec(const EffectParameterDefinition& parameter) {
     const auto span = parameter.max - parameter.min;
@@ -149,12 +155,11 @@ Curve* ensurePropertyCurve(ProjectType& project, Id id, std::string_view propert
 }
 
 // A property's curve to edit, made at its default when the project never
-// stored it: a Lua slider's, an L-system's depth and lyrics' times too, which
-// a clip only stores once edited.
+// stored it: those a clip only stores once edited too.
 template <typename ProjectType>
 Curve* editableCurve(ProjectType& project, Id id, std::string_view property) {
     auto* curve = ensurePropertyCurve(project, id, property);
-    if (curve != nullptr || (!property.starts_with("slider.") && !property.starts_with("fractal.") && !property.starts_with("lyrics."))) { return curve; }
+    if (curve != nullptr || !storedOnceEdited(property)) { return curve; }
     auto target = findPropertyTarget(project, id);
     const auto spec = specFor(project, id, property);
     if (!target.has_value() || target->properties == nullptr || !spec.has_value()) { return nullptr; }

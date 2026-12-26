@@ -4,7 +4,7 @@
 #include "EnumNames.h"
 #include "LuaClipBake.h"
 #include "ModulationGraph.h"
-#include "PropertySchema.h"
+#include "PropertyList.h"
 #include "../import/BakedSourceArchive.h"
 #include "../import/SourceDecoding.h"
 #include "../import/TimedTextFiles.h"
@@ -571,18 +571,10 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
             }
             // Every clip property is one its owner knows, once, inside its
             // declared range; the rest are left out or brought inside.
-            const auto specs = track.kind == TrackKind::audio ? std::span<const PropertySpec>(audioPropertySpecs) : objectPropertySpecs;
-            const bool luaClip = clip.composition == 0 && found != nullptr && found->extension.equalsIgnoreCase(".lua");
-            const bool fractalClip = clip.composition == 0 && found != nullptr && isFractal(found->extension);
-            const bool lyricClip = clip.composition == 0 && found != nullptr && found->lyrics != nullptr;
-            const auto* generator = clip.composition == 0 && found != nullptr ? generatorOf(*found) : nullptr;
+            const auto* source = clip.composition == 0 ? found.get() : nullptr;
             for (auto* property : item->getChildWithTagNameIterator("property")) {
                 const auto name = property->getStringAttribute("name").toStdString();
-                auto* spec = findPropertySpec(specs, name);
-                if (spec == nullptr && luaClip) { spec = findPropertySpec(luaSliderSpecs, name); }
-                if (spec == nullptr && fractalClip) { spec = findPropertySpec(fractalPropertySpecs, name); }
-                if (spec == nullptr && lyricClip) { spec = findPropertySpec(lyricPropertySpecs, name); }
-                if (spec == nullptr && generator != nullptr) { spec = findPropertySpec(generator->parameters, name); }
+                const auto* spec = clipPropertySpec(track.kind, source, name);
                 if (spec == nullptr) {
                     notes.note("Clip property this version doesn't have", name.empty() ? juce::String("(unnamed)") : juce::String(name));
                     continue;
@@ -609,7 +601,7 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
                 auto bake = std::make_shared<LuaClipBake>();
                 bake->key = luaBake->getStringAttribute("key").toStdString();
                 const auto encoded = luaBake->getAllSubText();
-                if (luaClip && !bake->key.empty() && readBase64(encoded, bake->archive, BakedSourceArchive::maximumCompressedBytes) && bake->archive.getSize() > 0) {
+                if (source != nullptr && source->extension.equalsIgnoreCase(".lua") && !bake->key.empty() && readBase64(encoded, bake->archive, BakedSourceArchive::maximumCompressedBytes) && bake->archive.getSize() > 0) {
                     const auto frames = BakedSourceArchive::decode(bake->archive);
                     // Checked against the clip's sliders once routes and links load.
                     if (frames) {

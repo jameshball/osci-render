@@ -8,7 +8,7 @@
 #include "LuaClipBake.h"
 #include "ModulationGraph.h"
 #include "Particles.h"
-#include "PropertySchema.h"
+#include "PropertyList.h"
 #include "../import/SourceDecoding.h"
 #include "../live/TextureSource.h"
 #include <numbers>
@@ -131,22 +131,14 @@ juce::Result Document::replaceAsset(Id assetId, std::shared_ptr<const Asset> rep
     if (audio(*found) != audio(*replacement)) {
         return juce::Result::fail(audio(*found) ? "Replace audio with another audio file." : "Replace a visual source with another visual file.");
     }
-    const bool lua = replacement->extension.equalsIgnoreCase(".lua");
-    const bool fractal = isFractal(replacement->extension), lyrics = replacement->lyrics != nullptr;
-    const auto* generator = generatorOf(*replacement);
     // Every clip of it, in every composition, not only the one being edited.
-    editProject("Replace source", [assetId, replacement, lua, fractal, lyrics, generator](Project& project) {
+    editProject("Replace source", [assetId, replacement](Project& project) {
         for (auto& asset : project.assets) {
             if (asset != nullptr && asset->id == assetId) { asset = replacement; }
         }
         // The old source's own properties (a script's sliders, a
         // generator's parameters) and a script's bake go with it; routes and
         // links to them are pruned.
-        const auto ownedByNew = [&](const Track& track, const std::string& name) {
-            const auto specs = track.kind == TrackKind::audio ? std::span<const PropertySpec>(audioPropertySpecs) : std::span<const PropertySpec>(objectPropertySpecs);
-            return findPropertySpec(specs, name) != nullptr || (lua && name.starts_with("slider.")) || (fractal && findPropertySpec(fractalPropertySpecs, name) != nullptr) || (lyrics && findPropertySpec(lyricPropertySpecs, name) != nullptr)
-                || (generator != nullptr && findPropertySpec(generator->parameters, name) != nullptr);
-        };
         const auto trackUses = [assetId](const Track& track) {
             return std::any_of(track.clips.begin(), track.clips.end(), [assetId](const auto& clip) { return clip.asset == assetId; });
         };
@@ -155,7 +147,7 @@ juce::Result Document::replaceAsset(Id assetId, std::shared_ptr<const Asset> rep
                 for (auto& clip : track.clips) {
                     if (clip.asset != assetId) { continue; }
                     clip.luaBake.reset();
-                    std::erase_if(clip.properties, [&](const auto& item) { return !ownedByNew(track, item.first); });
+                    std::erase_if(clip.properties, [&](const auto& item) { return clipPropertySpec(track.kind, replacement.get(), item.first) == nullptr; });
                 }
             });
             pruneReferences(composition);
