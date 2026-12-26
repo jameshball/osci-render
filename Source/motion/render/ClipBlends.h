@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <vector>
@@ -64,6 +65,8 @@ inline std::vector<StageBlend> stageBlends(const std::vector<CompositionStage>& 
     return found;
 }
 
+namespace hidden { struct PlannedMorph; }
+
 // Two clips, each every clip drawn under it, as one turns into the other.
 struct PreparedBlend {
     double start = 0, end = 0;
@@ -86,5 +89,8 @@ struct PreparedBlend {
     bool alone() const { return line && (from.empty() || to.empty()); }
     // A clip of either side.
     std::size_t any() const { return from.empty() ? to.front() : from.front(); }
+    // What a morph is the same in all along (see BlendDrawer), kept from its
+    // first frame to its last. As TimeCache, for one thread at a time.
+    mutable std::shared_ptr<hidden::PlannedMorph> planned;
 };
 }
