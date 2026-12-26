@@ -59,7 +59,7 @@ public:
             const auto still = made(R"({"duration": 4, "objects": [{"name": "Box", "generator": "box", "effects": [{"type": "jelly"}]}]})");
             const motion::PreparedComposition composition(still), none(made(hopping(R"(, "effects": [{"type": "jelly", "properties": {"strength": 0}}])"))), plain(made(hopping({})));
             expect(composition.clips.front().effects.front().body == nullptr, "it never bends what never moves");
-            for (const auto time : {.52, .8, 1.55}) { expect(near(none, plain, time, 1.0e-6), juce::String(time)); }
+            for (const auto time : {.52, .8, 1.55}) { expect(nearly(none, plain, time, 1.0e-6), juce::String(time)); }
         }
 
         beginTest("A moment is the same whatever was drawn before it, and in a copy of the project");
@@ -67,7 +67,7 @@ public:
             const auto project = made(hopping(jelly, {}));
             const motion::PreparedComposition once(project), again(project);
             for (double time = 0; time < 3; time += .05) { room(again, time); }
-            for (const auto time : {2.1, .55, 1.6, .5, 1.52}) { expect(near(once, again, time, 0), juce::String(time)); }
+            for (const auto time : {2.1, .55, 1.6, .5, 1.52}) { expect(nearly(once, again, time, 0), juce::String(time)); }
         }
 
         beginTest("Its frames are told apart by how it moved, not only by where it is");
@@ -91,9 +91,9 @@ public:
                 "objects": [{"name": "Box", "generator": "box", "group": "Holder", "properties": {"generator.width": 1, "generator.height": 1, "generator.depth": 1, "rotation.x": 0, "rotation.y": 0, "rotation.z": 0}, "effects": [{"type": "jelly"}]}]})");
             const motion::PreparedComposition own(project), onTrack(tracked), onGroup(grouped), inGroup(held);
             for (const auto time : {.4, .52, .55, .7, 1.0, 1.55, 2.0}) {
-                expect(near(own, onTrack, time, 1.0e-4), "track " + juce::String(time));
-                expect(near(own, onGroup, time, 1.0e-4), "group " + juce::String(time));
-                expect(near(own, inGroup, time, 1.0e-4), "in a group " + juce::String(time));
+                expect(nearly(own, onTrack, time, 1.0e-4), "track " + juce::String(time));
+                expect(nearly(own, onGroup, time, 1.0e-4), "group " + juce::String(time));
+                expect(nearly(own, inGroup, time, 1.0e-4), "in a group " + juce::String(time));
             }
         }
 
@@ -147,7 +147,7 @@ public:
             expect(nested.clips.size() == 1 && nested.preparationError.isEmpty(), nested.preparationError);
             for (const auto time : {.52, .6, 1.0, 1.55}) {
                 expectWithinAbsoluteError(room(moved, time + 2).height(), room(first, time).height(), .02);
-                expect(near(first, nested, time, 1.0e-4), "nested " + juce::String(time));
+                expect(nearly(first, nested, time, 1.0e-4), "nested " + juce::String(time));
             }
         }
 
@@ -167,7 +167,7 @@ public:
     }
 
 private:
-    static bool near(const motion::PreparedComposition& a, const motion::PreparedComposition& b, double time, double tolerance) {
+    static bool nearly(const motion::PreparedComposition& a, const motion::PreparedComposition& b, double time, double tolerance) {
         if (a.clips.size() != b.clips.size()) { return false; }
         for (std::size_t clip = 0; clip < a.clips.size(); ++clip) {
             for (int step = 0; step < 200; ++step) {

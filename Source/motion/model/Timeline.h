@@ -320,6 +320,13 @@ struct Track {
         return blended.onlyBlends(tempo);
     }
 
+    // Whether one of its clips can be as `changed` is, blending with the others.
+    bool canChange(const Clip& changed, const Tempo& tempo) const {
+        auto edited = *this;
+        std::erase_if(edited.clips, [&changed](const Clip& clip) { return clip.id == changed.id; });
+        return edited.canBlend(changed, tempo);
+    }
+
     bool insert(Clip clip, const Tempo& tempo) {
         if (!canPlace(clip, 0, tempo)) { return false; }
         place(std::move(clip), tempo);

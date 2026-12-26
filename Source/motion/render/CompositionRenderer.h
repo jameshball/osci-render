@@ -6,7 +6,7 @@
 #include "../import/FractalDrawing.h"
 #include "../model/CompositionGraph.h"
 #include "PreparedEffects.h"
-#include "PreparedSoundtrack.h"
+#include "HeardSoundtrack.h"
 #include "PreparedDrivers.h"
 #include "../model/SpatialMotion.h"
 #include "../model/Vec3.h"
@@ -319,7 +319,7 @@ struct PreparedComposition {
                 dials.look = choice.look;
                 dials.many = value(0);
                 dials.area = {value(1), value(2), value(3)};
-                dials.far = value(4);
+                dials.reaches = value(4);
                 dials.wide = value(5);
                 dials.weight = value(6);
                 dials.lasts = value(7);
@@ -346,7 +346,7 @@ struct PreparedComposition {
             }
             emitter.bursts = burstsOf(scope, scopeClock, clip);
             particles::Swarm source;
-            const auto* parent = clip.particles.from != 0 && deep < 4 ? findClip(scope, clip.particles.from) : nullptr;
+            const auto* parent = clip.particles.from != 0 && deep < particles::deepest ? findClip(scope, clip.particles.from) : nullptr;
             if (parent != nullptr && hasOwnLines(project.assets, *parent)) {
                 auto drawing = std::make_shared<Drawing>(drawingOf(*parent, scope, scopeClock));
                 emitter.lines = [drawing, timing](double time, double along) { return drawing->place(timing.projectTime(time), along); };
@@ -393,7 +393,8 @@ struct PreparedComposition {
                 if (generator->kind == GeneratorKind::particles) {
                     const auto& scope = scopeOf(stages, stages.size() - 1);
                     const auto timing = clip.timing(scope.tempo());
-                    item.particles = particles::drawnFrom(swarmOf(swarmOf, scope, leaf.scopeClock, clip, 0), timing.localTime(timing.end()), project.frameRate, purpose == CompositionPurpose::editorGeometry);
+                    // Slowed down, as many of each second as are shown.
+                    item.particles = particles::drawnFrom(swarmOf(swarmOf, scope, leaf.scopeClock, clip, 0), timing.localTime(timing.end()), project.frameRate / std::clamp(std::abs(leaf.clipClock.rate), .1, 1.0), purpose == CompositionPurpose::editorGeometry);
                     item.source = item.particles->source;
                     bool heard = true;
                     burstsOf(scope, leaf.scopeClock, clip, &heard);
@@ -442,7 +443,31 @@ struct PreparedComposition {
             item.rootEffects = carried;
             // What it turns into or out of. A live source and a light only
             // fade: what they are is not known ahead.
-            const auto turning = stageBlends(stages);
+            auto turning = stageBlends(stages);
+            // A light and a drawing can't turn into each other: lit by a light
+            // of no strength yet, the drawing would go black. Each is as it is.
+            std::erase_if(turning, [&](const StageBlend& blend) {
+                if (blend.key.size() != stages.size() + 1) { return false; }
+                const auto lights = [&](Id id) {
+                    const auto* other = findClip(scopeOf(stages, stages.size() - 1), id);
+                    const auto drawn = other != nullptr && other->composition == 0 ? findAsset(project.assets, other->asset) : nullptr;
+                    const auto* made = drawn != nullptr ? generatorOf(*drawn) : nullptr;
+                    return made != nullptr && made->category == GeneratorCategory::light;
+                };
+                return lights(blend.key[blend.key.size() - 2]) != lights(blend.key.back());
+            });
+            const auto lasts = item.source != nullptr && item.source->frameCount() > 1 ? item.source->duration() : 0.0;
+            for (const auto& blend : turning) {
+                // Its own, not one of what holds it.
+                if (!(lasts > 0) || blend.key.size() != stages.size() + 1 || !(item.clock.rate > 0)) { continue; }
+                // Which time round it is on where the clips would have met.
+                constexpr double hair = 1.0e-6;
+                const auto met = item.clock.localTime((blend.edge.start + blend.edge.end) / 2);
+                const auto round = std::floor((blend.edge.in ? met + hair : met - hair) / lasts) * lasts;
+                const auto kept = item.waits.value_or(juce::Range<double>(item.clock.localTime(item.start), item.clock.localTime(item.end)));
+                if (blend.edge.in && item.clock.localTime(blend.edge.start) < round - hair) { item.waits = kept.withStart(round); }
+                if (!blend.edge.in && item.clock.localTime(blend.edge.end) > round + lasts + hair) { item.waits = kept.withEnd(round + lasts - hair); }
+            }
             // Lyrics are a clip for each few lines that show at once, so each can
             // come and go; the editor's shapes are the whole of them.
             auto lined = false;
@@ -469,7 +494,10 @@ struct PreparedComposition {
                 // and how they are lit, is as without it, or its pieces would
                 // hide one another, and be worked out again at every tear.
                 if (purpose == CompositionPurpose::culling) {
-                    made.eachEffect([](PreparedEffect& effect) { effect.enabled = effect.enabled && effect.kind != EffectKind::glitch; });
+                    made.eachEffect([](PreparedEffect& effect) {
+                        effect.leftOut = effect.enabled && effect.kind == EffectKind::glitch;
+                        effect.enabled = effect.enabled && !effect.leftOut;
+                    });
                 }
                 for (const auto& blend : turning) {
                     if (made.light || made.delayed || made.liveIdentity != nullptr) {
@@ -483,6 +511,7 @@ struct PreparedComposition {
                     joined.pieces = blend.how.pieces;
                     joined.depth = blend.key.size();
                     (blend.edge.in ? joined.to : joined.from).push_back(clips.size());
+                    made.blendsIn = made.blendsIn || (blend.edge.in && made.start >= blend.edge.start);
                 }
                 clips.push_back(std::move(made));
             };
@@ -523,6 +552,7 @@ struct PreparedComposition {
                         joined.letters = clip.lines == LineChange::type;
                         joined.depth = key.size();
                         (comes ? joined.to : joined.from).push_back(clips.size());
+                        line.blendsIn = line.blendsIn || comes;
                     }
                     addWhole(std::move(line));
                 }
@@ -546,6 +576,11 @@ struct PreparedComposition {
                 }
                 // Fewer rows of each, the more copies there are.
                 const auto most = music::mostOf(*played, std::max(1, music::mostBars / std::max(1, total)));
+                if (played->kind == GeneratorKind::bars && most[0] != played->across) {
+                    auto fitted = *played;
+                    fitted.across = most[0];
+                    played = std::make_shared<const music::Shape>(std::move(fitted));
+                }
                 for (int row = 0; row < most[1]; ++row) {
                     for (int index = 0; index < most[0]; ++index) {
                         auto part = made;
@@ -585,6 +620,19 @@ struct PreparedComposition {
             blends.clear();
         }
         jelly::giveBodies(clips);
+        // A blend's own lines are drawn as they are baked, so a glitch on either
+        // side is in them.
+        for (const auto& blend : blends) {
+            for (const auto* side : {&blend.from, &blend.to}) {
+                for (const auto index : *side) {
+                    auto glitched = false;
+                    clips[index].eachEffect([&glitched](const PreparedEffect& effect) { glitched = glitched || effect.leftOut; });
+                    if (!glitched || torn.contains(index)) { continue; }
+                    auto& copy = torn.emplace(index, clips[index]).first->second;
+                    copy.eachEffect([](PreparedEffect& effect) { effect.enabled = effect.enabled || effect.leftOut; });
+                }
+            }
+        }
         // Frames in which something solid hides lines, that lights light, in
         // which something reflects, a surface draws itself other than by its
         // edges, a camera hatches, a clip turns into another, or there are more
@@ -793,6 +841,8 @@ public:
     // Clips that turn into others where they overlap (those that only fade
     // say so themselves), what is inside others first.
     std::vector<PreparedBlend> blends;
+    // For culling: those of them a glitch tears, with it, by their place in `clips`.
+    std::map<std::size_t, PreparedClip> torn;
     std::vector<PreparedLight> lights;
     std::vector<PreparedCamera> cameras;
     // What the Scope shows (wider than the frame on a wide canvas), which

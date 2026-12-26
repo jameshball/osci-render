@@ -123,9 +123,9 @@ inline osci::Point tear(osci::Point input, double strength, double slide, double
     const auto taken = chance(band, tear, 1) < torn;
     // Most slip a little and a few go far.
     const auto side = chance(band, tear, 2) * 2 - 1;
-    const auto far = side * (.25 + .75 * side * side);
+    const auto reach = side * (.25 + .75 * side * side);
     auto output = input;
-    output.x += static_cast<float>(strength * ((taken ? far * slide : 0.0) + (stripe - 1) * split * (taken ? .16 : .05)));
+    output.x += static_cast<float>(strength * ((taken ? reach * slide : 0.0) + (stripe - 1) * split * (taken ? .16 : .05)));
     // A point with no colour of its own takes its clip's later: left alone.
     const auto light = std::max({input.r, input.g, input.b});
     if (!(light > 0)) { return output; }
@@ -141,6 +141,8 @@ struct PreparedEffect {
     using Kind = EffectKind;
     Kind kind = Kind::skew;
     bool enabled = false;
+    // A glitch left for the beam to tear with (see PreparedComposition::torn).
+    bool leftOut = false;
     std::optional<EffectRange> range;
     static constexpr std::size_t maximumParameters = 6;
     // Which copy of what it is on this is, for an effect that makes copies.

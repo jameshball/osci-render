@@ -345,6 +345,11 @@ struct PreparedClip : PreparedClipStage {
     std::shared_ptr<const particles::Drawn> particles;
     // They are set off by the music, which hasn't been listened to yet.
     bool awaitsSound = false;
+    // It starts as another turns into it, so it isn't drawn until a frame of
+    // that is baked: whole, it would flash.
+    bool blendsIn = false;
+    // The part of its source it keeps to (see sourceTime).
+    std::optional<juce::Range<double>> waits;
 
     // Which block or ridge of a shape made from the soundtrack it is.
     std::optional<music::Part> music;
@@ -414,6 +419,13 @@ struct PreparedClip : PreparedClipStage {
     }
     // Its content's time at main time `time`, as it is drawn then.
     double localTime(double time) const { return PreparedClipStage::localTime(drawnAt(time)); }
+    // Where in its source that is. Blending, a clip shows for longer than it did
+    // by itself: a video then waits on its first frame, or its last, where it
+    // would have come round to the other.
+    double sourceTime(double time) const {
+        const auto local = localTime(time);
+        return waits.has_value() ? std::clamp(local, waits->getStart(), waits->getEnd()) : local;
+    }
     // Whether this copy draws at a time (every effect's copy within the count
     // it makes then).
     bool copyShows(double time) const {
@@ -526,7 +538,7 @@ struct PreparedClip : PreparedClipStage {
     osci::Point sample(double time, double phase, double phaseSpan = 0, double timeSpan = 0, const LiveSourceFrames* liveFrames = nullptr) const {
         const auto* resolved = resolveSource(liveFrames);
         if (resolved == nullptr) { return {0, 0, 0, 0, 0, 0}; }
-        return processPoint(resolved->sample(localTime(time), phase, phaseSpan, std::abs(clock.rate) * timeSpan), time);
+        return processPoint(resolved->sample(sourceTime(time), phase, phaseSpan, std::abs(clock.rate) * timeSpan), time);
     }
     // A point of its content as it is drawn at main time `time`.
     osci::Point processPoint(osci::Point point, double time) const {

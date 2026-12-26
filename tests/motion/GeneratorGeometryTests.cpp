@@ -49,8 +49,8 @@ void everyGeneratorDraws() {
         const auto hides = definition.category == GeneratorCategory::solid || definition.category == GeneratorCategory::grid;
         check(geometry.triangles.empty() != hides, std::string(definition.name) + " has faces exactly when it is a solid or a grid");
         for (const auto& spec : definition.parameters) {
-            const auto light = definition.category == GeneratorCategory::light;
-            check(spec.id.starts_with(light ? "light." : "generator."), "parameters are named generator.*, a light's light.*");
+            const auto family = definition.category == GeneratorCategory::light ? "light." : definition.category == GeneratorCategory::particles ? "particles." : "generator.";
+            check(spec.id.starts_with(family), "parameters are named generator.*, a light's light.* and Particles' particles.*");
             check(spec.contains(spec.defaultValue), std::string(spec.label) + " starts in range");
         }
     }

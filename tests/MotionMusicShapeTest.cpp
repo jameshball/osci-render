@@ -97,16 +97,16 @@ public:
                     if (part.music->at(1).shown) { middles.push_back(part.music->at(1).at); }
                 }
                 expectEquals(static_cast<int>(middles.size()), 12);
-                double near = 100, far = -100;
+                double closest = 100, furthest = -100;
                 for (std::size_t index = 0; index < middles.size(); ++index) {
-                    near = std::min(near, middles[index].z);
-                    far = std::max(far, middles[index].z);
+                    closest = std::min(closest, middles[index].z);
+                    furthest = std::max(furthest, middles[index].z);
                     // As far apart as they were: nearly, along a chord.
                     if (index > 0) { expectWithinAbsoluteError((middles[index] - middles[index - 1]).length(), 1.7 / 12, .003); }
                 }
-                expectWithinAbsoluteError((near + far) / 2, 0.0, .03, juce::String(bend));
+                expectWithinAbsoluteError((closest + furthest) / 2, 0.0, .03, juce::String(bend));
                 if (bend == 360) { expectWithinAbsoluteError((middles.front() - middles.back()).length(), 1.7 / 12, .003, "it closes"); }
-                if (bend == .01) { expect(far - near < 1.0e-3, "no jump as it starts to"); }
+                if (bend == .01) { expect(furthest - closest < 1.0e-3, "no jump as it starts to"); }
             }
         }
 

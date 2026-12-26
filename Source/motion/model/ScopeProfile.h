@@ -20,6 +20,10 @@ struct ScopeProfile {
     double travelMicrosPerUnit = 30;
     double settleMicros = 0;
     bool xyOnly = false;
+    // Works out which thing is drawn after which afresh for every frame, rather
+    // than keeping to the last frame's order. What moves flickers more, but
+    // projects from before it was kept look as they were made.
+    bool freshOrder = false;
 
     bool operator==(const ScopeProfile&) const = default;
     bool valid() const {

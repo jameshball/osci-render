@@ -124,16 +124,28 @@ Read finished(TimedText text, int unread, const juce::String& kind) {
         line.start = std::max(0.0, line.start);
         line.end = std::max(line.end, line.start + TimedText::shortest);
     }
+    if (std::any_of(text.lines.begin(), text.lines.end(), [](const auto& line) { return line.text.length() > TimedText::longestLine; })) {
+        return {{}, unread, "One line of this has over " + juce::String(TimedText::longestLine) + " letters. Split it into shorter ones."};
+    }
     text.sort();
     if (text.empty()) { return {{}, unread, "No lines with times in this " + kind + " file."}; }
     if (text.lines.size() > TimedText::mostLines) { return {{}, unread, "This has over " + juce::String(static_cast<int>(TimedText::mostLines)) + " lines. Split it into shorter files."}; }
     return {std::move(text), unread, {}};
 }
 
+// Whether there's so much of it that no line could be this long, its marks
+// aside. Enough is kept for `finished` to say so.
+bool tooLongToRead(const juce::String& marked, TimedLine& line) {
+    if (marked.length() <= TimedText::longestLine * 10) { return false; }
+    line.text << marked.substring(0, TimedText::longestLine + 1);
+    return true;
+}
+
 // Tags such as <v Ann> and {\an8} gone, and the few letters HTML spells out; a
 // tag that is a time says when the word after it is sung, and <b>, <i> and
 // <font> how words are set.
 void readMarked(const juce::String& marked, TimedLine& line, bool braces) {
+    if (tooLongToRead(marked, line)) { return; }
     Marks marks(!braces);
     marks.finish(line.text.length(), line.parts);
     for (int index = 0; index < marked.length();) {
@@ -173,6 +185,9 @@ void readMarked(const juce::String& marked, TimedLine& line, bool braces) {
     marks.finish(line.text.length(), line.parts);
 }
 
+// Seconds a file gives by themselves; none if they're not a number, or over a day.
+double sensible(double seconds) { return std::isfinite(seconds) && std::abs(seconds) < 86400 ? seconds : 0.0; }
+
 Read readLrc(const juce::String& content) {
     TimedText text;
     double sooner = 0;
@@ -192,7 +207,7 @@ Read readLrc(const juce::String& content) {
             } else if (tag.containsChar(':') && !digit(tag[0])) {
                 // What the file says of itself: only its offset matters.
                 tagged = true;
-                if (tag.startsWithIgnoreCase("offset:")) { sooner = tag.fromFirstOccurrenceOf(":", false, false).trim().getDoubleValue() / 1000; }
+                if (tag.startsWithIgnoreCase("offset:")) { sooner = sensible(tag.fromFirstOccurrenceOf(":", false, false).trim().getDoubleValue() / 1000); }
             } else {
                 break;
             }
@@ -257,9 +272,9 @@ Read readCues(const juce::String& content, const juce::String& kind) {
     for (int index = 0; index < rows.size();) {
         const auto row = rows[index].trim();
         // Notes, styles and regions are blocks of their own, up to a blank line.
-        if (vtt && (row.startsWith("NOTE") || row == "STYLE" || row == "REGION" || row.startsWith("WEBVTT"))) {
-            while (index < rows.size() && rows[index].trim().isNotEmpty() && !(index > 0 && rows[index].contains("-->"))) { ++index; }
-            ++index;
+        if (vtt && (row == "NOTE" || row.startsWith("NOTE ") || row.startsWith("NOTE\t") || row == "STYLE" || row == "REGION" || (index == 0 && row.startsWith("WEBVTT")))) {
+            // Or up to the next times, where the blank line is missing.
+            do { ++index; } while (index < rows.size() && rows[index].trim().isNotEmpty() && !rows[index].contains("-->"));
             continue;
         }
         if (!row.contains("-->")) {
@@ -296,6 +311,7 @@ struct AssStyle {
     double size = 0;
 };
 void readAssText(const juce::String& marked, TimedLine& line, const AssStyle& style, double usual) {
+    if (tooLongToRead(marked, line)) { return; }
     auto time = line.start;
     bool drawing = false, sings = false;
     auto look = style.look;
@@ -314,7 +330,7 @@ void readAssText(const juce::String& marked, TimedLine& line, const AssStyle& st
             for (const auto& each : juce::StringArray::fromTokens(marked.substring(index + 1, close), "\\", "")) {
                 const auto tag = each.trim();
                 if (tag.startsWithIgnoreCase("k")) {
-                    const auto hundredths = tag.trimCharactersAtStart("kKfot").getDoubleValue();
+                    const auto hundredths = sensible(tag.trimCharactersAtStart("kKfot").getDoubleValue());
                     if (!sings || line.sung.empty() || line.sung.back().letter != line.text.length()) { line.sung.push_back({line.text.length(), time}); }
                     sings = true;
                     time += hundredths / 100;
@@ -486,6 +502,23 @@ juce::String timeText(double seconds) {
     return hours > 0 ? juce::String(hours) + ":" + juce::String(minutes).paddedLeft('0', 2) + ":" + rest : juce::String(minutes) + ":" + rest;
 }
 
+// When a row of the plain form starts and ends, if it says.
+static std::optional<std::pair<double, double>> timesOf(const juce::String& row) {
+    const auto close = row.startsWithChar('[') ? row.indexOfChar(']') : -1;
+    const auto times = close > 0 ? row.substring(1, close) : juce::String();
+    const auto from = parseTime(times.upToFirstOccurrenceOf("-", false, false)), to = parseTime(times.fromFirstOccurrenceOf("-", false, false));
+    return from.has_value() && to.has_value() ? std::optional(std::pair(*from, *to)) : std::nullopt;
+}
+
+std::optional<int> rowStarting(const juce::String& words, double start) {
+    const auto rows = linesOf(words);
+    for (int index = 0; index < rows.size(); ++index) {
+        const auto times = timesOf(rows[index].trim());
+        if (times.has_value() && std::abs(times->first - start) < .0005) { return index; }
+    }
+    return std::nullopt;
+}
+
 Read readPlain(const juce::String& content) {
     TimedText text;
     int unread = 0;
@@ -493,10 +526,9 @@ Read readPlain(const juce::String& content) {
     for (const auto& raw : linesOf(content)) {
         const auto row = raw.trim();
         const auto close = row.startsWithChar('[') ? row.indexOfChar(']') : -1;
-        const auto times = close > 0 ? row.substring(1, close) : juce::String();
-        const auto from = parseTime(times.upToFirstOccurrenceOf("-", false, false)), to = parseTime(times.fromFirstOccurrenceOf("-", false, false));
-        if (from.has_value() && to.has_value()) {
-            text.lines.push_back({*from, *to, {}, {}, {}});
+        const auto times = timesOf(row);
+        if (times.has_value()) {
+            text.lines.push_back({times->first, times->second, {}, {}, {}});
             readMarked(row.substring(close + 1).trimStart().replace("\\[", "["), text.lines.back(), false);
         } else if (row.isNotEmpty() && !text.empty() && close < 0) {
             text.lines.back().text << "\n";

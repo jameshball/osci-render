@@ -3,7 +3,7 @@
 #include <JuceHeader.h>
 #include "MotionStyle.h"
 #include "../MotionProcessor.h"
-#include "../render/PreparedSoundtrack.h"
+#include "../render/HeardSoundtrack.h"
 
 namespace motion::ui {
 // The soundtrack about the playhead, low notes at the foot and high ones at
@@ -51,7 +51,10 @@ public:
             g.drawFittedText(text, getLocalBounds().reduced(12, 8), juce::Justification::centred, 3, 1.0f);
         };
         if (heard == nullptr) {
-            if (!listening) { words("No sound in this project yet. Add a song to see it here."); }
+            if (listening) { return; }
+            words(hasSound(processor.document.project()) ? "Nothing to hear: it's muted, or there's nothing on its track."
+                : hasSound(processor.document.mainProject()) ? "The song is outside this composition, so what follows it only moves in the main one."
+                                                              : "No sound in this project yet. Add a song to see it here.");
             return;
         }
         auto line = area.removeFromBottom(26);
@@ -146,8 +149,7 @@ private:
         const auto sounds = std::pair(playing.fingerprint(), project.duration);
         if (sounds == heardSound) { return; }
         heardSound = sounds;
-        const auto hasSound = std::any_of(project.tracks.begin(), project.tracks.end(), [](const auto& track) { return track.kind == TrackKind::audio && !track.clips.empty(); });
-        if (!hasSound && project.definitions.empty()) {
+        if (!hasSound(project)) {
             heard.reset();
             trace.reset();
             repaint();

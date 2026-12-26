@@ -92,7 +92,8 @@ private:
                 drivers->stepped = drivers->stepped || movementOf(modulator->shape) == Movement::step;
                 drivers->routes.push_back({std::move(modulator), route->amount, route->mode});
             }
-            if (spec != nullptr && spec->bounded()) {
+            const auto stops = std::any_of(routes->begin(), routes->end(), [](const auto* route) { return route->stops; });
+            if (spec != nullptr && spec->bounded() && !stops) {
                 drivers->least = spec->minimum;
                 drivers->most = spec->maximum;
                 drivers->turn = spec->turn;

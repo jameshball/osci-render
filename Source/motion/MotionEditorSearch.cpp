@@ -1349,6 +1349,11 @@ void MotionEditor::indexSettings() {
     addChoices(compositionSettings, "Composition meter", "Meter", "Composition" + separator + "Timing");
     addChoices(scopePanel, "Scope overlay", "Scope overlay", "Scope" + separator + "Display");
     addChoices(scopePanel, "Scope kind", "Scope", "Scope" + separator + "Display");
+    // What particles are drawn as, and what they come out of.
+    const auto* drawnAs = findNamed(propertyInspector, "Drawn as");
+    if (drawnAs != nullptr && drawnAs->isShowing()) {
+        for (const auto* name : {"Drawn as", "Come out of"}) { addChoices(propertyInspector, name, name, selectedPath + separator + "Particles"); }
+    }
     // A text clip's animation; greyed, saying why, for anything else.
     if (findNamed(propertyInspector, "Text animation") != nullptr && textAnimation.isShowing()) {
         addChoices(textAnimation, "Text animation", "Text animation", selectedPath + separator + "Text");
@@ -1828,7 +1833,7 @@ void MotionEditor::indexGoals() {
     const auto& project = processor.document.project();
     const auto target = motion::findPropertyTarget(project, selection);
     const auto visual = target.has_value() && target->kind == motion::TargetKind::clip;
-    const auto hasSoundtrack = std::any_of(project.tracks.begin(), project.tracks.end(), [](const auto& track) { return track.kind == motion::TrackKind::audio && !track.clips.empty(); });
+    const auto hasSoundtrack = motion::hasSound(project);
     auto& entries = searchIndex.entries;
     // Goals lead the rows they go to; one for a clip waits, greyed, for one.
     const auto goal = [&](juce::String id, juce::String title, juce::String path, juce::StringArray words, std::function<void()> run, juce::String needs = {}) {

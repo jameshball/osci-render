@@ -61,8 +61,8 @@ int main() {
         && nearby(decodedBurst.timing->duration(), .001125), "submillisecond receive boundaries and final hold survive archive round-trip");
     const auto firstEnd = decodedBurst.timing->frameEnd(0);
     const auto secondEnd = decodedBurst.timing->frameEnd(1);
-    check(decodedBurst.timing->frameIndex(std::nextafter(firstEnd, 0.0)) == 0 && decodedBurst.timing->frameIndex(firstEnd) == 1
-        && decodedBurst.timing->frameIndex(std::nextafter(secondEnd, 0.0)) == 1 && decodedBurst.timing->frameIndex(secondEnd) == 2,
+    check(decodedBurst.timing->frameIndex(firstEnd - 1.0e-7) == 0 && decodedBurst.timing->frameIndex(firstEnd) == 1
+        && decodedBurst.timing->frameIndex(secondEnd - 1.0e-7) == 1 && decodedBurst.timing->frameIndex(secondEnd) == 2,
         "precise captured timing has half-open frame ownership");
     check(sameSegments(decodedBurst.frames[0]->segments, first->segments) && sameSegments(decodedBurst.frames[1]->segments, second->segments),
         "capture preserves line-segment order and exact endpoint values");

@@ -59,11 +59,19 @@ public:
             return beamSample(mode, point.x, point.y, point.r, point.g, point.b);
         };
         const auto duration = stretches != nullptr ? stretches->duration() : composition.duration;
+        // A video whose frames can't be had would be left out without a word.
+        const auto problem = [&composition] {
+            for (const auto& clip : composition.clips) {
+                const auto why = clip.source != nullptr && clip.source->pointFrames() != nullptr ? clip.source->pointFrames()->failure() : std::string();
+                if (!why.empty()) { return juce::String(why); }
+            }
+            return juce::String();
+        };
         const juce::String nonFinite = "The composition produced a non-finite signal sample. Check its transforms and camera animation.";
         switch (beamOutputChannels(mode)) {
-            case 2: return WavExporter::write<2>(duration, destination, sampleRate, cancel, progress, [&](double index, double time) { const auto all = sample(index, time); return std::array<float, 2> {all[0], all[1]}; }, "Signal", nonFinite);
-            case 3: return WavExporter::write<3>(duration, destination, sampleRate, cancel, progress, [&](double index, double time) { const auto all = sample(index, time); return std::array<float, 3> {all[0], all[1], all[2]}; }, "Signal", nonFinite);
-            default: return WavExporter::write<5>(duration, destination, sampleRate, cancel, progress, sample, "Signal", nonFinite);
+            case 2: return WavExporter::write<2>(duration, destination, sampleRate, cancel, progress, [&](double index, double time) { const auto all = sample(index, time); return std::array<float, 2> {all[0], all[1]}; }, "Signal", nonFinite, problem);
+            case 3: return WavExporter::write<3>(duration, destination, sampleRate, cancel, progress, [&](double index, double time) { const auto all = sample(index, time); return std::array<float, 3> {all[0], all[1], all[2]}; }, "Signal", nonFinite, problem);
+            default: return WavExporter::write<5>(duration, destination, sampleRate, cancel, progress, sample, "Signal", nonFinite, problem);
         }
     }
 };

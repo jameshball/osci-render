@@ -42,6 +42,8 @@ juce::String plainFrom(const Words& words);
 // Where the times are in words as they are edited: a line's, and when each
 // word is sung.
 std::vector<juce::Range<int>> timesIn(const juce::String& words);
+// Which row of them, counted from 0, the line that starts at `start` is on.
+std::optional<int> rowStarting(const juce::String& words, double start);
 
 // A new source's own settings: centred, and rows no longer than reads well.
 inline constexpr int usualWrap = 24;

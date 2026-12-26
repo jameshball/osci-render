@@ -141,7 +141,7 @@ void MotionCompositionView::keepUnhidden(const CameraView& view, double time) co
         if (std::any_of(prepared->blends.begin(), prepared->blends.end(), [&](const motion::PreparedBlend& blend) {
                 return blend.active(time) && (std::find(blend.from.begin(), blend.from.end(), index) != blend.from.end() || std::find(blend.to.begin(), blend.to.end(), index) != blend.to.end());
             })) { continue; }
-        const auto* drawing = clip.source->drawingAt(clip.source->frameIndex(clip.localTime(sampleTime)));
+        const auto* drawing = clip.source->drawingAt(clip.source->frameIndex(clip.sourceTime(sampleTime)));
         if (drawing == nullptr || drawing->faces().empty()) { continue; }
         const auto& mesh = drawing->faces();
         const auto eyeOf = [&](const osci::Point& point) -> std::optional<motion::Vec3> {
@@ -253,7 +253,7 @@ void MotionCompositionView::forEachPiece(const motion::PreparedClip& clip, doubl
     const auto lit = [](const osci::Point& point) { return point.r != 0 || point.g != 0 || point.b != 0; };
     const auto colourOf = [](const osci::Point& point) { return juce::Colour::fromFloatRGBA(point.r, point.g, point.b, 1.0f); };
     const auto exact = litDrawing == nullptr ? clip.exactDrawing(time) : nullptr;
-    const auto* drawing = litDrawing != nullptr ? litDrawing : exact != nullptr ? exact.get() : source->drawingAt(source->frameIndex(clip.localTime(time)));
+    const auto* drawing = litDrawing != nullptr ? litDrawing : exact != nullptr ? exact.get() : source->drawingAt(source->frameIndex(clip.sourceTime(time)));
     if (drawing == nullptr) {
         // Traced sources walk their stored points at native density, so
         // short lit runs stay visible. Output uses its audio rate.

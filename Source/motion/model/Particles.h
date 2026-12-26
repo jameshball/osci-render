@@ -39,7 +39,7 @@ struct Dials {
     // How many show at once; for one coming out of another, from each.
     double many = 84;
     // How far one gets, straight up, and how wide they are thrown (degrees).
-    double far = .65, wide = 360;
+    double reaches = .65, wide = 360;
     // 0 hangs in space, 10 is a feather, 60 a spark, 100 a stone; below 0 it rises.
     double weight = 10;
     double lasts = 1.9;
@@ -63,7 +63,7 @@ inline Dials startOf(Way way, bool out = false) {
         case Way::burst: break;
         case Way::jet:
             dials.many = 160;
-            dials.far = .9;
+            dials.reaches = .9;
             dials.wide = 30;
             dials.weight = 60;
             dials.lasts = 1.6;
@@ -80,7 +80,7 @@ inline Dials startOf(Way way, bool out = false) {
         case Way::drift:
             dials.many = 160;
             dials.area = {2.1, 2.1, 1};
-            dials.far = .25;
+            dials.reaches = .25;
             dials.weight = 0;
             dials.lasts = 6;
             dials.tail = 0;
@@ -89,7 +89,7 @@ inline Dials startOf(Way way, bool out = false) {
     }
     if (out) {
         dials.many = 12;
-        dials.far = .25;
+        dials.reaches = .25;
         dials.lasts = 1.1;
         dials.tail = 25;
     }
@@ -129,7 +129,7 @@ inline double pullOf(double weight) {
     return weight < 0 ? -pull : pull;
 }
 // The speed that takes one `far` straight up before it falls or goes out.
-inline double speedFor(double far, double weight, double life) {
+inline double speedFor(double reaches, double weight, double life) {
     const auto air = airOf(weight), pull = std::max(0.0, pullOf(weight));
     const auto reach = [&](double speed) {
         const auto top = pull > 0 ? std::min(life, std::log(1 + air * speed / pull) / air) : life;
@@ -138,7 +138,7 @@ inline double speedFor(double far, double weight, double life) {
     double low = 0, high = 80;
     for (int step = 0; step < 40; ++step) {
         const auto middle = (low + high) / 2;
-        (reach(middle) < far ? low : high) = middle;
+        (reach(middle) < reaches ? low : high) = middle;
     }
     return high;
 }
@@ -192,7 +192,7 @@ inline Numbers numbersFor(const Dials& dials, bool feeds = false) {
     made.beam = std::clamp(std::sqrt(84 / many), .6, 2.4) * (1 + dials.tail / 60);
     made.floor = dials.floor;
     made.bounce = dials.bounce;
-    if (dials.way != Way::fall) { made.speed = speedFor(dials.far, dials.weight, made.life); }
+    if (dials.way != Way::fall) { made.speed = speedFor(dials.reaches, dials.weight, made.life); }
     switch (dials.way) {
         case Way::burst: made.burst = dials.many; break;
         case Way::jet:
@@ -222,7 +222,7 @@ inline Numbers numbersFor(const Dials& dials, bool feeds = false) {
             made.headStart = made.life * 1.7;
             made.fadeIn = 30;
             made.fade = 40;
-            made.wander = dials.far > 1 ? 0 : .09 * light;
+            made.wander = dials.reaches > 1 ? 0 : .09 * light;
             made.wanderSpeed = .09;
             break;
     }
@@ -336,10 +336,13 @@ struct Emitter {
     std::shared_ptr<const Figure> figure;
 };
 
-// All of them there will ever be, and the most there can be.
+// All of them there will ever be. More than there is room for go on in one of
+// two ways: a steady stream comes round again (`period` seconds of it are here,
+// long enough that nobody could tell), and anything else is thinned evenly.
 struct Swarm {
     std::shared_ptr<const Figure> figure;
     static constexpr std::size_t most = 200000;
+    double period = 0;
     std::vector<Numbers> numbers;
     // In the order they are born.
     std::vector<Flight> flights;
@@ -348,6 +351,26 @@ struct Swarm {
     bool falls = false;
 
     static Swarm made(const Emitter& emitter);
+    // Calls `visit` with each born between two times, in order, and how much
+    // later than it says it is.
+    template <typename Visit>
+    void eachBorn(double from, double to, Visit&& visit) const {
+        const auto within = [&](double first, double last, double later) {
+            const auto start = std::lower_bound(flights.begin(), flights.end(), first, [](const Flight& flight, double time) { return flight.birth < time; });
+            for (auto flight = start; flight != flights.end() && flight->birth <= last; ++flight) { visit(*flight, later); }
+        };
+        if (!(period > 0) || flights.empty()) {
+            within(from, to, 0);
+            return;
+        }
+        const auto began = flights.front().birth;
+        for (auto round = std::max(0.0, std::floor((from - began) / period)); began + round * period <= to; ++round) { within(from - round * period, to - round * period, round * period); }
+    }
+    // As many as are born by `until`, coming round again included.
+    double bornBy(double until) const {
+        if (!(period > 0) || flights.empty()) { return static_cast<double>(flights.size()); }
+        return static_cast<double>(flights.size()) * std::max(1.0, (until - flights.front().birth) / period);
+    }
 };
 
 namespace detail {
@@ -409,9 +432,14 @@ inline Swarm Swarm::made(const Emitter& emitter) {
     // What a hit moves has only just begun to when it comes: a burst set off by
     // one is as it is a moment later.
     const auto settled = emitter.bursts.has_value() ? 1.0 / 120 : 0.0;
+    // The share of them there is room for, where there will be too many.
+    double room = 1;
+    const auto fit = [&room](double expected) { room = expected > static_cast<double>(most) ? static_cast<double>(most) * .98 / expected : 1; };
+    // The numbers at a time, only looked at.
+    const auto peek = [&](double time) { return emitter.steady ? numbersAt(0) : numbersFor(emitter.dials(time), emitter.feeds); };
     // `place`: where it starts, if not in its clip's own area; `up`: the way it is thrown, if not its clip's.
     const auto launch = [&](double id, double birth, const std::optional<Vec3>& place, double share, double turn, const std::optional<Vec3>& up) {
-        if (swarm.flights.size() >= most) { return; }
+        if (swarm.flights.size() >= most || (room < 1 && chance(id, 31) >= room)) { return; }
         const auto& numbers = numbersAt(birth + settled);
         const auto& at = poseAt(birth);
         const auto vary = numbers.variation / 100;
@@ -490,30 +518,45 @@ inline Swarm Swarm::made(const Emitter& emitter) {
     if (emitter.source != nullptr && setOff) {
         // At each hit, out of whichever are in the air then: as many in all as
         // the dial says, not from each.
-        const auto& parents = emitter.source->flights;
-        std::vector<const Flight*> flying;
+        struct Flying {
+            const Flight* flight;
+            double age;
+        };
+        std::vector<Flying> flying;
+        double expected = 0;
+        for (const auto birth : *emitter.bursts) { expected += std::floor(peek(birth + settled).burst + .5); }
+        fit(expected);
         for (std::size_t burst = 0; burst < emitter.bursts->size(); ++burst) {
             const auto birth = (*emitter.bursts)[burst];
             const auto then = emitter.toSource != nullptr ? emitter.toSource(birth) : birth;
             flying.clear();
-            const auto first = std::lower_bound(parents.begin(), parents.end(), then - emitter.source->longest, [](const Flight& flight, double time) { return flight.birth < time; });
-            for (auto parent = first; parent != parents.end() && parent->birth <= then; ++parent) {
-                if (then - parent->birth < std::min(parent->life, parent->lands)) { flying.push_back(&*parent); }
-            }
+            emitter.source->eachBorn(then - emitter.source->longest, then, [&](const Flight& parent, double later) {
+                const auto age = then - later - parent.birth;
+                if (age < std::min(parent.life, parent.lands)) { flying.push_back({&parent, age}); }
+            });
             if (flying.empty()) { continue; }
             const auto each = std::floor(numbersAt(birth + settled).burst + .5);
             for (double number = 1; number <= each; ++number) {
                 const auto id = 5000 + number + 4099.0 * static_cast<double>(burst);
-                const auto& parent = *flying[std::min(flying.size() - 1, static_cast<std::size_t>(chance(id, 17 + emitter.seed) * static_cast<double>(flying.size())))];
-                const auto age = then - parent.birth;
+                const auto& [source, age] = flying[std::min(flying.size() - 1, static_cast<std::size_t>(chance(id, 17 + emitter.seed) * static_cast<double>(flying.size())))];
+                const auto& parent = *source;
                 launch(id, birth, parent.where(age), (number - .5) / each, number * 2.39996 + parent.id, wayOf(parent, age));
             }
         }
         return swarm;
     }
     if (emitter.source != nullptr) {
-        for (const auto& parent : emitter.source->flights) {
-            const auto toOwn = [&](double age) { return emitter.fromSource != nullptr ? emitter.fromSource(parent.birth + age) : parent.birth + age; };
+        const auto last = emitter.toSource != nullptr ? emitter.toSource(emitter.until) : emitter.until;
+        const auto ownTime = [&](double time) { return emitter.fromSource != nullptr ? emitter.fromSource(time) : time; };
+        double expected = 0;
+        emitter.source->eachBorn(-1.0e9, last, [&](const Flight& parent, double later) {
+            const auto over = std::min(parent.life, parent.lands);
+            const auto numbers = peek(std::max(0.0, ownTime(parent.birth + later + over)));
+            expected += numbers.stream > 0 ? std::min(4000.0, numbers.stream * over) : std::floor(numbers.burst + .5);
+        });
+        fit(expected);
+        emitter.source->eachBorn(-1.0e9, last, [&](const Flight& parent, double later) {
+            const auto toOwn = [&](double age) { return ownTime(parent.birth + later + age); };
             const auto over = std::min(parent.life, parent.lands);
             const auto numbers = numbersAt(std::max(0.0, toOwn(over)));
             const auto up = [&](double age) { return wayOf(parent, age); };
@@ -527,25 +570,28 @@ inline Swarm Swarm::made(const Emitter& emitter) {
                     if (birth < 0 || birth > emitter.until) { continue; }
                     launch(id, birth, parent.where(age), chance(id, 1), number * 2.39996 + parent.id, up(age));
                 }
-                continue;
+                return;
             }
             // Where it lands, or goes out.
             const auto lands = std::isfinite(parent.lands);
-            if ((emitter.source->falls || lands) && (!lands || !parent.hops.empty())) { continue; }
+            if ((emitter.source->falls || lands) && (!lands || !parent.hops.empty())) { return; }
             const auto birth = toOwn(over);
-            if (birth < 0 || birth > emitter.until) { continue; }
+            if (birth < 0 || birth > emitter.until) { return; }
             const auto each = std::floor(numbers.burst + .5);
             for (double number = 1; number <= each; ++number) {
                 const auto turn = numbers.hollow == 100 ? number / each * tau + parent.id : number * 2.39996 + parent.id;
                 launch(parent.id * 37 + number, birth, parent.where(over), (number - .5) / each, turn, lands ? std::nullopt : up(over));
             }
-        }
+        });
         std::stable_sort(swarm.flights.begin(), swarm.flights.end(), [](const auto& a, const auto& b) { return a.birth < b.birth; });
         return swarm;
     }
     const auto first = numbersAt(0);
     if (first.burst > 0 || setOff) {
         const auto times = setOff ? *emitter.bursts : std::vector<double> {0};
+        double expected = 0;
+        for (const auto time : times) { expected += std::floor(peek(time + settled).burst + .5); }
+        fit(expected);
         for (std::size_t burst = 0; burst < times.size(); ++burst) {
             const auto numbers = numbersAt(times[burst] + settled);
             const auto count = std::floor(numbers.burst + .5);
@@ -563,6 +609,10 @@ inline Swarm Swarm::made(const Emitter& emitter) {
     const auto born = [&](double id, double birth) { launch(id, birth, std::nullopt, chance(id, 1 + emitter.seed), tau * chance(id, 2 + emitter.seed), std::nullopt); };
     if (emitter.steady) {
         if (!(first.stream > 0)) { return swarm; }
+        const auto expected = (emitter.until + first.headStart) * first.stream;
+        // Off a drawing that may move, where each starts depends on when.
+        const auto round = expected > static_cast<double>(most) && !emitter.lines;
+        if (round) { swarm.period = static_cast<double>(most) / first.stream; } else { fit(expected); }
         for (double id = 1; swarm.flights.size() < most; ++id) {
             const auto birth = id / first.stream - first.headStart;
             if (birth > emitter.until) { break; }
@@ -570,7 +620,10 @@ inline Swarm Swarm::made(const Emitter& emitter) {
         }
         return swarm;
     }
-    constexpr double step = 1.0 / 240;
+    constexpr double step = 1.0 / 240, glance = .1;
+    double expected = first.headStart * first.stream;
+    for (double time = 0; time < emitter.until; time += glance) { expected += peek(time).stream * glance; }
+    fit(expected);
     auto id = std::floor(first.headStart * first.stream);
     for (double early = 1; early <= id; ++early) { born(early, early / first.stream - first.headStart); }
     auto sum = first.headStart * first.stream, rate = first.stream;
@@ -701,8 +754,7 @@ inline void draw(const Flight& flight, const Numbers& numbers, double now, const
 // Everything that shows at one of the clip's own times.
 inline std::vector<Stroke> strokesAt(const Swarm& swarm, double now) {
     std::vector<Stroke> strokes;
-    const auto first = std::lower_bound(swarm.flights.begin(), swarm.flights.end(), now - swarm.longest, [](const Flight& flight, double time) { return flight.birth < time; });
-    for (auto flight = first; flight != swarm.flights.end() && flight->birth <= now; ++flight) { detail::draw(*flight, swarm.numbers[flight->numbers], now, swarm.figure.get(), strokes); }
+    swarm.eachBorn(now - swarm.longest, now, [&](const Flight& flight, double later) { detail::draw(flight, swarm.numbers[flight.numbers], now - later, swarm.figure.get(), strokes); });
     return strokes;
 }
 }

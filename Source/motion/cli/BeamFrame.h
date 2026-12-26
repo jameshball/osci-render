@@ -69,8 +69,8 @@ struct BeamFrame {
             result.brightness += bright;
             if (bright >= lit) {
                 ++litCount;
-                const juce::Rectangle<float> here(point.x, point.y, 0, 0);
-                result.bounds = bounded ? result.bounds.getUnion(here) : here;
+                result.bounds = bounded ? juce::Rectangle<float>::leftTopRightBottom(std::min(result.bounds.getX(), point.x), std::min(result.bounds.getY(), point.y), std::max(result.bounds.getRight(), point.x), std::max(result.bounds.getBottom(), point.y))
+                                        : juce::Rectangle<float>(point.x, point.y, 0, 0);
                 bounded = true;
             }
             if (index == 0) { continue; }

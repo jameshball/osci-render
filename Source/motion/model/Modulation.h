@@ -29,6 +29,9 @@ struct SoundtrackEnvelope {
     // When each thing it jumps or steps on at hits, in order, for what is set
     // off by them.
     std::vector<double> hits;
+    // How loud each moment is by itself, for loudness as projects from before
+    // it was steadied have it (see Modulation::asBefore).
+    std::vector<float> levels;
     double at(double projectTime) const {
         if (values.empty() || !std::isfinite(projectTime) || projectTime < 0) { return 0; }
         const auto position = std::min(projectTime * rate, static_cast<double>(values.size() - 1));
@@ -70,6 +73,10 @@ struct Modulation {
     // The one audio track it listens to, heard by itself and even when muted; 0
     // is everything that plays.
     Id track = 0;
+    // Loudness that falls straight from every peak, dipping between the waves of
+    // a low note, however long `fall` is: what it was before it was steadied, so
+    // that projects from then are as they were.
+    bool asBefore = false;
 
     bool operator==(const Modulation&) const = default;
     bool valid() const {

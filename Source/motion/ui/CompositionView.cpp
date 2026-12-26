@@ -918,7 +918,7 @@ juce::String MotionCompositionView::centreAnchor(motion::Id id) {
     // The middle of the source's own geometry at the playhead, before effects.
     const auto* source = clip->resolveSource(processor.liveSourcePreview().get());
     if (source == nullptr) { return "This object has nothing to centre on"; }
-    const auto frame = source->frameIndex(clip->localTime(clipTime(*clip, time)));
+    const auto frame = source->frameIndex(clip->sourceTime(clipTime(*clip, time)));
     motion::Vec3 low {1.0e300, 1.0e300, 1.0e300}, high {-1.0e300, -1.0e300, -1.0e300};
     bool any = false;
     const auto include = [&](const osci::Point& point) {

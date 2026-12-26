@@ -120,6 +120,8 @@ public:
     // Whether any selected key goes up and down, and so can hop.
     bool canHop() const { return std::any_of(selectedKeys.begin(), selectedKeys.end(), [](const auto& key) { return key.property == "position.y"; }); }
     bool hasSelectedClips() const { return !selectedClips.empty(); }
+    // A line of lyrics; its clip is selected with it.
+    bool hasSelectedLine() const { return selectedLine.has_value(); }
     // Deletes the selected clips and closes the gaps they leave on their tracks.
     void rippleDeleteSelection() { deleteSelectedClips(true); }
     // Tracks or groups picked by their headers (or the one selected).
@@ -491,13 +493,13 @@ private:
     // Where a line is drawn, empty if its clip doesn't show it.
     juce::Rectangle<float> lineBounds(const motion::ClipTiming& timing, const motion::TimedLine& line, juce::Range<float> rows) const;
     // The lines inside their clip; true if their words show, in place of its name.
-    bool paintClipLines(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, juce::Rectangle<float> bounds, juce::Colour colour, float opacity) const;
+    bool paintClipLines(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, juce::Rectangle<float> bounds, juce::Colour colour, float opacity, bool words, float wordsEnd) const;
     void paintLinesLane(juce::Graphics& g, const Row& row, int y, int height) const;
     void paintLineLabel(juce::Graphics& g) const;
     std::optional<LinePlace> linePlace(const LineRef& ref) const;
     std::optional<LineHit> lineAt(juce::Point<int> point) const;
     void hoverLine(const std::optional<LineRef>& line);
-    void lineDown(const juce::MouseEvent& event);
+    void lineDown(const juce::MouseEvent& event, const std::optional<LineHit>& hit);
     void dragLine(int x, juce::ModifierKeys modifiers);
     bool nudgeSelectedLine(int frames);
     void deleteSelectedLine();
@@ -760,7 +762,7 @@ private:
     // to blend them.
     struct Join {
         motion::Id from = 0, to = 0;
-        int row = 0, x = 0;
+        int row = 0;
         bool operator==(const Join&) const = default;
     };
     std::optional<Join> joinAt(juce::Point<int> position) const;

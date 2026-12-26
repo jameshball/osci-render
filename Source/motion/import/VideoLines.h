@@ -4,16 +4,20 @@
 #include "../model/RasterSettings.h"
 #include "RasterBeamBuilder.h"
 #include "VideoSourcePreparer.h"
+#include "../../../modules/osci_file_import/third_party/chinese_postman/ParallelWork.h"
 #include <JuceHeader.h>
 #include <juce_core/zip/juce_zlib.h>
 #include <map>
 #include <mutex>
+#include <set>
 #include <thread>
 
 namespace motion {
 // A long video's traced frames, in a file in this computer's cache folder,
 // made from the video as they are wanted: from where it is being played on,
-// then what came before. The file can go at any time; it is made again.
+// then what came before. The file can go at any time; it is made again. One
+// program writes to it at a time: another that wants to has a copy of its own
+// for as long as it runs. A frame that can't be read back is made again.
 //
 // The file: a header, a table of where each frame is and how long, then the
 // frames, compressed, in the order they were made.
@@ -66,14 +70,21 @@ public:
             if (decoding != nullptr) { decoding->kill(); }
         }
         if (tracer.joinable()) { tracer.join(); }
+        reader.reset();
+        writer.reset();
+        if (ownCopy) { path.deleteFile(); }
+        if (!holding) { return; }
+        writing.exit();
+        const std::lock_guard lock(registry().mutex);
+        registry().written.erase(request.key);
     }
 
     std::uint64_t frameCount() const { return request.frames; }
     // How much of it is made, 0 to 1.
     double made() const { return static_cast<double>(madeCount.load(std::memory_order_relaxed)) / static_cast<double>(request.frames); }
-    juce::String whyFailed() const {
+    std::string whyFailed() const override {
         const std::lock_guard lock(decoderMutex);
-        return failure;
+        return failure.isNotEmpty() ? failure.toStdString() : "Couldn't decode this video. Check that it contains a supported, undamaged video stream.";
     }
 
     bool read(std::size_t frame, PointSample* destination) override {
@@ -86,9 +97,11 @@ public:
         packed.resize(sizes[index]);
         {
             const std::lock_guard lock(readMutex);
-            if (reader == nullptr || !reader->setPosition(static_cast<juce::int64>(offset)) || reader->read(packed.data(), static_cast<int>(packed.size())) != static_cast<int>(packed.size())) { return false; }
+            if (reader == nullptr || !reader->setPosition(static_cast<juce::int64>(offset)) || reader->read(packed.data(), static_cast<int>(packed.size())) != static_cast<int>(packed.size())) { packed.clear(); }
         }
-        return unpack(packed, stride, planes, destination);
+        if (!packed.empty() && unpack(packed, stride, planes, destination)) { return true; }
+        lost(index, offset);
+        return false;
     }
     void want(std::size_t frame) override {
         wanted.store(frame, std::memory_order_relaxed);
@@ -185,15 +198,47 @@ private:
         }
     };
 
-    explicit VideoLines(Request wantedRequest) : request(std::move(wantedRequest)), offsets(request.frames), sizes(request.frames, 0), last(request.frames - 1) {}
+    explicit VideoLines(Request wantedRequest) : request(std::move(wantedRequest)), offsets(request.frames), sizes(request.frames, 0), last(request.frames - 1), writing("osci-motion lines " + request.key) {}
+
+    // A frame that didn't come back as it was written: it is made again, unless
+    // that goes on happening.
+    void lost(std::uint64_t index, std::uint64_t offset) {
+        auto was = offset;
+        if (!offsets[index].compare_exchange_strong(was, 0)) { return; }
+        madeCount.fetch_sub(1, std::memory_order_relaxed);
+        if (tracing && lostCount.fetch_add(1) < mostLost) { return; }
+        giveUp(tracing ? "This computer's disk keeps losing the video's lines."
+            : holding || ownCopy ? "Some of the video's lines are damaged, and making them again needs FFmpeg." : "Some of the video's lines are damaged. Close any other osci-motion and open the project again.");
+    }
+    void giveUp(const juce::String& why) {
+        const std::lock_guard lock(decoderMutex);
+        failure = why;
+        gaveUp.store(true, std::memory_order_release);
+    }
 
     static juce::File fileFor(const juce::String& key) { return folder().getChildFile(key + ".lines"); }
 
     // Takes up the file left from before, or starts one.
     juce::String begin() {
-        const auto file = fileFor(request.key);
+        const auto shared = fileFor(request.key);
+        path = shared;
         if (!folder().createDirectory().wasOk()) { return "Couldn't make a folder for the video's lines."; }
+        // The last of these to write to it may still be closing it.
+        holding = !registry().written.contains(request.key) && writing.enter(0);
+        if (holding) {
+            registry().written.insert(request.key);
+        } else {
+            // Another osci-motion has it. Finished, it is only read; otherwise
+            // this one goes on from a copy.
+            if (resume(shared) && madeCount.load() == request.frames) { return openReader(); }
+            forget();
+            ownCopy = true;
+            path = shared.getSiblingFile(request.key + "-" + juce::Uuid().toString() + ".lines");
+            shared.copyFileTo(path);
+        }
+        const auto& file = path;
         if (!resume(file)) {
+            forget();
             file.deleteFile();
             juce::FileOutputStream fresh(file);
             if (!fresh.openedOk()) { return "Couldn't make a file for the video's lines. Check that this computer's disk has room."; }
@@ -207,13 +252,27 @@ private:
         }
         file.setLastModificationTime(juce::Time::getCurrentTime());
         writer = std::make_unique<juce::FileOutputStream>(file, 1 << 16);
-        reader = std::make_unique<juce::FileInputStream>(file);
-        if (!writer->openedOk() || !reader->openedOk()) { return "Couldn't open the video's lines."; }
-        if (madeCount.load() < request.frames) {
-            if (!request.decoder.existsAsFile()) { return "Video decoding requires FFmpeg. Install it and prepare the source again."; }
+        if (!writer->openedOk()) { return "Couldn't open the video's lines."; }
+        // Frames go on from here: the file may be deleted while it is open, so
+        // where it ends isn't asked of its path again.
+        end = file.getSize();
+        const auto opened = openReader();
+        if (opened.isNotEmpty()) { return opened; }
+        const auto decodes = request.decoder.existsAsFile();
+        if (madeCount.load() < request.frames && !decodes) { return "Video decoding requires FFmpeg. Install it and prepare the source again."; }
+        if (decodes) {
+            tracing = true;
             tracer = std::thread([this] { trace(); });
         }
         return {};
+    }
+    juce::String openReader() {
+        reader = std::make_unique<juce::FileInputStream>(path);
+        return reader->openedOk() ? juce::String() : juce::String("Couldn't open the video's lines.");
+    }
+    void forget() {
+        for (auto& offset : offsets) { offset.store(0, std::memory_order_relaxed); }
+        madeCount.store(0);
     }
     bool resume(const juce::File& file) {
         juce::FileInputStream stream(file);
@@ -249,7 +308,14 @@ private:
     }
 
     void trace() {
-        const auto input = videoFile();
+        try {
+            traceWanted();
+        } catch (const std::exception&) {
+            giveUp("There isn't enough memory to prepare the video.");
+        }
+    }
+    void traceWanted() {
+        std::unique_ptr<juce::TemporaryFile> input;
         int failures = 0;
         while (!stopping.load() && failures < 3) {
             // Only while something is drawing it.
@@ -258,7 +324,12 @@ private:
                 continue;
             }
             const auto from = nextToMake();
-            if (from > last.load()) { break; }
+            // All made: here still in case one is lost.
+            if (from > last.load()) {
+                juce::Thread::sleep(100);
+                continue;
+            }
+            if (input == nullptr) { input = videoFile(); }
             failures = traceFrom(input->getFile().exists() ? input->getFile() : request.file, from) ? 0 : failures + 1;
         }
         if (failures >= 3) { gaveUp.store(true, std::memory_order_release); }
@@ -322,27 +393,22 @@ private:
     // Traces `count` frames on every core and writes them down.
     bool keep(const std::uint8_t* rgba, std::size_t frameBytes, std::uint64_t first, std::size_t count, std::size_t workers) {
         std::vector<std::vector<std::uint8_t>> packed(count);
-        std::atomic<std::size_t> next {0};
-        const auto work = [&] {
-            for (auto index = next.fetch_add(1); index < count && !stopping.load(); index = next.fetch_add(1)) {
-                if (have(first + index)) { continue; }
-                const auto beam = RasterBeamBuilder::build(rgba + index * frameBytes, frameBytes, request.settings.resolution, request.settings.resolution, request.settings);
-                if (beam && beam.points.size() == request.settings.pointsPerFrame) { packed[index] = pack(beam.points); }
-            }
-        };
-        std::vector<std::thread> helpers;
-        for (std::size_t helper = 1; helper < std::min(workers, count); ++helper) { helpers.emplace_back(work); }
-        work();
-        for (auto& helper : helpers) { helper.join(); }
+        ParallelWork(static_cast<int>(workers)).forEach(count, [&](std::size_t index) {
+            if (stopping.load() || have(first + index)) { return; }
+            const auto beam = RasterBeamBuilder::build(rgba + index * frameBytes, frameBytes, request.settings.resolution, request.settings.resolution, request.settings);
+            if (beam && beam.points.size() == request.settings.pointsPerFrame) { packed[index] = pack(beam.points); }
+        });
         for (std::size_t index = 0; index < count && !stopping.load(); ++index) {
             if (packed[index].empty()) { continue; }
-            writer->setPosition(writer->getFile().getSize());
-            const auto offset = static_cast<std::uint64_t>(writer->getPosition());
-            if (!writer->write(packed[index].data(), packed[index].size())) { return full(); }
+            const auto offset = static_cast<std::uint64_t>(end);
+            if (!writer->setPosition(end) || !writer->write(packed[index].data(), packed[index].size())) { return full(); }
+            end += static_cast<juce::int64>(packed[index].size());
             writer->flush();
+            if (writer->getStatus().failed()) { return full(); }
             writer->setPosition(static_cast<juce::int64>(Header::bytes + (first + index) * entryBytes));
             if (!writer->writeInt64(static_cast<juce::int64>(offset)) || !writer->writeInt(static_cast<int>(packed[index].size()))) { return full(); }
             writer->flush();
+            if (writer->getStatus().failed()) { return full(); }
             sizes[first + index] = static_cast<std::uint32_t>(packed[index].size());
             offsets[first + index].store(offset, std::memory_order_release);
             madeCount.fetch_add(1, std::memory_order_relaxed);
@@ -350,16 +416,17 @@ private:
         return true;
     }
     bool full() {
-        const std::lock_guard lock(decoderMutex);
-        failure = "This computer's disk is full, so the rest of the video can't be prepared.";
-        gaveUp.store(true, std::memory_order_release);
+        giveUp("This computer's disk is full, so the rest of the video can't be prepared.");
         stopping.store(true);
         return false;
     }
 
     struct Registry {
-        std::mutex mutex;
+        // One that couldn't be begun is closed while others wait to open.
+        std::recursive_mutex mutex;
         std::map<juce::String, std::weak_ptr<VideoLines>> open;
+        // Those whose shared file this program is writing to.
+        std::set<juce::String> written;
     };
     static Registry& registry() {
         static Registry shared;
@@ -383,6 +450,15 @@ private:
     std::atomic<std::uint64_t> last, wanted {0}, madeCount {0};
     std::atomic<std::uint32_t> wantedAt {0};
     std::atomic<bool> stopping {false}, gaveUp {false};
+    // Frames that didn't read back; past this many, the disk is at fault.
+    static constexpr int mostLost = 64;
+    std::atomic<int> lostCount {0};
+    // Held by the program that writes to the shared file, until it closes it.
+    juce::InterProcessLock writing;
+    juce::File path;
+    bool holding = false, ownCopy = false, tracing = false;
+    // The tracer's alone, once it starts.
+    juce::int64 end = 0;
     std::mutex readMutex;
     std::unique_ptr<juce::FileInputStream> reader;
     std::unique_ptr<juce::FileOutputStream> writer;

@@ -225,7 +225,7 @@ int main() {
             for (const auto& p : drawn.points) {
                 if (dark(p)) { continue; }
                 check(std::abs(p.r * 255 - 40) < 1 && std::abs(p.g * 255 - 225) < 1, "smoothed outlines keep the picture's colours");
-                furthest = std::max(furthest, std::abs(std::hypot(p.x * 128, p.y * 128) - 40));
+                furthest = std::max<double>(furthest, std::abs(std::hypot(p.x * 128, p.y * 128) - 40));
             }
             return furthest;
         };

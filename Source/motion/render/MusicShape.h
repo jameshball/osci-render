@@ -149,6 +149,7 @@ struct Place {
     double angle = 0, radius = 0, middle = 0;
 };
 
+inline constexpr int mostBars = 192;
 struct Shape {
     GeneratorKind kind = GeneratorKind::bars;
     std::span<const PropertySpec> specs;
@@ -158,6 +159,9 @@ struct Shape {
     std::shared_ptr<const Heights> heights;
     // Heights for another Fall, until these are worked out.
     bool standsIn = false;
+    // The most bars there is room to draw: with fewer than it asks for, they are
+    // as far apart as that makes them, rather than some of them missing.
+    int across = mostBars;
 
     double value(std::size_t index, double local) const { return specs[index].clamp(parameters[index].evaluate(local)); }
     double height(double time, double pitch) const { return heights != nullptr ? heights->at(time, pitch) : 0.0; }
@@ -170,7 +174,6 @@ inline constexpr double ridgesPerSecond = 12;
 inline constexpr int ridgePoints = 81;
 // The least a block stands, so silence is flat but still there.
 inline constexpr double leastHeight = .012;
-inline constexpr int mostBars = 192;
 
 // A row bent into part of a circle: a point `across` its width, `back` from its
 // front, with its middle kept where the flat row's was.
@@ -198,7 +201,7 @@ inline Place placeOf(const Shape& shape, int index, int row, double time) {
     Place place;
     const auto local = shape.clock.localTime(time);
     if (shape.kind == GeneratorKind::bars) {
-        const auto bars = static_cast<int>(std::lround(shape.value(0, local))), rows = static_cast<int>(std::lround(shape.value(6, local)));
+        const auto bars = std::min(static_cast<int>(std::lround(shape.value(0, local))), shape.across), rows = static_cast<int>(std::lround(shape.value(6, local)));
         if (index >= bars || row >= rows) { return place; }
         const auto width = shape.value(1, local), tall = shape.value(2, local), depth = shape.value(3, local);
         const auto bend = Bend::of(width, shape.value(5, local));
@@ -260,8 +263,8 @@ public:
         }
         // Low notes in the middle, high ones out at both sides, and nothing at its ends.
         const auto pitch = std::abs(static_cast<double>(point.x)) * 2 * 1.16;
-        const auto near = [&](double beside) { return shape->height(place.heard, std::abs(pitch + beside)); };
-        const auto up = pitch >= 1 ? 0.0 : (near(-.025) + 2 * near(0) + near(.025)) / 4 * std::min(1.0, (1 - pitch) * 3.4);
+        const auto heightBy = [&](double beside) { return shape->height(place.heard, std::abs(pitch + beside)); };
+        const auto up = pitch >= 1 ? 0.0 : (heightBy(-.025) + 2 * heightBy(0) + heightBy(.025)) / 4 * std::min(1.0, (1 - pitch) * 3.4);
         // Once it goes all the way round, its ends lie a little over each other, so no seam shows.
         const auto over = std::abs(place.angle) > 6.28 ? 1.003 : 1.0;
         const auto where = Bend {place.angle, place.radius, place.middle}.at(point.x * place.size.x * over, place.back, place.size.x);

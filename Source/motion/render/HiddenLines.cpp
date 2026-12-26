@@ -116,7 +116,7 @@ private:
             if (without != nullptr && (*without)[index] != 0) { continue; }
             const auto& clip = composition.clips[index];
             if (!clip.active(time) || !clip.visible(time) || clip.liveIdentity != nullptr || clip.source == nullptr) { continue; }
-            const auto sourceFrame = clip.source->frameIndex(clip.localTime(time));
+            const auto sourceFrame = clip.source->frameIndex(clip.sourceTime(time));
             const auto* own = exactOf(index);
             const auto* drawing = own != nullptr ? own : clip.source->drawingAt(sourceFrame);
             const auto* points = clip.source->pointFrames();

@@ -392,8 +392,8 @@ public:
         const auto valid = restored.save().toString();
         auto invalid = xml;
         invalid.getChildByName("asset")->setAttribute("fractalDepth", 16);
-        expect(opensLeavingOut(restored, invalid), "a fractal too deep to prepare is left out");
-        expect(restored.project().assets.empty());
+        expect(opensLeavingOut(restored, invalid), "a fractal too deep to prepare draws nothing");
+        expect(restored.project().assets.size() == 1 && restored.project().assets.front()->unprepared.isNotEmpty(), "but is kept");
         const auto original = asset->source;
         asset->fractalDepth = 16;
         expect(motion::decodeAsset(*asset).failed());
@@ -570,8 +570,8 @@ public:
         const auto savedTypography = typographyRestored.save().toString();
         auto badTypography = typographyXml;
         badTypography.getChildByName("asset")->getChildByName("typography")->setAttribute("tracking", "nan");
-        expect(opensLeavingOut(typographyRestored, badTypography), "text that can't be set is left out");
-        expect(typographyRestored.project().assets.empty());
+        expect(opensLeavingOut(typographyRestored, badTypography), "text whose settings aren't valid has the usual ones");
+        expect(typographyRestored.project().assets.size() == 1 && typographyRestored.project().assets.front()->textSettings == motion::TextSettings() && typographyRestored.project().assets.front()->unprepared.isEmpty());
 
         motion::Asset oversizedTitle;
         oversizedTitle.extension = ".txt";

@@ -137,7 +137,17 @@ public:
 
     // Its shape at a time: how far it wobbles past (0 to .9), and the seconds
     // until it's still. `outside`: for an effect on what holds it.
-    Shape shapeAt(double time, double strength, double wobble, double settle, bool outside) const {
+    // Everything it's made of asks for the same one in turn, so the last is
+    // kept. A prepared composition, and so this, is one thread's at a time.
+    const Shape& shapeAt(double time, double strength, double wobble, double settle, bool outside) const {
+        const std::array<double, 5> asked {time, strength, wobble, settle, outside ? 1.0 : 0.0};
+        auto& last = kept[outside ? 1 : 0];
+        if (!last.has_value() || last->first != asked) { last.emplace(asked, shapeMade(time, strength, wobble, settle, outside)); }
+        return last->second;
+    }
+
+private:
+    Shape shapeMade(double time, double strength, double wobble, double settle, bool outside) const {
         Shape shape;
         if (moments.size() < 4 || !std::isfinite(time) || !(strength > 0)) { return shape; }
         const auto now = place(time);
@@ -210,7 +220,7 @@ public:
         return shape;
     }
 
-private:
+    mutable std::array<std::optional<std::pair<std::array<double, 5>, Shape>>, 2> kept;
     static constexpr double most = 1 << 17, mostTurn = 70 * std::numbers::pi / 180;
     struct Moment {
         Vec3 at, speed;

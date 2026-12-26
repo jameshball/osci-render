@@ -3,6 +3,7 @@
 #include "Animation.h"
 #include "ColourSpace.h"
 #include "LoadNotes.h"
+#include "Modulation.h"
 #include <array>
 #include <optional>
 #include <set>
@@ -15,7 +16,7 @@ namespace motion::upgrade {
 // schema this version writes, and each step is written once and kept, so a
 // project from any earlier version opens. A step that can't carry something
 // over exactly says so in the notes the project opens with.
-inline constexpr int currentSchema = 2;
+inline constexpr int currentSchema = 3;
 
 namespace detail {
 inline constexpr std::array<const char*, 3> rgbNames {"red", "green", "blue"};
@@ -148,11 +149,29 @@ inline void convertTree(juce::XmlElement& item, LoadNotes& notes) {
 // Red, Green and Blue.
 inline void colourAsHsb(juce::XmlElement& project, LoadNotes& notes) { detail::convertTree(project, notes); }
 
+// Schema 2 to 3: loudness was steadied, and what goes round (an angle, a hue)
+// came to go round when driven past its end. Modulators made before are kept
+// as they were.
+inline void keepOlderMovement(juce::XmlElement& item) {
+    for (auto* child : item.getChildIterator()) {
+        if (child->hasTagName("modulator") && child->getIntAttribute("waveform") == static_cast<int>(ModulationWaveform::soundtrack)) { child->setAttribute("asBefore", true); }
+        if (child->hasTagName("route")) { child->setAttribute("stops", true); }
+        keepOlderMovement(*child);
+    }
+}
+
 // `project` (a saved project's root, as read) brought up to `currentSchema`
 // when it is older. Newer ones are refused before this.
 inline void toCurrent(juce::XmlElement& project, LoadNotes& notes) {
     const auto schema = project.getIntAttribute("schema");
     if (schema < 2) { colourAsHsb(project, notes); }
+    if (schema < 3) {
+        keepOlderMovement(project);
+        // The order things are drawn in came to be kept from frame to frame.
+        for (auto* composition : {&project, project.getChildByName("composition")}) {
+            if (composition != nullptr) { composition->setAttribute("freshOrder", true); }
+        }
+    }
     project.setAttribute("schema", currentSchema);
 }
 }

@@ -5,7 +5,9 @@
 #include "../Source/motion/model/PropertySchema.h"
 #include "../Source/motion/model/StartingRoute.h"
 #include "../Source/motion/render/PreparedDrivers.h"
-#include "../Source/motion/render/PreparedSoundtrack.h"
+#include "../Source/motion/render/CompositionRenderer.h"
+#include "../Source/motion/render/HeardSoundtrack.h"
+#include "../Source/motion/model/ProjectUpgrade.h"
 
 // Modulators know what they are dropped on: how far each moves each property
 // to begin with, and where that keeps to.
@@ -121,6 +123,40 @@ public:
             drivers.stepped = true;
             const std::vector<double> there {100, 75, 50, 25, 0, 25, 50, 75, 100, 75};
             for (std::size_t step = 0; step < there.size(); ++step) { expectWithinAbsoluteError(drivers.kept(100 - 25.0 * static_cast<double>(step)), there[step], 1.0e-9); }
+        }
+
+        beginTest("A project from before angles went round has its modulators stop at the end, as they did");
+        {
+            juce::UndoManager undo, other;
+            motion::Document document(undo), reopened(other);
+            motion::Project project;
+            project.duration = 4;
+            project.tracks.push_back({});
+            project.tracks.change(0).id = 2;
+            const auto* definition = motion::effectDefinition("polygon");
+            project.effects.push_back(motion::makeEffect(30, *definition));
+            motion::Modulation wave;
+            project.modulators.push_back({40, "Wave", wave});
+            project.routes.push_back({41, 40, 30, "turn", .25, motion::ModulationMode::add});
+            document.reset(project);
+            const auto lowest = [](const motion::Project& given) {
+                const motion::PreparedComposition prepared(given, 48000);
+                double least = 9;
+                for (double time = 0; time < 2; time += .01) { least = std::min(least, prepared.compositionEffects().at(0).curves[3].evaluate(time)); }
+                return least;
+            };
+            auto saved = document.save();
+            expect(reopened.load(saved).wasOk() && !reopened.project().routes.at(0).stops, "a new one goes round");
+            saved.setAttribute("schema", 2);
+            motion::LoadNotes notes;
+            motion::upgrade::toCurrent(saved, notes);
+            expect(notes.empty());
+            expect(reopened.load(saved).wasOk() && reopened.project().routes.at(0).stops);
+            // Its effect stops it at 0, where the other never goes below.
+            expect(lowest(reopened.project()) < -.2 && lowest(document.project()) >= 0, juce::String(lowest(reopened.project())) + " " + juce::String(lowest(document.project())));
+            juce::UndoManager third;
+            motion::Document again(third);
+            expect(again.load(reopened.save()).wasOk() && again.project().routes.at(0).stops, "and goes on so once saved");
         }
 
         beginTest("Steps go on by one at each hit, and stay");

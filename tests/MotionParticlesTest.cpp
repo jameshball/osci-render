@@ -18,9 +18,9 @@ public:
 
         beginTest("Thrown as far as they are told to be, and heavier things fall further");
         {
-            for (const auto far : {.2, .65, 1.4}) {
+            for (const auto reach : {.2, .65, 1.4}) {
                 auto dials = particles::startOf(Way::jet);
-                dials.far = far;
+                dials.reaches = reach;
                 dials.wide = 0;
                 const auto swarm = particles::Swarm::made(emitter(dials, 3));
                 // The spread between them is a third either way.
@@ -28,7 +28,7 @@ public:
                 for (const auto& flight : swarm.flights) {
                     for (double age = 0; age < flight.life; age += .01) { highest = std::max(highest, flight.course(age).y); }
                 }
-                expect(highest > far * .95 && highest < far * 1.6, juce::String(far) + " went " + juce::String(highest));
+                expect(highest > reach * .95 && highest < reach * 1.6, juce::String(reach) + " went " + juce::String(highest));
             }
             const auto low = [&](double weight) {
                 auto dials = particles::startOf(Way::burst);
@@ -94,6 +94,47 @@ public:
             expect(!particles::strokesAt(swarm, 1.4).empty() && particles::strokesAt(swarm, 3.9).empty());
         }
 
+        beginTest("However many there are, they go on to the end of the clip");
+        {
+            auto dials = particles::startOf(Way::jet);
+            dials.many = 2000;
+            const auto shown = [](const particles::Swarm& swarm, double time) { return static_cast<double>(particles::strokesAt(swarm, time).size()); };
+            const auto steady = particles::Swarm::made(emitter(dials, 900));
+            expect(steady.flights.size() <= particles::Swarm::most && steady.period > 60, "a steady one comes round again");
+            const auto usual = shown(steady, 40);
+            for (const auto time : {steady.period - .1, steady.period + .1, steady.period + 1, 500.0, 899.9}) { expect(std::abs(shown(steady, time) - usual) < usual * .1, juce::String(shown(steady, time)) + " at " + juce::String(time) + ", usually " + juce::String(usual)); }
+            // One that changes is thinned, all along.
+            auto changing = emitter(dials, 900);
+            changing.steady = false;
+            changing.dials = [dials](double time) {
+                auto now = dials;
+                now.many = 1500 + 500 * std::sin(time);
+                return now;
+            };
+            const auto thinned = particles::Swarm::made(changing);
+            expect(thinned.flights.size() <= particles::Swarm::most && shown(thinned, 899) > 50 && std::abs(shown(thinned, 899) / shown(thinned, 899 - 40 * std::numbers::pi) - 1) < .25);
+            // So are bursts at a song's hits.
+            auto burst = particles::startOf(Way::burst);
+            burst.many = 500;
+            auto hits = emitter(burst, 900);
+            hits.bursts.emplace();
+            for (double time = .5; time < 899; time += .5) { hits.bursts->push_back(time); }
+            const auto bursts = particles::Swarm::made(hits);
+            expect(bursts.flights.size() <= particles::Swarm::most && shown(bursts, 898.6) > 50 && std::abs(shown(bursts, 898.6) / shown(bursts, 20.1) - 1) < .25);
+            // And what comes out of one that comes round.
+            auto sparks = emitter(particles::startOf(Way::burst, true), 900);
+            sparks.source = &steady;
+            expect(shown(particles::Swarm::made(sparks), 899) > 0);
+            // Another bounce is another picture.
+            auto floored = particles::startOf(Way::burst);
+            floored.weight = 40;
+            floored.floor = -.5;
+            floored.bounce = 40;
+            const auto low = particles::fingerprint(particles::Swarm::made(emitter(floored, 4)), 4, 60);
+            floored.bounce = 60;
+            expect(low != particles::fingerprint(particles::Swarm::made(emitter(floored, 4)), 4, 60));
+        }
+
         beginTest("Nothing is ever anywhere that isn't a number, at the ends of every dial");
         {
             const auto& specs = motion::generator_specs::particles;
@@ -106,7 +147,7 @@ public:
                         const auto end = [&](std::size_t index) { return most ? specs[index].maximum : specs[index].minimum; };
                         dials.many = std::min(300.0, end(0));
                         dials.area = {end(1), end(2), end(3)};
-                        dials.far = end(4);
+                        dials.reaches = end(4);
                         dials.wide = end(5);
                         dials.weight = end(6);
                         dials.lasts = most ? 6.0 : end(7);
@@ -181,6 +222,52 @@ public:
             expect(document.removeClips({11}, false).wasOk() && motion::findClip(document.project(), 12)->particles.from == 0, "left to come out by themselves");
         }
 
+        beginTest("Split, pasted and cut, they go on coming out of the same thing");
+        {
+            juce::UndoManager undo;
+            motion::Document document(undo);
+            // Sparks (11) out of a jet (12).
+            {
+                auto project = beside(8);
+                motion::Track third;
+                third.id = 4;
+                third.clips.push_back(motion::Document::makeClip(12, *project.assets[0], 0, 8));
+                third.clips[0].particles.way = Way::jet;
+                project.tracks.push_back(third);
+                project.tracks.change(1).clips[0].particles.from = 12;
+                document.reset(std::move(project));
+            }
+            const auto tracks = [&] { return document.project().tracks; };
+            const auto drawnAt = [&](double time) {
+                const motion::PreparedComposition prepared(document.project(), 48000);
+                std::size_t shapes = 0;
+                for (const auto& clip : prepared.clips) {
+                    if (clip.particles != nullptr && clip.active(time)) { shapes += clip.particles->drawingAt(clip.localTime(time))->shapeCount(); }
+                }
+                return shapes;
+            };
+            const std::array<std::size_t, 3> before {drawnAt(3), drawnAt(4.5), drawnAt(7)};
+            expect(document.splitClip(12, 4).wasOk());
+            expect(tracks()[1].clips.size() == 2 && tracks()[2].clips.size() == 2, "what comes out of it is split with it");
+            expect(tracks()[1].clips[0].particles.from == 12 && tracks()[1].clips[1].particles.from == tracks()[2].clips[1].id);
+            expect(before == std::array<std::size_t, 3> {drawnAt(3), drawnAt(4.5), drawnAt(7)}, "and the picture is as it was");
+            expect(undo.undo() && tracks()[1].clips.size() == 1 && tracks()[2].clips.size() == 1);
+
+            std::vector<motion::Id> pasted;
+            const auto copied = [&](std::size_t track) { return motion::Document::CopiedClip {tracks()[track].id, tracks()[track].kind, tracks()[track].name, tracks()[track].clips[0]}; };
+            const std::vector<motion::Document::CopiedClip> both {copied(1), copied(2)};
+            expect(document.pasteClips(both, 10, pasted).wasOk() && pasted.size() == 2);
+            expect(motion::findClip(document.project(), pasted[0])->particles.from == pasted[1], "copies come out of copies");
+            expect(document.removeClips({11, 12, pasted[0], pasted[1]}, false).wasOk());
+            expect(document.pasteClips(both, 0, pasted).wasOk());
+            expect(motion::findClip(document.project(), pasted[0])->particles.from == pasted[1], "cut and pasted too");
+            // Drawn as a square whose source goes: dots at once.
+            expect(document.setParticlesDrawnAs(pasted[1], 10).wasOk());
+            int removed = 0;
+            expect(document.removeSource(8, removed).wasOk() && removed == 1);
+            expect(motion::findClip(document.project(), pasted[1])->particles.look != Look::clip && motion::findClip(document.project(), pasted[1])->particles.drawnAs == 0);
+        }
+
         beginTest("A handle let go where it is changes nothing, and dragged sets its own number alone");
         {
             for (const auto way : {Way::burst, Way::jet, Way::fall, Way::drift}) {
@@ -190,7 +277,7 @@ public:
                 values[0] = dials.many;
                 values[1] = dials.area.x;
                 values[2] = dials.area.y;
-                values[4] = dials.far;
+                values[4] = dials.reaches;
                 values[5] = dials.wide;
                 values[6] = dials.weight;
                 values[7] = dials.lasts;
@@ -504,11 +591,11 @@ public:
                 }
                 return frames;
             };
-            const auto near = [this](const std::vector<int>& frames, const std::vector<double>& times) {
+            const auto burstAt = [this](const std::vector<int>& frames, const std::vector<double>& times) {
                 expectEquals(static_cast<int>(frames.size()), static_cast<int>(times.size()));
                 for (std::size_t index = 0; index < std::min(frames.size(), times.size()); ++index) { expect(std::abs(frames[index] / 60.0 - times[index]) <= 1.01 / 60, juce::String(frames[index] / 60.0) + " for " + juce::String(times[index])); }
             };
-            near(births(project), times);
+            burstAt(births(project), times);
             // How much there is to draw just after each: the quiet one's is the least.
             const motion::PreparedComposition prepared(project, 48000);
             const auto& drawn = *prepared.clips.at(0).particles;
@@ -516,7 +603,7 @@ public:
             expect(after(2) > 0 && after(2) < after(1) * .95 && after(2) < after(2.5) * .95, juce::String(after(1)) + " " + juce::String(after(2)) + " " + juce::String(after(2.5)));
             // The Scene draws the same once the song has been listened to, and
             // knows it hasn't until then.
-            near(births(project, motion::CompositionPurpose::editorGeometry), times);
+            burstAt(births(project, motion::CompositionPurpose::editorGeometry), times);
             auto unheard = playing({{.7, 1.0f}, {2.2, 1.0f}}, 7);
             expect(motion::PreparedComposition(unheard, 48000, nullptr, motion::CompositionPurpose::editorGeometry).clips.at(0).awaitsSound);
             expect(!motion::PreparedComposition(unheard, 48000).clips.at(0).awaitsSound);
@@ -537,20 +624,20 @@ public:
             above.clips.push_back(jet);
             rockets.tracks.push_back(above);
             rockets.tracks.change(0).clips[0].particles.from = 12;
-            near(births(rockets), times);
+            burstAt(births(rockets), times);
             // A clip that starts later hears only what plays while it is there.
             auto later = project;
             later.tracks.change(0).clips[0].start = 2.5;
             later.tracks.change(0).clips[0].duration = 3;
-            near(births(later), {0, .5, 1, 1.5, 2, 2.5, 3});
+            burstAt(births(later), {0, .5, 1, 1.5, 2, 2.5, 3});
             // As it was, without the modulator.
             auto alone = project;
             alone.routes.clear();
-            near(births(alone), {0});
+            burstAt(births(alone), {0});
             // Loudness sets nothing off; it is only how many there are.
             auto loud = project;
             loud.modulators[0].shape.follows = motion::MusicFollows::loudness;
-            near(births(loud), {0});
+            burstAt(births(loud), {0});
         }
     }
 

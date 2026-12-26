@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -27,6 +28,8 @@ public:
     virtual void want(std::size_t frame) = 0;
     // Whether a frame that isn't made never will be.
     virtual bool failed() const = 0;
+    // Why, once it has.
+    virtual std::string whyFailed() const = 0;
 };
 
 // The frames of a long source either side of where it is being played, in

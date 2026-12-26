@@ -3,6 +3,7 @@
 #include "../model/Cancellation.h"
 #include "RasterBeamBuilder.h"
 #include "../model/RasterSettings.h"
+#include "../../../modules/osci_file_import/third_party/chinese_postman/ParallelWork.h"
 #include <JuceHeader.h>
 #include <thread>
 
@@ -93,25 +94,16 @@ public:
             const auto count = std::min(batch, frames - first);
             const auto wanted = static_cast<int>(count * frameBytes);
             if (stream->read(rgba.data(), wanted) != wanted) { return {nullptr, "Decoded video frame is truncated."}; }
-            std::atomic<std::uint64_t> next {0};
-            const auto trace = [&] {
-                for (auto index = next.fetch_add(1); index < count; index = next.fetch_add(1)) {
-                    const auto* frame = rgba.data() + index * frameBytes;
-                    auto beam = RasterBeamBuilder::build(frame, static_cast<std::size_t>(frameBytes), dimension, dimension, fitted, cancel);
-                    if (!beam || beam.points.size() != stride) {
-                        const juce::SpinLock::ScopedLockType lock(failureLock);
-                        if (failure.empty()) { failure = "Video frame " + std::to_string(first + index + 1) + ": " + (beam ? std::string("traced to the wrong number of points.") : beam.error); }
-                        continue;
-                    }
-                    std::copy(beam.points.begin(), beam.points.end(), points.begin() + static_cast<std::ptrdiff_t>((first + index) * stride));
+            ParallelWork(static_cast<int>(workers)).forEach(static_cast<std::size_t>(count), [&](std::size_t index) {
+                const auto* frame = rgba.data() + index * frameBytes;
+                auto beam = RasterBeamBuilder::build(frame, static_cast<std::size_t>(frameBytes), dimension, dimension, fitted, cancel);
+                if (!beam || beam.points.size() != stride) {
+                    const juce::SpinLock::ScopedLockType lock(failureLock);
+                    if (failure.empty()) { failure = "Video frame " + std::to_string(first + index + 1) + ": " + (beam ? std::string("traced to the wrong number of points.") : beam.error); }
+                    return;
                 }
-            };
-            std::vector<std::thread> threads;
-            const auto helpers = std::min<std::size_t>(workers, static_cast<std::size_t>(count)) - 1;
-            threads.reserve(helpers);
-            for (std::size_t helper = 0; helper < helpers; ++helper) { threads.emplace_back(trace); }
-            trace();
-            for (auto& thread : threads) { thread.join(); }
+                std::copy(beam.points.begin(), beam.points.end(), points.begin() + static_cast<std::ptrdiff_t>((first + index) * stride));
+            });
             if (cancelled(cancel)) { return {nullptr, "Video preparation cancelled."}; }
             if (!failure.empty()) { return {nullptr, failure}; }
             if (progress != nullptr) { progress->store(PreparedPointFrames::madeShare * (.2 + .8 * static_cast<double>(first + count) / static_cast<double>(frames))); }

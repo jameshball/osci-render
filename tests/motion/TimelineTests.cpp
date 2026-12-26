@@ -199,7 +199,9 @@ int main() {
         const auto locked = track;
         check(!motion::rippleTrim(track, 202, false, 1, motion::Tempo(120)) && sameTrack(track, locked), "locked track rejects ripple trim atomically");
         track = unchanged;
-        track.clips[2].start = 6;
+        // One clip inside another can't blend with it.
+        track.clips[2].start = track.clips[1].start + track.clips[1].duration * .25;
+        track.clips[2].duration = track.clips[1].duration * .25;
         const auto overlapping = track;
         check(!motion::rippleTrim(track, 202, false, 1, motion::Tempo(120)) && sameTrack(track, overlapping), "overlapping track rejects ripple trim atomically");
         track = unchanged;

@@ -352,8 +352,19 @@ public:
                                     const auto [column, row] = within(inset);
                                     if (lit(column, row)) { return shown(path, colour(column, row)); }
                                 }
-                                const auto [column, row] = within(.25);
-                                return shown(path, colour(column, row));
+                                // Rounding a lone pixel's corner: the nearest there is.
+                                const auto [column, row] = within(0);
+                                auto nearest = std::pair {column, row};
+                                auto least = std::numeric_limits<double>::infinity();
+                                for (int down = -1; down <= 1; ++down) {
+                                    for (int across = -1; across <= 1; ++across) {
+                                        const auto away = std::hypot(column + across + .5 - x, row + down + .5 - y);
+                                        if (away >= least || !lit(column + across, row + down)) { continue; }
+                                        least = away;
+                                        nearest = {column + across, row + down};
+                                    }
+                                }
+                                return shown(path, colour(nearest.first, nearest.second));
                             }
                             const auto inset = path.contour ? 0.25 : 0.0;
                             distance = std::clamp(distance, inset, segment.length - inset);
@@ -389,7 +400,7 @@ private:
     // but the empty bands round a picture that isn't square are no part of it.
     static std::vector<std::uint8_t> sketched(const std::vector<float>& brightness, std::vector<float> covered, int width, int height, double lines) {
         const auto scale = std::max(width, height) / 256.0;
-        const auto near = std::max(1, static_cast<int>(std::lround(scale))), far = std::max(2, static_cast<int>(std::lround(3 * scale)));
+        const auto closeBy = std::max(1, static_cast<int>(std::lround(scale))), further = std::max(2, static_cast<int>(std::lround(3 * scale)));
         const auto softened = [&](int radius, int passes) {
             auto light = brightness, cover = covered;
             for (int pass = 0; pass < passes; ++pass) {
@@ -399,7 +410,7 @@ private:
             for (std::size_t index = 0; index < light.size(); ++index) { light[index] = cover[index] > 1.0e-3f ? light[index] / cover[index] : 0.0f; }
             return light;
         };
-        const auto fine = softened(near, 1), wide = softened(far, 2);
+        const auto fine = softened(closeBy, 1), wide = softened(further, 2);
         constexpr float dimmest = .05f;
         std::vector<float> darker(brightness.size(), -1.0f), ranked;
         ranked.reserve(brightness.size());
@@ -434,8 +445,8 @@ private:
         if (ranked.size() == static_cast<std::size_t>(right - left + 1) * static_cast<std::size_t>(bottom - top + 1)) { return marked; }
         for (int y = top; y <= bottom; ++y) {
             for (int x = left; x <= right; ++x) {
-                if (there(x, y) && !(there(x - near, y) && there(x + near, y) && there(x, y - near) && there(x, y + near)
-                        && there(x - near, y - near) && there(x + near, y - near) && there(x - near, y + near) && there(x + near, y + near))) {
+                if (there(x, y) && !(there(x - closeBy, y) && there(x + closeBy, y) && there(x, y - closeBy) && there(x, y + closeBy)
+                        && there(x - closeBy, y - closeBy) && there(x + closeBy, y - closeBy) && there(x - closeBy, y + closeBy) && there(x + closeBy, y + closeBy))) {
                     marked[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] = 1;
                 }
             }

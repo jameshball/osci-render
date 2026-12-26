@@ -120,7 +120,7 @@ void MotionEditor::registerCommands() {
     // Graph's keys, or the timeline's keys or clips. Paste needs a copy.
     const auto anySelection = [this] { return graphShown() ? curveEditor.hasSelectedKeys() : timeline.hasSelectedKeys() || timeline.hasSelectedClips(); };
     for (const auto* name : {"Cut", "Copy"}) { menus.setMenuItemEnabled(editMenu, name, anySelection); }
-    menus.setMenuItemEnabled(editMenu, "Delete", [this, anySelection] { return anySelection() || (!graphShown() && (timeline.hasPickedRows() || selectionIsCamera())); });
+    menus.setMenuItemEnabled(editMenu, "Delete", [this, anySelection] { return anySelection() || (!graphShown() && (timeline.hasPickedRows() || timeline.selectedBlend().has_value() || selectionIsCamera())); });
     menus.setMenuItemEnabled(editMenu, "Ripple delete", [this] { return !graphShown() && timeline.hasSelectedClips(); });
     menus.setMenuItemEnabled(editMenu, "Paste", [this] { return !std::holds_alternative<std::monostate>(clipboard); });
     menus.addMenuSeparator(editMenu);
@@ -280,6 +280,10 @@ void MotionEditor::copySelection(bool cut) {
         if (cut) { curveEditor.deleteSelected(); }
         return;
     }
+    if (cut && timeline.hasSelectedLine()) {
+        statusBar.show("A line can be deleted, but not cut. To cut its clip, click the clip.", MotionStatusBar::Kind::notice);
+        return;
+    }
     if (timeline.hasSelectedKeys()) {
         // Only a clip's own keys paste; an effect's are left where they are,
         // and the clipboard keeps what it had.
@@ -420,9 +424,31 @@ void MotionEditor::showNewModulator(const motion::Project& before) {
     modulatorLibrary.reveal(id);
 }
 
+// On something still, Jelly does nothing yet: say what it's waiting for.
+void MotionEditor::explainNewJelly(const motion::Project& before) {
+    const auto& project = processor.document.project();
+    std::optional<motion::Id> on;
+    motion::forEachEffectOwner(project, [&](motion::Id owner, const auto& effects) {
+        for (const auto& effect : effects) {
+            if (effect.type == "jelly" && motion::findEffect(before, effect.id) == nullptr) { on = owner; }
+        }
+    });
+    if (!on.has_value()) { return; }
+    if (*on == 0) {
+        statusBar.show("Jelly wobbles when what it's on moves. The whole composition never does: put it on an object, a track or a group.", MotionStatusBar::Kind::notice);
+        return;
+    }
+    const auto target = motion::findPropertyTarget(project, *on);
+    const auto moves = [](const std::string& name) { return name.starts_with("position.") || name.starts_with("rotation.") || name.starts_with("scale"); };
+    const auto keyed = target.has_value() && target->properties != nullptr && std::any_of(target->properties->begin(), target->properties->end(), [&](const auto& item) { return moves(item.first) && item.second.animated(); });
+    const auto driven = std::any_of(project.routes.begin(), project.routes.end(), [&](const auto& route) { return route.target == *on && moves(route.property); });
+    if (!keyed && !driven) { statusBar.show("Jelly wobbles when what it's on moves: key or modulate its Position or Rotation.", MotionStatusBar::Kind::notice); }
+}
+
 void MotionEditor::editRecorded(const motion::Project& before) {
     if (animating) { return; }
     showNewModulator(before);
+    explainNewJelly(before);
     const auto& project = processor.document.project();
     const auto time = project.frameTime(processor.position.load());
     auto changes = motion::staticChanges(before, project);
@@ -640,29 +666,8 @@ void MotionEditor::splitAtPlayhead() {
         statusBar.show("Select a clip under the playhead to split it there.", MotionStatusBar::Kind::notice);
         return;
     }
-    const auto* track = motion::findClipTrack(processor.document.project(), selection);
-    if (track != nullptr && track->locked) {
-        statusBar.show("Unlock the track to split its clip.", MotionStatusBar::Kind::notice);
-        return;
-    }
-    const auto id = processor.document.newId();
-    processor.document.tryEdit("Split clip", [&](motion::Project& project) {
-        const auto* original = motion::findClipTrack(project, selection);
-        if (original == nullptr || original->locked) { return false; }
-        auto parts = motion::findClip(project, selection)->split(time, id, project.tempo());
-        if (!parts.has_value()) { return false; }
-        // The right half keeps the left's routes and internal links.
-        std::map<motion::Id, motion::Id> owners {{parts->first.id, id}};
-        for (auto& effect : parts->second.effects) {
-            const auto clone = processor.document.newId();
-            owners.emplace(effect.id, clone);
-            effect.id = clone;
-        }
-        *motion::changeClip(project, selection) = std::move(parts->first);
-        if (!motion::changeClipTrack(project, selection)->insert(std::move(parts->second), project.tempo())) { return false; }
-        motion::cloneDrivers(project, owners, [this] { return processor.document.newId(); });
-        return true;
-    });
+    const auto split = processor.document.splitClip(selection, time);
+    if (split.failed()) { statusBar.show(split.getErrorMessage(), MotionStatusBar::Kind::notice); }
 }
 
 void MotionEditor::showShortcuts() {

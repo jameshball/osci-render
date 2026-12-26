@@ -120,6 +120,8 @@ public:
     // Twelve hours at 60 frames a second.
     static constexpr std::uint64_t mostStreamed = 12ull * 3600 * 60;
     bool isStreamed() const { return window != nullptr; }
+    // Why its frames can't be had, if they can't.
+    std::string failure() const { return origin != nullptr && origin->failed() ? origin->whyFailed() : std::string(); }
 
     // A frame of its own for the render thread, with how many of its points
     // are dark before each one.

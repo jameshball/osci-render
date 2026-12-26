@@ -67,11 +67,14 @@ private:
     struct Point {
         Vec3 at;
         std::array<float, 3> colour;
+        // The beam's time from its stroke's start to here, in the units of its
+        // length: some of what a clip draws takes more than its length, or less.
+        double spent = 0;
         osci::Point drawn(float gain) const {
             return osci::Point(static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z), colour[0] * gain, colour[1] * gain, colour[2] * gain);
         }
     };
-    static Point between(const Point& a, const Point& b, double share) { return {a.at + (b.at - a.at) * share, mixed(a.colour, b.colour, static_cast<float>(share))}; }
+    static Point between(const Point& a, const Point& b, double share) { return {a.at + (b.at - a.at) * share, mixed(a.colour, b.colour, static_cast<float>(share)), a.spent + (b.spent - a.spent) * share}; }
 
     // A line drawn without lifting the beam, and how far along it each point is.
     struct Stroke {
@@ -81,9 +84,16 @@ private:
         // Which letter it is part of, of lyrics.
         std::size_t letter = 0;
         double length() const { return along.empty() ? 0.0 : along.back(); }
-        void add(const Point& point) {
+        double spent() const { return points.empty() ? 0.0 : points.back().spent; }
+        // `taking`: the beam's time from the last to this, if not as long as it is.
+        void add(Point point, std::optional<double> taking = std::nullopt) {
             const auto step = points.empty() ? 0.0 : (point.at - points.back().at).length();
-            if (!points.empty() && !(step > touching * .1)) { return; }
+            if (!points.empty() && !(step > touching * .1)) {
+                // The beam stays where it is, as it does on a spark's head.
+                points.back().spent += points.size() > 1 ? taking.value_or(0) : 0.0;
+                return;
+            }
+            point.spent = spent() + (points.empty() ? 0.0 : taking.value_or(step));
             along.push_back(length() + step);
             points.push_back(point);
         }
@@ -98,7 +108,8 @@ private:
     };
 
     std::optional<Point> place(const PreparedClip& clip, const osci::Point& raw, double time) const {
-        const auto point = composition.applyCompositionEffects(clip.processPoint(raw, time), time);
+        const auto torn = composition.torn.empty() ? composition.torn.end() : composition.torn.find(static_cast<std::size_t>(&clip - composition.clips.data()));
+        const auto point = composition.applyCompositionEffects((torn != composition.torn.end() ? torn->second : clip).processPoint(raw, time), time);
         if (!point.isFinite()) { return std::nullopt; }
         return Point {{point.x, point.y, point.z}, {std::max(0.0f, point.r), std::max(0.0f, point.g), std::max(0.0f, point.b)}};
     }
@@ -138,11 +149,13 @@ private:
                 previous = *point;
             }
             const auto steps = stray < 1.0e-4 ? 1 : static_cast<int>(std::clamp(std::ceil(walked * 40), 8.0, 96.0));
+            // What its drawing gives it, as much bigger or smaller as it is drawn.
+            const auto size = (walked + (end.has_value() ? (end->at - previous.at).length() : 0.0)) / shape->length();
             for (int step = 1; step <= steps; ++step) {
                 const auto point = place(shape->nextVector(step / static_cast<float>(steps)));
                 last = point;
                 if (!point.has_value()) { finish(); break; }
-                stroke.add(*point);
+                stroke.add(*point, drawing.beamOf(index) * size / steps);
             }
         }
         finish();
@@ -183,7 +196,7 @@ private:
                 }
             }
             const auto* shown = frame != nullptr ? frame->drawing(index) : nullptr;
-            const auto at = clip.source->frameIndex(clip.localTime(time));
+            const auto at = clip.source->frameIndex(clip.sourceTime(time));
             const auto* drawing = shown != nullptr ? shown : clip.source->drawingAt(at);
             if (drawing != nullptr) {
                 addDrawing(strokes, *drawing, placed, clip.letters.get());
@@ -206,9 +219,10 @@ private:
     static void addLine(Lines& lines, const std::vector<Point>& points, double gain = 1) {
         if (gain < .01) { return; }
         for (std::size_t index = 1; index < points.size(); ++index) {
-            if ((points[index].at - points[index - 1].at).length() > touching * .1) {
+            const auto length = (points[index].at - points[index - 1].at).length();
+            if (length > touching * .1) {
                 lines.shapes.push_back(std::make_unique<ColouredLine>(points[index - 1].drawn(static_cast<float>(gain)), points[index].drawn(static_cast<float>(gain))));
-                lines.weights.push_back(litWeight(gain, lines.xyOnly));
+                lines.weights.push_back(litWeight(gain, lines.xyOnly) * std::abs(points[index].spent - points[index - 1].spent) / length);
             }
         }
     }
@@ -261,19 +275,21 @@ private:
     static Piece cut(const Stroke& stroke, double from, double to) {
         Piece piece;
         const auto length = stroke.length(), span = to - from;
-        const auto add = [&](const Point& point, double distance) {
+        // Past its end, it goes on from its start.
+        const auto add = [&](Point point, double distance, bool past) {
+            if (past) { point.spent += stroke.spent(); }
             piece.points.push_back(point);
             piece.along.push_back(span > 0 ? std::clamp((distance - from) / span, 0.0, 1.0) : 0.0);
         };
-        add(stroke.at(from >= length ? from - length : from), from);
+        add(stroke.at(from >= length ? from - length : from), from, from >= length);
         for (const auto turn : {0.0, length}) {
             for (std::size_t index = 0; index < stroke.points.size(); ++index) {
                 const auto distance = stroke.along[index] + turn;
-                if (distance > from + touching && distance < to - touching) { add(stroke.points[index], distance); }
+                if (distance > from + touching && distance < to - touching) { add(stroke.points[index], distance, turn > 0); }
             }
             if (to <= length) { break; }
         }
-        add(stroke.at(to > length + touching ? to - length : to), to);
+        add(stroke.at(to > length + touching ? to - length : to), to, to > length + touching);
         return piece;
     }
 
@@ -497,6 +513,15 @@ private:
         addPulled(lines, to, in, 1 - share, share);
         return true;
     }
+    // Whether any of them is a solid, some of whose lines are always behind it:
+    // asked of the clips, so that where nothing is hidden it blends the same way.
+    bool turns(const std::vector<std::size_t>& clips) const {
+        return std::any_of(clips.begin(), clips.end(), [&](std::size_t index) {
+            const auto& clip = composition.clips[index];
+            const auto* drawing = clip.source != nullptr && clip.mayBeSolid() ? clip.source->drawingAt(0) : nullptr;
+            return drawing != nullptr && !drawing->faces().empty() && !drawing->faces().planar;
+        });
+    }
     static bool alike(const std::vector<Stroke>& a, const std::vector<Stroke>& b) {
         return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const Stroke& x, const Stroke& y) { return x.closed == y.closed; });
     }
@@ -569,7 +594,7 @@ private:
             takeRest(fromThen, mostPieces);
             takeRest(toThen, mostPieces);
             const auto steady = alike(from, fromThen) && alike(to, toThen);
-            if (!steady && bend(lines, blend, from, to, time, share)) { return; }
+            if ((!steady || turns(blend.from) || turns(blend.to)) && bend(lines, blend, from, to, time, share)) { return; }
             const auto plan = steady ? planFor(fromThen, toThen, count) : planFor(from, to, count);
             // In the order, and the way round, of whichever picture is
             // nearer, so lines that were or will be whole draw as one.

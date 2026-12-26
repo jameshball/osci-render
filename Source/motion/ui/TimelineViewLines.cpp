@@ -43,7 +43,7 @@ juce::Rectangle<float> MotionTimelineView::lineBounds(const motion::ClipTiming& 
     return {left + .5f, rows.getStart(), std::max(1.5f, right - left - 1), rows.getLength()};
 }
 
-bool MotionTimelineView::paintClipLines(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, juce::Rectangle<float> bounds, juce::Colour colour, float opacity) const {
+bool MotionTimelineView::paintClipLines(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, juce::Rectangle<float> bounds, juce::Colour colour, float opacity, bool words, float wordsEnd) const {
     const auto& project = processor.document.project();
     const auto lines = linesOf(project, clip);
     if (lines == nullptr) { return false; }
@@ -52,7 +52,7 @@ bool MotionTimelineView::paintClipLines(juce::Graphics& g, const motion::Clip& c
     // Its words where they can be read and aren't in a lane below; the
     // clip's name otherwise.
     const auto each = bounds.getWidth() / static_cast<float>(std::max<std::size_t>(1, lines->lines.size()));
-    const auto worded = each >= 40 && !expandedTracks.contains(track.id);
+    const auto worded = words && each >= 40 && !expandedTracks.contains(track.id);
     juce::Graphics::ScopedSaveState state(g);
     juce::Path shape;
     shape.addRoundedRectangle(bounds, motion::style::radiusControl);
@@ -69,7 +69,7 @@ bool MotionTimelineView::paintClipLines(juce::Graphics& g, const motion::Clip& c
         // Words of a line starting off to the left stay in view.
         const auto left = std::max(block.getX(), static_cast<float>(namesWidth)) + 7;
         g.setColour(juce::Colours::white.withAlpha(.9f * std::max(opacity, .6f)));
-        drawFading(g, inOneRow(line.text), block.withLeft(std::min(left, block.getRight())).withTrimmedRight(3).withHeight(std::min(bounds.getHeight() - 6, 20.0f)), colour.withAlpha(opacity));
+        drawFading(g, inOneRow(line.text), block.withRight(std::min(block.getRight(), wordsEnd)).withLeft(std::min(left, std::min(block.getRight(), wordsEnd))).withTrimmedRight(3).withHeight(std::min(bounds.getHeight() - 6, 20.0f)), colour.withAlpha(opacity));
     }
     return worded;
 }
@@ -184,9 +184,8 @@ void MotionTimelineView::hoverLine(const std::optional<LineRef>& line) {
     repaint();
 }
 
-void MotionTimelineView::lineDown(const juce::MouseEvent& event) {
+void MotionTimelineView::lineDown(const juce::MouseEvent& event, const std::optional<LineHit>& hit) {
     clearCameraSelection();
-    const auto hit = lineAt(event.getPosition());
     if (!hit.has_value()) {
         selectedKeys.clear();
         repaint();
@@ -287,7 +286,8 @@ void MotionTimelineView::deleteSelectedLine() {
 void MotionTimelineView::showLineMenu() {
     juce::PopupMenu menu;
     menu.addItem(1, "Edit words...");
-    menu.addItem(2, "Delete line");
+    const auto* track = selectedLine.has_value() ? motion::findClipTrack(processor.document.project(), selectedLine->clip) : nullptr;
+    menu.addItem(2, "Delete line", track != nullptr && !track->locked);
     motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this](int result) {
         if (result == 1 && selectedLine.has_value() && onOpenLine) { onOpenLine(selectedLine->clip, selectedLine->index); }
         if (result == 2) { deleteSelectedLine(); }

@@ -2,6 +2,7 @@
 #include "../Source/motion/model/Document.h"
 #include "../Source/motion/import/SourceDecoding.h"
 #include "../Source/motion/render/BeamRenderer.h"
+#include "../Source/motion/render/BlendDrawing.h"
 #include "../Source/motion/render/HiddenLineBaker.h"
 #include "../Source/motion/render/HiddenLines.h"
 
@@ -28,7 +29,33 @@ public:
             const std::vector<motion::Id> others {9};
             expect(!track.insertBlending(clipAt(5, 10, 4), tempo, &others) && track.insertBlending(clipAt(5, 10, 4), tempo), "or only with clips named");
             expect(motion::rippleTrim(track, 2, false, 1, tempo), "a ripple trim carries what blends along");
-            expect(near(track.overlaps(tempo)[0].end - track.overlaps(tempo)[0].start, 1), "for as long");
+            expect(nearly(track.overlaps(tempo)[0].end - track.overlaps(tempo)[0].start, 1), "for as long");
+        }
+
+        beginTest("Two videos blend with each waiting on its own end, not coming round to its other");
+        {
+            auto project = blending(motion::BlendKind::morph);
+            std::vector<motion::PointSample> points(60 * 16);
+            for (std::size_t index = 0; index < points.size(); ++index) { points[index] = {static_cast<float>(index % 16) / 16, static_cast<float>(index / 16) / 60, 0, 1, 1, 1}; }
+            const auto video = std::make_shared<const motion::PreparedSource>(motion::PreparedPointFrames::create(30, 60, 16, std::move(points)).source);
+            for (auto& asset : project.assets) {
+                auto playing = std::make_shared<motion::Asset>(*asset);
+                playing->extension = ".mp4";
+                playing->source = video;
+                asset = playing;
+            }
+            // Each two seconds long, meeting at 2 with a second's blend.
+            auto& clips = project.tracks.change(0).clips;
+            clips[0].start = clips[0].offset = 0;
+            clips[0].duration = 2.5;
+            clips[1].start = 1.5;
+            clips[1].offset = -.5;
+            clips[1].duration = 2.5;
+            const motion::PreparedComposition prepared(project, 48000);
+            expectEquals(static_cast<int>(prepared.clips.size()), 2);
+            const auto frame = [&](std::size_t clip, double time) { return static_cast<int>(video->frameIndex(prepared.clips[clip].sourceTime(time))); };
+            expect(frame(1, 1.6) == 0 && frame(1, 1.95) == 0 && frame(1, 2.51) == 15, "the second waits on its first frame");
+            expect(frame(0, 1.51) == 45 && frame(0, 2.05) == 59 && frame(0, 2.45) == 59, "and the first on its last");
         }
 
         beginTest("Clips blend at a join, change how, part again, and undo");
@@ -40,9 +67,9 @@ public:
             expect(document.blendClips({made.first, made.second}, 1, blended).wasOk());
             expect(blended == std::vector<motion::Id> {made.second});
             const auto overlap = only(document);
-            expect(near(overlap.start, 2.5) && near(overlap.end, 3.5), "half either side of the join");
+            expect(nearly(overlap.start, 2.5) && nearly(overlap.end, 3.5), "half either side of the join");
             const auto timing = motion::findClip(document.project(), made.second)->timing(document.project().tempo());
-            expect(near(timing.localTime(3), 0), "what the second clip shows stays where it was");
+            expect(nearly(timing.localTime(3), 0), "what the second clip shows stays where it was");
             expect(document.setClipBlend(made.second, {motion::BlendKind::draw, 900}).wasOk());
             expect(motion::findClip(document.project(), made.second)->blend == (motion::ClipBlend {motion::BlendKind::draw, motion::ClipBlend::mostPieces}), "pieces kept in range");
 
@@ -52,9 +79,17 @@ public:
             expect(only(reopened).to == made.second && motion::findClip(reopened.project(), made.second)->blend.kind == motion::BlendKind::draw, "saved and opened again");
 
             expect(document.removeBlend(made.second).wasOk() && overlaps(document).empty());
-            expect(near(motion::findClip(document.project(), made.first)->timing(document.project().tempo()).end(), 3), "they meet halfway through it");
+            expect(nearly(motion::findClip(document.project(), made.first)->timing(document.project().tempo()).end(), 3), "they meet halfway through it");
             expect(made.undo.undo());
             expect(overlaps(document).size() == 1);
+
+            // One of them split: what is left goes on blending.
+            const auto end = motion::findClip(document.project(), made.first)->timing(document.project().tempo()).end();
+            expect(document.splitClip(made.first, 1).wasOk() && document.project().tracks[0].clips.size() == 3);
+            const auto after = only(document);
+            expect(after.to == made.second && after.from != made.first && nearly(after.end, end), "the half after the cut blends as the whole did");
+            expect(document.splitClip(made.second, 2.8).failed() && document.project().tracks[0].clips.size() == 3, "not in the blend itself");
+            expect(made.undo.undo() && document.project().tracks[0].clips.size() == 2);
 
             std::vector<motion::Id> copies;
             expect(document.duplicateClips({made.first, made.second}, copies).wasOk() && overlaps(document).size() == 2, "copies of both blend too");
@@ -118,6 +153,13 @@ public:
                     expect(within(middle, .3) > within(starting, .3) + 50, "the one inside shows half way, not only once the other has gone");
                 } else {
                     expect(widest(middle) < widest(starting) - .05 && widest(middle) > widest(ending) + .02, "in between half way");
+                    // The Scene shows every line, hidden ones too: the same shape, not another. All it lacks is the ball's own outline.
+                    const auto whole = motion::hidden::BlendDrawer(prepared).draw(prepared.blends[0], motion::hidden::Frame(), 3);
+                    Points all;
+                    addPoints(all, *whole, [](const osci::Point& point) { return motion::Vec3 {point.x, point.y, point.z}; });
+                    const auto strays = std::count_if(middle.begin(), middle.end(), [&all](const motion::Vec3& point) { return farthest({point}, all) > .02; });
+                    const auto apart = juce::String(static_cast<int>(strays)) + " of " + juce::String(static_cast<int>(middle.size())) + " points aren't in the " + juce::String(static_cast<int>(all.size())) + " drawn with nothing hidden";
+                    expect(all.size() > middle.size() && strays * 10 < static_cast<int>(middle.size()), apart);
                 }
             }
         }
@@ -131,7 +173,7 @@ public:
             motion::Id instance = 0;
             expect(document.createComposition({project.tracks[0].clips[0].id, project.tracks[0].clips[1].id}, "Inside", instance).wasOk());
             const motion::PreparedComposition prepared(document.project());
-            expect(prepared.blends.size() == 1 && near(prepared.blends[0].start, 2) && near(prepared.blends[0].end, 4));
+            expect(prepared.blends.size() == 1 && nearly(prepared.blends[0].start, 2) && nearly(prepared.blends[0].end, 4));
             expect(blendAt(prepared, 3).size() > 100);
         }
 
@@ -159,7 +201,7 @@ public:
     }
 
 private:
-    static bool near(double a, double b) { return std::abs(a - b) < 1.0e-6; }
+    static bool nearly(double a, double b) { return std::abs(a - b) < 1.0e-6; }
     static motion::Clip clipAt(motion::Id id, double start, double duration) {
         motion::Clip clip;
         clip.id = id;

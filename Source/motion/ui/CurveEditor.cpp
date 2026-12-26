@@ -542,7 +542,9 @@ MotionCurveEditor::KeySelection MotionCurveEditor::keySelection() const {
         ++result.count;
         result.present[static_cast<std::size_t>(key->interpolation)] = true;
         result.hops = result.hops || motion::keyedit::interpolationFor(ref.property, motion::Interpolation::hop) == motion::Interpolation::hop;
-        // The primary comes last.
+        // The primary comes last. One with nothing to spring from, or nothing
+        // to hop to, has no settings to show.
+        if (!shapePoint(*clip, *curve, *key).has_value()) { continue; }
         if (key->interpolation == motion::Interpolation::spring) { result.spring = *key; }
         if (key->interpolation == motion::Interpolation::hop) { result.hop = *key; }
     }

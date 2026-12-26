@@ -962,6 +962,11 @@ inline juce::Rectangle<int> layoutHeader(juce::Rectangle<int> bounds, juce::Comp
     header.removeFromRight(padding);
     return header;
 }
+// Whether a key pressed in the editor, but on none of its words, stops there:
+// any but Save, Play and Tab would act on the timeline behind it.
+inline bool keeps(const juce::KeyPress& key) {
+    return key.getKeyCode() != juce::KeyPress::spaceKey && key.getKeyCode() != juce::KeyPress::tabKey && !(key.getModifiers().isCommandDown() && osci::shortcutKey(key) == 'S');
+}
 inline juce::Rectangle<int> page(juce::Rectangle<int> bounds) { return bounds.withTrimmedTop(headerHeight + 1); }
 // Where the source's name goes, after the mode.
 inline int modeWidth(const juce::String& mode = "Editing") { return juce::roundToInt(juce::TextLayout::getStringWidth(body(), mode)) + 6; }

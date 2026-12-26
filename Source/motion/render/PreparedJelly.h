@@ -108,16 +108,21 @@ inline void giveBodies(std::vector<PreparedClip>& clips) {
         const auto levels = levelsOf(clip);
         std::vector<std::size_t> used;
         eachJelly(clip, [&](PreparedEffect&, std::size_t level, bool, const auto&) { used.push_back(level); });
+        const auto room = used.empty() ? Extent {} : roomOf(clip);
         for (const auto level : used) {
             auto& object = objects[levels[level].first];
+            // What it did before it shows still wobbles it: a clip cut in two
+            // is as it was. As long before as the slowest takes to settle.
+            const auto& clock = levels[level].second.clock;
+            constexpr double longest = 12;
+            const auto began = clock.has_value() ? clip.start - std::clamp(clock->localTime(clip.start) / std::max(1.0e-6, std::abs(clock->rate)), 0.0, longest) : std::max(0.0, clip.start - longest);
             if (object.holders.empty()) {
                 for (auto outer = level; outer < levels.size(); ++outer) { object.holders.push_back(levels[outer].second); }
-                object.start = clip.start;
+                object.start = began;
                 object.end = clip.end;
             }
-            object.start = std::min(object.start, clip.start);
+            object.start = std::min(object.start, began);
             object.end = std::max(object.end, clip.end);
-            const auto room = roomOf(clip);
             if (room.empty()) { continue; }
             if (level == 0 && !clip.music.has_value()) {
                 object.room.include(room.low);

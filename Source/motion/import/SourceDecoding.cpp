@@ -115,6 +115,8 @@ juce::Result streamVideo(Asset& asset, const juce::String& key, const juce::File
         const auto seconds = VideoSourcePreparer::duration(copy != nullptr ? copy->getFile() : asset.linked, decoder);
         frames = static_cast<std::uint64_t>(std::max(0.0, std::ceil(seconds * settings.videoFrameRate - 1.0e-3)));
         if (frames * settings.pointsPerFrame * sizeof(PointSample) <= mostVideoInMemory) { return juce::Result::ok(); }
+        // Some broken recordings say they're days long.
+        if (frames > PreparedPointFrames::mostStreamed) { return juce::Result::fail("This video says it lasts " + juce::String(juce::roundToInt(seconds / 3600)) + " hours, more than osci-motion can play. If it doesn't, its file is damaged: converting it may mend it."); }
     }
     auto opened = VideoLines::open({.key = key, .file = asset.linked, .data = asset.isLinked() ? nullptr : std::make_shared<const juce::MemoryBlock>(asset.data), .decoder = decoder, .settings = settings, .frames = frames});
     if (opened.lines == nullptr) { return juce::Result::fail(opened.error); }
@@ -123,8 +125,7 @@ juce::Result streamVideo(Asset& asset, const juce::String& key, const juce::File
     for (int waited = 0; !opened.lines->read(0, first.data()); ++waited) {
         if (cancelled(cancel)) { return juce::Result::fail("Video preparation cancelled."); }
         if (opened.lines->failed() || waited > 3000) {
-            const auto why = opened.lines->whyFailed();
-            return juce::Result::fail(why.isNotEmpty() ? why : "Couldn't decode this video. Check that it contains a supported, undamaged video stream.");
+            return juce::Result::fail(opened.lines->whyFailed());
         }
         opened.lines->want(0);
         juce::Thread::sleep(10);
@@ -176,23 +177,31 @@ juce::Result prepareBaked(Asset& asset, const juce::String& key, const std::func
     return juce::Result::ok();
 }
 
-// A linked file not where the project says: kept, so its clips stay as they
-// were and are saved, silent and drawing nothing (or a video's frames the
-// project holds) until it's back or replaced.
-juce::Result keepMissing(Asset& asset, std::atomic<double>* progress) {
-    asset.missing = true;
+// Silence for sound, an empty drawing for anything else.
+void drawNothing(Asset& asset) {
     asset.source.reset();
     asset.audio.reset();
-    if (progress != nullptr) { progress->store(1); }
     if (osci::files::isAudio(asset.extension)) {
         const auto silence = PreparedAudio::create(48000, 1, 1, [](float* const* destination, std::size_t, std::size_t, std::size_t frames) {
             std::fill(destination[0], destination[0] + frames, 0.0f);
             return true;
         });
-        if (!silence) { return juce::Result::fail(juce::String(silence.error)); }
         asset.audio = silence.audio;
-        return juce::Result::ok();
+        return;
     }
+    std::vector<std::shared_ptr<const PreparedDrawing>> blank;
+    blank.push_back(std::make_shared<const PreparedDrawing>(std::vector<std::unique_ptr<osci::Shape>> {}));
+    asset.source = std::make_shared<const PreparedSource>(std::move(blank), 1.0);
+}
+
+// A linked file not where the project says: kept, so its clips stay as they
+// were and are saved, silent and drawing nothing (or a video's frames the
+// project holds) until it's back or replaced.
+juce::Result keepMissing(Asset& asset, std::atomic<double>* progress) {
+    asset.missing = true;
+    drawNothing(asset);
+    if (progress != nullptr) { progress->store(1); }
+    if (osci::files::isAudio(asset.extension)) { return asset.audio != nullptr ? juce::Result::ok() : juce::Result::fail("Not enough memory to keep a missing sound's place."); }
     if (asset.bakedData.getSize() == 0 && osci::files::isVideo(asset.extension) && VideoLines::framesKept(asset.bakeKey) > 0) {
         // Played from disk before: by the frames this computer still has.
         const auto key = asset.bakeKey;
@@ -203,12 +212,8 @@ juce::Result keepMissing(Asset& asset, std::atomic<double>* progress) {
         const auto frames = BakedSourceArchive::decode(asset.bakedData);
         if (frames && frames.source->frameRate() == asset.rasterSettings.videoFrameRate && frames.source->pointsPerFrame() == asset.rasterSettings.pointsPerFrame) {
             asset.source = std::make_shared<const PreparedSource>(frames.source);
-            return juce::Result::ok();
         }
     }
-    std::vector<std::shared_ptr<const PreparedDrawing>> blank;
-    blank.push_back(std::make_shared<const PreparedDrawing>(std::vector<std::unique_ptr<osci::Shape>> {}));
-    asset.source = std::make_shared<const PreparedSource>(std::move(blank), 1.0);
     return juce::Result::ok();
 }
 
@@ -769,6 +774,11 @@ juce::Result lyricsFromFile(Asset& asset, int* unread) {
     return juce::Result::ok();
 }
 
+void keepUnprepared(Asset& asset, const juce::String& why) {
+    asset.unprepared = why;
+    drawNothing(asset);
+}
+
 juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::atomic<double>* progress, const juce::File& videoDecoder) try {
     if (progress != nullptr) {
         progress->store(0.0, std::memory_order_relaxed);
@@ -793,6 +803,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         return juce::Result::ok();
     }
     asset.missing = false;
+    asset.unprepared.clear();
     if (asset.isLinked()) {
         if (!asset.linked.existsAsFile()) { return keepMissing(asset, progress); }
     } else if (asset.data.getSize() == 0 || asset.data.getSize() > maximumSourceBytes) {
@@ -992,7 +1003,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         }
         shapes = svg.draw();
     } else if (extension == ".txt") {
-        if (content.length() > 16384) {
+        if (content.length() > TextSettings::mostLetters) {
             return juce::Result::fail("Text sources support up to 16,384 characters. Split longer text into separate sources.");
         }
         const auto error = asset.textSettings.validate();

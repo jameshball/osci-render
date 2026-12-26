@@ -40,6 +40,9 @@ struct Asset {
     // Its linked file wasn't found: kept as it was, silent and drawing
     // nothing (or a video's frames the project holds), until it is.
     bool missing = false;
+    // Why it couldn't be prepared as its project opened (no FFmpeg yet, say).
+    // It is kept as `missing` ones are, until it can be.
+    juce::String unprepared;
     BakeSettings bakeSettings;
     RasterSettings rasterSettings;
     TextSettings textSettings;
@@ -226,6 +229,15 @@ bool comesOutOfParticles(const Assets& assets, const Composition& scope, const C
     const auto* generator = asset != nullptr ? generatorOf(*asset) : nullptr;
     return generator != nullptr && generator->category == GeneratorCategory::particles;
 }
+// Whether `clip`'s particles come out of `source`, straight or through others.
+inline bool comesOutOf(const Composition& scope, Id clip, Id source) {
+    for (int deep = 0; clip != 0 && deep <= particles::deepest; ++deep) {
+        const auto* found = findClip(scope, clip);
+        clip = found != nullptr ? found->particles.from : 0;
+        if (clip != 0 && clip == source) { return true; }
+    }
+    return false;
+}
 
 // How a project is exported: its frame (the Scope's canvas too, so what is
 // framed is what is exported), the video codec (as VideoCodec numbers it),
@@ -319,9 +331,12 @@ public:
     void editCoalesced(juce::String label, const juce::String& control, std::function<void(Project&)> operation);
     // As editCoalesced, recording nothing when the operation declines.
     bool tryEditCoalesced(juce::String label, const juce::String& control, std::function<bool(Project&)> operation);
+    // Every edit `edits` makes is one undo step, named by the first.
+    void asOneStep(const std::function<void()>& edits);
     // A control dragged through edits of its own (a modulator's rate): its
     // changes join one undo step however long the drag, and cancelling
-    // takes that step back.
+    // takes that step back. `control` is what those edits call it, or
+    // nothing for the first they do.
     void beginHeld(const juce::String& control);
     void endHeld();
     void cancelHeld();
@@ -376,6 +391,9 @@ public:
     // their modulation). Its transform and look can't move onto tracks:
     // `lost` says so when they were in use.
     juce::Result ungroup(const std::vector<Id>& groups, juce::String& lost);
+    // Two clips where there was one, showing just what it did. Particles that
+    // come out of it are split with it.
+    juce::Result splitClip(Id clip, double time);
     juce::Result duplicateClips(const std::vector<Id>& sourceIds, std::vector<Id>& duplicateIds);
     // Clipboard contents are value copies, so pasting survives source deletion.
     struct CopiedClip { Id track = 0; TrackKind kind = TrackKind::visual; std::string trackName; Clip clip; };
@@ -583,6 +601,8 @@ private:
     juce::String coalescingControl;
     std::uint64_t coalescingRevision = 0;
     double coalescingTime = 0;
+    // Inside asOneStep, and whether it has recorded its first.
+    bool oneStep = false, stepStarted = false;
     // The control held (see beginHeld), and whether it recorded a step yet.
     std::optional<juce::String> held;
     bool heldRecorded = false;

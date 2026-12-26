@@ -302,7 +302,7 @@ void points(const juce::ArgumentList& args) {
         const auto frame = camera != nullptr ? camera->frame(time) : std::optional(motion::PreparedCamera::fixedFrame());
         for (const auto& clip : composition.prepared->clips) {
             if (!frame.has_value() || !clip.active(time) || !clip.visible(time) || clip.source == nullptr) { continue; }
-            const auto* drawing = clip.source->drawingAt(clip.source->frameIndex(clip.localTime(time)));
+            const auto* drawing = clip.source->drawingAt(clip.source->frameIndex(clip.sourceTime(time)));
             if (drawing == nullptr) { continue; }
             juce::Array<juce::var> corners;
             const auto add = [&](const osci::Point& point) {

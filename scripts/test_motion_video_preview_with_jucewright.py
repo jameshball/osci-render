@@ -81,6 +81,9 @@ try:
     time.sleep(1)
     step("scanlines screenshot", "screenshot", "--file", session.artifact_dir / "scanlines.png", "--scale", "2")
     step("undo", "click", "--name", "Undo", "--exact")
+    # The first change is a step of its own if it was ready before the second was made.
+    if any(node.get("name") == "Undo Trace video as a Hilbert curve" for node in nodes(snapshot())):
+        step("undo the first", "click", "--name", "Undo", "--exact")
     session.wait_for_undo("Import source", 5)
     values = [node.get("value") for node in nodes(snapshot()) if node.get("componentName") == "Image trace mode"]
     assert values == ["Outlines"], values

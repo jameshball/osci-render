@@ -4,6 +4,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 // The computer's cameras: which there are, and one held open while it is
@@ -75,9 +76,15 @@ public:
     ~Shared() { stream = nullptr; }
 
     const juce::String& device() const { return id; }
-    State state() const { return stream != nullptr ? stream->state() : State::failed; }
+    // While one that couldn't be had is tried again, still why it couldn't:
+    // it would say it was starting every time otherwise.
+    State state() const {
+        const auto now = stream != nullptr ? stream->state() : State::failed;
+        return now == State::starting && retrying.has_value() ? *retrying : now;
+    }
     // Tried again: plugged back in, or let go by the app that had it.
     void reopen() {
+        if (stream != nullptr) { retrying = state(); }
         stream = nullptr;
         stream = System::current().open(id, [this](const Picture& picture) {
             const juce::ScopedLock lock(listening);
@@ -101,5 +108,6 @@ private:
     juce::CriticalSection listening;
     std::vector<std::pair<const void*, Receive>> listeners;
     std::unique_ptr<Stream> stream;
+    std::optional<State> retrying;
 };
 }

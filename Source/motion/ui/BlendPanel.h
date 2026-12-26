@@ -69,6 +69,13 @@ public:
         };
         pieces.onChange = set;
         pieces.onCommit = set;
+        // A drag is one undo step, and Escape takes it back.
+        pieces.onBegin = [this] { processor.document.beginHeld({}); };
+        pieces.onEnd = [this] { processor.document.endHeld(); };
+        pieces.onCancel = [this] {
+            processor.document.cancelHeld();
+            refresh();
+        };
         addChildComponent(pieces);
     }
 

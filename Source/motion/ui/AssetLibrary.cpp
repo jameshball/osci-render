@@ -136,6 +136,7 @@ juce::String MotionAssetLibrary::getTooltipForRow(int row) {
     const auto position = list.getRowPosition(row, true);
     const auto at = list.getMouseXYRelative() - position.getPosition();
     if (addable(row) && addArea(position.getWidth(), position.getHeight()).contains(at)) { return "Add to the timeline at the playhead"; }
+    if (validAssetRow(row) && assets[static_cast<std::size_t>(row)]->unprepared.isNotEmpty()) { return assets[static_cast<std::size_t>(row)]->unprepared; }
     // Over a linked source's badge: where its file is.
     if (validAssetRow(row) && assets[static_cast<std::size_t>(row)]->isLinked()) {
         if (linkBadge(position.getWidth(), position.getHeight()).expanded(2).contains(at.toFloat())) {
@@ -174,12 +175,16 @@ void MotionAssetLibrary::resized() {
     placeEdit();
 }
 
+// Words and code mend where they're edited, not by another file.
+static bool written(const motion::Asset& asset) { return asset.extension.equalsIgnoreCase(".txt") || asset.extension.equalsIgnoreCase(".lua") || asset.extension == motion::timedtext::extension; }
+
 juce::String MotionAssetLibrary::editLabel(int row) const {
     if (definitionRow(row)) { return "Open composition"; }
     if (!validAssetRow(row)) { return {}; }
     const auto& asset = *assets[static_cast<std::size_t>(row)];
     const auto extension = asset.extension.toLowerCase();
     if (asset.missing) { return "Find its file..."; }
+    if (asset.unprepared.isNotEmpty() && !written(asset)) { return osci::files::isVideo(asset.extension) ? "Prepare it..." : "Find its file..."; }
     if (extension == ".txt") { return "Edit text..."; }
     if (extension == motion::timedtext::extension) { return "Edit lyrics..."; }
     if (extension == ".lua") { return "Edit Lua..."; }
@@ -194,8 +199,11 @@ void MotionAssetLibrary::editRow(int row) {
     }
     if (!validAssetRow(row)) { return; }
     const auto& asset = *assets[static_cast<std::size_t>(row)];
-    if (asset.missing) {
+    const auto stuck = asset.unprepared.isNotEmpty() && !written(asset), video = osci::files::isVideo(asset.extension);
+    if (asset.missing || (stuck && !video)) {
         if (onReplace) { onReplace(assetId(row)); }
+    } else if (stuck) {
+        if (onPrepare) { onPrepare(assetId(row)); }
     } else if (motion::ui::isDrawing(asset)) {
         if (onEditDrawing) { onEditDrawing(assetId(row)); }
     } else if (onBake) {
@@ -347,6 +355,10 @@ std::pair<juce::String, juce::Colour> MotionAssetLibrary::captionFor(int row) co
         if (asset.missing) {
             detail.clearQuick();
             detail.add(asset.linked.existsAsFile() ? "File changed" : "File missing");
+            colour = motion::style::error();
+        } else if (asset.unprepared.isNotEmpty()) {
+            detail.clearQuick();
+            detail.add("Not prepared");
             colour = motion::style::error();
         }
     }

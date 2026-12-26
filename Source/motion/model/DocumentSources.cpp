@@ -225,6 +225,7 @@ juce::Result Document::removeSource(Id assetId, int& clips) {
             composition.tracks.changeEach(trackUses, [assetId](Track& track) {
                 std::erase_if(track.clips, [assetId](const auto& clip) { return clip.asset == assetId; });
             });
+            pruneReferences(composition);
         });
         std::erase_if(project.assets, [assetId](const auto& candidate) { return candidate != nullptr && candidate->id == assetId; });
     });
@@ -311,7 +312,7 @@ void Document::startParticles(Clip& clip, const particles::Dials& dials) {
     clip.particles.look = dials.look;
     for (const auto& [property, value] : std::initializer_list<std::pair<const char*, double>> {
              {"particles.many", dials.many}, {"particles.area.x", dials.area.x}, {"particles.area.y", dials.area.y}, {"particles.area.z", dials.area.z},
-             {"particles.far", dials.far}, {"particles.wide", dials.wide}, {"particles.weight", dials.weight}, {"particles.lasts", dials.lasts}, {"particles.tail", dials.tail}, {"particles.size", dials.size},
+             {"particles.far", dials.reaches}, {"particles.wide", dials.wide}, {"particles.weight", dials.weight}, {"particles.lasts", dials.lasts}, {"particles.tail", dials.tail}, {"particles.size", dials.size},
              {"particles.hollow", dials.hollow}, {"particles.swirl", dials.swirl}, {"particles.floor", dials.floor.value_or(generator_specs::noFloor)}, {"particles.bounce", dials.bounce},
              {"colour.hue", dials.colour.hue}, {"colour.saturation", dials.colour.saturation}, {"colour.brightness", dials.colour.brightness}}) { clip.properties[property] = Curve(value); }
     // As the colour they start in, until they are given another.

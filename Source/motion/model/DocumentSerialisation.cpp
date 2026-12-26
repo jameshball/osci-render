@@ -340,6 +340,7 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
         if (modulator.shape.follows == MusicFollows::steps) { item->setAttribute("steps", true); }
         if (modulator.shape.sensitivity != Modulation {}.sensitivity) { item->setAttribute("sensitivity", exactNumber(modulator.shape.sensitivity)); }
         if (modulator.shape.fall != Modulation {}.fall) { item->setAttribute("fall", exactNumber(modulator.shape.fall)); }
+        if (modulator.shape.asBefore) { item->setAttribute("asBefore", true); }
         if (modulator.shape.track != 0) { item->setAttribute("track", juce::String(modulator.shape.track)); }
     }
     for (const auto& route : state.routes) {
@@ -350,6 +351,7 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
         item->setAttribute("property", juce::String(route.property));
         item->setAttribute("amount", exactNumber(route.amount));
         item->setAttribute("mode", static_cast<int>(route.mode));
+        if (route.stops) { item->setAttribute("stops", true); }
     }
     return xml;
 }
@@ -720,6 +722,7 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         modulator.shape.sensitivity = std::clamp(item->getDoubleAttribute("sensitivity", Modulation {}.sensitivity), 0.0, 100.0);
         modulator.shape.fall = std::clamp(item->getDoubleAttribute("fall", Modulation {}.fall), .02, 10.0);
         modulator.shape.track = readId(*item, "track").value_or(0);
+        modulator.shape.asBefore = item->getBoolAttribute("asBefore");
         if (!identity.has_value() || tempoSync < 0 || tempoSync > 1 || !modulator.valid()) {
             notes.note("Modulator that isn't valid", juce::String(modulator.name));
             continue;
@@ -736,6 +739,7 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         route.amount = item->getDoubleAttribute("amount", 1);
         const auto mode = item->getIntAttribute("mode", -1);
         route.mode = static_cast<ModulationMode>(mode);
+        route.stops = item->getBoolAttribute("stops");
         if (!identity.has_value() || mode < 0 || mode > 1 || !route.valid()) {
             notes.note("Modulation that isn't valid", juce::String(route.property));
             continue;
@@ -769,6 +773,7 @@ juce::XmlElement Document::save(const Project& project) {
     xml.setAttribute("scopeTravel", exactNumber(project.scope.travelMicrosPerUnit));
     xml.setAttribute("scopeSettle", exactNumber(project.scope.settleMicros));
     if (project.scope.xyOnly) { xml.setAttribute("scopeXYOnly", true); }
+    if (project.scope.freshOrder) { xml.setAttribute("freshOrder", true); }
     xml.setAttribute("sampleRate", exactNumber(project.sampleRate));
     if (project.description.isNotEmpty()) { xml.setAttribute("description", project.description); }
     auto* exporting = xml.createNewChildElement("export");
@@ -890,6 +895,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
     project.scope.travelMicrosPerUnit = xml.getDoubleAttribute("scopeTravel", defaults.travelMicrosPerUnit);
     project.scope.settleMicros = xml.getDoubleAttribute("scopeSettle", defaults.settleMicros);
     project.scope.xyOnly = xml.getBoolAttribute("scopeXYOnly", defaults.xyOnly);
+    project.scope.freshOrder = xml.getBoolAttribute("freshOrder");
     if (!project.scope.valid()) {
         notes.note("Scope timing that isn't valid, reset");
         project.scope = defaults;
@@ -999,6 +1005,10 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
                 }
                 parts = styled::tidied(std::move(parts));
                 if (styled::valid(parts)) { asset->textSettings.parts = std::move(parts); }
+                if (asset->textSettings.validate().isNotEmpty()) {
+                    notes.note("Text whose settings aren't valid, given the usual ones", asset->name);
+                    asset->textSettings = {};
+                }
             }
         }
         const bool luaSource = asset->extension.equalsIgnoreCase(".lua");
@@ -1063,9 +1073,10 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
         }
         const auto result = decodeAsset(*asset, cancel);
         if (cancelled(cancel)) { return juce::Result::fail("Project loading cancelled."); }
+        // Another computer may be able to: it lacks FFmpeg, or a font.
         if (result.failed()) {
-            notes.note("Source that couldn't be prepared", asset->name + " (" + result.getErrorMessage().trimCharactersAtEnd(".") + ")");
-            continue;
+            keepUnprepared(*asset, result.getErrorMessage());
+            notes.note("Source that couldn't be prepared, kept drawing nothing until it can be", asset->name + " (" + result.getErrorMessage().trimCharactersAtEnd(".") + ")");
         }
         if (asset->missing) {
             const auto what = asset->audio != nullptr ? "silent" : asset->bakedData.getSize() > 0 && asset->source != nullptr && asset->source->pointFrames() != nullptr ? "drawn from the frames the project keeps" : "drawing nothing";

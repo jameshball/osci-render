@@ -154,7 +154,9 @@ private:
         if (scope.xyOnly) { return xyOnlyId; }
         if (custom) { return customId; }
         for (std::size_t index = 0; index < motion::scopeProfilePresets.size(); ++index) {
-            if (motion::scopeProfilePresets[index].profile == scope) { return static_cast<int>(index + 1); }
+            auto profile = motion::scopeProfilePresets[index].profile;
+            profile.freshOrder = scope.freshOrder;
+            if (profile == scope) { return static_cast<int>(index + 1); }
         }
         return customId;
     }
@@ -173,8 +175,9 @@ private:
             if (current.xyOnly) { processor.document.edit("Give the scope brightness", [](motion::Project& project) { project.scope.xyOnly = false; }); }
         } else if (id >= 1 && id <= static_cast<int>(motion::scopeProfilePresets.size())) {
             const auto& preset = motion::scopeProfilePresets[static_cast<std::size_t>(id - 1)];
-            if (!(preset.profile == current)) {
-                const auto profile = preset.profile;
+            auto profile = preset.profile;
+            profile.freshOrder = current.freshOrder;
+            if (!(profile == current)) {
                 processor.document.edit("Set the scope to " + juce::String(preset.name.data(), preset.name.size()).toLowerCase(), [profile](motion::Project& project) { project.scope = profile; });
             }
         }

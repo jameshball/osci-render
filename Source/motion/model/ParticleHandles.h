@@ -16,7 +16,7 @@ struct Handles {
 };
 
 namespace handle_detail {
-enum Dial : std::size_t { many, width, height, depth, far, wide, weight, lasts, tail };
+enum Dial : std::size_t { many, width, height, depth, reaches, wide, weight, lasts, tail };
 inline Vec3 thrown(double angle, double length) { return {length * std::sin(angle), length * std::cos(angle), 0}; }
 inline double half(double wide) { return wide / 2 * std::numbers::pi / 180; }
 // Off to one side, so it can be told from the middle one.
@@ -24,7 +24,7 @@ inline double typical(double wide) { return std::clamp(half(wide), .2, .62); }
 // Where a typical one is after `share` of its life.
 inline Vec3 along(std::span<const double> values, double weightNow, Vec3 down, double share) {
     const auto life = std::max(.02, values[lasts]);
-    return Flight::fly({}, thrown(typical(values[wide]), speedFor(values[far], weightNow, life)), down, pullOf(weightNow), std::max(1.0e-3, airOf(weightNow)), life * share);
+    return Flight::fly({}, thrown(typical(values[wide]), speedFor(values[reaches], weightNow, life)), down, pullOf(weightNow), std::max(1.0e-3, airOf(weightNow)), life * share);
 }
 // How far one falls in its first second, in its area.
 inline double fallen(std::span<const double> values, double weightNow) {
@@ -51,7 +51,7 @@ inline Handles handlesFor(const ParticleChoice& choice, std::span<const double> 
         }
         return made;
     }
-    const auto reach = values[far], angle = half(values[wide]);
+    const auto reach = values[reaches], angle = half(values[wide]);
     std::vector<Vec3> fan;
     const auto round = angle >= std::numbers::pi - 1.0e-6;
     if (!round) { fan.push_back({}); }
@@ -61,7 +61,7 @@ inline Handles handlesFor(const ParticleChoice& choice, std::span<const double> 
     for (int step = 0; step <= 40; ++step) { made.path.push_back(along(values, values[weight], down, step / 40.0)); }
     point(made.path.back(), weight);
     point(thrown(angle, reach), wide);
-    point(thrown(0, reach), far);
+    point(thrown(0, reach), reaches);
     return made;
 }
 
@@ -72,7 +72,7 @@ inline std::vector<double> dragTo(const ParticleChoice& choice, std::size_t para
     switch (parameter) {
         case width: values[width] = 2 * std::abs(to.x); break;
         case height: values[height] = 2 * std::abs(to.y); break;
-        case far: values[far] = values[wide] >= 300 ? std::hypot(to.x, to.y) : std::max(0.0, to.y); break;
+        case reaches: values[reaches] = values[wide] >= 300 ? std::hypot(to.x, to.y) : std::max(0.0, to.y); break;
         case wide: values[wide] = std::round(std::abs(std::atan2(to.x, to.y)) * 360 / std::numbers::pi); break;
         case weight: {
             // Whichever puts its end nearest: there is no way back from a path.

@@ -299,7 +299,14 @@ Project Document::finished(Project view) const {
     return whole;
 }
 
+void Document::asOneStep(const std::function<void()>& edits) {
+    const juce::ScopedValueSetter<bool> grouping(oneStep, true), started(stepStarted, false);
+    edits();
+}
+
 void Document::record(const juce::String& label, Project view, bool joinPrevious) {
+    joinPrevious = joinPrevious || (oneStep && stepStarted);
+    stepStarted = true;
     if (!joinPrevious) {
         undo.beginNewTransaction(label);
         if (onUndoStep) { onUndoStep(); }
@@ -359,6 +366,7 @@ bool Document::tryEditCoalesced(juce::String label, const juce::String& control,
     const auto now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
     // Joins only while the newest undo step is still this control's: a
     // parameter changed since (it shares the undo manager) has its own.
+    if (held.has_value() && held->isEmpty()) { held = control; }
     const auto holding = held.has_value() && control == *held;
     const bool joins = control.isNotEmpty() && control == coalescingControl && revision() == coalescingRevision && (holding || now - coalescingTime < 1.0) && undo.getUndoDescription() == label;
     auto after = project();
@@ -480,7 +488,7 @@ static void keepBeats(Project& next, const Tempo& before, const Tempo& after, bo
     };
     next.duration = remap(next.duration);
     if (next.hasLoop()) { next.loopStart = remap(next.loopStart); next.loopEnd = remap(next.loopEnd); }
-    for (auto& marker : next.markers) { marker.time = std::min(remap(marker.time), next.duration); }
+    for (auto& marker : next.markers) { marker.time = remap(marker.time); }
     for (auto& cut : next.cameraCuts) {
         const auto end = remap(cut.end());
         cut.start = remap(cut.start);
@@ -591,7 +599,7 @@ juce::Result Document::setTempoFromAudio(Id clipId, double bpm, double downbeat,
     if (shift > 0.005 && bar - shift > 0.005) {
         moved = bar - shift;
         timing.moveTo(timing.start + moved);
-        if (!clip.setTiming(timing, tempo) || !track->canPlace(clip, clip.id, tempo)) {
+        if (!clip.setTiming(timing, tempo) || !track->canChange(clip, tempo)) {
             return juce::Result::fail("There is no room to move the audio onto the bar grid.");
         }
         *changeClip(next, clipId) = clip;

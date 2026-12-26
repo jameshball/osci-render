@@ -27,15 +27,15 @@ int main() {
     check(!motion::FrameTiming::create(std::vector<std::uint32_t>(25, 3600000)), "Total duration limit enforced");
     const auto fractional = motion::FrameTiming::create({2010, 100});
     check(fractional.timing->frameIndex(2.01) == 1, "Millisecond boundary must not round into preceding frame");
-    check(fractional.timing->frameIndex(std::nextafter(2.01, 0.0)) == 0, "Immediately before a millisecond boundary remains previous frame");
+    check(fractional.timing->frameIndex(2.01 - 1.0e-7) == 0 && fractional.timing->frameIndex(std::nextafter(2.01, 0.0)) == 1, "Before a millisecond boundary remains previous frame, and a rounding error short of it is the next");
     check(fractional.timing->frameIndex(std::nextafter(2.01, 3.0)) == 1, "Immediately after a millisecond boundary remains next frame");
     const auto highResolution = motion::FrameTiming::createFromEndSeconds({0.000125, 0.001, 0.001125});
     check(static_cast<bool>(highResolution), "Submillisecond cumulative frame boundaries prepare without quantisation");
     check(nearby(highResolution.timing->frameStart(1), 0.000125) && nearby(highResolution.timing->frameEnd(1), 0.001)
         && nearby(highResolution.timing->duration(), 0.001125), "Precise cumulative boundaries remain exact for frame lookup");
-    check(highResolution.timing->frameIndex(std::nextafter(0.000125, 0.0)) == 0
+    check(highResolution.timing->frameIndex(0.000125 - 1.0e-7) == 0
         && highResolution.timing->frameIndex(0.000125) == 1
-        && highResolution.timing->frameIndex(std::nextafter(0.001, 0.0)) == 1
+        && highResolution.timing->frameIndex(0.001 - 1.0e-7) == 1
         && highResolution.timing->frameIndex(0.001) == 2,
         "High-resolution boundaries retain half-open frame ownership");
     check(!motion::FrameTiming::createFromEndSeconds({0.001, 0.001}).timing

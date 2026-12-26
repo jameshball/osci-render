@@ -246,9 +246,13 @@ public:
             return true;
         }
         if (command && styleKey(key)) { return true; }
-        // Other shortcuts would act on the timeline behind the editor.
+        // With a field in use rather than the words, undo is still the words'.
         const auto letter = osci::shortcutKey(key);
-        return command && letter != 'S' && letter != 'Z' && letter != 'C' && letter != 'V' && letter != 'X' && letter != 'A';
+        if (command && (letter == 'Z' || letter == 'Y')) {
+            if (letter == 'Y' || key.getModifiers().isShiftDown()) { text.redoEdit(); } else { text.undoEdit(); }
+            return true;
+        }
+        return motion::style::sceneEditor::keeps(key);
     }
 
 private:
@@ -361,18 +365,18 @@ private:
         tracking.setValue(std::abs(settings.tracking) < 1.0e-9 ? 0.0 : settings.tracking);
         showStatus();
     }
+    bool tooLong(int letters) const { return !text.findAside && letters > motion::TextSettings::mostLetters; }
     void showStatus() {
         const auto length = text.getTotalNumChars();
-        const auto message = length > 16384 ? juce::String("Maximum 16,384 characters") : error;
+        const auto message = tooLong(length) ? juce::String("Maximum 16,384 characters") : error;
         const auto count = chosen().isEmpty() ? juce::String() : juce::String(chosen().getLength()) + " of ";
         status.setColour(juce::Label::textColourId, message.isNotEmpty() ? osci::Colours::danger() : osci::Colours::textMuted());
         status.setText(message.isNotEmpty() ? message : count + juce::String(length) + (length == 1 ? " character" : " characters"), juce::dontSendNotification);
     }
     void changed(bool notify = true) {
         const auto content = text.getText();
-        const auto tooLong = content.length() > 16384;
         // A new text is in the project already: Done keeps whatever is there.
-        doneButton.setEnabled(content.trim().isNotEmpty() && !tooLong && (creating || content != original || currentSettings() != originalSettings));
+        doneButton.setEnabled(content.trim().isNotEmpty() && !tooLong(content.length()) && (creating || content != original || currentSettings() != originalSettings));
         if (notify) { error.clear(); }
         refreshControls();
         if (notify) {

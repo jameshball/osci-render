@@ -112,6 +112,8 @@ private:
         // script's sliders, a light's colour), so it comes first, above the
         // clip's timing.
         bool first = false;
+        // Whether it does anything as the clip is now (Particles' own rows).
+        bool applies = true;
         std::vector<std::unique_ptr<Field>> fields;
         std::unique_ptr<Swatch> swatch;
         // Position: one spatial path; Rotation: quaternion orientation.

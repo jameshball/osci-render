@@ -182,7 +182,10 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
     sensitivity.setup(content, "Sensitivity", "Hit sensitivity", motion::ui::sensitivitySpec);
     fall.setup(content, "Fall", "Hit fall", motion::ui::fallSpec);
     bind(sensitivity, [](auto& modulator, double value) { modulator.shape.sensitivity = value; });
-    bind(fall, [](auto& modulator, double value) { modulator.shape.fall = value; });
+    bind(fall, [](auto& modulator, double value) {
+        modulator.shape.fall = value;
+        modulator.shape.asBefore = false;
+    });
     band.setTooltip("Which part of the soundtrack it follows: all of it, the bass (kick, bass line), the mids (vocals, snare) or the highs (hi-hats, cymbals)");
     band.onChange = [this](int index) { reshape([index](auto& modulator) { modulator.shape.band = static_cast<motion::ModulationBand>(index); }); };
     content.addAndMakeVisible(band);
@@ -253,7 +256,19 @@ void MotionModulatorLibrary::refresh() {
     phase.setVisible(oscillator && showMore);
     seed.setVisible(noise && showMore);
     // With one song there's nothing to choose between.
-    const auto tracks = soundtrack ? motion::audioTracks(project) : decltype(listed)();
+    auto tracks = soundtrack ? motion::audioTracks(project) : decltype(listed)();
+    // One it listens to that has nothing on it now, or is outside the
+    // composition being edited, is still what it listens to.
+    const auto listensAt = soundtrack ? modulator->shape.track : motion::Id(0);
+    if (listensAt != 0 && std::none_of(tracks.begin(), tracks.end(), [listensAt](const auto& item) { return item.first == listensAt; })) {
+        std::string found = "A missing track";
+        motion::forEachComposition(processor.document.mainProject(), [&](const auto& composition) {
+            for (const auto& track : composition.tracks) {
+                if (track.id == listensAt) { found = track.name + (track.clips.empty() ? " (empty)" : " (outside this composition)"); }
+            }
+        });
+        tracks.emplace_back(listensAt, found);
+    }
     const auto choice = soundtrack && (tracks.size() > 1 || modulator->shape.track != 0);
     listensTitle.setVisible(choice);
     listensTo.setVisible(choice);

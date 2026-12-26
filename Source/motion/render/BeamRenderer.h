@@ -10,9 +10,11 @@
 #include <span>
 
 namespace motion {
-// Beam cycles are latched plans. Each cycle is a pure function of its index,
-// the sample rate, the composition snapshot and the latched timeline time, so
-// random access, live playback and offline export produce identical samples.
+// Beam cycles are latched plans. What each draws, and how brightly, is a pure
+// function of its index, the sample rate, the composition snapshot and the
+// latched timeline time. The order it draws things in isn't quite: a cycle that
+// follows on from the last keeps its order, so that things moving don't flicker
+// (see keepOrder), where one looked at by itself takes the shortest way round.
 //
 // Within a cycle every visible layer is drawn once. Samples are apportioned by
 // projected path length, so every layer keeps the same brightness per unit
@@ -307,7 +309,7 @@ private:
         if (!(share > 0)) { return std::nullopt; }
         const auto* source = clip.resolveSource(liveFrames);
         if (source == nullptr || source->frameCount() == 0) { return std::nullopt; }
-        const auto frame = source->frameIndex(clip.localTime(time));
+        const auto frame = source->frameIndex(clip.sourceTime(time));
         const auto [drawing, shown] = shownDrawing(composition, baked, clip, *source, frame);
         // Wholly hidden behind meshes.
         if (drawing != nullptr && drawing->empty()) { return std::nullopt; }
@@ -326,6 +328,9 @@ private:
         const auto* baked = composition.hiddenLines != nullptr ? composition.hiddenLines->readFrame(time) : nullptr;
         for (const auto& clip : composition.clips) {
             if (layerCount == maximumLayers) { break; }
+            // The next frame has it turning into this; until then the last of
+            // what it turns from is drawn.
+            if (clip.blendsIn && baked != nullptr && clip.start > composition.hiddenLines->timeOf(composition.hiddenLines->frameOf(time)) + 1.0e-9) { continue; }
             const auto shown = visible(composition, baked, clip, time, liveFrames);
             if (!shown.has_value()) { continue; }
             const auto* frames = shown->source->pointFrames();
@@ -448,6 +453,22 @@ private:
         // length and flash.
         for (std::size_t i = 0; i < layerCount; ++i) {
             if (items[i].yields && items[i].coarse < floors[i]) { floors[i] = items[i].coarse; }
+        }
+        // Thousands of sparks have more ends than a cycle has samples. They keep
+        // to their own part of it, as many of them drawn as fit, rather than
+        // starve what is beside them and be dimmed to match it. More of the beam
+        // for more of them helps only while they fit: past that they ask for
+        // less, down to an ordinary object's part.
+        for (std::size_t i = 0; i < layerCount; ++i) {
+            if (items[i].clip == nullptr || items[i].clip->particles == nullptr || items[i].world || items[i].coarse <= total) { continue; }
+            items[i].share = std::max(std::min(items[i].share, 1.0), items[i].share * static_cast<double>(total) / static_cast<double>(items[i].coarse));
+        }
+        double weighed = 0;
+        for (std::size_t i = 0; i < layerCount; ++i) { weighed += items[i].length * items[i].share; }
+        for (std::size_t i = 0; i < layerCount && weighed > 0; ++i) {
+            if (items[i].clip == nullptr || items[i].clip->particles == nullptr || items[i].world) { continue; }
+            const auto fair = static_cast<std::int64_t>(static_cast<double>(total) * items[i].length * items[i].share / weighed);
+            if (floors[i] > fair) { floors[i] = std::max<std::int64_t>(3, std::min(items[i].coarse, fair)); }
         }
         // The jumps between layers in travel order: the order stays as it
         // is while floors ease, and only the last layers drop, so each is
@@ -668,7 +689,7 @@ private:
     // are nearest. False when this doesn't follow on from it.
     bool keepOrder(const PreparedComposition& composition) {
         const auto since = planTime - visitedTime;
-        if (visitedCount < 2 || visitedComposition != composition.publicationRevision || visitedClips != composition.clips.data() || !(since > 0 && since < .1)) { return false; }
+        if (composition.scope.freshOrder || visitedCount < 2 || visitedComposition != composition.publicationRevision || visitedClips != composition.clips.data() || !(std::abs(since) < .1)) { return false; }
         auto& items = *layers;
         reversedFlags.fill(false);
         std::size_t placed = 0;

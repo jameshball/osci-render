@@ -44,6 +44,8 @@ struct TimedText {
     bool operator==(const TimedText&) const = default;
 
     static constexpr std::size_t mostLines = 5000;
+    // The most letters in one: far more is a file that lost its line endings.
+    static constexpr int longestLine = 2000;
     // The least time a line shows for.
     static constexpr double shortest = 0.05;
 

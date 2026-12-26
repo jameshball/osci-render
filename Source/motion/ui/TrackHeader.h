@@ -59,7 +59,7 @@ public:
         name.setName("Track name " + juce::String(id));
         disclosure.setName(group ? "Fold group " + juce::String(id) : "Key lanes " + juce::String(id));
         disclosure.setTitle(group ? "Fold " + label : "Key lanes of " + label);
-        disclosure.setTooltip(group ? juce::String() : "Show or hide key lanes");
+        disclosure.setTooltip(group ? juce::String() : "Show or hide lanes");
         name.setFont(group ? motion::style::title() : motion::style::body());
         if (!name.isBeingEdited()) { name.setText(juce::String(track.name), juce::dontSendNotification); }
         // A long name is cut short in the header; its tooltip says it whole,

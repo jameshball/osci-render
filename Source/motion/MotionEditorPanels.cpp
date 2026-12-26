@@ -1,4 +1,5 @@
 #include "MotionEditor.h"
+#include "import/TimedTextFiles.h"
 #include "ui/TextSourceEditor.h"
 #include "ui/CanvasSizeEditor.h"
 #include "ui/MarkerPanel.h"
@@ -147,7 +148,7 @@ void MotionEditor::setUpScene() {
         if (asset == nullptr) { return; }
         if (motion::ui::isDrawing(*asset)) {
             showDrawingEditor(asset->id);
-        } else if (asset->extension.equalsIgnoreCase(".txt") || asset->extension.equalsIgnoreCase(".lua") || asset->lyrics != nullptr) {
+        } else if (asset->extension.equalsIgnoreCase(".txt") || asset->extension.equalsIgnoreCase(".lua") || asset->extension == motion::timedtext::extension) {
             assetLibrary.onBake(asset->id);
         }
     };
@@ -215,7 +216,6 @@ void MotionEditor::setUpLibrary() {
     };
     // Double-clicking an effect adds it to what Properties shows.
     effectLibrary.onInsert = [this](const std::string& type) { effectStack.addEffect(type); };
-    effectStack.onNotice = [this](const juce::String& text) { statusBar.show(text, MotionStatusBar::Kind::notice); };
     propertyInspector.acceptsEffects = [this] { return effectStack.acceptsEffects(); };
     propertyInspector.onEffectDropped = [this](const std::string& type) { effectStack.addEffect(type); };
     propertyInspector.onEffectHover = [this](bool hover) { effectStack.setDropHover(hover); };
@@ -223,6 +223,7 @@ void MotionEditor::setUpLibrary() {
     assetLibrary.onSearchEverywhere = [this](const juce::String& query) { openSearch(query); };
     importButton.onClick = [this] { showAddSourceMenu(); };
     assetLibrary.onReplace = [this](motion::Id id) { replaceSourceFile(id); };
+    assetLibrary.onPrepare = [this](motion::Id id) { prepareVideos(id); };
     assetLibrary.onEditDrawing = [this](motion::Id id) { showDrawingEditor(id); };
     assetLibrary.onRemoveComposition = [this](motion::Id id) {
         const auto& definitions = processor.document.mainProject().definitions;
@@ -287,7 +288,10 @@ void MotionEditor::setUpLibrary() {
             if (assetLibrary.onSelectUses) { assetLibrary.onSelectUses(id); }
             return;
         }
-        if (!found->extension.equalsIgnoreCase(".lua") && !found->extension.equalsIgnoreCase(".txt") && found->lyrics == nullptr) { return; }
+        if (!found->extension.equalsIgnoreCase(".lua") && !found->extension.equalsIgnoreCase(".txt") && found->extension != motion::timedtext::extension) { return; }
+        // One queued behind the editor would open as it is now, and undo what
+        // the editor is about to change.
+        if (sceneEditorOpen()) { return; }
         preparationRequests.push_back({{}, processor.position.load(), processor.document.generation(), found});
         showNextPreparationSettings();
     };
@@ -637,16 +641,18 @@ void MotionEditor::setUpTimeline() {
     previewDivider.onReset = [this] { glideFraction(previewFraction, 0.5); };
     timeline.onOpenSource = [this](motion::Id id) { composition.onOpenSource(id); };
     timeline.onOpenLine = [this](motion::Id clip, std::size_t line) {
-        composition.onOpenSource(clip);
         const auto& project = processor.document.project();
         const auto* found = motion::findClip(project, clip);
         const auto asset = found != nullptr ? motion::findAsset(project.assets, found->asset) : nullptr;
-        auto* editor = dynamic_cast<MotionTextSourceEditor*>(sceneEditor.get());
-        if (editor == nullptr || asset == nullptr || asset->lyrics == nullptr) { return; }
-        // A line can be several rows of the text.
-        int row = 0;
-        for (std::size_t before = 0; before < std::min(line, asset->lyrics->lines.size()); ++before) { row += 1 + asset->lyrics->lines[before].text.retainCharacters("\n").length(); }
-        editor->showRow(row);
+        if (asset == nullptr || asset->lyrics == nullptr || line >= asset->lyrics->lines.size()) { return; }
+        // Being edited already: only the caret goes there.
+        const auto editing = [this, &asset] { return !newTextOpen && sceneEditorAs<MotionTextSourceEditor>() != nullptr && textRequest.replacement != nullptr && textRequest.replacement->id == asset->id; };
+        const auto start = asset->lyrics->lines[line].start;
+        if (!editing()) { composition.onOpenSource(clip); }
+        auto* editor = sceneEditorAs<MotionTextSourceEditor>();
+        if (editor == nullptr || !editing()) { return; }
+        const auto row = motion::timedtext::rowStarting(editor->currentText(), start);
+        if (row.has_value()) { editor->showRow(*row); }
     };
     timeline.onEditTempo = [this](double beat, double bpm, std::optional<double> replacing) {
         const auto& changes = processor.document.project().tempoChanges;
@@ -742,6 +748,9 @@ void MotionEditor::setUpGraph() {
     keyPanel.onTime = [this](double time) { curveEditor.setActiveKeyTime(time); };
     keyPanel.onValue = [this](double value) { curveEditor.setActiveKeyValue(value); };
     keyPanel.onInterpolation = [this](motion::Interpolation interpolation) { curveEditor.setSelectedInterpolation(interpolation); };
+    keyPanel.onBegin = [this] { processor.document.beginHeld({}); };
+    keyPanel.onEnd = [this] { processor.document.endHeld(); };
+    keyPanel.onCancel = [this] { processor.document.cancelHeld(); };
     keyPanel.onShape = [this](motion::Interpolation shape, const char* setting, const std::function<void(motion::Keyframe&)>& change) { curveEditor.shapeSelected(shape, setting, change); };
     keyPanel.onEase = [this] { curveEditor.easeSelected(true, true); };
     curveEditor.onSelectionChanged = [this] { refreshKeyPanel(); };

@@ -133,6 +133,7 @@ private:
         }
         void want(std::size_t frame) override { wanted.store(frame); }
         bool failed() const override { return false; }
+        std::string whyFailed() const override { return {}; }
         std::atomic<std::size_t> made, wanted {0};
         const std::size_t stride;
     };
@@ -207,6 +208,50 @@ public:
             const auto* again = loaded.project().assets.front()->source->pointFrames();
             expect(again != nullptr && again->isStreamed() && again->frame(700) != nullptr);
         }
+
+        beginTest("A frame its file lost is made again, and the file can go while it plays");
+        const auto file = motion::VideoLines::folder().getChildFile(asset.bakeKey + ".lines");
+        const auto right = [&](int frame) {
+            const auto* points = streamed->frame(static_cast<std::size_t>(frame));
+            if (points == nullptr) { return false; }
+            const auto* same = whole.source->frame(static_cast<std::size_t>(frame));
+            for (std::size_t index = 0; index < 4096; ++index) { if (std::abs(points[index].x - same[index].x) > .001f || std::abs(points[index].y - same[index].y) > .001f) { return false; } }
+            return true;
+        };
+        expect(file.existsAsFile() && right(700) && right(5));
+        {
+            juce::FileInputStream table(file);
+            table.setPosition(36 + 700 * 12);
+            const auto offset = table.readInt64();
+            juce::FileOutputStream spoil(file);
+            expect(offset > 0 && spoil.setPosition(offset) && spoil.writeRepeatedByte(0x55, 64));
+        }
+        expect(right(700), "spoilt, it is traced again");
+#if !JUCE_WINDOWS
+        expect(file.deleteFile() && right(20) && right(1100), "gone, what was made is still there");
+#endif
+
+        beginTest("Where it can't be decoded, the video and its clip are kept until it can");
+        const auto saved = document.save();
+        const auto key = asset.bakeKey;
+        asset.source.reset();
+        project = {};
+        document.reset({});
+        loaded.reset({});
+        file.deleteFile();
+        motion::VideoSourcePreparer::usualDecoder() = juce::File();
+        motion::LoadNotes said;
+        expect(loaded.load(saved, &said).wasOk() && !said.empty());
+        expect(loaded.project().assets.size() == 1 && loaded.project().assets.front()->unprepared.contains("FFmpeg") && loaded.project().assets.front()->bakeKey == key);
+        expect(loaded.project().tracks.size() == 1 && loaded.project().tracks[0].clips.size() == 1, "its clip too");
+        const auto kept = loaded.save();
+        motion::VideoSourcePreparer::usualDecoder() = decoder;
+        motion::LoadNotes none;
+        expect(document.load(kept, &none).wasOk() && none.empty(), none.lines().joinIntoString("; "));
+        const auto* back = document.project().assets.front()->source->pointFrames();
+        expect(back != nullptr && back->isStreamed() && back->frame(700) != nullptr && document.project().assets.front()->unprepared.isEmpty());
+        document.reset({});
+        file.deleteFile();
     }
 };
 static MotionVideoLinesTest motionVideoLinesTest;

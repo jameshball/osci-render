@@ -15,6 +15,9 @@ enum class Look { dot, glitter, snowflake, circle, ripple, clip };
 inline constexpr std::array<const char*, 6> lookNames {"dot", "glitter", "snowflake", "circle", "ripple", "clip"};
 }
 
+// The most clips of particles one can come out of, each out of the next.
+namespace particles { inline constexpr int deepest = 16; }
+
 // What a clip of particles has beside its numbers.
 struct ParticleChoice {
     particles::Way way = particles::Way::burst;

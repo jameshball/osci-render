@@ -28,7 +28,7 @@ struct LyricPlan {
 // `in` and `out`: how long a line takes to come and to go, as set at a time.
 inline LyricPlan planLyrics(const std::vector<LyricPicture>& pictures, LineChange change, const std::function<double(double)>& in, const std::function<double(double)>& out) {
     // Lines nearer than this turn straight into each other.
-    constexpr auto near = .25;
+    constexpr auto soon = .25;
     constexpr auto least = 1.0e-3;
     LyricPlan plan;
     const auto count = pictures.size();
@@ -37,7 +37,7 @@ inline LyricPlan planLyrics(const std::vector<LyricPicture>& pictures, LineChang
     for (std::size_t index = 1; index < count; ++index) {
         const auto& last = pictures[index - 1];
         const auto& next = pictures[index];
-        if (next.start - last.end >= near) { continue; }
+        if (next.start - last.end >= soon) { continue; }
         // A line that stays while another joins or leaves it isn't drawn again.
         const auto stays = std::any_of(last.lines.begin(), last.lines.end(), [&next](auto line) { return std::find(next.lines.begin(), next.lines.end(), line) != next.lines.end(); });
         before[index] = stays ? Meets::cuts : Meets::turns;

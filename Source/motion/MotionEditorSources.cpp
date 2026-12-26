@@ -187,6 +187,16 @@ void MotionEditor::openProject(const juce::File& chosen) {
     });
 }
 
+void MotionEditor::prepareVideos(motion::Id only) {
+    for (const auto& asset : processor.document.project().assets) {
+        if (asset->unprepared.isEmpty() || !osci::files::isVideo(asset->extension) || (only != 0 && asset->id != only)) { continue; }
+        SourceRequest request {{}, processor.position.load(), processor.document.generation(), asset};
+        request.undoName = "Prepare video";
+        preparationRequests.push_back(std::move(request));
+    }
+    showNextPreparationSettings();
+}
+
 void MotionEditor::resetToDefault() {
     const juce::Component::SafePointer<MotionEditor> owner(this);
     afterDiscarding("Start a new project", [owner] {
@@ -289,7 +299,8 @@ void MotionEditor::loadProject(const juce::File& file, bool example) {
                 juce::String message = "Some of it couldn't be used as it was:\n";
                 for (const auto& line : notes.lines()) { message << juce::String(juce::CharPointer_UTF8("\xe2\x80\xa2 ")) << line << "\n"; }
                 message << "\nSaving keeps the project as it opened now.";
-                motion::ui::MessageSheet::show(*owner, "Opened, with some changes", message, "OK", {}, file.getFileName());
+                // Videos wait only for FFmpeg, usually: it is fetched if so.
+                motion::ui::MessageSheet::show(*owner, "Opened, with some changes", message, "OK", [owner] { if (owner != nullptr) { owner->prepareVideos(); } }, file.getFileName());
             }
         });
     });
@@ -869,17 +880,22 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             const auto target = std::find_if(tracks.begin(), tracks.end(), [&](const auto& item) { return item.id == request.track; });
             const auto onTrack = request.track != 0 && target != tracks.end() && !target->locked && target->kind == track.kind && target->canPlace(clip, 0, document.project().tempo());
             const auto trackId = onTrack ? request.track : 0;
-            document.edit(asset->audio != nullptr ? "Import audio" : "Import source", [&](motion::Project& project) {
-                project.assets.push_back(asset);
-                auto* existing = trackId != 0 ? project.tracks.changeById(trackId) : nullptr;
-                if (existing != nullptr) { existing->insert(clip, project.tempo()); } else { project.tracks.push_back(track); }
-                project.duration = std::max(project.duration, clip.timing(project.tempo()).end());
+            const auto bursting = asset->audio != nullptr && motion::findClip(document.project(), request.bursts) != nullptr;
+            auto burst = juce::Result::ok();
+            document.asOneStep([&] {
+                document.edit(asset->audio != nullptr ? "Import audio" : "Import source", [&](motion::Project& project) {
+                    project.assets.push_back(asset);
+                    auto* existing = trackId != 0 ? project.tracks.changeById(trackId) : nullptr;
+                    if (existing != nullptr) { existing->insert(clip, project.tempo()); } else { project.tracks.push_back(track); }
+                    project.duration = std::max(project.duration, clip.timing(project.tempo()).end());
+                });
+                if (bursting) { burst = motion::ui::burstWithMusic(document, request.bursts, 0); }
             });
+            if (burst.failed()) { owner->statusBar.show(burst.getErrorMessage()); }
             owner->assetLibrary.refresh();
             owner->assetLibrary.selectAsset(asset->id);
             owner->select(clip.id);
-            if (asset->audio != nullptr && motion::findClip(document.project(), request.bursts) != nullptr) {
-                motion::ui::burstWithMusic(document, request.bursts, 0);
+            if (bursting) {
                 owner->select(request.bursts);
             }
             if (asset->audio != nullptr) { owner->offerTempoFrom(clip.id, asset->audio); }
@@ -1320,7 +1336,7 @@ void MotionEditor::previewText() {
     asset->data.reset();
     asset->data.append(text.toRawUTF8(), text.getNumBytesAsUTF8());
     asset->textSettings.animation = motion::TextSettings::Animation::none;
-    if (text.trim().isEmpty() || text.length() > 16384 || motion::decodeAsset(*asset).failed()) {
+    if (text.trim().isEmpty() || (asset->lyrics == nullptr && text.length() > motion::TextSettings::mostLetters) || motion::decodeAsset(*asset).failed()) {
         processor.prepareComposition(processor.document.project());
         return;
     }
@@ -1400,7 +1416,7 @@ void MotionEditor::updateNewText() {
         editor->repaint();
         return;
     }
-    if (text.trim().isEmpty() || text.length() > 16384) {
+    if (text.trim().isEmpty() || text.length() > motion::TextSettings::mostLetters) {
         return;
     }
     const auto stem = nameForText(text);

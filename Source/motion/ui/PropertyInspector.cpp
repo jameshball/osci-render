@@ -790,9 +790,7 @@ bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, 
     }
     {
         const auto* generator = targetGenerator();
-        const auto& song = processor.document.project();
-        const auto silent = generator != nullptr && generator->category == motion::GeneratorCategory::music && song.definitions.empty()
-            && std::none_of(song.tracks.begin(), song.tracks.end(), [](const auto& track) { return track.kind == motion::TrackKind::audio && !track.clips.empty(); });
+        const auto silent = generator != nullptr && generator->category == motion::GeneratorCategory::music && !motion::hasSound(processor.document.project());
         if (noSong.isVisible() != silent) {
             noSong.setVisible(silent);
             changed = true;
@@ -981,12 +979,7 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
             const auto asset = other.id != target && other.composition == 0 ? motion::findAsset(project.assets, other.asset) : nullptr;
             const auto* generator = asset != nullptr ? motion::generatorOf(*asset) : nullptr;
             if (generator == nullptr || generator->category != motion::GeneratorCategory::particles) { continue; }
-            auto next = other.particles.from;
-            for (int deep = 0; next != 0 && next != target && deep < 16; ++deep) {
-                const auto* source = motion::findClip(project, next);
-                next = source != nullptr ? source->particles.from : 0;
-            }
-            if (next == target) { continue; }
+            if (motion::comesOutOf(project, other.id, target)) { continue; }
             others.push_back(other.id);
             names.add(juce::String(other.name));
         }
@@ -1049,17 +1042,16 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
         } else if (group == "Size") {
             shown = chosen.look != Look::dot;
         } else if (group == "Hollow") {
-            shown = open && !still && !area;
+            shown = !still && !area;
         } else if (group == "Swirl") {
-            shown = open && !still;
+            shown = !still;
         } else if (group == "Floor") {
-            shown = open && !still && chosen.way != Way::fall;
+            shown = !still && chosen.way != Way::fall;
         } else if (group == "Bounce") {
-            shown = open && !still && floored && chosen.way != Way::fall;
-        } else if (group == "Ends as") {
-            shown = open;
+            shown = !still && floored && chosen.way != Way::fall;
         }
-        show(*row, shown);
+        row->applies = shown;
+        show(*row, shown && (open || !isAdvanced(*row)));
     }
     return changed;
 }
@@ -1297,7 +1289,7 @@ std::vector<MotionPropertyInspector::SearchableRow> MotionPropertyInspector::sea
         if (waits.has_value()) { made.unavailable = juce::String(waits->data(), waits->size()); }
         for (const auto& field : row->fields) { made.labels.addIfNotAlreadyThere(juce::String(field->spec.label.data(), field->spec.label.size())); }
         // Folded under Advanced, or there only while in use.
-        if (row->isVisible() || made.advanced) { found.push_back(std::move(made)); }
+        if (row->isVisible() || (made.advanced && row->applies)) { found.push_back(std::move(made)); }
     }
     return found;
 }

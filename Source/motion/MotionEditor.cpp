@@ -1091,12 +1091,20 @@ void MotionEditor::refreshInspector() {
     compositionSettings.setShown(selection == 0);
     compositionSettings.refresh();
     inspectorLead.resized();
-    // A camera's rig leads its Properties where a clip's timing would.
+    // A blend chosen on the timeline: how one clip becomes the next.
+    const auto blend = selection == 0 ? timeline.selectedBlend() : std::nullopt;
+    const auto* blendTrack = blend.has_value() ? motion::findClipTrack(processor.document.project(), blend->to) : nullptr;
+    const auto pictures = blendTrack != nullptr && blendTrack->kind == motion::TrackKind::visual;
+    blendPanel.setClip(pictures ? blend->to : 0);
+    // A camera's rig leads its Properties where a clip's timing would. Set
+    // once: a panel taken out and put back loses the keyboard.
     const auto camera = selectionIsCamera();
     cameraRig.setCamera(camera ? selection : 0);
     const auto scopeSelected = selection != 0 && selection == processor.document.project().beam.id;
     if (camera) {
         propertyInspector.setLead(&cameraRig, [this] { return cameraRig.preferredHeight(); });
+    } else if (blendTrack != nullptr) {
+        propertyInspector.setLead(pictures ? &blendPanel : nullptr, [this] { return blendPanel.preferredHeight(); });
     } else if (scopeSelected) {
         propertyInspector.setLead(nullptr, {});
     } else {
@@ -1105,6 +1113,8 @@ void MotionEditor::refreshInspector() {
     // The Scope has no effects; its fixed options follow its rows instead.
     if (scopeSelected) {
         propertyInspector.setTrail(&scopePanel, [this] { return scopePanel.preferredHeight(); }, {}, true);
+    } else if (blendTrack != nullptr) {
+        propertyInspector.setTrail(nullptr, {});
     } else if (selection == 0) {
         // The composition's effects, then the project's description.
         if (effectStack.getParentComponent() != &compositionTrail) { compositionTrail.addChildComponent(effectStack); }
@@ -1130,16 +1140,9 @@ void MotionEditor::refreshInspector() {
     } else if (editable && (target->kind == motion::TargetKind::clip || target->kind == motion::TargetKind::group)) {
         owner = selection;
     }
-    // A blend chosen on the timeline: how one clip becomes the next.
-    const auto blend = selection == 0 ? timeline.selectedBlend() : std::nullopt;
-    const auto* blendTrack = blend.has_value() ? motion::findClipTrack(project, blend->to) : nullptr;
-    const auto pictures = blendTrack != nullptr && blendTrack->kind == motion::TrackKind::visual;
-    blendPanel.setClip(pictures ? blend->to : 0);
     if (blendTrack != nullptr) {
         heading = std::pair<juce::String, juce::String>(juce::String(motion::findClip(project, blend->from)->name) + " into " + juce::String(motion::findClip(project, blend->to)->name), pictures ? "Blend" : "Crossfade");
         owner.reset();
-        propertyInspector.setLead(pictures ? &blendPanel : nullptr, [this] { return blendPanel.preferredHeight(); });
-        propertyInspector.setTrail(nullptr, {});
     }
     propertyInspector.setHeading(heading);
     propertyInspector.setTarget(editable ? selection : 0);

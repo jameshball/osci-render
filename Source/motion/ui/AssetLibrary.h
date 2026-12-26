@@ -23,7 +23,7 @@ public:
     // A notice (something done) or a problem, for the status bar.
     std::function<void(const juce::String&, bool problem)> onMessage;
 
-    std::function<void(motion::Id)> onInsert, onOpenComposition, onRemoveComposition, onReplace, onEditDrawing;
+    std::function<void(motion::Id)> onInsert, onOpenComposition, onRemoveComposition, onReplace, onPrepare, onEditDrawing;
     // A source removed with its clips: Delete, or its menu's Remove.
     std::function<void(motion::Id)> onRemoveSource;
     // A search here that found nothing, searched across everything.

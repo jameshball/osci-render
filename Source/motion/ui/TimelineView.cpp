@@ -64,6 +64,8 @@ void MotionTimelineView::setSelection(motion::Id id) {
     if (!notifyingSelection) {
         // Picked from elsewhere (the Scene, the library): keys selected here
         // would otherwise go on being what Delete or Cut acts on.
+        chosenBlend = 0;
+        selectedLine.reset();
         selectedKeys.clear();
         selectedClips.clear();
         if (isClip(id)) { selectedClips.insert(id); }
@@ -279,8 +281,16 @@ std::vector<motion::Document::CopiedClip> MotionTimelineView::copiedClips() cons
 }
 
 void MotionTimelineView::deleteSelection() {
+    // A line's clip is selected with it, but the line is what's outlined.
+    if (selectedLine.has_value()) { deleteSelectedLine(); return; }
     if (!selectedKeys.empty()) { deleteSelectedKeys(); return; }
     if (!selectedClips.empty()) { deleteSelectedClips(false); return; }
+    if (selectedBlend().has_value()) {
+        const auto clip = chosenBlend;
+        selectClip(0);
+        report(processor.document.removeBlend(clip));
+        return;
+    }
     deleteTracks(pickedTracks());
 }
 
@@ -799,6 +809,8 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
         setMouseCursor(motion::grabbingCursor());
         return;
     }
+    // The one selected is taken first where lines overlap, so before it's let go.
+    const auto line = lineAt(event.getPosition());
     selectedLine.reset();
     if (onNamesEdge(event) && event.mods.isLeftButtonDown()) {
         gesture = NamesResize {};
@@ -845,7 +857,7 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
     if (event.y < rulerHeight && event.x < namesWidth) { return; }
     if (event.y >= rulerHeight && laneAtY(event.y) != nullptr) {
         if (event.x < namesWidth) { return; }
-        if (laneAtY(event.y)->lane == linesLane) { lineDown(event); return; }
+        if (laneAtY(event.y)->lane == linesLane) { lineDown(event, line); return; }
         // Keys in a lane are what Delete acts on now, not a camera's.
         clearCameraSelection();
         const auto key = keyAt(event.getPosition());
@@ -1318,6 +1330,8 @@ void MotionTimelineView::mouseDoubleClick(const juce::MouseEvent& event) {
         if (camera != 0 && onLookThrough) { onLookThrough(camera); }
         return;
     }
+    // A blend is about both its clips: neither opens.
+    if ((tool == Tool::move || tool == Tool::ripple) && blendAt(event.getPosition()).has_value()) { return; }
     int row = 0;
     const auto* clip = clipAt(event.getPosition(), row);
     if (clip != nullptr && clip->composition != 0 && onEnterComposition) { onEnterComposition(clip->id); return; }
@@ -1387,18 +1401,8 @@ bool MotionTimelineView::keyPressed(const juce::KeyPress& key) {
         repaint();
         return true;
     }
-    if ((key.getKeyCode() == juce::KeyPress::deleteKey || key.getKeyCode() == juce::KeyPress::backspaceKey) && selectedLine.has_value()) {
-        deleteSelectedLine();
-        return true;
-    }
-    if ((key.getKeyCode() == juce::KeyPress::deleteKey || key.getKeyCode() == juce::KeyPress::backspaceKey) && !selectedKeys.empty()) {
-        deleteSelectedKeys();
-        return true;
-    }
-    if ((key.getKeyCode() == juce::KeyPress::deleteKey || key.getKeyCode() == juce::KeyPress::backspaceKey) && selectedBlend().has_value()) {
-        const auto clip = chosenBlend;
-        selectClip(0);
-        report(processor.document.removeBlend(clip));
+    if ((key.getKeyCode() == juce::KeyPress::deleteKey || key.getKeyCode() == juce::KeyPress::backspaceKey) && (selectedLine.has_value() || !selectedKeys.empty() || selectedBlend().has_value())) {
+        deleteSelection();
         return true;
     }
     const auto arrow = key.getKeyCode() == juce::KeyPress::leftKey ? -1 : key.getKeyCode() == juce::KeyPress::rightKey ? 1 : 0;

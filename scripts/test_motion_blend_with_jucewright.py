@@ -83,7 +83,7 @@ try:
     join = round(left + 5.25 * second)
     step("rest on the join", "hover", join, row)
     time.sleep(.6)
-    step("press its button", "click-xy", join, timeline["y"] + 50)
+    step("press its button", "click-xy", join, timeline["y"] + 58)
     expect("Flower into Star", "a join blended")
     session.wait_for_undo("Blend clips")
     print("Motion blend smoke passed")

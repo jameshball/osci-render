@@ -478,7 +478,25 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
     const auto hovered = clip.id == hoveredClip && !active;
     g.setColour((hovered ? base.brighter(.1f) : base).withAlpha(opacity));
     g.fillRoundedRectangle(bounds, motion::style::radiusControl);
-    const auto worded = paintClipLines(g, clip, track, bounds, hovered ? base.brighter(.1f) : base, opacity);
+    // Where the clip is by itself: names and badges keep clear of blends.
+    const auto clear = bounds.withLeft(std::max(bounds.getX(), own.getStart())).withRight(std::max(std::max(bounds.getX(), own.getStart()), std::min(bounds.getRight(), own.getEnd())));
+    const auto effects = !clip.effects.empty() && clear.getWidth() > 90;
+    // A Beam other than the even 1x shows beside the name, as its effects do.
+    juce::String beamBadge;
+    if (!audio) {
+        const auto found = clip.properties.find("beam");
+        if (found != clip.properties.end() && !found->second.animated() && std::abs(found->second.base - 1) > .005) {
+            const auto value = found->second.base;
+            const auto places = std::abs(value - std::round(value)) < .005 ? 0 : std::abs(value * 10 - std::round(value * 10)) < .05 ? 1 : 2;
+            beamBadge = juce::String(value, places) + juce::String(juce::CharPointer_UTF8("\xc3\x97"));
+        }
+    }
+    const auto badges = clear.getWidth() > 90 ? beamBadge : juce::String();
+    const auto badgeWidth = badges.isEmpty() ? 0.0f : juce::TextLayout::getStringWidth(motion::style::caption(), badges) + 10.0f;
+    const auto badgesWidth = (effects ? 32.0f : 0.0f) + badgeWidth;
+    // Slipped or stretched, one of lyrics shows its name and by how much.
+    const auto measured = active && (tool == Tool::slip || tool == Tool::stretch);
+    const auto worded = paintClipLines(g, clip, track, bounds, hovered ? base.brighter(.1f) : base, opacity, !measured, clear.getRight() - badgesWidth);
     if (active) {
         g.setColour(motion::style::accent().withAlpha(opacity));
         g.drawRoundedRectangle(bounds.reduced(.75f), motion::style::radiusControl, 1.5f);
@@ -530,22 +548,7 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
     } else if (active && tool == Tool::stretch) {
         label += "  " + juce::String(clip.timing(project.tempo()).rate, 2) + "x";
     }
-    // Where the clip is by itself: names and badges keep clear of blends.
-    const auto clear = bounds.withLeft(std::max(bounds.getX(), own.getStart())).withRight(std::max(std::max(bounds.getX(), own.getStart()), std::min(bounds.getRight(), own.getEnd())));
-    const auto effects = !clip.effects.empty() && clear.getWidth() > 90;
-    // A Beam other than the even 1x shows beside the name, as its effects do.
-    juce::String beamBadge;
-    if (!audio) {
-        const auto found = clip.properties.find("beam");
-        if (found != clip.properties.end() && !found->second.animated() && std::abs(found->second.base - 1) > .005) {
-            const auto value = found->second.base;
-            const auto places = std::abs(value - std::round(value)) < .005 ? 0 : std::abs(value * 10 - std::round(value * 10)) < .05 ? 1 : 2;
-            beamBadge = juce::String(value, places) + juce::String(juce::CharPointer_UTF8("\xc3\x97"));
-        }
-    }
-    const auto badges = clear.getWidth() > 90 ? beamBadge : juce::String();
-    const auto badgeWidth = badges.isEmpty() ? 0.0f : juce::TextLayout::getStringWidth(motion::style::caption(), badges) + 10.0f;
-    auto labelBounds = clear.reduced(8, 0).withTrimmedRight((effects ? 32.0f : 0.0f) + badgeWidth).withHeight(nameBand);
+    auto labelBounds = clear.reduced(8, 0).withTrimmedRight(badgesWidth).withHeight(nameBand);
     // A clip starting off to the left keeps its name in view.
     labelBounds.setLeft(std::min(labelBounds.getRight(), std::max(labelBounds.getX(), static_cast<float>(namesWidth) + 8.0f)));
     g.setFont(motion::style::caption());
@@ -710,10 +713,21 @@ void MotionTimelineView::createCompositionFromSelection() {
     motion::Id instance = 0;
     auto& document = processor.document;
     const auto name = "Composition " + juce::String(document.mainProject().definitions.size() + 1);
+    // Particles that use a clip left outside come out by themselves, or as dots.
+    juce::String without;
+    for (const auto& track : document.project().tracks) {
+        for (const auto& clip : track.clips) {
+            for (const auto used : {clip.particles.from, clip.particles.drawnAs}) {
+                const auto* other = used != 0 && selectedClips.contains(clip.id) != selectedClips.contains(used) ? motion::findClip(document.project(), used) : nullptr;
+                if (other != nullptr) { without = juce::String(clip.name) + " can't use " + juce::String(other->name) + " with only one of them in the composition. To keep them together, undo and select both."; }
+            }
+        }
+    }
     const auto created = document.createComposition({selectedClips.begin(), selectedClips.end()}, name, instance);
     if (!report(created)) { return; }
     selectClip(instance);
     refreshTracks();
+    if (without.isNotEmpty() && onNotice) { onNotice(without); }
 }
 
 juce::Rectangle<int> MotionTimelineView::blendBounds(const motion::Track::Overlap& overlap, int row) const {
@@ -877,14 +891,17 @@ std::optional<MotionTimelineView::Join> MotionTimelineView::joinAt(juce::Point<i
         if (std::abs(position.x - x) > 14 || std::abs(after.start - before.end()) > motion::Track::shortestBlend) { continue; }
         // Clips too short to see one on, or already blending, have none.
         if (std::min(before.duration(), after.duration()) * pixelsPerSecond < 24) { continue; }
-        return Join {track.clips[index - 1].id, track.clips[index].id, row, x};
+        return Join {track.clips[index - 1].id, track.clips[index].id, row};
     }
     return std::nullopt;
 }
 
 juce::Rectangle<int> MotionTimelineView::joinButton(const Join& join) const {
-    // Over the clips' top edges, off the ends a trim grabs.
-    return {join.x - 9, trackY(join.row) - 5, 18, 16};
+    // Over the clips' top edges, off the ends a trim grabs. Where they meet
+    // now: the view can scroll or zoom under a pointer at rest.
+    const auto* after = motion::findClip(processor.document.project(), join.to);
+    if (after == nullptr) { return {}; }
+    return {timeX(after->timing(processor.document.project().tempo()).start) - 9, std::max(rulerHeight + 1, trackY(join.row) - 5), 18, 16};
 }
 
 void MotionTimelineView::hoverJoin(std::optional<Join> join) {

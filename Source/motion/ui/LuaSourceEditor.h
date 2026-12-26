@@ -142,9 +142,13 @@ public:
             if (model.getCode() == original && baking.currentSettings() == originalSettings && onCancel) { onCancel(); }
             return true;
         }
-        // Other shortcuts would act on the timeline behind the editor.
+        // With a field in use rather than the code, undo is still the code's.
         const auto letter = osci::shortcutKey(key);
-        return command && letter != 'S' && letter != 'Z' && letter != 'C' && letter != 'V' && letter != 'X' && letter != 'A';
+        if (command && (letter == 'Z' || letter == 'Y')) {
+            if (letter == 'Y' || key.getModifiers().isShiftDown()) { editor.getEditor().redo(); } else { editor.getEditor().undo(); }
+            return true;
+        }
+        return motion::style::sceneEditor::keeps(key);
     }
 
 private:

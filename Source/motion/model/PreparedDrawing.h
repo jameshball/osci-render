@@ -194,12 +194,16 @@ public:
     // The exact geometry, for drawing and picking. Evaluating a shape leaves
     // it unchanged (lengths are cached at construction), as sample() relies on.
     std::size_t shapeCount() const { return shapes.size(); }
+    // What its shapes hold beside themselves (the points of a spark's tail).
+    void holds(std::size_t bytes) { held = bytes; }
+    // How much of the beam's time a shape takes, in the units of its length.
+    double beamOf(std::size_t index) const { return index < ends.size() ? ends[index] - (index == 0 ? 0.0 : ends[index - 1]) : 0.0; }
     // Roughly how much memory it holds, for a cache to budget by.
     std::size_t bytes() const {
         // A shape (a line or a curve), its pointer, its end and its rank.
         constexpr std::size_t perShape = 96;
         const auto traversal = [](const Traversal& item) { return item.segments.size() * sizeof(TraversalSegment) + item.strokes.size() * sizeof(TraversalStroke); };
-        return sizeof(*this) + shapes.size() * perShape + discontinuities.size() * sizeof(double) + traversal(detailed) + traversal(coarse)
+        return sizeof(*this) + held + shapes.size() * perShape + discontinuities.size() * sizeof(double) + traversal(detailed) + traversal(coarse)
             + meshFaces.vertices.size() * sizeof(osci::Point) + meshFaces.triangles.size() * sizeof(meshFaces.triangles[0]) + facesOfShapes.size() * sizeof(facesOfShapes[0]);
     }
     osci::Shape* shape(std::size_t index) const { return index < shapes.size() ? shapes[index].get() : nullptr; }
@@ -221,6 +225,7 @@ private:
     Mesh meshFaces;
     std::vector<std::array<std::int32_t, 2>> facesOfShapes;
     bool fading = false, turning = false;
+    std::size_t held = 0;
     // A run of a stroke walked as one: shapes joined smoothly, from where the
     // stroke starts or turns a corner to the next.
     struct TraversalSegment {

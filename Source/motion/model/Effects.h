@@ -17,7 +17,7 @@ struct EffectParameterDefinition {
     double defaultValue, min, max;
     // Places shown after the point; by default 1 for wide ranges, else 2.
     int decimals = -1;
-    std::string unit;
+    std::string unit {};
     // How much brings it back round to where it was (see PropertySpec); 0 for
     // what doesn't go round.
     double turn = 0;
@@ -153,6 +153,17 @@ auto findEffectOwner(ProjectType& project, Id ownerId) -> std::conditional_t<std
         return candidate.id == ownerId ? &track.effects : &track.clips[static_cast<std::size_t>(clip - candidate.clips.begin())].effects;
     }
     return nullptr;
+}
+
+// Calls `visit` with each list of effects and what it is on (0: the whole composition).
+template <typename ProjectType, typename Visit>
+void forEachEffectOwner(const ProjectType& project, Visit&& visit) {
+    visit(Id(0), project.effects);
+    for (const auto& group : project.groups) { visit(group.id, group.effects); }
+    for (const auto& track : project.tracks) {
+        visit(track.id, track.effects);
+        for (const auto& clip : track.clips) { visit(clip.id, clip.effects); }
+    }
 }
 
 // The effect list holding effect `id`; null when none does.

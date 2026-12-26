@@ -157,6 +157,8 @@ private:
     // The clips parts were extracted from, selected again if the extraction is undone.
     std::vector<motion::Id> selectionBeforeExtract;
     void showNextPreparationSettings();
+    // Prepares videos that couldn't be as their project opened: one, or all.
+    void prepareVideos(motion::Id only = 0);
     // A Blender source, listening on a port no other uses, with a clip at
     // the playhead; its settings are in Properties.
     void addBlenderSource();
@@ -668,6 +670,7 @@ private:
     // Whatever makes a modulator opens Modulators at it, so nothing that makes
     // one has to. An undo, a redo or a copy isn't an edit that makes one.
     void showNewModulator(const motion::Project& before);
+    void explainNewJelly(const motion::Project& before);
     // A change to what wasn't animated, made past its clip's start, offers
     // to animate (or with auto-key, does). The changes wait here for it.
     void editRecorded(const motion::Project& before);

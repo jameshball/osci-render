@@ -1,7 +1,7 @@
 #include <JuceHeader.h>
 #include "../Source/motion/model/Document.h"
 #include "../Source/motion/render/CompositionRenderer.h"
-#include "../Source/motion/render/PreparedSoundtrack.h"
+#include "../Source/motion/render/HeardSoundtrack.h"
 
 // Finding what hits in a soundtrack, and a Music modulator that jumps with it.
 class MotionSoundHitsTest : public juce::UnitTest {

@@ -2,12 +2,12 @@
 
 #include "../model/Particles.h"
 #include "../model/PreparedSource.h"
+#include "../../../modules/osci_file_import/third_party/chinese_postman/ParallelWork.h"
 #include <atomic>
 #include <bit>
 #include <functional>
 #include <map>
 #include <memory>
-#include <thread>
 #include <vector>
 
 // Particles as the beam draws them: a drawing for each frame.
@@ -104,7 +104,11 @@ inline std::shared_ptr<const PreparedDrawing> drawingOf(const std::vector<Stroke
     double whole = 0;
     for (const auto& stroke : strokes) { whole += stroke.beam; }
     for (auto& weight : weights) { weight *= ordinary / whole; }
-    return std::make_shared<const PreparedDrawing>(std::move(shapes), false, weights);
+    std::size_t held = 0;
+    for (const auto& stroke : strokes) { held += stroke.shape ? 0 : stroke.points.size() * sizeof(osci::Point); }
+    auto drawing = std::make_shared<PreparedDrawing>(std::move(shapes), false, weights);
+    drawing->holds(held);
+    return drawing;
 }
 
 namespace detail {
@@ -279,6 +283,7 @@ inline std::uint64_t fingerprint(const Swarm& swarm, double until, double frameR
     };
     const auto addAll = [&](const Vec3& value) { add(value.x); add(value.y); add(value.z); };
     add(until);
+    add(swarm.period);
     add(frameRate);
     if (swarm.figure != nullptr) {
         for (const auto& line : swarm.figure->lines) {
@@ -287,13 +292,13 @@ inline std::uint64_t fingerprint(const Swarm& swarm, double until, double frameR
         }
     }
     for (const auto& numbers : swarm.numbers) {
-        for (const auto value : {numbers.trail, numbers.fade, numbers.fadeIn, numbers.endSize, numbers.twinkle, numbers.spin, numbers.beam, static_cast<double>(numbers.look), numbers.flat ? 1.0 : 0.0}) { add(value); }
+        for (const auto value : {numbers.trail, numbers.fade, numbers.fadeIn, numbers.endSize, numbers.twinkle, numbers.spin, numbers.beam, numbers.bounce, static_cast<double>(numbers.look), numbers.flat ? 1.0 : 0.0}) { add(value); }
         addAll(numbers.colour);
         addAll(numbers.ends);
     }
     for (const auto& flight : swarm.flights) {
         for (const auto value : {flight.birth, flight.life, flight.id, flight.gravity, flight.air, flight.wander, flight.wanderSpeed, flight.size, flight.sized, std::isfinite(flight.lands) ? flight.lands : -1.0, static_cast<double>(flight.numbers), static_cast<double>(flight.hops.size())}) { add(value); }
-        for (const auto& value : {flight.from, flight.velocity, flight.down, flight.axes[0], flight.axes[1]}) { addAll(value); }
+        for (const auto& value : {flight.from, flight.velocity, flight.down, flight.axes[0], flight.axes[1], flight.axes[2]}) { addAll(value); }
     }
     return result;
 }
@@ -323,29 +328,24 @@ inline std::shared_ptr<const Drawn> drawnFrom(Swarm swarm, double until, double 
         drawn->shares.resize(drawn->count);
         // A firework just as it is added takes about what any other object does.
         constexpr double usual = 600;
-        std::atomic<std::size_t> next {0}, points {0};
-        const auto weigh = [&] {
-            constexpr std::size_t inARow = 64;
-            for (auto from = next.fetch_add(inARow); from < drawn->count; from = next.fetch_add(inARow)) {
-                std::size_t found = 0;
-                for (auto frame = from; frame < std::min(drawn->count, from + inARow); ++frame) {
-                    double beam = 0;
-                    for (const auto& stroke : strokesAt(*drawn->swarm, (static_cast<double>(frame) + .5) / drawn->rate)) {
-                        beam += stroke.beam;
-                        found += stroke.points.size();
-                    }
-                    drawn->shares[frame] = static_cast<float>(std::clamp(beam / usual, 0.0, 8.0));
+        std::atomic<std::size_t> bytes {0};
+        constexpr std::size_t inARow = 64;
+        ParallelWork(1 + static_cast<int>(std::min<std::size_t>(5, drawn->count / 1000))).forEach((drawn->count + inARow - 1) / inARow, [&](std::size_t row) {
+            std::size_t found = 0;
+            for (auto frame = row * inARow; frame < std::min(drawn->count, (row + 1) * inARow); ++frame) {
+                double beam = 0;
+                for (const auto& stroke : strokesAt(*drawn->swarm, (static_cast<double>(frame) + .5) / drawn->rate)) {
+                    beam += stroke.beam;
+                    // A shape for each side or tail, with what goes with it in its drawing.
+                    found += stroke.shape ? 300 * stroke.points.size() : 320 + 24 * stroke.points.size();
                 }
-                points += found;
+                drawn->shares[frame] = static_cast<float>(std::clamp(beam / usual, 0.0, 8.0));
             }
-        };
-        std::vector<std::thread> helpers;
-        for (std::size_t helper = 0; helper < std::min<std::size_t>(5, drawn->count / 1000); ++helper) { helpers.emplace_back(weigh); }
-        weigh();
-        for (auto& helper : helpers) { helper.join(); }
+            bytes += found;
+        });
         // About what they would all take, and as many as there is room for.
-        constexpr double room = 128 << 20, each = 120;
-        const auto whole = static_cast<double>(points.load()) * each;
+        constexpr double room = 128 << 20;
+        const auto whole = static_cast<double>(bytes.load());
         const auto most = whole > room ? static_cast<double>(drawn->count) * room / whole : static_cast<double>(drawn->count);
         kept = std::clamp<std::size_t>(static_cast<std::size_t>(most), std::min<std::size_t>(drawn->count, 60), std::min(drawn->count, maximumSourceFrames));
     }

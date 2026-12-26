@@ -28,6 +28,11 @@ public:
         settle.field.onChange = [this](double seconds) { if (onShape) { onShape(motion::Interpolation::spring, "settle", [seconds](motion::Keyframe& key) { key.settle = seconds; }); } };
         height.field.onChange = [this](double percent) { if (onShape) { onShape(motion::Interpolation::hop, "height", [percent](motion::Keyframe& key) { key.height = percent / 100; }); } };
         for (auto* scrub : {&wobble, &settle, &height}) { scrub->field.onCommit = scrub->field.onChange; }
+        for (auto* scrub : {&time, &value, &wobble, &settle, &height}) {
+            scrub->field.onBegin = [this] { if (onBegin) { onBegin(); } };
+            scrub->field.onEnd = [this] { if (onEnd) { onEnd(); } };
+            scrub->field.onCancel = [this] { if (onCancel) { onCancel(); } };
+        }
         interpolation.onInterpolation = [this](motion::Interpolation choice) { if (onInterpolation) { onInterpolation(choice); } };
         interpolation.onEase = [this] { if (onEase) { onEase(); } };
         addAndMakeVisible(interpolation);
@@ -36,6 +41,8 @@ public:
     std::function<void(double)> onTime, onValue;
     std::function<void(motion::Interpolation)> onInterpolation;
     std::function<void()> onEase;
+    // A field's drag: one step for undo, which Escape takes back.
+    std::function<void()> onBegin, onEnd, onCancel;
     // A spring's or hop's setting (its name, for undo to join its steps).
     std::function<void(motion::Interpolation, const char*, std::function<void(motion::Keyframe&)>)> onShape;
 

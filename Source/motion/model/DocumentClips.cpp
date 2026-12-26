@@ -64,6 +64,20 @@ bool Document::setTrackHeights(const std::vector<std::pair<Id, int>>& heights) {
     return found.size() == wanted.size();
 }
 
+// Copied particles come out of, and are drawn as, the copies of what they did
+// before, where those were copied with them. `owners`: each copy, by its original.
+static void followCopies(Project& candidate, const std::vector<Id>& copies, const std::map<Id, Id>& owners) {
+    const auto follows = [&](const Clip& clip) { return (owners.contains(clip.particles.from) || owners.contains(clip.particles.drawnAs)) && std::find(copies.begin(), copies.end(), clip.id) != copies.end(); };
+    candidate.tracks.changeEach([&](const Track& track) { return std::any_of(track.clips.begin(), track.clips.end(), follows); }, [&](Track& track) {
+        for (auto& clip : track.clips) {
+            if (!follows(clip)) { continue; }
+            for (auto* used : {&clip.particles.from, &clip.particles.drawnAs}) {
+                if (owners.contains(*used)) { *used = owners.at(*used); }
+            }
+        }
+    });
+}
+
 juce::Result Document::pasteClips(const std::vector<CopiedClip>& clips, double time, std::vector<Id>& pastedIds) {
     pastedIds.clear();
     const auto& state = project();
@@ -113,6 +127,7 @@ juce::Result Document::pasteClips(const std::vector<CopiedClip>& clips, double t
         candidate.duration = std::max(candidate.duration, clip.timing(state.tempo()).end());
         pastedIds.push_back(clip.id);
     }
+    followCopies(candidate, pastedIds, owners);
     // Pasting while the originals exist copies their routes too.
     cloneDrivers(candidate, owners, [&highest] { return ++highest; });
     // Instances pasted may take the project past what compositions may hold.
@@ -197,16 +212,7 @@ juce::Result Document::duplicateClips(const std::vector<Id>& sourceIds, std::vec
         candidate.duration = std::max(candidate.duration, copy.timing(state.tempo()).end());
         ids.push_back(copy.id);
     }
-    // Copies of particles and of what comes out of them go together.
-    const auto follows = [&](const Clip& clip) { return (owners.contains(clip.particles.from) || owners.contains(clip.particles.drawnAs)) && std::find(ids.begin(), ids.end(), clip.id) != ids.end(); };
-    candidate.tracks.changeEach([&](const Track& track) { return std::any_of(track.clips.begin(), track.clips.end(), follows); }, [&](Track& track) {
-        for (auto& clip : track.clips) {
-            if (!follows(clip)) { continue; }
-            for (auto* used : {&clip.particles.from, &clip.particles.drawnAs}) {
-                if (owners.contains(*used)) { *used = owners.at(*used); }
-            }
-        }
-    });
+    followCopies(candidate, ids, owners);
     // A duplicate keeps its routed modulators, like its own keys.
     cloneDrivers(candidate, owners, [&highest] { return ++highest; });
     // Instances duplicated may take the project past what compositions may hold.
@@ -217,6 +223,58 @@ juce::Result Document::duplicateClips(const std::vector<Id>& sourceIds, std::vec
     for (const auto& copy : copies) { names.push_back(copy.second.name); }
     edit(clipStep("Duplicate", names), [candidate = std::move(candidate)](Project& project) { project = candidate; });
     duplicateIds = std::move(ids);
+    return juce::Result::ok();
+}
+
+juce::Result Document::splitClip(Id clipId, double time) {
+    auto candidate = project();
+    const auto tempo = candidate.tempo();
+    // Each clip split, and the half after the cut. What comes out of one is
+    // split with it, or it would stop at the cut.
+    std::map<Id, Id> halves;
+    std::vector<Id> waiting {clipId};
+    while (!waiting.empty()) {
+        const auto id = waiting.back();
+        waiting.pop_back();
+        const auto* clip = findClip(candidate, id);
+        const auto* track = findClipTrack(candidate, id);
+        if (clip == nullptr || track == nullptr) { return juce::Result::fail("The clip no longer exists."); }
+        const auto name = juce::String(clip->name);
+        const auto timing = clip->timing(tempo);
+        const auto after = timing.start >= time;
+        if (track->locked) { return juce::Result::fail(id == clipId ? "Unlock the track to split its clip." : "Unlock the track of " + name + " first: it comes out of this clip."); }
+        const auto from = halves.find(clip->particles.from);
+        const auto half = after ? id : newId();
+        if (after) {
+            if (id == clipId) { return juce::Result::fail("Put the playhead over the clip to split it."); }
+            changeClip(candidate, id)->particles.from = from->second;
+            continue;
+        }
+        if (timing.end() <= time) {
+            if (id == clipId) { return juce::Result::fail("Put the playhead over the clip to split it."); }
+            continue;
+        }
+        auto parts = clip->split(time, half, tempo);
+        if (!parts.has_value()) { return juce::Result::fail("It can't be split there."); }
+        // The right half keeps the left's routes and internal links.
+        std::map<Id, Id> owners {{id, half}};
+        for (auto& effect : parts->second.effects) {
+            const auto clone = newId();
+            owners.emplace(effect.id, clone);
+            effect.id = clone;
+        }
+        if (from != halves.end()) { parts->second.particles.from = from->second; }
+        *changeClip(candidate, id) = std::move(parts->first);
+        if (!changeClipTrack(candidate, id)->insertBlending(std::move(parts->second), tempo)) { return juce::Result::fail(name + " is blending with another clip here. Split it outside the blend, or remove the blend first."); }
+        cloneDrivers(candidate, owners, [this] { return newId(); });
+        halves.emplace(id, half);
+        for (const auto& other : candidate.tracks) {
+            for (const auto& each : other.clips) {
+                if (each.particles.from == id && !halves.contains(each.id) && std::find(waiting.begin(), waiting.end(), each.id) == waiting.end()) { waiting.push_back(each.id); }
+            }
+        }
+    }
+    edit(halves.size() > 1 ? "Split clips" : "Split clip", [&candidate](Project& project) { project = candidate; });
     return juce::Result::ok();
 }
 
@@ -918,11 +976,6 @@ juce::Result Document::nudgeClips(const std::vector<Id>& clips, double seconds) 
 
 // A clip can blend with the one either side of it, no more.
 static const char* const tooMuchOverlap = "Clips can only overlap the one before or after them, to blend. This would cover one, or three at once.";
-static bool blendsWith(const Track& track, const Clip& changed, const Tempo& tempo) {
-    auto edited = track;
-    std::erase_if(edited.clips, [&changed](const Clip& clip) { return clip.id == changed.id; });
-    return edited.canBlend(changed, tempo);
-}
 
 juce::Result Document::applyClipTimings(const std::vector<std::pair<Id, ClipTiming>>& timings, const juce::String& label, const juce::String& control) {
     const auto& state = project();
@@ -976,7 +1029,7 @@ juce::Result Document::setClipTiming(Id clipId, ClipTiming resolvedSeconds) {
             if (original.id != clipId) { continue; }
             if (track.locked) { return juce::Result::fail("Unlock the track before changing clip timing."); }
             auto changed = original;
-            if (!changed.setTiming(resolvedSeconds, state.tempo()) || !blendsWith(track, changed, state.tempo())) {
+            if (!changed.setTiming(resolvedSeconds, state.tempo()) || !track.canChange(changed, state.tempo())) {
                 return juce::Result::fail(tooMuchOverlap);
             }
             if (changed.sameTiming(original)) {
@@ -1060,6 +1113,9 @@ static juce::Result changeParticles(Document& document, Id clip, const juce::Str
 }
 
 juce::Result Document::setParticleWay(Id clip, particles::Way way) {
+    // The way they come out already: choosing it again mustn't start them over.
+    const auto* found = findClip(project(), clip);
+    if (found != nullptr && found->particles.way == way) { return juce::Result::ok(); }
     return changeParticles(*this, clip, juce::String("Change how particles come out"), [way](Project& project, Clip& changed) {
         const auto look = changed.particles.look;
         const auto out = comesOutOfParticles(project.assets, project, changed);
@@ -1135,12 +1191,7 @@ juce::Result Document::setParticleSource(Id clip, Id from) {
     const auto* found = findClip(project(), clip);
     if (found != nullptr && found->particles.from == from) { return juce::Result::ok(); }
     // Never round in a ring.
-    auto next = from;
-    for (int deep = 0; next != 0 && deep < 16; ++deep) {
-        if (next == clip) { return juce::Result::fail("Those already come out of these."); }
-        const auto* source = findClip(project(), next);
-        next = source != nullptr ? source->particles.from : 0;
-    }
+    if (from == clip || comesOutOf(project(), from, clip)) { return juce::Result::fail("Those already come out of these."); }
     return changeParticles(*this, clip, "Change what particles come out of", [from](Project& project, Clip& changed) {
         const auto before = comesOutOfParticles(project.assets, project, changed);
         changed.particles.from = from;

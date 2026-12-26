@@ -37,7 +37,7 @@ public:
     ~LiveRecording() override {
         discarded.store(true);
         stopThread(-1);
-        video.deleteFile();
+        for (const auto& file : {written, video}) { file.deleteFile(); }
     }
 
     // The newest picture, on whichever thread it arrives.
@@ -78,6 +78,11 @@ public:
         stop();
         waitForThreadToExit(-1);
         if (failure.isNotEmpty()) { return juce::Result::fail(failure); }
+        // Its pictures as they are, in the kind of file anything opens. What was
+        // written is used itself if that can't be done: on a full disk, say.
+        osci::Subprocess wrap;
+        const auto wrapped = wrap.start(juce::StringArray {ffmpeg.getFullPathName(), "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", written.getFullPathName(), "-c", "copy", video.getFullPathName()}, osci::Subprocess::Output::discard) && wrap.wait(60000) && wrap.exitedCleanly();
+        if (!wrapped) { written.moveFileTo(video); }
         if (!video.existsAsFile() || !video.loadFileAsData(data) || data.isEmpty()) { return juce::Result::fail("Nothing arrived while recording."); }
         if (data.getSize() > maximumSourceBytes) { return juce::Result::fail("The recording is too large to keep."); }
         return juce::Result::ok();
@@ -86,7 +91,7 @@ public:
     // Recordings left by a crash, some time ago (another osci-motion may be
     // recording now).
     static void sweep() {
-        for (const auto& file : folder().findChildFiles(juce::File::findFiles, false, "*.mp4")) {
+        for (const auto& file : folder().findChildFiles(juce::File::findFiles, false, "*.mp4;*.mkv")) {
             if (juce::Time::getCurrentTime() - file.getLastModificationTime() > juce::RelativeTime::hours(1)) { file.deleteFile(); }
         }
     }
@@ -123,11 +128,11 @@ private:
             return;
         }
         std::vector<std::uint8_t> picture;
-        juce::int64 written = 0;
+        juce::int64 count = 0;
         while (!threadShouldExit() && !discarded.load()) {
             const auto until = endedAt.load() >= 0 ? endedAt.load() : now();
             const auto due = static_cast<juce::int64>(std::floor((until - first) * frameRate));
-            if (written >= due) {
+            if (count >= due) {
                 if (endedAt.load() >= 0) { break; }
                 wait(3);
                 continue;
@@ -136,19 +141,20 @@ private:
                 const juce::SpinLock::ScopedLockType lock(newestLock);
                 picture = newest;
             }
+            // A full disk stops it, usually: what is there already is kept.
             if (encoder.write(picture.data(), picture.size()) != picture.size()) {
-                failure = "FFmpeg stopped while recording.";
-                end(CaptureEnding::failed);
+                if (count < static_cast<juce::int64>(frameRate)) { failure = "FFmpeg stopped as it began to record. Check that this computer's disk has room."; }
+                end(failure.isNotEmpty() ? CaptureEnding::failed : CaptureEnding::stopped);
                 break;
             }
-            ++written;
-            if (written % 30 == 0 && video.getSize() > mostBytes) { end(CaptureEnding::size); }
+            ++count;
+            if (count % 30 == 0 && written.getSize() > mostBytes) { end(CaptureEnding::size); }
         }
         if (discarded.load()) {
             encoder.close(0);
             return;
         }
-        if (!encoder.close(30000) && failure.isEmpty()) { failure = "FFmpeg couldn't finish the recording."; }
+        if (!encoder.close(30000) && failure.isEmpty() && why.load() != CaptureEnding::stopped) { failure = "FFmpeg couldn't finish the recording."; }
     }
     // Plain H.264 anything can read, small whatever the room looks like, with
     // a whole picture every second so jumping about in it is quick.
@@ -157,13 +163,15 @@ private:
         line << ffmpeg.getFullPathName().quoted() << " -hide_banner -loglevel error -y -f rawvideo -pix_fmt rgba -s " << width.load() << "x" << height.load()
              << " -r " << juce::String(frameRate, 0) << " -i -";
         if (blank > 0) { line << " -vf tpad=start_duration=" << juce::String(blank, 4) << ":color=black"; }
-        line << " -an -c:v libx264 -preset veryfast -crf 21 -maxrate 1000k -bufsize 2000k -g 30 -pix_fmt yuv420p " << video.getFullPathName().quoted();
+        line << " -an -c:v libx264 -preset veryfast -crf 21 -maxrate 1000k -bufsize 2000k -g 30 -pix_fmt yuv420p " << written.getFullPathName().quoted();
         return line;
     }
 
     const juce::File ffmpeg;
     const Place place;
     const juce::File video {folder().getChildFile(juce::Uuid().toString() + ".mp4")};
+    // As it's recorded: a kind of file that plays however suddenly it ends.
+    const juce::File written {video.withFileExtension(".mkv")};
     const double began = now();
     std::atomic<int> width {0}, height {0};
     std::atomic<double> endedAt {-1};

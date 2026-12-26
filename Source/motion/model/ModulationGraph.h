@@ -136,6 +136,10 @@ std::vector<std::pair<Id, std::string>> audioTracks(const ProjectType& project) 
     return found;
 }
 
+// Whether there's any sound to hear, inside its compositions too.
+template <typename ProjectType>
+bool hasSound(const ProjectType& project) { return !audioTracks(project).empty(); }
+
 // A Music modulator whose track has gone listens to everything again. Over the
 // whole project: one inside a composition may listen to a track outside it.
 template <typename ProjectType>
@@ -218,8 +222,12 @@ void pruneReferences(CompositionType& composition, Dropped&& dropped = {}) {
     if (orphans.empty()) { return; }
     composition.tracks.changeEach([&](const auto& track) { return std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip) { return orphans.contains(clip.id); }); }, [&](auto& track) {
         for (auto& clip : track.clips) {
-            if (gone(clip.particles.from)) { clip.particles.from = 0; }
+            if (gone(clip.particles.from)) {
+                dropped("Particles that came out of something that's missing", clip.name);
+                clip.particles.from = 0;
+            }
             if (gone(clip.particles.drawnAs)) {
+                dropped("Particles drawn as something that's missing, made dots", clip.name);
                 clip.particles.drawnAs = 0;
                 clip.particles.look = particles::Look::dot;
             }

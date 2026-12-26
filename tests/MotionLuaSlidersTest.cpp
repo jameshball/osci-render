@@ -110,8 +110,8 @@ public:
             motion::Document broken(brokenUndo);
             auto failing = std::make_shared<motion::Asset>(*asset);
             failing->id = broken.newId(); failing->name = "far.lua"; failing->bakedData.reset();
-            const juce::String far("if slider_a > 0.5 then error('too far') end return {slider_a, 0}");
-            failing->data.replaceAll(far.toRawUTF8(), far.getNumBytesAsUTF8());
+            const juce::String reaching("if slider_a > 0.5 then error('too far') end return {slider_a, 0}");
+            failing->data.replaceAll(reaching.toRawUTF8(), reaching.getNumBytesAsUTF8());
             const auto made = motion::decodeAsset(*failing);
             expect(made.wasOk(), made.getErrorMessage());
             auto one = motion::Document::makeClip(broken.newId(), *failing, 0);

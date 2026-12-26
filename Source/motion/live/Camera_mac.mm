@@ -154,13 +154,6 @@ private:
         }
         auto* session = [[AVCaptureSession alloc] init];
         [session beginConfiguration];
-        // As much as a trace can use, and no more to shrink.
-        for (NSString* preset in @[AVCaptureSessionPreset1280x720, AVCaptureSessionPreset640x480, AVCaptureSessionPresetHigh]) {
-            if ([session canSetSessionPreset: preset]) {
-                [session setSessionPreset: preset];
-                break;
-            }
-        }
         auto* output = [[[AVCaptureVideoDataOutput alloc] init] autorelease];
         [output setVideoSettings: @{(NSString*) kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)}];
         [output setAlwaysDiscardsLateVideoFrames: YES];
@@ -172,6 +165,14 @@ private:
         }
         [session addInput: input];
         [session addOutput: output];
+        // As much as a trace can use, and no more to shrink. Asked once the
+        // camera is in it: without one, a session says yes to any size.
+        for (NSString* preset in @[AVCaptureSessionPreset1280x720, AVCaptureSessionPreset640x480, AVCaptureSessionPresetHigh]) {
+            if ([session canSetSessionPreset: preset]) {
+                [session setSessionPreset: preset];
+                break;
+            }
+        }
         [session commitConfiguration];
         held->session = session;
         held->device.store([device retain]);

@@ -7,6 +7,8 @@
 
 namespace motion {
 struct TextSettings {
+    // The most a text holds. Lyrics have no such limit: they show a line at a time.
+    static constexpr int mostLetters = 16384;
     juce::String family;
     // Style bits: bold and italic combine.
     static constexpr int bold = juce::Font::bold, italic = juce::Font::italic;

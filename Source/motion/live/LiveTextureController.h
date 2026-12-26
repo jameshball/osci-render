@@ -58,7 +58,13 @@ public:
         grabber = nullptr;
         if (lens != nullptr) { lens->remove(this); }
         lens = nullptr;
+        {
+            const juce::SpinLock::ScopedLockType lock(pendingLock);
+            hasPending = false;
+        }
+        // One still being traced is from before: it isn't shown.
         const juce::SpinLock::ScopedLockType lock(latestLock);
+        ++connection;
         latest = nullptr;
     }
     // Stops receiving but keeps the last picture, until a sender is found again.
@@ -120,10 +126,16 @@ private:
         const juce::SpinLock::ScopedLockType fitting(fitLock);
         const auto size = dimension.load();
         texture::fit(frame, webcam, size, scratch);
+        std::uint64_t from = 0;
+        {
+            const juce::SpinLock::ScopedLockType lock(latestLock);
+            from = connection;
+        }
         {
             const juce::SpinLock::ScopedLockType lock(pendingLock);
             std::swap(pending, scratch);
             pendingSize = size;
+            pendingFrom = from;
             hasPending = true;
         }
         wake.signal();
@@ -134,11 +146,13 @@ private:
         while (!threadShouldExit()) {
             wake.wait(250);
             int size = 0;
+            std::uint64_t from = 0;
             {
                 const juce::SpinLock::ScopedLockType lock(pendingLock);
                 if (!hasPending) { continue; }
                 std::swap(picture, pending);
                 size = pendingSize;
+                from = pendingFrom;
                 hasPending = false;
             }
             RasterSettings chosen;
@@ -155,6 +169,7 @@ private:
             }
             {
                 const juce::SpinLock::ScopedLockType lock(latestLock);
+                if (from != connection) { continue; }
                 latest = source;
             }
             traced.fetch_add(1);
@@ -163,6 +178,8 @@ private:
 
     std::unique_ptr<osci::texture::OpenGLTextureFrameGrabber> grabber;
     std::shared_ptr<camera::Shared> lens;
+    // Goes up as each picture source is let go of; with `latest`, under its lock.
+    std::uint64_t connection = 0;
     std::shared_ptr<std::atomic<bool>> stopped = std::make_shared<std::atomic<bool>>(false);
     juce::String sourceId;
     std::atomic<bool> stopping {false};
@@ -172,6 +189,7 @@ private:
     std::vector<std::uint8_t> scratch, pending;
     int pendingSize = 0;
     bool hasPending = false;
+    std::uint64_t pendingFrom = 0;
     juce::WaitableEvent wake;
     std::shared_ptr<const PreparedSource> latest;
     std::atomic<std::uint64_t> traced {0};
@@ -321,6 +339,8 @@ private:
         bool on = false;
         std::uint64_t counted = 0;
         double countedAt = 0, rate = 0;
+        // When a camera that couldn't be had was last tried again.
+        double retriedAt = 0;
     };
     static constexpr std::size_t maximumInputs = 16;
 
@@ -345,7 +365,7 @@ private:
     // A webcam's session as its source now is: another camera chosen carries
     // on if it was on; nothing drawing it turns it off; and one that went away
     // is tried again once it is back.
-    void follow(Session& session, const Asset& asset, const texture::Sender& sender, bool look) {
+    void follow(Session& session, const Asset& asset, const texture::Sender& sender, bool look, double time) {
         if (session.sender != sender) {
             session.sender = sender;
             if (session.on) { turn(session, true); }
@@ -361,7 +381,8 @@ private:
         if (state == camera::State::unplugged || state == camera::State::failed) {
             const auto& devices = cameras();
             if (std::any_of(devices.begin(), devices.end(), [&](const auto& device) { return device.id == sender.camera; })) { lens->reopen(); }
-        } else if (state == camera::State::busy || state == camera::State::refused) {
+        } else if ((state == camera::State::busy || state == camera::State::refused) && time - session.retriedAt > 2) {
+            session.retriedAt = time;
             lens->reopen();
         }
     }
@@ -420,7 +441,7 @@ private:
                 found->countedAt = time;
             }
             if (sender->camera.isNotEmpty()) {
-                follow(*found, *asset, *sender, look);
+                follow(*found, *asset, *sender, look, time);
                 if (!found->input->connected()) { found->input->endCapture(); }
                 continue;
             }
