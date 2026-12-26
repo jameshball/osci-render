@@ -324,7 +324,7 @@ struct PreparedComposition {
                 for (const auto& field : particles::dialFields) { dials.*field.dial = value(field.index); }
                 dials.area = {value(dial::width), value(dial::height), value(dial::depth)};
                 dials.colour = {(*curves)[colourIndex].evaluate(time), std::clamp((*curves)[colourIndex + 1].evaluate(time), 0.0, 100.0), std::clamp((*curves)[colourIndex + 2].evaluate(time), 0.0, 100.0)};
-                dials.ends = another ? particles::Hue {value(dial::endsHue), value(dial::endsSaturation), value(dial::endsBrightness)} : dials.colour;
+                dials.ends = another ? Hsb {value(dial::endsHue), value(dial::endsSaturation), value(dial::endsBrightness)} : dials.colour;
                 if (value(dial::lowest) > generator_specs::noFloor) { dials.floor = value(dial::lowest); }
                 return dials;
             };

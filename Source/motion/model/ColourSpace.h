@@ -9,6 +9,7 @@ namespace motion {
 // turns), saturation and brightness in percent.
 struct Hsb {
     double hue = 0, saturation = 0, brightness = 100;
+    bool operator==(const Hsb&) const = default;
 };
 
 // The red, green and blue gains, each 0..1, of `colour`.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ColourSpace.h"
 #include "Generators.h"
 #include "ParticleChoice.h"
 #include "Vec3.h"
@@ -19,20 +20,6 @@
 namespace motion::particles {
 inline constexpr double tau = 2 * std::numbers::pi;
 
-struct Hue {
-    double hue = 0, saturation = 0, brightness = 100;
-    bool operator==(const Hue&) const = default;
-    Vec3 rgb() const {
-        auto turn = std::fmod(std::fmod(hue, 360) + 360, 360) / 60;
-        const auto s = saturation / 100, v = brightness / 100;
-        const auto channel = [&](double n) {
-            const auto k = std::fmod(n + turn, 6);
-            return v - v * s * std::max(0.0, std::min({k, 4 - k, 1.0}));
-        };
-        return {channel(5), channel(3), channel(1)};
-    }
-};
-
 // What someone sets. Distances are in the picture's units, which spans -1 to 1.
 struct Dials {
     Way way = Way::burst;
@@ -51,7 +38,7 @@ struct Dials {
     // How empty their middle is, how much they curl, and how high they bounce, in percent.
     double hollow = 0, swirl = 0, bounce = 0;
     std::optional<double> floor;
-    Hue colour {33, 86, 100}, ends {33, 86, 100};
+    Hsb colour {33, 86, 100}, ends {33, 86, 100};
     bool operator==(const Dials&) const = default;
 };
 
@@ -187,6 +174,10 @@ struct Numbers {
 // `feeds`: another comes out of where these end, so they stay bright until then.
 inline Numbers numbersFor(const Dials& dials, bool feeds = false) {
     using detail::mix;
+    const auto lit = [](const Hsb& colour) {
+        const auto rgb = hsbToRgb(colour);
+        return Vec3 {rgb[0], rgb[1], rgb[2]};
+    };
     const auto light = std::clamp(1 - std::abs(dials.weight) / 35, 0.0, 1.0), trailing = std::clamp(dials.tail / 35, 0.0, 1.0);
     const auto many = std::max(1.0e-9, dials.many);
     Numbers made;
@@ -199,8 +190,8 @@ inline Numbers numbersFor(const Dials& dials, bool feeds = false) {
     made.spread = dials.wide;
     made.look = dials.look;
     made.size = dials.size;
-    made.colour = dials.colour.rgb();
-    made.ends = dials.ends.rgb();
+    made.colour = lit(dials.colour);
+    made.ends = lit(dials.ends);
     made.variation = std::array {10.0, 32.0, 30.0, 50.0}[static_cast<std::size_t>(dials.way)];
     made.beam = std::clamp(std::sqrt(84 / many), .6, 2.4) * (1 + dials.tail / 60);
     made.floor = dials.floor;
