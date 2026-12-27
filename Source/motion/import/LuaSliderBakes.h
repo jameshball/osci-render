@@ -6,6 +6,7 @@
 #include "../model/PropertySchema.h"
 #include "LuaBaker.h"
 #include "BakedSourceArchive.h"
+#include "../render/HeardSoundtrack.h"
 #include "../render/PreparedDrivers.h"
 #include "../../../modules/osci_file_import/third_party/chinese_postman/ParallelWork.h"
 #include <functional>
@@ -33,17 +34,45 @@ public:
     // cancelled or no longer wanted).
     std::function<void()> onIdle;
 
-    using Plan = LuaSliderPlan;
+    struct Plan : LuaSliderPlan {
+        Plan() = default;
+        Plan(LuaSliderPlan plan) : LuaSliderPlan(std::move(plan)) {}
+        // Drives sliders that follow the music. It has the song to listen to
+        // first, so it runs with the bake; the rest are driven already.
+        std::function<void(PropertyMap&, const std::atomic<bool>*)> followMusic;
+    };
+    // The music of the project a clip is drawn in: all that plays, or one track
+    // by itself, each prepared once however many clips follow it.
+    class Music {
+    public:
+        explicit Music(const Project& project) : project(project) {}
+        std::shared_ptr<const PreparedSoundtrack> of(Id track) {
+            auto& sound = sounds[track];
+            if (sound == nullptr) { sound = std::make_shared<const PreparedSoundtrack>(project, nullptr, track); }
+            return sound;
+        }
+        const Project& project;
+
+    private:
+        std::map<Id, std::shared_ptr<const PreparedSoundtrack>> sounds;
+    };
     // A plan's frames, baked on this thread; null (and why) if they can't be.
     // Past `mostSaved` bytes compressed they are too big to keep in the
     // project: drawn all the same, and baked again when it's opened. At 0 they
     // aren't compressed at all, which takes longer than most scripts do.
     static std::shared_ptr<LuaClipBake> bakeNow(const Plan& plan, const std::atomic<bool>* cancel, juce::String& error, std::size_t mostSaved = BakedSourceArchive::maximumCompressedBytes) {
-        auto frames = LuaBaker::bake(plan.name, plan.script, plan.settings, cancel, nullptr, [&plan](double seconds, double* values) {
+        auto sliders = plan.sliders;
+        if (plan.followMusic) {
+            plan.followMusic(sliders, cancel);
+            // What they were made from isn't known until it's heard again, so
+            // they are baked again when the project is opened.
+            mostSaved = 0;
+        }
+        auto frames = LuaBaker::bake(plan.name, plan.script, plan.settings, cancel, nullptr, [&sliders](double seconds, double* values) {
             for (const auto& spec : luaSliderSpecs) {
-                const auto found = plan.sliders.find(std::string(spec.id));
+                const auto found = sliders.find(std::string(spec.id));
                 const auto index = static_cast<std::size_t>(spec.id.back() - 'a');
-                values[index] = found == plan.sliders.end() ? 0.0 : std::clamp(found->second.evaluate(seconds), 0.0, 1.0);
+                values[index] = found == sliders.end() ? 0.0 : std::clamp(found->second.evaluate(seconds), 0.0, 1.0);
             }
         });
         if (!frames) {
@@ -65,6 +94,9 @@ public:
     // aren't kept to be saved.
     static juce::Result bakeAll(Project& project, const std::atomic<bool>* cancel) {
         juce::Result result = juce::Result::ok();
+        // As it was to begin with: baking changes the clips, not what they hear.
+        const auto heard = project;
+        Music music(heard);
         const auto bakeIn = [&](Composition& composition) {
             struct Wanted {
                 Plan plan;
@@ -76,7 +108,7 @@ public:
             for (const auto& track : composition.tracks) {
                 for (const auto& clip : track.clips) {
                     const auto asset = clip.composition == 0 ? findAsset(project.assets, clip.asset) : nullptr;
-                    auto plan = asset != nullptr ? planFor(*asset, clip, composition) : std::nullopt;
+                    auto plan = asset != nullptr ? planFor(*asset, clip, composition, &music) : std::nullopt;
                     if (!plan.has_value() || (clip.luaBake != nullptr && clip.luaBake->key == plan->key)) { continue; }
                     wanted.push_back({std::move(*plan), trackIsAudible(composition, track), {}, nullptr});
                 }
@@ -107,12 +139,42 @@ public:
         return result;
     }
     // The plan with its driven sliders' routes and links attached, so they
-    // reach the script like any other property.
-    static std::optional<Plan> planFor(const Asset& asset, const Clip& clip, const Composition& composition) {
-        auto plan = luaSliderPlan(asset, clip, composition);
-        if (!plan.has_value()) { return plan; }
-        PreparedDrivers drivers(nullptr);
-        for (const auto& name : plan->driven) { drivers.drive(plan->sliders[name], composition, ClipTiming {}, clip.id, name, findPropertySpec(luaSliderSpecs, name)); }
+    // reach the script like any other property. Without `music`, what follows
+    // it gives nothing.
+    static std::optional<Plan> planFor(const Asset& asset, const Clip& clip, const Composition& composition, Music* music = nullptr) {
+        auto made = luaSliderPlan(asset, clip, composition);
+        if (!made.has_value()) { return std::nullopt; }
+        Plan plan(std::move(*made));
+        const auto drive = [driven = plan.driven, id = plan.clip](PropertyMap& sliders, const Composition& scope, const ClipTiming& clock, PreparedDrivers::Loudness loudness) {
+            PreparedDrivers drivers(std::move(loudness));
+            for (const auto& name : driven) { drivers.drive(sliders[name], scope, clock, id, name, findPropertySpec(luaSliderSpecs, name)); }
+        };
+        if (plan.music.empty() || music == nullptr) {
+            drive(plan.sliders, composition, ClipTiming {}, nullptr);
+            return plan;
+        }
+        // The song plays in the project's time: inside another composition,
+        // that is where it's first placed.
+        const auto clock = scopeClockOf(music->project, clip.id);
+        const auto duration = music->project.duration;
+        std::map<Id, std::shared_ptr<const PreparedSoundtrack>> sounds;
+        for (const auto& shape : plan.music) { sounds[shape.track] = music->of(shape.track); }
+        Digest digest;
+        digest.add(duration, clock.start, clock.end(), clock.offset, clock.rate);
+        for (const auto& [track, sound] : sounds) { digest.add(sound->fingerprint()); }
+        plan.key += ":" + std::to_string(digest.value());
+        plan.followMusic = [drive, clock, duration, sounds, scope = std::make_shared<const Composition>(composition)](PropertyMap& sliders, const std::atomic<bool>* cancel) {
+            drive(sliders, *scope, clock, [&](const Modulation& shape) -> std::shared_ptr<const SoundtrackEnvelope> {
+                const auto& sound = *sounds.at(shape.track);
+                SoundtrackEnvelopes heard;
+                if (shape.follows == MusicFollows::loudness) {
+                    heard[static_cast<std::size_t>(shape.band)] = Heard::all().loudness(sound, duration, shape.band, cancel);
+                } else {
+                    heard.spectrum = Heard::all().spectrum(sound, duration, cancel);
+                }
+                return musicEnvelope(heard, shape);
+            });
+        };
         return plan;
     }
 
@@ -168,6 +230,17 @@ public:
     }
 
 private:
+    // Project seconds to those of the composition a clip is in.
+    static ClipTiming scopeClockOf(const Project& project, Id clip) {
+        for (const auto& track : project.tracks) {
+            if (std::any_of(track.clips.begin(), track.clips.end(), [clip](const Clip& item) { return item.id == clip; })) { return ClipTiming(0, project.duration); }
+        }
+        std::optional<ClipTiming> found;
+        expandComposition(project, [&](const auto&, const std::vector<CompositionStage>& stages) {
+            if (!found.has_value() && stages.back().clip->id == clip) { found = stages.back().scopeClock; }
+        });
+        return found.value_or(ClipTiming(0, project.duration));
+    }
     struct Job {
         Plan plan;
         std::atomic<bool> cancelled {false};
@@ -207,11 +280,12 @@ private:
     template <typename Visit>
     void forEachPlan(Visit&& visit) const {
         const auto& project = document.mainProject();
+        Music music(project);
         forEachComposition(project, [&](const Composition& composition) {
             for (const auto& track : composition.tracks) {
                 for (const auto& clip : track.clips) {
                     const auto asset = clip.composition == 0 ? findAsset(project.assets, clip.asset) : nullptr;
-                    visit(clip, asset != nullptr ? planFor(*asset, clip, composition) : std::nullopt);
+                    visit(clip, asset != nullptr ? planFor(*asset, clip, composition, &music) : std::nullopt);
                 }
             }
         });
