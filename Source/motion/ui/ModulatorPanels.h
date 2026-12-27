@@ -8,6 +8,7 @@
 #include "PropertyHelp.h"
 #include "ScrubField.h"
 #include "FormControls.h"
+#include "HitShapeEditor.h"
 #include "SoundPicture.h"
 #include "LibraryCard.h"
 
@@ -328,6 +329,11 @@ private:
     motion::ui::SegmentedControl band {"Soundtrack band", juce::StringArray(motion::modulationBandNames.data(), static_cast<int>(motion::modulationBandNames.size()))};
     juce::Label name, routesTitle, routesHint;
     motion::ui::LabelledScrub rate, phase, seed, sensitivity, fall;
+    // What it does at each hit, and whose is shown.
+    motion::ui::HitShapeEditor hitShape;
+    motion::Id hitShapeOf = 0;
+    juce::Label evenTitle;
+    motion::ui::Switch even {"Every hit the same height"};
     std::vector<std::unique_ptr<Card>> cards;
     std::vector<std::unique_ptr<motion::ui::RouteRow>> routes;
     juce::Rectangle<int> previewArea;

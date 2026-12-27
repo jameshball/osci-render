@@ -485,24 +485,51 @@ inline std::vector<Hit> findHits(const Spectrum& spectrum, const Range& range, d
     return apart;
 }
 
-// Up at each hit and down over `fall` seconds, on the modulators' own grid.
-inline std::vector<float> jumpsFrom(const std::vector<Hit>& hits, double duration, double fall) {
+// What each hit does, in seconds: up over `rise`, all before it hits, so it is
+// at its top as it does; there for `hold`; and down over `fall`. As high as the
+// hit is hard, or with `even` all as high as the hardest.
+struct HitShape {
+    double rise = 0, hold = 0, fall = .28;
+    bool even = false;
+    // How far up, `since` a hit that goes up to `top`. It gathers speed into the
+    // hit, and loses it after.
+    double at(double since, double top = 1) const {
+        if (since < 0) {
+            const auto risen = rise > 0 ? 1 + since / rise : 0.0;
+            return risen > 0 ? top * risen * risen : 0;
+        }
+        const auto left = 1 - (since - std::min(since, hold)) / std::max(.01, fall);
+        return left > 0 ? top * left * left : 0;
+    }
+};
+
+// That at each hit, on the modulators' own grid; the higher where two overlap.
+inline std::vector<float> jumpsFrom(const std::vector<Hit>& hits, double duration, const HitShape& shape) {
     std::vector<float> values(static_cast<std::size_t>(std::ceil(std::max(0.0, duration) * rate)) + 2, 0.0f);
     for (const auto& hit : hits) {
-        // From the first moment at or after it, so it is never seen early.
-        for (auto frame = static_cast<std::size_t>(std::ceil(hit.time * rate - 1.0e-9)); frame < values.size(); ++frame) {
-            const auto gone = (static_cast<double>(frame) / rate - hit.time) / std::max(.01, fall);
-            if (gone >= 1) { break; }
-            values[frame] = std::max(values[frame], static_cast<float>(hit.strength * (1 - gone) * (1 - gone)));
+        // With no rise, from the first moment at or after it, so it is never
+        // seen early.
+        for (auto frame = static_cast<std::size_t>(std::ceil(std::max(0.0, (hit.time - shape.rise) * rate - 1.0e-9))); frame < values.size(); ++frame) {
+            const auto since = shape.rise > 0 ? static_cast<double>(frame) / rate - hit.time : std::max(0.0, static_cast<double>(frame) / rate - hit.time);
+            const auto height = shape.at(since, shape.even ? 1.0 : hit.strength);
+            if (since > 0 && height <= 0) { break; }
+            values[frame] = std::max(values[frame], static_cast<float>(height));
         }
     }
     return values;
 }
 
-// On by one at each hit, however hard, taking a moment to get there; how many
-// there have been, from then on.
-inline std::vector<float> stepsFrom(const std::vector<Hit>& hits, double duration) {
-    constexpr double takes = .15;
+// How far into a step, `since` its hit: quick at first, and easing into place.
+inline double stepAt(double since, double takes) {
+    if (since < 0) { return 0; }
+    if (since >= takes) { return 1; }
+    const auto left = 1 - since / takes;
+    return 1 - left * left * left;
+}
+
+// On by one at each hit, however hard, taking `takes` seconds to get there; how
+// many there have been, from then on.
+inline std::vector<float> stepsFrom(const std::vector<Hit>& hits, double duration, double takes = .15) {
     std::vector<float> values(static_cast<std::size_t>(std::ceil(std::max(0.0, duration) * rate)) + 2, 0.0f);
     std::size_t arrived = 0, begun = 0;
     for (std::size_t frame = 0; frame < values.size(); ++frame) {
@@ -510,10 +537,7 @@ inline std::vector<float> stepsFrom(const std::vector<Hit>& hits, double duratio
         while (begun < hits.size() && hits[begun].time <= time + 1.0e-9) { ++begun; }
         while (arrived < begun && time - hits[arrived].time >= takes) { ++arrived; }
         auto value = static_cast<double>(arrived);
-        for (auto hit = arrived; hit < begun; ++hit) {
-            const auto left = 1 - (time - hits[hit].time) / takes;
-            value += 1 - left * left * left;
-        }
+        for (auto hit = arrived; hit < begun; ++hit) { value += stepAt(time - hits[hit].time, takes); }
         values[frame] = static_cast<float>(value);
     }
     return values;

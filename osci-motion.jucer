@@ -791,6 +791,8 @@
               file="Source/motion/render/SungWords.h"/>
         <FILE id="MotSoundHits" name="SoundHits.h" compile="0" resource="0"
               file="Source/motion/model/SoundHits.h"/>
+        <FILE id="MotHitShape" name="HitShapeEditor.h" compile="0" resource="0"
+              file="Source/motion/ui/HitShapeEditor.h"/>
         <FILE id="MotSoundPic" name="SoundPicture.h" compile="0" resource="0"
               file="Source/motion/ui/SoundPicture.h"/>
         <FILE id="MotParticleSrc" name="ParticleSource.h" compile="0" resource="0"

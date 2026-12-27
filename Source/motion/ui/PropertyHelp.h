@@ -34,6 +34,9 @@ inline juce::String propertyHelp(std::string_view id) {
         {"jelly.settle", "How long until it's still"},
         {"sensitivity", "Higher catches quieter hits"},
         {"fall", "How long each hit takes to fall away"},
+        {"rise", "How long it takes to get to the top, before the hit"},
+        {"hold", "How long it stays at the top"},
+        {"step.settle", "How long each step takes"},
     });
     const auto found = std::find_if(known.begin(), known.end(), [id](const Help& help) { return help.id == id; });
     return found != known.end() ? juce::String::fromUTF8(found->words.data(), static_cast<int>(found->words.size())) : juce::String();

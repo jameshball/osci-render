@@ -207,15 +207,41 @@ try:
     step("hits screenshot", "screenshot", "--file", session.artifact_dir / "hits.png", "--scale", "2")
     hits = next(m for m in saved().iter("modulator") if m.get("name") == "Bass hits 1")
     assert hits.get("hits") == "1" and hits.get("sensitivity") == "30", ET.tostring(hits)
-    # And stepping on at each: no Fall, and nothing falls.
+    # Its shape is pulled about: the start back before the hit, the top out to
+    # hold, and one number shows whichever was touched last.
+    def shaped():
+        return next(m for m in saved().iter("modulator") if m.get("name") == "Bass hits 1")
+
+    def handle(name):
+        return first(json.loads(command("snapshot", "--json", "--full")), lambda node: node.get("componentName") == name and node.get("visible", True))["bounds"]
+
+    def pull(name, dx):
+        at = handle(name)
+        x, y = at["x"] + at["w"] // 2, at["y"] + at["h"] // 2
+        step("pull " + name, "drag-xy", x, y, x + dx, y)
+
+    pull("Hit rise handle", -30)
+    rise = float(shaped().get("rise"))
+    assert .05 < rise < .2, rise
+    pull("Hit hold handle", 25)
+    assert .05 < float(shaped().get("hold")) < .15, ET.tostring(shaped())
+    step("typed", "set-value", "--component-name", "Hit hold", "--exact", "0.09")
+    step("the same height", "click", "--component-name", "Every hit the same height", "--exact")
+    step("shaped screenshot", "screenshot", "--file", session.artifact_dir / "hit-shape.png", "--scale", "2")
+    now = shaped()
+    assert float(now.get("hold")) == .09 and now.get("even") == "1" and float(now.get("rise")) == rise, ET.tostring(now)
+    # And stepping on at each: no Fall, and nothing falls. The panel has
+    # scrolled to what was clicked.
+    follows = handle("Music follows")
     step("steps", "click-xy", follows["x"] + follows["w"] * 5 // 6, follows["y"] + follows["h"] // 2)
     command("wait-for-locator", "--name", "Bass steps 1", "--exact", "--timeout-ms", 5000)
     now = json.loads(command("snapshot", "--json", "--full"))
     assert first(now, lambda node: node.get("componentName") == "Hit sensitivity" and node.get("visible", True)), "Steps have a sensitivity"
     assert not first(now, lambda node: node.get("componentName") == "Hit fall" and node.get("visible", True)), "Steps don't fall"
+    pull("Step settles in handle", -120)
     step("steps screenshot", "screenshot", "--file", session.artifact_dir / "steps.png", "--scale", "2")
     steps = next(m for m in saved().iter("modulator") if m.get("name") == "Bass steps 1")
-    assert steps.get("hits") == "1" and steps.get("steps") == "1", ET.tostring(steps)
+    assert steps.get("hits") == "1" and steps.get("steps") == "1" and float(steps.get("settle")) == 0, ET.tostring(steps)
     # With one sound there is nothing to choose; with two, it can listen to
     # either by itself, and is named for it.
     for name, pitch in (("Drums", 60), ("Voice", 330)):

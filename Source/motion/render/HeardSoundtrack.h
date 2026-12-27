@@ -109,6 +109,34 @@ inline std::vector<float> followedAsBefore(const SoundtrackEnvelope& loudness) {
     return made;
 }
 
+// The hits in one part of a sound. The last few are kept: finding them in a
+// long song is too slow to do again as their shape is pulled about.
+inline std::shared_ptr<const std::vector<sound::Hit>> hitsIn(const std::shared_ptr<const sound::Spectrum>& spectrum, ModulationBand band, double sensitivity) {
+    struct Found {
+        std::weak_ptr<const sound::Spectrum> from;
+        ModulationBand band;
+        double sensitivity;
+        std::shared_ptr<const std::vector<sound::Hit>> hits;
+    };
+    static juce::SpinLock guard;
+    static std::vector<Found> kept;
+    {
+        const juce::SpinLock::ScopedLockType lock(guard);
+        for (const auto& found : kept) {
+            if (found.band == band && found.sensitivity == sensitivity && found.from.lock() == spectrum) { return found.hits; }
+        }
+    }
+    auto hits = std::make_shared<const std::vector<sound::Hit>>(sound::findHits(*spectrum, soundRange(band), sensitivity));
+    Found released;
+    const juce::SpinLock::ScopedLockType lock(guard);
+    if (kept.size() >= 16) {
+        released = std::move(kept.front());
+        kept.erase(kept.begin());
+    }
+    kept.push_back({spectrum, band, sensitivity, hits});
+    return hits;
+}
+
 // What a modulator that follows the soundtrack gives, from what was heard of
 // it; null where that wasn't. The last few are kept: working them out for a
 // long song is too slow to do again at every edit.
@@ -117,12 +145,27 @@ inline std::shared_ptr<const SoundtrackEnvelope> musicEnvelope(const SoundtrackE
     const auto& loudness = heard[static_cast<std::size_t>(shape.band)];
     const auto from = loud ? std::shared_ptr<const void>(loudness) : std::shared_ptr<const void>(heard.spectrum);
     if (from == nullptr) { return nullptr; }
+    // Only what it depends on.
+    Modulation follows;
+    follows.band = shape.band;
+    follows.follows = shape.follows;
+    if (loud) {
+        follows.fall = shape.fall;
+        follows.asBefore = shape.asBefore;
+    } else {
+        follows.sensitivity = shape.sensitivity;
+        if (shape.follows == MusicFollows::steps) {
+            follows.settle = shape.settle;
+        } else {
+            follows.rise = shape.rise;
+            follows.hold = shape.hold;
+            follows.fall = shape.fall;
+            follows.even = shape.even;
+        }
+    }
     struct Made {
         std::weak_ptr<const void> from;
-        ModulationBand band;
-        MusicFollows follows;
-        double sensitivity, fall;
-        bool asBefore;
+        Modulation shape;
         std::shared_ptr<const SoundtrackEnvelope> envelope;
     };
     static juce::SpinLock guard;
@@ -130,7 +173,7 @@ inline std::shared_ptr<const SoundtrackEnvelope> musicEnvelope(const SoundtrackE
     {
         const juce::SpinLock::ScopedLockType lock(guard);
         for (const auto& made : kept) {
-            if (made.band == shape.band && made.follows == shape.follows && made.sensitivity == shape.sensitivity && made.fall == shape.fall && made.asBefore == shape.asBefore && made.from.lock() == from) { return made.envelope; }
+            if (made.shape == follows && made.from.lock() == from) { return made.envelope; }
         }
     }
     auto envelope = std::make_shared<SoundtrackEnvelope>();
@@ -138,12 +181,12 @@ inline std::shared_ptr<const SoundtrackEnvelope> musicEnvelope(const SoundtrackE
         envelope->rate = loudness->rate;
         envelope->values = shape.asBefore ? followedAsBefore(*loudness) : fallingFrom(*loudness, shape.fall);
     } else {
-        const auto hits = sound::findHits(*heard.spectrum, soundRange(shape.band), shape.sensitivity);
+        const auto hits = hitsIn(heard.spectrum, shape.band, shape.sensitivity);
         const auto duration = static_cast<double>(heard.spectrum->frames) / sound::rate;
         envelope->rate = sound::rate;
-        envelope->hits.reserve(hits.size());
-        for (const auto& hit : hits) { envelope->hits.push_back(hit.time); }
-        envelope->values = shape.follows == MusicFollows::steps ? sound::stepsFrom(hits, duration) : sound::jumpsFrom(hits, duration, shape.fall);
+        envelope->hits.reserve(hits->size());
+        for (const auto& hit : *hits) { envelope->hits.push_back(hit.time); }
+        envelope->values = shape.follows == MusicFollows::steps ? sound::stepsFrom(*hits, duration, shape.settle) : sound::jumpsFrom(*hits, duration, {shape.rise, shape.hold, shape.fall, shape.even});
     }
     Made released;
     const juce::SpinLock::ScopedLockType lock(guard);
@@ -151,7 +194,7 @@ inline std::shared_ptr<const SoundtrackEnvelope> musicEnvelope(const SoundtrackE
         released = std::move(kept.front());
         kept.erase(kept.begin());
     }
-    kept.push_back({from, shape.band, shape.follows, shape.sensitivity, shape.fall, shape.asBefore, envelope});
+    kept.push_back({from, follows, envelope});
     return envelope;
 }
 

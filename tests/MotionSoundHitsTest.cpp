@@ -55,9 +55,27 @@ public:
             for (int beat = 0; beat < 11; ++beat) { motion::test::addKick(mono, .3 + beat * .5, beat % 2 == 0 ? 1.0f : .12f); }
             const auto strong = found(mono, ModulationBand::bass, 0).size(), all = found(mono, ModulationBand::bass, 100).size();
             expect(strong < all && all >= 10, juce::String(static_cast<int>(strong)) + " " + juce::String(static_cast<int>(all)));
-            const auto jumps = sound::jumpsFrom({{1, 1}, {1.1, .5}}, 2, .2);
+            const auto jumps = sound::jumpsFrom({{1, 1}, {1.1, .5}}, 2, {.fall = .2});
             const auto at = [&](double time) { return jumps[static_cast<std::size_t>(std::llround(time * sound::rate))]; };
             expect(at(.99) == 0 && at(1) > .98f && at(1.05) < at(1) && at(1.1) == .5f && at(1.35) == 0, "the higher of two that overlap");
+        }
+
+        beginTest("A hit's shape: it rises before it, lands on it, holds and falls, or all go as high");
+        {
+            const auto at = [](const std::vector<float>& values, double time) { return static_cast<double>(values[static_cast<std::size_t>(std::llround(time * sound::rate))]); };
+            const std::vector<sound::Hit> hits {{1, 1}, {2, .4}};
+            const auto shaped = sound::jumpsFrom(hits, 3, {.rise = .2, .hold = .1, .fall = .2});
+            expect(at(shaped, .79) == 0 && at(shaped, .85) > 0 && at(shaped, .9) < .5 && at(shaped, .95) > at(shaped, .9), "slow at first, and quicker into the hit");
+            expectWithinAbsoluteError(at(shaped, 1), 1.0, 1.0e-6, "at the top on the hit");
+            expect(at(shaped, 1.1) == 1 && at(shaped, 1.15) < 1 && at(shaped, 1.31) == 0, "there for a while, then away");
+            expectWithinAbsoluteError(at(shaped, 2.05), .4, 1.0e-6, "a quieter one is lower");
+            const auto even = sound::jumpsFrom(hits, 3, {.fall = .2, .even = true});
+            expect(at(even, 2) == 1 && at(even, 1) == 1 && at(even, 1.99) == 0);
+            // One that starts to rise before the song does.
+            expect(sound::jumpsFrom({{.05, 1}}, 1, {.rise = .2})[0] > .5f);
+            const auto straight = sound::stepsFrom(hits, 3, 0), slow = sound::stepsFrom(hits, 3, .5);
+            expect(at(straight, .99) == 0 && at(straight, 1) == 1 && at(straight, 2) == 2 && at(slow, 1.1) < 1 && at(slow, 1.5) == 1);
+            expect(sound::stepsFrom(hits, 3) == sound::stepsFrom(hits, 3, .15), "as it always was");
         }
 
         beginTest("A kick over a held, buzzing bass note is found when it hits, in order and once");
@@ -101,7 +119,7 @@ public:
                 for (const auto band : {ModulationBand::all, ModulationBand::bass, ModulationBand::highs}) {
                     const auto hits = found(mono, band);
                     expectEquals(static_cast<int>(hits.size()), 8);
-                    expect(hitAt(hits, first) && sound::jumpsFrom(hits, 4, .28)[3] > .5f, "the one at " + juce::String(first));
+                    expect(hitAt(hits, first) && sound::jumpsFrom(hits, 4, {})[3] > .5f, "the one at " + juce::String(first));
                 }
             }
         }
@@ -150,6 +168,13 @@ public:
             shape.fall = 1;
             expect(motion::musicEnvelope(heard, shape)->at(1.45) > 0, "and again for another fall");
             shape.fall = motion::Modulation {}.fall;
+            {
+                auto other = shape;
+                other.rise = .2;
+                expect(motion::musicEnvelope(heard, other)->at(1.42) > 0, "and for one that rises first");
+                other.settle = 1;
+                expect(motion::musicEnvelope(heard, other) == motion::musicEnvelope(heard, [&] { auto same = other; same.settle = .15; return same; }()), "what it doesn't use makes no difference");
+            }
 
             juce::UndoManager undo;
             motion::Document document(undo);
@@ -163,13 +188,24 @@ public:
             int written = 0;
             for (const auto* item : xml.getChildWithTagNameIterator("modulator")) {
                 const auto usesHits = item->getStringAttribute("name") == "Bass hits 1";
-                expect(item->hasAttribute("hits") == usesHits && !item->hasAttribute("sensitivity") && !item->hasAttribute("fall"));
+                expect(item->hasAttribute("hits") == usesHits && !item->hasAttribute("sensitivity") && !item->hasAttribute("fall")
+                    && !item->hasAttribute("rise") && !item->hasAttribute("hold") && !item->hasAttribute("even") && !item->hasAttribute("settle"));
                 ++written;
             }
             expectEquals(written, 2);
             motion::Project reopened;
             expect(motion::Document::prepareLoad(xml, reopened).wasOk());
             expect(reopened.modulators == document.project().modulators && reopened.modulators[0].shape.follows == motion::MusicFollows::hits && reopened.modulators[1].shape.follows == motion::MusicFollows::loudness);
+            // And with a shape of its own.
+            document.edit("Shape", [](motion::Project& project) {
+                auto& own = project.modulators[0].shape;
+                own.rise = .12;
+                own.hold = .09;
+                own.even = true;
+                own.settle = 0;
+            });
+            motion::Project shaped;
+            expect(motion::Document::prepareLoad(document.save(), shaped).wasOk() && shaped.modulators == document.project().modulators && shaped.modulators[0].shape.rise == .12);
         }
     }
 

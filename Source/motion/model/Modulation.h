@@ -70,6 +70,11 @@ struct Modulation {
     // `sensitivity`, in percent: at 0 only the strongest hits count, at 100
     // nearly everything. `fall`: the seconds loudness or a hit takes to go.
     double sensitivity = 50, fall = .28;
+    // The rest of a hit's shape: the seconds it takes to get to its top, all
+    // before it hits, and stays there. `even`: every hit goes as high as the
+    // hardest. `settle`: the seconds each step takes.
+    double rise = 0, hold = 0, settle = .15;
+    bool even = false;
     // The one audio track it listens to, heard by itself and even when muted; 0
     // is everything that plays.
     Id track = 0;
@@ -86,6 +91,7 @@ struct Modulation {
             && std::isfinite(rateHz) && rateHz >= 0.001 && rateHz <= 1000
             && std::isfinite(phase) && phase >= 0 && phase <= 1
             && std::isfinite(sensitivity) && sensitivity >= 0 && sensitivity <= 100 && std::isfinite(fall) && fall >= .02 && fall <= 10
+            && std::isfinite(rise) && rise >= 0 && rise <= 5 && std::isfinite(hold) && hold >= 0 && hold <= 5 && std::isfinite(settle) && settle >= 0 && settle <= 5
             && std::isfinite(beatsPerCycle) && beatsPerCycle >= 0.0625 && beatsPerCycle <= 64;
     }
 

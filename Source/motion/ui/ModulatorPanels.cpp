@@ -185,12 +185,37 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
     content.addAndMakeVisible(follows);
     content.addChildComponent(sound);
     sensitivity.setup(content, "Sensitivity", "Hit sensitivity", motion::ui::sensitivitySpec);
-    fall.setup(content, "Fall", "Hit fall", motion::ui::fallSpec);
+    fall.setup(content, "Fall", "Loudness fall", motion::ui::fallSpec);
+    fall.field.setTooltip("How long it takes to fall away");
     bind(sensitivity, [](auto& modulator, double value) { modulator.shape.sensitivity = value; });
     bind(fall, [](auto& modulator, double value) {
         modulator.shape.fall = value;
         modulator.shape.asBefore = false;
     });
+    hitShape.onChange = [this](motion::ui::HitShapeEditor::Part part, double value) {
+        using Part = motion::ui::HitShapeEditor::Part;
+        change([part, value](auto& modulator) {
+            auto& shape = modulator.shape;
+            (part == Part::rise ? shape.rise : part == Part::hold ? shape.hold : part == Part::fall ? shape.fall : shape.settle) = value;
+        });
+        // The rest of the panel waits until it's let go; what it gives doesn't.
+        const auto* modulator = current();
+        if (modulator != nullptr) { sound.show(modulator->shape); }
+    };
+    hitShape.onBegin = [this] { processor.document.beginHeld("modulator:" + juce::String(selected)); };
+    hitShape.onEnd = [this] { processor.document.endHeld(); };
+    hitShape.onCancel = [this] {
+        processor.document.cancelHeld();
+        refresh();
+    };
+    content.addAndMakeVisible(hitShape);
+    evenTitle.setText("Every hit the same height", juce::dontSendNotification);
+    evenTitle.setFont(motion::style::caption());
+    evenTitle.setColour(juce::Label::textColourId, osci::Colours::textMuted());
+    content.addAndMakeVisible(evenTitle);
+    even.setTooltip("Quiet hits move things as much as loud ones");
+    even.onClick = [this] { change([on = even.getToggleState()](auto& modulator) { modulator.shape.even = on; }); };
+    content.addAndMakeVisible(even);
     band.setTooltip("Which part of the music it follows: all of it, the bass (kick, bass line), the mids (vocals, snare) or the highs (hi-hats, cymbals)");
     band.onChange = [this](int index) { reshape([index](auto& modulator) { modulator.shape.band = static_cast<motion::ModulationBand>(index); }); };
     content.addAndMakeVisible(band);
@@ -291,7 +316,9 @@ void MotionModulatorLibrary::refresh() {
     follows.setVisible(soundtrack);
     sound.setVisible(soundtrack);
     sensitivity.setVisible(soundtrack && modulator->shape.follows != motion::MusicFollows::loudness);
-    fall.setVisible(soundtrack && modulator->shape.follows != motion::MusicFollows::steps);
+    fall.setVisible(soundtrack && modulator->shape.follows == motion::MusicFollows::loudness);
+    hitShape.setVisible(soundtrack && modulator->shape.follows != motion::MusicFollows::loudness);
+    for (auto* part : std::initializer_list<juce::Component*> {&evenTitle, &even}) { part->setVisible(soundtrack && modulator->shape.follows == motion::MusicFollows::hits); }
     band.setVisible(soundtrack);
     if (modulator != nullptr) {
         if (!name.isBeingEdited()) { name.setText(juce::String(modulator->name), juce::dontSendNotification); }
@@ -307,6 +334,9 @@ void MotionModulatorLibrary::refresh() {
         follows.setSelected(static_cast<int>(modulator->shape.follows));
         sensitivity.field.setValue(modulator->shape.sensitivity);
         fall.field.setValue(modulator->shape.fall);
+        hitShape.show(modulator->shape, hitShapeOf != modulator->id);
+        hitShapeOf = modulator->id;
+        even.setToggleState(modulator->shape.even, juce::dontSendNotification);
         if (soundtrack) { sound.show(modulator->shape); }
     }
     showRoutes();
@@ -380,6 +410,16 @@ void MotionModulatorLibrary::resized() {
         }
         for (auto* row : {&phase, &seed, &sensitivity, &fall}) {
             if (row->field.isVisible()) { row->layout(area); }
+        }
+        if (hitShape.isVisible()) {
+            hitShape.setBounds(area.removeFromTop(motion::ui::HitShapeEditor::height));
+            area.removeFromTop(motion::style::gap);
+        }
+        if (even.isVisible()) {
+            auto row = area.removeFromTop(motion::style::controlHeight);
+            even.setBounds(row.removeFromRight(motion::ui::Switch::width));
+            evenTitle.setBounds(row);
+            area.removeFromTop(motion::style::gap);
         }
         area.removeFromTop(motion::style::padding);
         routesTitle.setBounds(area.removeFromTop(18));
@@ -576,6 +616,7 @@ void MotionModulatorLibrary::changeListenerCallback(juce::ChangeBroadcaster*) {
     for (auto* row : {&rate, &phase, &seed, &sensitivity, &fall}) {
         if (row->field.isEditing()) { return; }
     }
+    if (hitShape.isEditing()) { return; }
     for (const auto& route : routes) { if (route->isEditing()) { return; } }
     refresh();
 }

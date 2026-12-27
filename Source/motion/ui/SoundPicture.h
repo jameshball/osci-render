@@ -107,9 +107,15 @@ public:
             const auto steps = shape.follows == MusicFollows::steps;
             const auto foot = steps && from >= 0 ? values->at(from) : 0.0;
             const auto climb = steps ? std::max(1.0, values->at(from + seconds) - foot) : 1.0;
+            // A hit can come and go between two pixels: each is as high as the
+            // most it stands for.
+            const auto within = shape.follows == MusicFollows::hits ? 6 : 1;
             for (int x = 0; x <= across; ++x) {
-                const auto time = from + seconds * x / across;
-                const auto value = time >= 0 ? (values->at(time) - foot) / climb : 0.0;
+                auto value = 0.0;
+                for (int part = 0; part < within; ++part) {
+                    const auto time = from + seconds * (x + static_cast<double>(part - within / 2) / within) / across;
+                    if (time >= 0) { value = std::max(value, (values->at(time) - foot) / climb); }
+                }
                 const juce::Point<float> at(static_cast<float>(x), line.getBottom() - 3 - static_cast<float>(value) * (line.getHeight() - 6));
                 if (x == 0) { path.startNewSubPath(at); } else { path.lineTo(at); }
             }

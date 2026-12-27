@@ -348,6 +348,10 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
         if (modulator.shape.follows == MusicFollows::steps) { item->setAttribute("steps", true); }
         if (modulator.shape.sensitivity != Modulation {}.sensitivity) { item->setAttribute("sensitivity", exactNumber(modulator.shape.sensitivity)); }
         if (modulator.shape.fall != Modulation {}.fall) { item->setAttribute("fall", exactNumber(modulator.shape.fall)); }
+        if (modulator.shape.rise != Modulation {}.rise) { item->setAttribute("rise", exactNumber(modulator.shape.rise)); }
+        if (modulator.shape.hold != Modulation {}.hold) { item->setAttribute("hold", exactNumber(modulator.shape.hold)); }
+        if (modulator.shape.even) { item->setAttribute("even", true); }
+        if (modulator.shape.settle != Modulation {}.settle) { item->setAttribute("settle", exactNumber(modulator.shape.settle)); }
         if (modulator.shape.asBefore) { item->setAttribute("asBefore", true); }
         if (modulator.shape.track != 0) { item->setAttribute("track", juce::String(modulator.shape.track)); }
     }
@@ -726,6 +730,10 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         modulator.shape.follows = item->getBoolAttribute("steps", false) ? MusicFollows::steps : item->getBoolAttribute("hits", false) ? MusicFollows::hits : MusicFollows::loudness;
         modulator.shape.sensitivity = std::clamp(item->getDoubleAttribute("sensitivity", Modulation {}.sensitivity), 0.0, 100.0);
         modulator.shape.fall = std::clamp(item->getDoubleAttribute("fall", Modulation {}.fall), .02, 10.0);
+        modulator.shape.rise = std::clamp(item->getDoubleAttribute("rise", Modulation {}.rise), 0.0, 5.0);
+        modulator.shape.hold = std::clamp(item->getDoubleAttribute("hold", Modulation {}.hold), 0.0, 5.0);
+        modulator.shape.even = item->getBoolAttribute("even");
+        modulator.shape.settle = std::clamp(item->getDoubleAttribute("settle", Modulation {}.settle), 0.0, 5.0);
         modulator.shape.track = readId(*item, "track").value_or(0);
         modulator.shape.asBefore = item->getBoolAttribute("asBefore");
         if (!identity.has_value() || tempoSync < 0 || tempoSync > 1 || !modulator.valid()) {

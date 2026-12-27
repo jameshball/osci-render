@@ -80,8 +80,9 @@ inline juce::File appFFmpeg() {
 // A modulator with "waveform": "soundtrack" follows the soundtrack's loudness
 // (0 to 1), or with "band": "bass", "mids" or "highs" that band's; with
 // "hits": true it jumps to 1 at each drum or stab instead ("sensitivity" 0 to
-// 100, "fall" in seconds), or with "steps": true goes on by 1 at each and
-// stays; with "track": "Drums" it listens to that track of sound by itself,
+// 100; "rise" before it, "hold" at the top and "fall", in seconds; "even":
+// true for all of them as high), or with "steps": true goes on by 1 at each,
+// in "settle" seconds, and stays; with "track": "Drums" it listens to that track of sound by itself,
 // even muted; and "scope" drives the Scope's beam (intensity, glow...). A route
 // with an "effect" ("Ripple") drives that effect on what it's to, and one
 // with no "amount" has the one the app would give it.
@@ -632,7 +633,7 @@ private:
     }
 
     juce::Result addModulator(const juce::var& settings) {
-        const auto known = onlyHas(settings, {"name", "waveform", "rate", "beats", "phase", "band", "hits", "steps", "sensitivity", "fall", "track", "routes"});
+        const auto known = onlyHas(settings, {"name", "waveform", "rate", "beats", "phase", "band", "hits", "steps", "sensitivity", "rise", "hold", "fall", "even", "settle", "track", "routes"});
         if (known.failed()) { return known; }
         Modulator modulator;
         modulator.id = next++;
@@ -660,6 +661,12 @@ private:
         modulator.shape.follows = settings.getProperty("steps", false) ? MusicFollows::steps : settings.getProperty("hits", false) ? MusicFollows::hits : MusicFollows::loudness;
         modulator.shape.sensitivity = number(settings, "sensitivity", modulator.shape.sensitivity);
         modulator.shape.fall = number(settings, "fall", modulator.shape.fall);
+        modulator.shape.rise = number(settings, "rise", modulator.shape.rise);
+        modulator.shape.hold = number(settings, "hold", modulator.shape.hold);
+        modulator.shape.even = settings.getProperty("even", false);
+        modulator.shape.settle = number(settings, "settle", modulator.shape.settle);
+        if ((settings.hasProperty("rise") || settings.hasProperty("hold") || settings.hasProperty("even")) && modulator.shape.follows != MusicFollows::hits) { return juce::Result::fail("Only a modulator with \"hits\" has a \"rise\", a \"hold\" or \"even\"."); }
+        if (settings.hasProperty("settle") && modulator.shape.follows != MusicFollows::steps) { return juce::Result::fail("Only a modulator with \"steps\" has a \"settle\"."); }
         if (modulator.shape.follows != MusicFollows::loudness && modulator.shape.waveform != ModulationWaveform::soundtrack) { return juce::Result::fail("Only a \"soundtrack\" modulator has \"hits\" or \"steps\"."); }
         const auto track = settings["track"].toString();
         if (track.isNotEmpty()) {
@@ -669,7 +676,7 @@ private:
             if (named == tracks.end()) { return juce::Result::fail("There is no track of sound called \"" + track + "\" to listen to."); }
             modulator.shape.track = named->first;
         }
-        if (!modulator.shape.valid()) { return juce::Result::fail("Its rate is 0.001-1000 Hz, or a cycle every 0.0625-64 \"beats\", and its phase 0-1 of a cycle."); }
+        if (!modulator.shape.valid()) { return juce::Result::fail("Its rate is 0.001-1000 Hz, or a cycle every 0.0625-64 \"beats\", its phase is 0-1 of a cycle, its \"fall\" 0.02-10 seconds, and its \"rise\", \"hold\" and \"settle\" 0-5."); }
         const auto* routes = settings["routes"].getArray();
         if (routes == nullptr || routes->isEmpty()) { return juce::Result::fail("A modulator needs \"routes\" to drive."); }
         for (const auto& item : *routes) {
