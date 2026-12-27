@@ -20,6 +20,8 @@ public:
     {
         bool success = false;
         bool cancelled = false;
+        // It was FFmpeg that failed, rather than the picture or the disk.
+        bool byFFmpeg = false;
         juce::String errorMessage;
     };
 

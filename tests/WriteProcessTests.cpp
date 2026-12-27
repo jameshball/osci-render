@@ -1,5 +1,8 @@
 #include <JuceHeader.h>
 #include <osci_render_core/concurrency/osci_WriteProcess.h>
+#include "../Source/visualiser/OfflineFrameWriter.h"
+#include <atomic>
+#include <thread>
 
 namespace {
 
@@ -61,6 +64,57 @@ public:
         sigaction(SIGPIPE, nullptr, &current);
         expect(current.sa_handler == previous.sa_handler);
 #endif
+
+        beginTest("A child that has gone ends nothing else, whatever other threads there are");
+        {
+            // macOS sends a broken pipe's signal to any thread that will take it.
+            std::atomic<bool> done {false};
+            std::vector<std::thread> others;
+            for (int index = 0; index < 4; ++index) { others.emplace_back([&done] { while (!done.load()) { juce::Thread::sleep(1); } }); }
+            for (int attempt = 0; attempt < 10; ++attempt) {
+                expect(process.start(exitCommand()));
+                std::thread([&] { expectEquals(process.write(frame.data(), frame.size(), 2000), size_t(0)); }).join();
+            }
+            done.store(true);
+            for (auto& other : others) { other.join(); }
+        }
+
+        beginTest("Frames handed over from another thread arrive in order, one drawn again included");
+        {
+            expect(process.start(readerCommand(output.getFile())));
+            juce::MemoryBlock expected;
+            OfflineFrameWriter writer(process, readerTimeoutMs);
+            std::vector<unsigned char> drawn;
+            for (int index = 0; index < 9; ++index) {
+                // A size of its own each time, so a frame used again must be filled again.
+                drawn.assign(static_cast<std::size_t>(200000 + index * 1000), static_cast<unsigned char>(index));
+                expected.append(drawn.data(), drawn.size());
+                if (index == 4) { expected.append(drawn.data(), drawn.size()); }
+                expect(writer.give(drawn));
+                if (index == 4) {
+                    drawn.clear();
+                    expect(writer.give(drawn));
+                }
+            }
+            const auto [written, whole] = writer.finish(true);
+            expect(whole && written == 10);
+            expect(process.close(readerTimeoutMs));
+            juce::MemoryBlock result;
+            expect(output.getFile().loadFileAsData(result));
+            expect(result == expected);
+        }
+
+        beginTest("When the child goes, handing over stops and says so");
+        {
+            expect(process.start(exitCommand()));
+            OfflineFrameWriter writer(process, 2000);
+            bool taken = true;
+            for (int index = 0; index < 20 && taken; ++index) {
+                std::vector<unsigned char> drawn(frame);
+                taken = writer.give(drawn);
+            }
+            expect(!taken && !writer.finish(true).second);
+        }
 
         beginTest("Shutdown bounds a child that does not exit on EOF");
         expect(process.start(nonReadingCommand()));

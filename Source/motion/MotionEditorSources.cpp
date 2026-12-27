@@ -473,7 +473,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                     owner->showNextPreparationSettings();
                     return;
                 }
-                owner->statusBar.show(result.getErrorMessage());
+                owner->statusBar.show(owner->videoFailure(asset->extension, result.getErrorMessage()));
                 return;
             }
             auto& document = owner->processor.document;

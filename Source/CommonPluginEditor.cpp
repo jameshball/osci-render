@@ -727,6 +727,12 @@ bool CommonPluginEditor::startOfflineVideoRender(const juce::File& inputSignal, 
             *succeeded = ok;
         }, beam);
     };
+    // Rendered again if the FFmpeg this computer had lets it down, once there
+    // is another; what's rendered is kept until then.
+    const std::function<void()> again = [deferred, retry] {
+        *deferred = true;
+        retry();
+    };
     if (!audioProcessor.ensureFFmpegExists(nullptr, retry)) {
         *deferred = true;
         offlineRenderLog.event("render deferred", "FFmpeg unavailable");
@@ -784,7 +790,7 @@ bool CommonPluginEditor::startOfflineVideoRender(const juce::File& inputSignal, 
     auto overlay = std::make_unique<OfflineRenderOverlay>(std::move(content), preferredContentSize, offlineRenderTitle());
     *overlayHolder = overlay.get();
 
-    overlay->onDismissRequested = [safeThis, wasVisualiserPaused, wasOfflineRenderActive, resultHolder, outputFile] {
+    overlay->onDismissRequested = [safeThis, wasVisualiserPaused, wasOfflineRenderActive, resultHolder, outputFile, again] {
         if (safeThis == nullptr) {
             return;
         }
@@ -796,7 +802,13 @@ bool CommonPluginEditor::startOfflineVideoRender(const juce::File& inputSignal, 
 
         if (resultHolder != nullptr && resultHolder->has_value()) {
             const auto& r = resultHolder->value();
-            if (!r.success && !r.cancelled) {
+            if (!r.success && !r.cancelled && r.byFFmpeg && safeThis->audioProcessor.refuseInstalledFFmpeg() && safeThis->canOfferDownloads()) {
+                offlineRenderLog.event("installed FFmpeg failed", "asking for a download");
+                // Once this one has gone.
+                juce::MessageManager::callAsync([safeThis, again] {
+                    if (safeThis != nullptr) { safeThis->audioProcessor.ensureFFmpegExists(nullptr, again, "The FFmpeg on your computer couldn't make this video. Would you like to download one that's known to work, and carry on?"); }
+                });
+            } else if (!r.success && !r.cancelled) {
                 safeThis->showOfflineRenderFailure(r.errorMessage, outputFile);
             }
         }

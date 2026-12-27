@@ -12,11 +12,13 @@
 #include "../model/Particles.h"
 #include "../model/PropertySchema.h"
 #include "../model/Vec3.h"
+#include "../../video/InstalledFFmpeg.h"
 #include <map>
 #include <set>
 
 namespace motion::cli {
-// FFmpeg as the app downloads it, which reads a video source as the app does.
+// FFmpeg as the app has it: its own, or one this computer had already, which
+// reads a video source as the app does.
 inline juce::File appFFmpeg() {
 #if JUCE_WINDOWS
     const juce::String name = "ffmpeg.exe";
@@ -28,7 +30,13 @@ inline juce::File appFFmpeg() {
 #else
     const juce::String folder = "osci-render";
 #endif
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile(folder).getChildFile(name);
+    const auto own = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile(folder).getChildFile(name);
+    if (own.existsAsFile()) { return own; }
+    static const auto installed = [] {
+        auto settings = osci::SettingsStore::forProductGlobals("osci-motion");
+        return osci::video::installed::find(settings);
+    }();
+    return installed != juce::File() ? installed : own;
 }
 
 // A project described in JSON, built as it would be built by hand in the app:

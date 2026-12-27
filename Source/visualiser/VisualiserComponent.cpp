@@ -169,7 +169,7 @@ VisualiserComponent::VisualiserComponent(
                     if (safeThis == nullptr) {
                         return;
                     }
-                    const auto message = safeThis->recordingController.getFailureMessage();
+                    const auto message = safeThis->recordingFailure(safeThis->recordingController.getFailureMessage(), safeThis->recordingController.capturesVideo());
                     safeThis->setRecording(false);
                     osci::showOverlayMessage(*safeThis.getComponent(), "Recording Error", message);
                 });
@@ -533,10 +533,15 @@ void VisualiserComponent::setRecording(bool recording) {
 #endif
 
         recordingFailurePending.store(false);
-        const auto result = recordingController.start(recordingSettings, recordingSampleRate);
+#if OSCI_PREMIUM
+        const auto ffmpeg = audioProcessor.getFFmpegFile();
+#else
+        const auto& ffmpeg = ffmpegFile;
+#endif
+        const auto result = recordingController.start(recordingSettings, recordingSampleRate, ffmpeg);
         if (!result) {
             record.setToggleState(false, juce::NotificationType::dontSendNotification);
-            osci::showOverlayMessage(*this, "Recording Error", result.message);
+            osci::showOverlayMessage(*this, "Recording Error", recordingFailure(result.message, recordingController.wantsVideo(recordingSettings)));
             return;
         }
 
@@ -588,6 +593,16 @@ void VisualiserComponent::setRecording(bool recording) {
     setBlockOnAudioThread(nowRecording);
     record.setToggleState(nowRecording, juce::NotificationType::dontSendNotification);
     resized();
+}
+
+// What a failed recording says. One of a video may be FFmpeg's doing.
+juce::String VisualiserComponent::recordingFailure(const juce::String& message, bool video) {
+#if OSCI_PREMIUM
+    return video ? audioProcessor.afterFFmpegFailure(message) : message;
+#else
+    juce::ignoreUnused(video);
+    return message;
+#endif
 }
 
 void VisualiserComponent::resized() {

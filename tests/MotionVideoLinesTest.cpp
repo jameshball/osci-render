@@ -4,6 +4,7 @@
 #include "../Source/motion/import/VideoLines.h"
 #include "../Source/motion/model/Document.h"
 #include "../Source/motion/render/BeamRenderer.h"
+#include "../Source/video/InstalledFFmpeg.h"
 
 // Frames kept outside memory: a window of them for the render thread, and a
 // long video's in a file, made from where it is played.
@@ -341,3 +342,58 @@ private:
 };
 
 static MotionLiveRecordingTest motionLiveRecordingTest;
+
+// Which FFmpeg already on a computer the app will use.
+class InstalledFFmpegTest : public juce::UnitTest {
+public:
+    InstalledFFmpegTest() : juce::UnitTest("Installed FFmpeg", "MotionVideo") {}
+
+    void runTest() override {
+        namespace installed = osci::video::installed;
+        beginTest("One from version 6 on is new enough, builds between releases too");
+        expect(installed::detail::isNewEnough("ffmpeg version 6.0\nlibavutil      58.  2.100\nlibavcodec     60.  3.100 / 60.  3.100"));
+        expect(installed::detail::isNewEnough("ffmpeg version N-117885-g1a2b3c4\nlibavcodec     61. 26.100 / 61. 26.100"));
+        expect(!installed::detail::isNewEnough("ffmpeg version 4.4.2-0ubuntu0.22.04.1\nlibavcodec     58.134.100 / 58.134.100"));
+        expect(!installed::detail::isNewEnough("not found") && !installed::detail::isNewEnough({}));
+
+        const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("osci installed ffmpeg test " + juce::Uuid().toString());
+        expect(folder.createDirectory().wasOk());
+        const juce::ScopeGuard tidy {[&folder] { folder.deleteRecursively(); }};
+#if !JUCE_WINDOWS
+        beginTest("One that fails, does nothing or isn't a program is no use");
+        const auto fake = [&](const char* name, const char* script) {
+            const auto file = folder.getChildFile(name);
+            file.replaceWithText(script);
+            file.setExecutePermission(true);
+            return file;
+        };
+        expect(!installed::detail::works(fake("fails", "#!/bin/sh\nexit 1\n")));
+        expect(!installed::detail::works(fake("lazy", "#!/bin/sh\necho 'libavcodec 60.3.100'\nexit 0\n")));
+        expect(!installed::detail::works(folder.getChildFile("missing")));
+#endif
+        const juce::File ffmpeg(juce::SystemStats::getEnvironmentVariable("MOTION_VIDEO_DECODER", ""));
+        if (!ffmpeg.existsAsFile()) {
+            logMessage("A real one not tried: set MOTION_VIDEO_DECODER.");
+            return;
+        }
+        beginTest("One that works is remembered, until it fails or changes");
+        const auto started = juce::Time::getMillisecondCounterHiRes();
+        expect(installed::detail::works(ffmpeg));
+        logMessage("Tried in " + juce::String(juce::Time::getMillisecondCounterHiRes() - started, 0) + " ms");
+        juce::PropertiesFile::Options options;
+        options.applicationName = "settings";
+        options.filenameSuffix = "settings";
+        options.folderName = folder.getFullPathName();
+        osci::SettingsStore settings(options);
+        const auto program = folder.getChildFile("ffmpeg");
+        expect(ffmpeg.copyFileTo(program) && program.setExecutePermission(true));
+        settings.set("installedFFmpeg", installed::detail::nameOf(program));
+        expect(installed::remembered(settings) == program && installed::find(settings) == program);
+        program.setLastModificationTime(juce::Time::getCurrentTime() - juce::RelativeTime::days(2));
+        expect(installed::remembered(settings) == juce::File(), "changed since");
+        settings.set("installedFFmpeg", installed::detail::nameOf(program));
+        installed::refuse(settings, program);
+        expect(installed::remembered(settings) == juce::File() && settings.getString("unusableFFmpegs").contains(program.getFullPathName()));
+    }
+};
+static InstalledFFmpegTest installedFFmpegTest;

@@ -21,7 +21,10 @@ inline juce::String runProcess(const juce::StringArray& command)
     if (!process.start(command, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
         return {};
 
-    return process.readAllProcessOutput();
+    const auto output = process.readAllProcessOutput();
+    // Asked how it ended, or it stays in the system's list until the app quits.
+    process.waitForProcessToFinish(1000);
+    return output;
 }
 
 inline double parsePositiveRate(const std::string& text)

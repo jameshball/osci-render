@@ -160,6 +160,8 @@ private:
     // The title of the sheet that prepares it, so the two steps read as one.
     juce::String offlineRenderTitle() const override { return "Exporting video"; }
     void showOfflineRenderFailure(const juce::String& errorMessage, const juce::File& outputFile) override;
+    // A render from the command line has nobody to ask.
+    bool canOfferDownloads() const override { return commandLineRender == juce::File(); }
 #endif
     struct SourceRequest {
         juce::File file;
@@ -375,6 +377,9 @@ private:
     // `stretches`: only those (the loop range), else the whole composition.
     void exportSignal(MotionProcessor::OutputMode mode, bool leaveOutLive = false, std::optional<motion::Stretches> stretches = std::nullopt);
     void exportVideo(bool leaveOutLive = false);
+    // `message`, for a source that couldn't be made, and what to do if it may
+    // have been the FFmpeg this computer had already.
+    juce::String videoFailure(const juce::String& extension, const juce::String& message);
     // True when FFmpeg is ready. Otherwise offers to download it, shows the
     // download in the status bar, and calls `resume` once it is in place.
     bool ffmpegReady(std::function<void()> resume);

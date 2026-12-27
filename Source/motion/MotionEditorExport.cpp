@@ -1,4 +1,5 @@
 #include "MotionEditor.h"
+#include "import/VideoSourcePreparer.h"
 #include "../JucewrightAutomation.h"
 #include "render/OfflineVisualiserParameters.h"
 #include "export/SignalExporter.h"
@@ -118,11 +119,21 @@ VideoEncodingConfiguration MotionEditor::exportConfiguration(const motion::Proje
     return config;
 }
 
+juce::String MotionEditor::videoFailure(const juce::String& extension, const juce::String& message) {
+#if OSCI_PREMIUM
+    if (osci::files::isVideo(extension) && processor.refuseInstalledFFmpeg()) { return message + " Try again and a different FFmpeg will be used."; }
+#endif
+    return message;
+}
+
 bool MotionEditor::ffmpegReady(std::function<void()> resume) {
 #if OSCI_PREMIUM
     // In place already: checked, and nothing to resume (its success
     // callback would run at once and call back in here).
-    if (processor.getFFmpegFile().existsAsFile() && processor.validateFFmpegBinary()) { return true; }
+    if (processor.hasFFmpeg()) {
+        motion::VideoSourcePreparer::usualDecoder() = processor.getFFmpegFile();
+        return true;
+    }
     if (ffmpegDownloader.isThreadRunning()) {
         statusBar.showWorking("Downloading FFmpeg...");
         return false;
@@ -141,6 +152,7 @@ bool MotionEditor::ffmpegReady(std::function<void()> resume) {
     return processor.ensureFFmpegExists([self] { if (self != nullptr) { self->statusBar.showWorking("Downloading FFmpeg..."); } },
                                         [self, resume] {
                                             if (self == nullptr) { return; }
+                                            motion::VideoSourcePreparer::usualDecoder() = self->processor.getFFmpegFile();
                                             self->statusBar.show("FFmpeg is ready.", MotionStatusBar::Kind::notice);
                                             // Videos set aside for it go first, then any dropped while it came.
                                             auto& waiting = self->videosAwaitingFFmpeg;

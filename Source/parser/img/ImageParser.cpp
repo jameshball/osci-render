@@ -250,7 +250,7 @@ void ImageParser::processVideoFile(juce::File& file) {
 
     const auto ffmpegFile = audioProcessor.getFFmpegFile();
     if (!ffmpegFile.existsAsFile() || !loadAllVideoFrames(file, ffmpegFile)) {
-        handleError("Could not read video frames. Please ensure FFmpeg is installed and the video file is valid.");
+        handleError(audioProcessor.afterFFmpegFailure("Could not read video frames. Please ensure FFmpeg is installed and the video file is valid."));
     }
 }
 

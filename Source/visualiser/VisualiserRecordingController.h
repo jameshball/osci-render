@@ -14,7 +14,9 @@ public:
     ~VisualiserRecordingController();
 
     [[nodiscard]] bool wantsVideo(RecordingSettings& settings) const;
-    LiveRecordingResult start(RecordingSettings& settings, double sampleRate);
+    // `ffmpeg`: the one to record with, which may have been found or
+    // downloaded since this was made.
+    LiveRecordingResult start(RecordingSettings& settings, double sampleRate, const juce::File& ffmpeg);
     LiveRecordingResult stopAndChooseExport(const juce::File& destinationDirectory, const juce::String& fileNamePrefix, juce::Component* dialogParent, ExportCompletion completion);
     void discard();
 

@@ -12,6 +12,9 @@
 #include "JucewrightAutomation.h"
 #include "audio/OutputClip.h"
 #include "components/OverlayDialogHelpers.h"
+#if OSCI_PREMIUM
+#include "video/InstalledFFmpeg.h"
+#endif
 
 #include <atomic>
 #include <cmath>
@@ -172,6 +175,9 @@ CommonAudioProcessor::CommonAudioProcessor(const BusesProperties& busesPropertie
 #endif
 
     globalSettings = osci::SettingsStore::forProductGlobals (JucePlugin_Name);
+#if OSCI_PREMIUM
+    installedFFmpeg = osci::video::installed::remembered(globalSettings);
+#endif
 
     if (juce::JUCEApplicationBase::isStandaloneApp()) {
         osci::Downloader::cleanupDownloadsAsync();
@@ -946,11 +952,48 @@ juce::String CommonAudioProcessor::getFFmpegURL() {
     return ffmpegURL;
 }
 
+juce::File CommonAudioProcessor::getFFmpegFile() const {
+    const auto own = applicationFolder.getChildFile(ffmpegFileName);
+    if (own.existsAsFile()) {
+        return own;
+    }
+    const juce::SpinLock::ScopedLockType lock(installedFFmpegLock);
+    return installedFFmpeg != juce::File() ? installedFFmpeg : own;
+}
+
+bool CommonAudioProcessor::hasFFmpeg() {
+    if (applicationFolder.getChildFile(ffmpegFileName).existsAsFile()) {
+        return validateFFmpegBinary();
+    }
+    const auto found = osci::video::installed::find(globalSettings);
+    const juce::SpinLock::ScopedLockType lock(installedFFmpegLock);
+    installedFFmpeg = found;
+    return found != juce::File();
+}
+
+bool CommonAudioProcessor::refuseInstalledFFmpeg() {
+    juce::File used;
+    {
+        const juce::SpinLock::ScopedLockType lock(installedFFmpegLock);
+        std::swap(used, installedFFmpeg);
+    }
+    if (used == juce::File() || applicationFolder.getChildFile(ffmpegFileName).existsAsFile()) {
+        return false;
+    }
+    juce::Logger::writeToLog("FFmpeg on this computer failed, and won't be used again: " + used.getFullPathName());
+    osci::video::installed::refuse(globalSettings, used);
+    return true;
+}
+
+juce::String CommonAudioProcessor::afterFFmpegFailure(const juce::String& message) {
+    return refuseInstalledFFmpeg() ? message + "\n\nThis used the FFmpeg already on your computer. Try again and a different one will be used." : message;
+}
+
 bool CommonAudioProcessor::validateFFmpegBinary() {
     if (ffmpegValidated)
         return true;
 
-    juce::File ffmpegFile = getFFmpegFile();
+    juce::File ffmpegFile = applicationFolder.getChildFile(ffmpegFileName);
     if (!ffmpegFile.existsAsFile()) {
         juce::Logger::writeToLog("FFmpeg validation: binary not found at " + ffmpegFile.getFullPathName());
         return false;
@@ -986,8 +1029,8 @@ bool CommonAudioProcessor::validateFFmpegBinary() {
     return exitCode == 0;
 }
 
-bool CommonAudioProcessor::ensureFFmpegExists(std::function<void()> onStart, std::function<void()> onSuccess) {
-    juce::File ffmpegFile = getFFmpegFile();
+bool CommonAudioProcessor::ensureFFmpegExists(std::function<void()> onStart, std::function<void()> onSuccess, const juce::String& question) {
+    const auto ffmpegFile = applicationFolder.getChildFile(ffmpegFileName);
 
     if (ffmpegFile.existsAsFile()) {
         // Verify the binary actually works on this system
@@ -1019,6 +1062,13 @@ bool CommonAudioProcessor::ensureFFmpegExists(std::function<void()> onStart, std
         }
     }
 
+    if (hasFFmpeg()) {
+        if (onSuccess != nullptr) {
+            onSuccess();
+        }
+        return true;
+    }
+
     auto editor = dynamic_cast<CommonPluginEditor*>(getActiveEditor());
     if (editor == nullptr) {
         return false; // Editor not found
@@ -1034,7 +1084,7 @@ bool CommonAudioProcessor::ensureFFmpegExists(std::function<void()> onStart, std
     };
 
     auto safeEditor = juce::Component::SafePointer<CommonPluginEditor>(editor);
-    juce::MessageManager::callAsync([this, onStart, safeEditor] {
+    juce::MessageManager::callAsync([this, onStart, safeEditor, question] {
         if (safeEditor == nullptr) {
             return;
         }
@@ -1042,7 +1092,7 @@ bool CommonAudioProcessor::ensureFFmpegExists(std::function<void()> onStart, std
         osci::showOverlayConfirmationOrAlert(
             safeEditor.getComponent(),
             "FFmpeg Required",
-            "FFmpeg is required to process video files.\n\nWould you like to download it now?",
+            question,
             "Yes",
             "No",
             [this, onStart, safeEditor] {
@@ -1058,7 +1108,12 @@ bool CommonAudioProcessor::ensureFFmpegExists(std::function<void()> onStart, std
                 }
                 editorComponent->resized();
             },
-            {},
+            [safeEditor] {
+                // What waits for it is let go of.
+                if (safeEditor != nullptr) {
+                    safeEditor->ffmpegDownloader.onSuccessfulDownload = nullptr;
+                }
+            },
             osci::ErrorOverlay::Icon::Warning,
             { 460, 280 });
     });

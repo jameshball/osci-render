@@ -26,7 +26,7 @@ bool VisualiserRecordingController::wantsVideo(RecordingSettings& settings) cons
 #endif
 }
 
-LiveRecordingResult VisualiserRecordingController::start(RecordingSettings& settings, double sampleRate) {
+LiveRecordingResult VisualiserRecordingController::start(RecordingSettings& settings, double sampleRate, const juce::File& ffmpeg) {
     if (finishing.load()) {
         return { false, "The last recording is still being saved. Try again in a moment." };
     }
@@ -37,7 +37,7 @@ LiveRecordingResult VisualiserRecordingController::start(RecordingSettings& sett
     const bool preserveAlpha = captureVideo && encodingConfiguration.preserveAlpha;
     renderSize = encodingConfiguration.renderSize;
 #else
-    juce::ignoreUnused(settings);
+    juce::ignoreUnused(settings, ffmpeg);
     const VideoEncodingConfiguration encodingConfiguration;
     const bool captureVideo = false;
     const bool captureAudio = true;
@@ -53,6 +53,7 @@ LiveRecordingResult VisualiserRecordingController::start(RecordingSettings& sett
 
     if (captureVideo) {
         if (encoderManager != nullptr) {
+            encoderManager->setExecutable(ffmpeg);
             encoderManager->refreshAvailableEncoders();
         }
         if (encoderManager == nullptr || !encoderManager->supportsVideoCodec(encodingConfiguration.codec)) {

@@ -320,6 +320,8 @@ juce::String FFmpegEncoderManager::runFFmpegCommand(const juce::StringArray& arg
     }
 
     juce::String output = process.readAllProcessOutput();
+    // Asked how it ended, or it stays in the system's list until the app quits.
+    process.waitForProcessToFinish(1000);
 
     return output;
 }

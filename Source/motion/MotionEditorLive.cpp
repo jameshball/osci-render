@@ -315,7 +315,7 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
             if (result.failed()) {
                 // Whatever was waiting for it doesn't go on without it.
                 std::erase_if(owner->afterImports, [](const auto& waiting) { return waiting.kept; });
-                owner->statusBar.show(result.getErrorMessage());
+                owner->statusBar.show(owner->videoFailure(asset->extension, result.getErrorMessage()));
                 return;
             }
             asset->id = document.newId();

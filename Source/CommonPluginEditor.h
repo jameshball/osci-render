@@ -83,6 +83,8 @@ protected:
     virtual juce::String offlineRenderTitle() const { return "Render Audio File to Video"; }
     // Says an offline render to `outputFile` failed; `errorMessage` may be empty.
     virtual void showOfflineRenderFailure(const juce::String& errorMessage, const juce::File& outputFile);
+    // Whether anyone is there to be asked about a download.
+    virtual bool canOfferDownloads() const { return true; }
     // Completion retains caller resources until the worker and OpenGL renderer
     // have stopped, and is told whether the render succeeded. It also runs
     // (unsuccessful) on failed launch/editor teardown: cleanup only. A beam,
