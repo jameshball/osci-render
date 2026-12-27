@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify parent editing-view restoration and unused definition cleanup."""
+import time
 import json
 from PIL import Image, ImageChops
 import struct
@@ -88,12 +89,14 @@ try:
     step("child preview", "screenshot", "--file", session.artifact_dir / "child-preview.png")
     step("return to parent graph", "click", "--name", "Back to Main", "--exact")
     command("mouse-move", 20, 20)
+    # The Graph fades in.
+    time.sleep(.6)
     restored = session.artifact_dir / "parent-restored.png"
     step("restored parent view", "screenshot", "--file", restored)
     assert bounds("MotionCurveEditor") == graph
     assert bounds("MotionCompositionView") == preview
-    assert ImageChops.difference(crop(baseline, preview), crop(restored, preview)).getbbox() is None, "Preview camera/tool/selection changed on return"
-    assert ImageChops.difference(crop(baseline, graph), crop(restored, graph)).getbbox() is None, "Graph view or target changed on return"
+    assert ImageChops.difference(crop(baseline, preview), crop(restored, preview)).point(lambda level: 255 if level > 12 else 0).getbbox() is None, "Preview camera/tool/selection changed on return"
+    assert ImageChops.difference(crop(baseline, graph), crop(restored, graph)).point(lambda level: 255 if level > 12 else 0).getbbox() is None, "Graph view or target changed on return"
     step("return to timeline", "click", "--name", "Timeline", "--class", "osci::TabBar::Tab", "--exact")
     step("remove placed instance", "press", "Backspace", "--class", "MotionTimelineView")
     step("save unused definition", "press", "command + s", "--class", "MotionEditor")

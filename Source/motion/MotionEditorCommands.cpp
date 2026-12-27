@@ -835,7 +835,8 @@ bool MotionEditor::restoreAtLaunch() {
     juce::MemoryBlock session;
     if (left.existsAsFile() && left.loadFileAsData(session) && session.getSize() > 0) {
         processor.setStateInformation(session.getData(), static_cast<int>(session.getSize()));
-        statusBar.show("Reopened your work from " + left.getLastModificationTime().formatted("%H:%M") + ", after osci-motion closed unexpectedly. Save it to keep it.", MotionStatusBar::Kind::warning);
+        // With nothing unsaved in it, it's only the project that was open.
+        if (processor.document.unsaved()) { statusBar.show("Reopened your work from " + left.getLastModificationTime().formatted("%H:%M") + ", after osci-motion closed unexpectedly. Save it to keep it.", MotionStatusBar::Kind::warning); }
     }
     recoveredState = {processor.document.generation(), processor.document.revision(), processor.document.unsaved()};
     return !osci::isJucewrightAutomationLaunch() && processor.globalSettings.getBool("showStartScreen", true);

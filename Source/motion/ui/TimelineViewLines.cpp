@@ -255,8 +255,9 @@ void MotionTimelineView::dragLine(int x, juce::ModifierKeys modifiers) {
     auto line = drag->line;
     bool differs = false;
     const auto result = arrangeLine(updated, line, [&](const motion::TimedText& text, const motion::ClipTiming& timing) {
-        // No further than its clip shows.
-        const auto ends = std::minmax(timing.localTime(timing.start), timing.localTime(timing.end()));
+        // No further than its clip shows. (A list, for its values: given two
+        // numbers, minmax answers with references to them, gone by now.)
+        const auto ends = std::minmax({timing.localTime(timing.start), timing.localTime(timing.end())});
         auto arranged = motion::shiftLine(text, line.index, drag->part, timing.localTime(target) - timing.localTime(drag->from), ends.first, ends.second);
         differs = arranged.text != text;
         return arranged;
@@ -278,7 +279,7 @@ bool MotionTimelineView::nudgeSelectedLine(int frames) {
     const auto nudged = processor.document.tryEditCoalesced("Nudge line", "timeline.nudge.line", [&](motion::Project& updated) {
         bool differs = false;
         const auto result = arrangeLine(updated, line, [&](const motion::TimedText& text, const motion::ClipTiming& timing) {
-            const auto ends = std::minmax(timing.localTime(timing.start), timing.localTime(timing.end()));
+            const auto ends = std::minmax({timing.localTime(timing.start), timing.localTime(timing.end())});
             auto arranged = motion::shiftLine(text, line.index, motion::LinePart::whole, delta * timing.rate, ends.first, ends.second);
             differs = arranged.text != text;
             return arranged;

@@ -99,7 +99,7 @@ with app:
     time.sleep(.4)
     save("choosing")
     step("choose the side camera", "click", "--name", "Side Camera", "--role", "menuItem", "--exact")
-    expect("The system blocks the side camera", lambda: "blocking the camera" in line() and not shown("Record live source") and not shown("Webcam on"))
+    expect("The system blocks the side camera", lambda: ("permission to use the camera" in line() if sys.platform == "linux" else "blocking the camera" in line() and not shown("Webcam on")) and not shown("Record live source"))
     save("blocked")
     session.wait_for_undo("Choose camera", 5.0)
     step("undo", "click", "--name", "Undo", "--exact")

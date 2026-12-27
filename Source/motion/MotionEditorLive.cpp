@@ -111,7 +111,7 @@ MotionLiveSourcePanel::Picture MotionEditor::livePicture(motion::Id id) {
 #elif JUCE_WINDOWS
             picture.name = "Windows is blocking the camera";
 #else
-            picture.name = "You don't have permission to use it";
+            picture.name = "You don't have permission to use the camera";
 #endif
             picture.is = Picture::Is::problem;
             picture.chooses = false;

@@ -83,12 +83,29 @@ class BrowserSession:
     def cli(self, *args: object) -> list[str]:
         # On Linux, Jucewright's OpenGL framebuffer capture deadlocks with the
         # GL render thread (a blocking OpenGLContext::execute from the message
-        # thread while renderFrame waits for the message lock). Screenshots are
-        # artifacts, not assertions, so they are skipped there.
+        # thread while renderFrame waits for the message lock). The window is
+        # taken from the screen instead, where there are the tools for it and
+        # the screen is as big as it is; a part of it isn't.
         if is_linux() and args and str(args[0]) == "screenshot":
+            taken = self.linux_screenshot([str(arg) for arg in args])
+            if taken is not None:
+                return taken
             print("[browse-osci-render] screenshot skipped on Linux (OpenGL capture deadlock)", flush=True)
             return self.jw("-s", self.session, "wait", "--ms", "1")
         return self.jw("-s", self.session, *args)
+
+    def linux_screenshot(self, args: list[str]) -> list[str] | None:
+        """What takes a picture of the app's biggest window, or None."""
+        if "--file" not in args or "--class" in args or self.app_pid is None or not (shutil.which("xdotool") and shutil.which("import")):
+            return None
+        sizes = {}
+        for window in subprocess.run(["xdotool", "search", "--onlyvisible", "--pid", str(self.app_pid)], capture_output=True, text=True).stdout.split():
+            shape = dict(line.split("=") for line in subprocess.run(["xdotool", "getwindowgeometry", "--shell", window], capture_output=True, text=True).stdout.split() if "=" in line)
+            sizes[window] = int(shape.get("WIDTH", 0)) * int(shape.get("HEIGHT", 0))
+        if not sizes:
+            return None
+        resize = ["-resize", f"{float(args[args.index('--scale') + 1]) * 100}%"] if "--scale" in args else []
+        return ["import", "-window", max(sizes, key=sizes.get), *resize, args[args.index("--file") + 1]]
 
     def call(self, command: list[str], stdin: str | None = None) -> str:
         completed = subprocess.run(command, cwd=self.root_dir, input=stdin, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

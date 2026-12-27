@@ -38,7 +38,15 @@ def check(label, actual, wanted):
         raise RuntimeError(f"{label}: {actual}, expected {wanted}")
 
 
-def press(label, key, times=1):
+# How macOS gets about in text, on keys every system has: more rows than are
+# written here, or as many letters as the row has.
+ELSEWHERE = {"command + up": ("up", 6), "command + down": ("down", 6), "command + right": ("right", 0), "command + shift + right": ("shift + right", 0)}
+
+
+def press(label, key, times=1, row=0):
+    if sys.platform != "darwin" and key in ELSEWHERE:
+        key, times = ELSEWHERE[key]
+        times = times or row
     for _ in range(times):
         step(label, "press", key, "--class", "motion::ui::StyledTextBox")
 
@@ -80,7 +88,7 @@ with app:
     shot("a-bigger-word")
     # "boats", bold, italic and in another font.
     press("up", "command + up")
-    press("to the end of the row", "command + right")
+    press("to the end of the row", "command + right", row=len("Paper boats"))
     press("choose boats", "option + shift + left")
     press("bold", "command + B")
     press("italic", "command + I")
@@ -117,7 +125,7 @@ with app:
     step("open the lyrics", "click", "--name", "Edit lyrics...", "--exact")
     command("wait-for-locator", "--name", "Source text", "--class", "motion::ui::StyledTextBox", "--exact")
     press("first row", "command + up")
-    press("its whole row", "command + shift + right")
+    press("its whole row", "command + shift + right", row=len("[0:01.000 - 0:03.000] Fold the paper"))
     step("bigger", "set-value", "--component-name", "Text size", "--exact", "200")
     shot("a-bigger-lyric")
     step("wrap", "set-value", "--component-name", "Text wrap", "--exact", "10")
@@ -133,7 +141,7 @@ with app:
     if "font" in shown or "Fold the paper" not in shown:
         raise RuntimeError(f"The lyrics read {shown!r}")
     press("first row", "command + up")
-    press("to its end", "command + right")
+    press("to its end", "command + right", row=len("[0:01.000 - 0:03.000] Fold the paper"))
     press("its last word", "option + shift + left")
     check("still bigger", field("Text size").get("value"), "200")
     print("Words styled by size, font, bold and italic, mixed, cleared and undone, in a title and in lyrics, passed.", flush=True)
