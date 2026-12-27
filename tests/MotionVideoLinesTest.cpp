@@ -363,13 +363,15 @@ public:
         beginTest("One that fails, does nothing or isn't a program is no use");
         const auto fake = [&](const char* name, const char* script) {
             const auto file = folder.getChildFile(name);
-            file.replaceWithText(script);
+            // Its lines must end as a shell expects, or it never runs.
+            file.replaceWithText(script, false, false, "\n");
             file.setExecutePermission(true);
             return file;
         };
-        expect(!installed::detail::works(fake("fails", "#!/bin/sh\nexit 1\n")));
-        expect(!installed::detail::works(fake("lazy", "#!/bin/sh\necho 'libavcodec 60.3.100'\nexit 0\n")));
-        expect(!installed::detail::works(folder.getChildFile("missing")));
+        expect(installed::detail::works(fake("fails", "#!/bin/sh\nexit 1\n")) == false);
+        expect(installed::detail::works(fake("lazy", "#!/bin/sh\necho 'libavcodec 60.3.100'\nexit 0\n")) == false);
+        expect(!installed::detail::works(fake("slow", "#!/bin/sh\nsleep 5\n"), 200).has_value(), "slow isn't broken");
+        expect(installed::detail::works(folder.getChildFile("missing")) == false);
 #endif
         const juce::File ffmpeg(juce::SystemStats::getEnvironmentVariable("MOTION_VIDEO_DECODER", ""));
         if (!ffmpeg.existsAsFile()) {
@@ -378,7 +380,7 @@ public:
         }
         beginTest("One that works is remembered, until it fails or changes");
         const auto started = juce::Time::getMillisecondCounterHiRes();
-        expect(installed::detail::works(ffmpeg));
+        expect(installed::detail::works(ffmpeg) == true);
         logMessage("Tried in " + juce::String(juce::Time::getMillisecondCounterHiRes() - started, 0) + " ms");
         juce::PropertiesFile::Options options;
         options.applicationName = "settings";

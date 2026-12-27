@@ -13,7 +13,10 @@ enum class VideoCodec {
 
 namespace VideoEncodingConstants {
 
-inline constexpr int frameWriteTimeoutMs = 3000;
+// How long FFmpeg may take over a frame before it's taken to have hung. One
+// that has gone is known at once, so this only has to be longer than a slow or
+// busy computer needs, to start it as well.
+inline constexpr int frameWriteTimeoutMs = 30000;
 
 namespace PixelFormat {
 
