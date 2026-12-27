@@ -380,9 +380,12 @@ struct PreparedComposition {
                 for (std::size_t index = 0; index < plan.parts.size(); ++index) {
                     const auto& part = plan.parts[index];
                     auto line = made;
-                    line.start = std::max(made.start, mainTime(part.start));
-                    line.end = std::min(made.end, mainTime(part.end));
-                    if (!(line.end > line.start)) { continue; }
+                    const auto from = mainTime(part.start), until = mainTime(part.end);
+                    line.start = std::max(made.start, from);
+                    line.end = std::min(made.end, until);
+                    // Less than a thousandth of it is only how lines come a
+                    // little early (see drawLyrics), where its clip was cut.
+                    if (!(line.end - line.start > (until - from) * 1.0e-3 / (part.end - part.start))) { continue; }
                     line.source = sungSource(asset->lyricPictures[part.picture], unsung[part.picture], project.scope.xyOnly);
                     line.letters = asset->lyricPictures[part.picture].letters;
                     for (std::size_t turn = 0; turn < plan.turns.size(); ++turn) {

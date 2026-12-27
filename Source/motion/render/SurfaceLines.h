@@ -1078,8 +1078,6 @@ struct Smoothing {
         }
         return found;
     }
-
-private:
     static std::vector<Vec3> faceNormals(const std::vector<Vec3>& corners, const std::vector<Face>& faces) {
         std::vector<Vec3> normals(faces.size());
         for (std::size_t index = 0; index < faces.size(); ++index) {
@@ -1115,13 +1113,23 @@ inline int stretchesOf(const Normals& normals, const Piece& piece, double turn =
     return std::clamp(static_cast<int>(std::ceil(std::acos(cosine) / turn)), 1, 8);
 }
 
-// Which faces meet where, by their corners' places: found once for a mesh
-// whose corners only move after (turned, not torn), for its outline each
-// frame.
+// Which faces meet where, by their corners' places, and which of the edges
+// they meet at are sharp: found once for a mesh whose corners only move after
+// (turned or stretched, not torn), for its outline each frame. Sharp as its
+// Smoothing has it, from the same corners: were an edge judged again once
+// stretched, it could be too gentle to be one and too sharp to be smoothed.
 struct Topology {
     std::vector<Face> placed;
     detail::Sides sides;
-    static Topology of(const std::vector<Vec3>& corners, const std::vector<Face>& faces) { return {detail::byPlace(corners, faces), detail::sidesOf(corners, faces)}; }
+    // For each of `sides`, in order: where two faces meet at more than the crease.
+    std::vector<std::uint8_t> sharp;
+    static Topology of(const std::vector<Vec3>& corners, const std::vector<Face>& faces, double crease = .7) {
+        Topology topology {detail::byPlace(corners, faces), detail::sidesOf(corners, faces), {}};
+        const auto normals = Smoothing::faceNormals(corners, faces);
+        const auto cosCrease = std::cos(crease);
+        for (const auto& [ends, sharing] : topology.sides) { topology.sharp.push_back(sharing.size() == 2 && normals[sharing[0].first].dot(normals[sharing[1].first]) < cosCrease ? 1 : 0); }
+        return topology;
+    }
 };
 
 // Where faces turn from the eye: within a smooth stretch of surface, where
@@ -1132,9 +1140,8 @@ struct Topology {
 // between faces toward the eye and away alone, which is where a coarsely
 // made surface ends: unbroken, where the smooth surface's outline runs a
 // little inside it and is hidden by its own bumps.
-inline std::vector<Piece> outline(const std::vector<Vec3>& corners, const std::vector<Face>& faces, const Normals& smooth, const Topology& topology, Vec3 eye, double crease = .7, bool byFaces = false) {
+inline std::vector<Piece> outline(const std::vector<Vec3>& corners, const std::vector<Face>& faces, const Normals& smooth, const Topology& topology, Vec3 eye, bool byFaces = false) {
     const auto& normals = smooth.faces;
-    const auto cosCrease = std::cos(crease);
     std::vector<std::array<double, 3>> facing(faces.size());
     for (std::uint32_t index = 0; index < faces.size(); ++index) {
         for (std::size_t corner = 0; corner < 3; ++corner) {
@@ -1182,14 +1189,16 @@ inline std::vector<Piece> outline(const std::vector<Vec3>& corners, const std::v
     }
     // Sharp edges between a face toward the eye and one away, and edges
     // just one face has.
+    auto isSharp = topology.sharp.begin();
     for (const auto& [key, sharing] : topology.sides) {
+        const auto sharp = *isSharp++ != 0;
         if (std::get<0>(key) == std::get<1>(key)) { continue; }
         const auto [index, side] = sharing.front();
         const auto toward = [&](std::uint32_t face) { return normals[face].dot(eye - corners[faces[face][0]]) > 0; };
         bool drawn = sharing.size() == 1;
         if (sharing.size() == 2) {
             const auto other = sharing[1].first;
-            drawn = toward(index) != toward(other) && normals[index].dot(normals[other]) < (byFaces ? .9994 : cosCrease);
+            drawn = (byFaces ? normals[index].dot(normals[other]) < .9994 : sharp) && toward(index) != toward(other);
         }
         if (!drawn) { continue; }
         Weights from {}, to {};

@@ -19,7 +19,7 @@ void check(bool condition, const std::string& message) {
 
 // A mesh's outline seen from `eye`, with the normals and topology it has.
 std::vector<Piece> outline(const std::vector<Vec3>& corners, const std::vector<Face>& faces, Vec3 eye, double crease = .7) {
-    return motion::hidden::surface::outline(corners, faces, normalsOf(corners, faces, crease), Topology::of(corners, faces), eye, crease);
+    return motion::hidden::surface::outline(corners, faces, normalsOf(corners, faces, crease), Topology::of(corners, faces, crease), eye);
 }
 
 // A ball as the sphere generator makes one: parallels and meridians.
@@ -73,6 +73,35 @@ int main() {
             open += (at(uneven, unevenFaces[pieces[index].face], pieces[index].to) - start).length() < 1.0e-9 ? 0 : 1;
         }
         check(lines > 0 && open == 0, std::string(kind == Pattern::rings ? "rings" : "noise") + " are whole loops across uneven faces: " + std::to_string(open) + " of " + std::to_string(lines) + " open");
+    }
+
+    // A tube with eight sides keeps both sides of its outline however it is
+    // squashed, though that takes some of its edges across the crease.
+    for (const auto squash : {1.0, .8, .6, .3, 1.6}) {
+        std::vector<Vec3> tube;
+        std::vector<Face> tubeFaces;
+        constexpr std::uint32_t sides = 8, rings = 12;
+        for (std::uint32_t ring = 0; ring <= rings; ++ring) {
+            for (std::uint32_t side = 0; side < sides; ++side) {
+                const auto angle = 2 * 3.14159265358979323846 * (side + .3) / sides;
+                tube.push_back({ring / 6.0 - 1, .2 * std::cos(angle), .2 * std::sin(angle)});
+                if (ring == rings) { continue; }
+                const auto a = ring * sides + side, b = ring * sides + (side + 1) % sides;
+                tubeFaces.push_back({a, b, b + sides});
+                tubeFaces.push_back({a, b + sides, a + sides});
+            }
+        }
+        const auto smoothing = Smoothing::of(tube, tubeFaces);
+        const auto topology = Topology::of(tube, tubeFaces);
+        for (auto& corner : tube) { corner.y *= squash; }
+        for (int turn = 0; turn < 72; ++turn) {
+            const auto angle = 2 * 3.14159265358979323846 * (turn + .37) / 72;
+            double along = 0;
+            for (const auto& piece : motion::hidden::surface::outline(tube, tubeFaces, smoothing.normals(tube, tubeFaces), topology, {0, 50 * std::cos(angle), 50 * std::sin(angle)})) {
+                along += std::abs(at(tube, tubeFaces[piece.face], piece.to).x - at(tube, tubeFaces[piece.face], piece.from).x);
+            }
+            check(std::abs(along - 4) < 1.0e-6, "a tube squashed to " + std::to_string(squash) + " has two sides, from " + std::to_string(turn) + ": " + std::to_string(along));
+        }
     }
 
     // Slices: level lines, end to end round the ball, one loop a level.

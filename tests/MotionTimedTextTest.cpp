@@ -182,6 +182,24 @@ public:
             expect(reopened.assets.size() == 1 && reopened.assets[0]->lyrics != nullptr && *reopened.assets[0]->lyrics == *asset.lyrics && reopened.assets[0]->textSettings == asset.textSettings);
         }
 
+        beginTest("A line meant for a frame shows on that frame, though its time is written to a thousandth");
+        {
+            for (const auto rate : {24.0, 30.0, 60.0}) {
+                for (const auto frame : {1, 7, 11, 38, 50}) {
+                    const auto time = juce::String(frame / rate, 3), over = juce::String((frame + 60) / rate, 3);
+                    motion::Asset asset;
+                    asset.id = 1;
+                    asset.name = "Frames.srt";
+                    asset.extension = ".srt";
+                    const auto file = "1\n00:00:0" + time.replaceCharacter('.', ',') + " --> 00:00:0" + over.replaceCharacter('.', ',') + "\nHi\n";
+                    asset.data = {file.toRawUTF8(), file.getNumBytesAsUTF8()};
+                    expect(motion::lyricsFromFile(asset).wasOk() && motion::decodeAsset(asset).wasOk());
+                    const auto shows = [&](int at) { return !asset.source->drawingAt(asset.source->frameIndex(at / rate))->empty(); };
+                    expect(!shows(frame - 1) && shows(frame) && shows(frame + 59) && !shows(frame + 60), juce::String(frame) + " at " + juce::String(rate));
+                }
+            }
+        }
+
         beginTest("Lines at once stack, and what can't be used says why");
         {
             motion::Asset asset;
@@ -261,6 +279,8 @@ public:
             expect(each < 150);
         }
 
+        // Lines are drawn half a thousandth before their times (see the test of that).
+        constexpr auto sooner = .0005;
         beginTest("Lines come and go: together where they are near, from nothing where they aren't");
         {
             motion::Asset asset;
@@ -272,12 +292,12 @@ public:
             const auto after = [](double value) { return [value](double) { return value; }; };
             const auto plan = motion::planLyrics(asset.lyricPictures, motion::LineChange::draw, after(.4), after(.2));
             expect(plan.parts.size() == 3 && plan.turns.size() == 5);
-            expectWithinAbsoluteError(plan.parts[0].end, 3.4, 1.0e-9, "the first goes as the second comes");
+            expectWithinAbsoluteError(plan.parts[0].end, 3.4 - sooner, 1.0e-9, "the first goes as the second comes");
             expect(plan.turns[1].from == std::size_t {0} && plan.turns[1].to == std::size_t {1});
             expect(!plan.turns[0].from.has_value() && !plan.turns[2].to.has_value());
-            expectWithinAbsoluteError(plan.turns[3].end, 7.2, 1.0e-9, "a short line shares what time it has");
+            expectWithinAbsoluteError(plan.turns[3].end, 7.2 - sooner, 1.0e-9, "a short line shares what time it has");
             const auto typed = motion::planLyrics(asset.lyricPictures, motion::LineChange::type, after(.4), after(.2));
-            expect(typed.parts[0].end == 3 && !typed.turns[1].from.has_value(), "typed over, not rubbed out");
+            expect(typed.parts[0].end == 3 - sooner && !typed.turns[1].from.has_value(), "typed over, not rubbed out");
             // As it is drawn.
             motion::Project project;
             project.duration = 10;
@@ -354,17 +374,17 @@ public:
             // Four letters, a second each word: the second at 2.5 s by the file.
             const auto timed = made("[0:01.000 - 0:03.000] <0:01.000>Ab <0:02.500>cd\n"), plain = made("[0:01.000 - 0:03.000] Ab cd\n");
             using Times = std::vector<double>;
-            expect(*timed.lyricPictures.at(0).sung == Times {1, 1, 2.5, 2.5});
-            expect(*plain.lyricPictures.at(0).sung == Times {1, 1, 2.2, 2.2});
+            expect(*timed.lyricPictures.at(0).sung == Times {1 - sooner, 1 - sooner, 2.5 - sooner, 2.5 - sooner});
+            expect(*plain.lyricPictures.at(0).sung == Times {1 - sooner, 1 - sooner, 2.2 - sooner, 2.2 - sooner});
             // The rows it is broken into, one after the other.
             auto broken = plain;
             broken.textSettings.wrap = 3;
-            expect(motion::decodeAsset(broken).wasOk() && *broken.lyricPictures.at(0).sung == Times {1, 1, 2.2, 2.2});
+            expect(motion::decodeAsset(broken).wasOk() && *broken.lyricPictures.at(0).sung == Times {1 - sooner, 1 - sooner, 2.2 - sooner, 2.2 - sooner});
             // Right to left: the word on the right is sung first.
             const auto hebrew = made(juce::String::fromUTF8("[0:01.000 - 0:03.000] <0:01.000>\xd7\x90\xd7\x91 <0:02.500>\xd7\x92\xd7\x93\n"));
             if (hebrew.lyricPictures.at(0).letters->size() == 4) {
                 const auto& picture = hebrew.lyricPictures[0];
-                for (std::size_t index = 0; index < 4; ++index) { expectEquals((*picture.sung)[index], (*picture.letters)[index].getCentreX() > 0 ? 1.0 : 2.5); }
+                for (std::size_t index = 0; index < 4; ++index) { expectEquals((*picture.sung)[index], (*picture.letters)[index].getCentreX() > 0 ? 1 - sooner : 2.5 - sooner); }
             }
 
             const auto levels = [](const motion::PreparedSource& source, double time) {

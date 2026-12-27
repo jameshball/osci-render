@@ -838,6 +838,9 @@ private:
         std::optional<motion::Stretches> stretches;
     };
     std::shared_ptr<ExportState> exportState;
+    // Why the last video export failed, for a render from the command line,
+    // which has nobody to show it to.
+    juce::String exportFailure;
     juce::ThreadPool exports { 1 };
     // An audio export's line in the status bar ("Exporting name.wav"),
     // while one runs.

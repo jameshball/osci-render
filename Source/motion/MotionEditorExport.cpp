@@ -295,7 +295,10 @@ void MotionEditor::startVideoExport(std::shared_ptr<ExportState> state, motion::
                 if (state->cancelled.load() || result.failed()) {
                     if (preparationOverlay != nullptr) { owner->dismissOverlay(preparationOverlay.getComponent()); }
                     owner->exportState.reset();
-                    if (!state->cancelled.load()) { owner->statusBar.show(result.getErrorMessage()); }
+                    if (!state->cancelled.load()) {
+                        owner->exportFailure = result.getErrorMessage();
+                        owner->statusBar.show(owner->exportFailure);
+                    }
                     if (finished) { finished(false); }
                     return;
                 }
@@ -347,6 +350,7 @@ void MotionEditor::startVideoExport(std::shared_ptr<ExportState> state, motion::
 #if OSCI_PREMIUM
 // A render that failed says so as osci-motion's other failures do.
 void MotionEditor::showOfflineRenderFailure(const juce::String& errorMessage, const juce::File& outputFile) {
+    exportFailure = errorMessage;
     motion::ui::MessageSheet::show(*this, "Couldn't export the video", errorMessage.isNotEmpty() ? errorMessage : "Something went wrong while rendering it.", "OK", {}, outputFile.getFileName());
 }
 #endif
@@ -446,7 +450,7 @@ void MotionEditor::continueCommandLineRender() {
     const juce::Component::SafePointer<MotionEditor> owner(this);
     startVideoExport(state, project, beamSnapshot, visualiser.getRenderMode(), config, destination, [owner, destination](bool succeeded) {
         if (owner == nullptr) { return; }
-        if (!succeeded) { owner->failCommandLineRender("the export did not complete."); return; }
+        if (!succeeded) { owner->failCommandLineRender(owner->exportFailure.isNotEmpty() ? owner->exportFailure : juce::String("it stopped before it was finished.")); return; }
         std::cout << "osci-motion rendered " << destination.getFullPathName() << std::endl;
         juce::JUCEApplicationBase::quit();
     });

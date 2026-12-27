@@ -285,7 +285,7 @@ inline void restyle(Styled& styled, const std::shared_ptr<const PreparedSource>&
         add(surface.pattern(static_cast<surface::Pattern>(pattern), static_cast<int>(style.detail), style.noiseTurn), style.patterns[pattern], patternTurn, true);
     }
     styled.eyeOnlyFrom = shapes.size();
-    if (style.outline > 0 && eye.has_value()) { add(surface::outline(styled.corners, surface.shape->faces, styled.normals, surface.shape->topology, *eye, .7, style.simplify > 0), style.outline, outlineTurn, false); }
+    if (style.outline > 0 && eye.has_value()) { add(surface::outline(styled.corners, surface.shape->faces, styled.normals, surface.shape->topology, *eye, style.simplify > 0), style.outline, outlineTurn, false); }
     auto drawing = std::make_shared<PreparedDrawing>(std::move(shapes), true);
     drawing->setFaces(source.faces());
     drawing->setShapeFaces(std::move(faces));

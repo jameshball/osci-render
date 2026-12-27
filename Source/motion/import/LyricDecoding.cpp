@@ -46,11 +46,14 @@ juce::Result drawLyrics(Asset& asset, TimedText text, LyricSheet sheet, const st
     float widest = 0;
     for (const auto& line : sheet.lines) { widest = std::max(widest, line->widest); }
     if (!(widest > 0)) { return juce::Result::fail(asset.missingLetters.isNotEmpty() ? textlayout::missingMessage(asset.missingLetters) : juce::String("These lyrics have no letters that can be drawn.")); }
+    // Files keep thousandths, so a time meant for a frame can be written just
+    // after it: half of one sooner, or it would show a frame late.
+    const auto shown = [](double time) { return std::max(time - .0005, time / 2); };
     // Every moment what shows changes, and what shows from each.
     std::vector<double> moments {0};
     for (const auto& line : lines) {
-        moments.push_back(line.start);
-        moments.push_back(line.end);
+        moments.push_back(shown(line.start));
+        moments.push_back(shown(line.end));
     }
     std::sort(moments.begin(), moments.end());
     moments.erase(std::unique(moments.begin(), moments.end(), [](double a, double b) { return b - a < 1.0e-6; }), moments.end());
@@ -58,7 +61,7 @@ juce::Result drawLyrics(Asset& asset, TimedText text, LyricSheet sheet, const st
     std::vector<LyricPicture> pictures(moments.size());
     std::size_t tallest = 1;
     for (std::size_t index = 0; index < lines.size(); ++index) {
-        for (auto moment = static_cast<std::size_t>(std::lower_bound(moments.begin(), moments.end(), lines[index].start - 1.0e-6) - moments.begin()); moment < moments.size() && moments[moment] < lines[index].end - 1.0e-6; ++moment) {
+        for (auto moment = static_cast<std::size_t>(std::lower_bound(moments.begin(), moments.end(), shown(lines[index].start) - 1.0e-6) - moments.begin()); moment < moments.size() && moments[moment] < shown(lines[index].end) - 1.0e-6; ++moment) {
             showing[moment].push_back(sheet.lines[index].get());
             pictures[moment].lines.push_back(index);
         }
@@ -126,7 +129,7 @@ juce::Result drawLyrics(Asset& asset, TimedText text, LyricSheet sheet, const st
         for (const auto line : picture.lines) {
             const auto& timed = lines[line];
             const auto letters = timed.text.length();
-            for (const auto& place : sheet.lines[line]->places) { sung->push_back(timed.sungAt(place.letter, place.word, letters)); }
+            for (const auto& place : sheet.lines[line]->places) { sung->push_back(shown(timed.sungAt(place.letter, place.word, letters))); }
         }
         picture.sung = std::move(sung);
         if (progress != nullptr) { progress->store(static_cast<double>(moment + 1) / static_cast<double>(moments.size() + 1)); }

@@ -192,7 +192,7 @@ juce::Result keepMissing(Asset& asset, std::atomic<double>* progress) {
     return juce::Result::ok();
 }
 
-// An OBJ's faces as triangles (polygons fanned), in the normalised space its
+// An OBJ's faces as triangles, in the normalised space its
 // edges are drawn in: the vertices WorldObject centred and scaled.
 PreparedDrawing::Mesh meshFaces(const std::string& content, const std::vector<float>& vertices) {
     tinyobj::ObjReaderConfig config;
@@ -204,13 +204,16 @@ PreparedDrawing::Mesh meshFaces(const std::string& content, const std::vector<fl
     const auto count = static_cast<int>(vertices.size() / 3);
     mesh.vertices.reserve(static_cast<std::size_t>(count));
     for (std::size_t index = 0; index + 2 < vertices.size(); index += 3) { mesh.vertices.emplace_back(vertices[index], vertices[index + 1], vertices[index + 2]); }
+    std::vector<std::uint32_t> face;
     for (const auto& shape : reader.GetShapes()) {
         std::size_t offset = 0;
         for (const auto corners : shape.mesh.num_face_vertices) {
-            for (std::size_t corner = 2; corner < corners; ++corner) {
-                const auto a = shape.mesh.indices[offset].vertex_index, b = shape.mesh.indices[offset + corner - 1].vertex_index, c = shape.mesh.indices[offset + corner].vertex_index;
-                if (a >= 0 && b >= 0 && c >= 0 && a < count && b < count && c < count) { mesh.triangles.push_back({static_cast<std::uint32_t>(a), static_cast<std::uint32_t>(b), static_cast<std::uint32_t>(c)}); }
+            face.clear();
+            for (std::size_t corner = 0; corner < corners; ++corner) {
+                const auto vertex = shape.mesh.indices[offset + corner].vertex_index;
+                if (vertex >= 0 && vertex < count) { face.push_back(static_cast<std::uint32_t>(vertex)); }
             }
+            motion::mesh::splitFace(face, mesh.vertices, [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) { mesh.triangles.push_back({a, b, c}); });
             offset += corners;
         }
     }
