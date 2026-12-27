@@ -174,6 +174,33 @@ public:
             expect(own != nullptr && own->empty(), "a ball that reflects wholly draws none of its own lines");
         }
 
+        beginTest("A box's sides are each one mirror, whichever way it is turned");
+        {
+            // Each side is two triangles, their corners rounded to floats: no
+            // turn may leave them in planes of their own, or the line between
+            // them is drawn across the side for a frame.
+            int wrong = 0;
+            for (int turn = 0; turn < 4000; ++turn) {
+                const auto yaw = turn * .0131, pitch = turn * .0047 + .2;
+                std::vector<std::optional<motion::Vec3>> corners;
+                for (int corner = 0; corner < 8; ++corner) {
+                    const motion::Vec3 at {(corner & 1) != 0 ? .5 : -.5, (corner & 2) != 0 ? .5 : -.5, (corner & 4) != 0 ? .5 : -.5};
+                    const motion::Vec3 turned {at.x * std::cos(yaw) + at.z * std::sin(yaw), at.y, at.z * std::cos(yaw) - at.x * std::sin(yaw)};
+                    const auto y = turned.y * std::cos(pitch) - turned.z * std::sin(pitch), z = turned.z * std::cos(pitch) + turned.y * std::sin(pitch);
+                    corners.push_back(motion::Vec3 {static_cast<float>(turned.x + .3), static_cast<float>(y), static_cast<float>(z)});
+                }
+                // All on a ball, a cube's corners would be taken for one: this has a ninth, off it.
+                corners.push_back(motion::Vec3 {3, 0, 0});
+                corners.push_back(motion::Vec3 {3, 1, 0});
+                corners.push_back(motion::Vec3 {4, 0, 0});
+                const std::vector<std::array<std::uint32_t, 3>> faces {{0, 1, 3}, {0, 3, 2}, {4, 6, 7}, {4, 7, 5}, {0, 4, 5}, {0, 5, 1}, {2, 3, 7}, {2, 7, 6}, {0, 2, 6}, {0, 6, 4}, {1, 5, 7}, {1, 7, 3}, {8, 9, 10}};
+                const auto mirror = motion::hidden::Mirror::of(corners, faces);
+                const auto right = mirror.flats.size() == 7 && std::count_if(mirror.flats.begin(), mirror.flats.end(), [](const auto& flat) { return flat.outline.size() == 4; }) == 6;
+                wrong += right ? 0 : 1;
+            }
+            expectEquals(wrong, 0, "turns with a side in two");
+        }
+
         beginTest("The beam draws what mirrors show as part of the mirror");
         {
             const motion::PreparedComposition prepared(scene(100));
