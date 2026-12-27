@@ -32,11 +32,15 @@ struct SoundtrackEnvelope {
     // How loud each moment is by itself, for loudness as projects from before
     // it was steadied have it (see Modulation::asBefore).
     std::vector<float> levels;
+    // It jumps from each moment to the next, with nothing between them: a step
+    // that takes no time is never caught part of the way.
+    bool jumps = false;
     double at(double projectTime) const {
         if (values.empty() || !std::isfinite(projectTime) || projectTime < 0) { return 0; }
         const auto position = std::min(projectTime * rate, static_cast<double>(values.size() - 1));
         const auto index = static_cast<std::size_t>(position);
         if (index + 1 >= values.size()) { return values.back(); }
+        if (jumps) { return values[index]; }
         const auto fraction = position - static_cast<double>(index);
         return values[index] * (1 - fraction) + values[index + 1] * fraction;
     }

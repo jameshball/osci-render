@@ -172,6 +172,12 @@ public:
                 auto other = shape;
                 other.rise = .2;
                 expect(motion::musicEnvelope(heard, other)->at(1.42) > 0, "and for one that rises first");
+                auto steps = shape;
+                steps.follows = motion::MusicFollows::steps;
+                steps.settle = 0;
+                const auto straight = motion::musicEnvelope(heard, steps);
+                for (auto time = .3; time < 3.8; time += .0007) { expect(straight->at(time) == std::floor(straight->at(time)), "never part of the way"); }
+                expect(straight->at(3.8) == 7);
                 other.settle = 1;
                 expect(motion::musicEnvelope(heard, other) == motion::musicEnvelope(heard, [&] { auto same = other; same.settle = .15; return same; }()), "what it doesn't use makes no difference");
             }

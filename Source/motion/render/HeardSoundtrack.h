@@ -186,6 +186,7 @@ inline std::shared_ptr<const SoundtrackEnvelope> musicEnvelope(const SoundtrackE
         envelope->rate = sound::rate;
         envelope->hits.reserve(hits->size());
         for (const auto& hit : *hits) { envelope->hits.push_back(hit.time); }
+        envelope->jumps = shape.follows == MusicFollows::steps && shape.settle <= 0;
         envelope->values = shape.follows == MusicFollows::steps ? sound::stepsFrom(*hits, duration, shape.settle) : sound::jumpsFrom(*hits, duration, {shape.rise, shape.hold, shape.fall, shape.even});
     }
     Made released;
