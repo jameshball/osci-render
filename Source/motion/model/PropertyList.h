@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlainText.h"
 #include "Document.h"
 #include "ModulationGraph.h"
 #include "PropertySchema.h"
@@ -114,7 +115,7 @@ inline std::vector<ListedProperty> propertiesOf(const Project& project, Id id, b
     }
     // A script's sliders: those it reads, and any already animated.
     if (asset != nullptr && asset->extension.equalsIgnoreCase(".lua")) {
-        const auto script = asset->data.toString();
+        const auto script = plainText(asset->data);
         for (const auto& spec : luaSliderSpecs) {
             const auto name = juce::String("slider_") + juce::String::charToString(static_cast<juce::juce_wchar>(spec.id.back()));
             if (script.contains(name) || clip->properties.contains(std::string(spec.id))) { listed.push_back({spec, "Script sliders", true}); }

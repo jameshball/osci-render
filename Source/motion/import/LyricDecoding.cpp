@@ -1,4 +1,5 @@
 #include "SourceDecoding.h"
+#include "../model/PlainText.h"
 #include "TextLayout.h"
 #include "TimedTextFiles.h"
 #include "../model/Cancellation.h"
@@ -150,7 +151,7 @@ juce::Result drawLyrics(Asset& asset, TimedText text, LyricSheet sheet, const st
 juce::Result prepareLyrics(Asset& asset, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
     const auto invalid = asset.textSettings.validate();
     if (invalid.isNotEmpty()) { return juce::Result::fail(invalid); }
-    auto read = timedtext::readPlain(asset.data.toString());
+    auto read = timedtext::readPlain(plainText(asset.data));
     if (!read) { return juce::Result::fail(read.error); }
     if (read.unread > 0) { return juce::Result::fail("Start each line with its times, like [0:12.500 - 0:15.000]."); }
     const auto font = asset.textSettings.font(30);

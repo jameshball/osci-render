@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "PlainText.h"
 #include "Timeline.h"
 #include "TimeGrid.h"
 #include "Camera.h"
@@ -210,7 +211,7 @@ inline bool isFractal(const juce::String& extension) { return extension.equalsIg
 // generator's id.
 inline const GeneratorDefinition* generatorOf(const Asset& asset) {
     if (!asset.extension.equalsIgnoreCase(juce::String(generatorExtension.data(), generatorExtension.size()))) { return nullptr; }
-    return findGenerator(asset.data.toString().trim().toStdString());
+    return findGenerator(plainText(asset.data).trim().toStdString());
 }
 
 // Whether a clip is a drawing with lines of its own, for particles to come off

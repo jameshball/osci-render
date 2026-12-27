@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../model/PlainText.h"
 #include "Scene3D.h"
 #include "../model/AssetKinds.h"
 #include <cmath>
@@ -68,7 +69,7 @@ private:
         std::memcpy(&at, static_cast<const char*>(mapped.getData()) + 8, 8);
         if (at < start || at >= mapped.getSize() || mapped.getSize() - at > 256 * 1024 * 1024) { return damaged(); }
         juce::var header;
-        if (juce::JSON::parse(juce::String::fromUTF8(static_cast<const char*>(mapped.getData()) + at, static_cast<int>(mapped.getSize() - at)), header).failed()) { return damaged(); }
+        if (juce::JSON::parse(plainText(static_cast<const char*>(mapped.getData()) + at, mapped.getSize() - at), header).failed()) { return damaged(); }
         if (static_cast<int>(header["version"]) != 1) { return juce::Result::fail("This 3D scene was made for a newer osci-motion."); }
         packed = static_cast<bool>(header["packed"]);
         scene.frameRate = static_cast<double>(header["fps"]);

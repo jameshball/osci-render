@@ -1,4 +1,5 @@
 #include "BlenderProgram.h"
+#include "../model/PlainText.h"
 
 #include <condition_variable>
 #include <mutex>
@@ -121,7 +122,7 @@ juce::Result convert(const juce::File& program, const juce::File& file, const ju
             if (line.size() < 4096) { line.push_back(letter); }
             continue;
         }
-        heard(juce::String::fromUTF8(line.data(), static_cast<int>(line.size())));
+        heard(plainText(line.data(), line.size()));
         line.clear();
     }
     // Done talking, it is done: waited for, so the system lets go of it.

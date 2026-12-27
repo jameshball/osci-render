@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlainText.h"
 #include "Document.h"
 #include <osci_file_import/osci_file_import.h>
 #include "ProjectSummary.h"
@@ -44,12 +45,12 @@ struct ProjectFile {
             file.problem = Problem::damaged;
             return damaged({});
         }
-        const auto text = juce::String::fromUTF8(static_cast<const char*>(data) + 8, static_cast<int>(std::min(declared, size - 8)));
+        const auto text = plainText(static_cast<const char*>(data) + 8, declared);
         if (osci::xmlNestingDepth(text) > 256) {
             file.problem = Problem::damaged;
             return damaged("its parts are nested far deeper than any project's.");
         }
-        file.xml = juce::AudioProcessor::getXmlFromBinary(data, static_cast<int>(size));
+        file.xml = juce::parseXML(text);
         const auto project = file.xml != nullptr && file.xml->hasTagName("motion-project");
         const auto schema = project ? file.xml->getIntAttribute("schema") : 0;
         if (schema > upgrade::currentSchema) {

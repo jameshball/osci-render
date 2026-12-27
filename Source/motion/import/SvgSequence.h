@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../model/PlainText.h"
 #include <JuceHeader.h>
 #include <osci_file_import/osci_file_import.h>
 #include <optional>
@@ -29,8 +30,8 @@ inline juce::MemoryBlock encode(const Frames& frames) {
 
 inline std::optional<Frames> decode(const juce::MemoryBlock& data) {
     // Nested past what XML is read safely with: not a sequence this wrote.
-    if (!SvgParser::readable(data.toString())) { return std::nullopt; }
-    const auto root = juce::parseXML(data.toString());
+    if (!SvgParser::readable(plainText(data))) { return std::nullopt; }
+    const auto root = juce::parseXML(plainText(data));
     if (root == nullptr || !root->hasTagName("svg-sequence")) { return std::nullopt; }
     Frames frames;
     frames.frameRate = root->getDoubleAttribute("frameRate", defaultFrameRate);

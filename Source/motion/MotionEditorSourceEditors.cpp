@@ -1,4 +1,5 @@
 #include "MotionEditor.h"
+#include "model/PlainText.h"
 #include "import/SourceDecoding.h"
 #include "import/TemporaryFile.h"
 #include "import/TimedTextFiles.h"
@@ -137,7 +138,7 @@ void MotionEditor::showDrawingEditor(motion::Id asset) {
         // Only an existing drawing opens; anything else would relink to nothing.
         const auto found = std::find_if(assets.begin(), assets.end(), [asset](const auto& item) { return item->id == asset; });
         if (found == assets.end()) { return; }
-        const auto parsed = motion::drawing::fromSvg((*found)->data.toString());
+        const auto parsed = motion::drawing::fromSvg(motion::plainText((*found)->data));
         if (!parsed.has_value()) { return; }
         initial = *parsed;
         name = (*found)->name.upToLastOccurrenceOf(".", false, false);
@@ -200,7 +201,7 @@ void MotionEditor::showTextEditor(SourceRequest request) {
     if (request.replacement == nullptr || sceneEditorOpen()) { return; }
     const auto& asset = *request.replacement;
     // With one sort of line ending, as the text box has them.
-    auto draft = request.editedText.value_or(asset.data.toString()).replace("\r\n", "\n").replaceCharacter('\r', '\n');
+    auto draft = request.editedText.value_or(motion::plainText(asset.data)).replace("\r\n", "\n").replaceCharacter('\r', '\n');
     auto settings = request.textSettings.value_or(asset.textSettings);
     // Lyrics say how their words are set among them; here it shows instead.
     if (asset.lyrics != nullptr) {
@@ -251,7 +252,7 @@ void MotionEditor::showTextEditor(SourceRequest request) {
 void MotionEditor::showLuaEditor(SourceRequest request) {
     if (sceneEditorOpen()) { return; }
     const auto editing = request.replacement != nullptr;
-    const auto code = editing ? request.editedText.value_or(request.replacement->data.toString())
+    const auto code = editing ? request.editedText.value_or(motion::plainText(request.replacement->data))
                               : request.file.loadFileAsString();
     motion::BakeSettings initial;
     initial.frameRate = processor.document.project().frameRate;

@@ -889,6 +889,43 @@ public:
             expect(motion::ProjectFile::read(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("no such project.osci-motion"), missing).failed() && missing.problem == Problem::unreadable);
         }
 
+        beginTest("Text in an older encoding, or damaged, is still text that can be drawn");
+        {
+            const auto readable = [](const juce::String& text) { return juce::CharPointer_UTF8::isValidString(text.toRawUTF8(), static_cast<int>(text.getNumBytesAsUTF8())); };
+            // A word with an accent as Windows used to write it, one cut short
+            // in the middle of a letter, and one in UTF-16.
+            const char accented[] = "caf\xe9", cut[] = "caf\xc3", wide[] = "\xff\xfe" "c\0a\0f\0\xe9";
+            expectEquals(motion::plainText(accented, 4), juce::String::fromUTF8("caf\xc3\xa9"));
+            expect(readable(motion::plainText(cut, 4)) && motion::plainText(cut, 4).startsWith("caf"));
+            expectEquals(motion::plainText(wide, 10), juce::String::fromUTF8("caf\xc3\xa9"));
+            expect(motion::plainText("\xef\xbb\xbf", 3).isEmpty() && motion::plainText("", 0).isEmpty());
+            expectEquals(motion::plainText("caf\xc3\xa9", 5), juce::String::fromUTF8("caf\xc3\xa9"));
+            for (const auto* const extension : {".txt", ".lua"}) {
+                motion::Asset asset;
+                asset.id = 1;
+                asset.name = "Old";
+                asset.extension = extension;
+                const std::string words = extension == std::string_view(".lua") ? "-- caf\xe9 \xf0\nreturn {math.cos(phase), math.sin(phase)}" : "caf\xe9 \xf0";
+                asset.data = {words.data(), words.size()};
+                const auto decoded = motion::decodeAsset(asset);
+                expect(decoded.wasOk() || readable(decoded.getErrorMessage()), decoded.getErrorMessage());
+                if (extension == std::string_view(".txt")) { expect(decoded.wasOk() && asset.source != nullptr, "drawn"); }
+            }
+            juce::XmlElement whole("motion-project");
+            whole.setAttribute("schema", 1);
+            whole.addChildElement(new juce::XmlElement(xml));
+            whole.getChildByName("composition")->setAttribute("name", "Cafe");
+            juce::MemoryBlock bytes;
+            juce::AudioProcessor::copyXmlToBinary(whole, bytes);
+            const std::string_view saved(static_cast<const char*>(bytes.getData()), bytes.getSize());
+            const auto letter = saved.find("Cafe");
+            expect(letter != std::string_view::npos);
+            bytes[letter + 3] = static_cast<char>(0xe9);
+            motion::ProjectFile file;
+            expect(motion::ProjectFile::read(bytes.getData(), bytes.getSize(), file).wasOk());
+            expectEquals(file.project.name, juce::String::fromUTF8("Caf\xc3\xa9"));
+        }
+
         beginTest("A project saved with Red, Green and Blue opens in Hue, Saturation and Brightness");
         {
             // The project as schema 1 wrote it: the clip's colour in 0..1 gains.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlainText.h"
 #include "Document.h"
 #include "AssetKinds.h"
 #include "PropertySchema.h"
@@ -60,7 +61,7 @@ inline std::optional<LuaSliderPlan> luaSliderPlan(const Asset& asset, const Clip
     if (plan.sliders.empty()) { return std::nullopt; }
     plan.clip = clip.id;
     plan.name = asset.name;
-    plan.script = asset.data.toString();
+    plan.script = plainText(asset.data);
     plan.settings = asset.bakeSettings;
     // Cover the clip's content, within the source frame budget: content
     // longer than the budget is baked at a lower frame rate, its frames

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../model/PlainText.h"
 #include <JuceHeader.h>
 #include <optional>
 #include <vector>
@@ -53,7 +54,7 @@ inline juce::MemoryBlock encode(const Sender& sender) {
 }
 
 inline std::optional<Sender> decode(const juce::MemoryBlock& data) {
-    const auto root = juce::parseXML(data.toString());
+    const auto root = juce::parseXML(plainText(data));
     if (root != nullptr && root->hasTagName("webcam") && root->getStringAttribute("id").isNotEmpty()) {
         return Sender {root->getStringAttribute("name"), {}, root->getStringAttribute("id")};
     }

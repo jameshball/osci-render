@@ -1,4 +1,5 @@
 #include "TimedTextFiles.h"
+#include "../model/PlainText.h"
 #include <map>
 
 namespace motion::timedtext {
@@ -760,7 +761,7 @@ std::vector<juce::Range<int>> timesIn(const juce::String& words) {
 }
 
 Read read(const juce::MemoryBlock& data, const juce::String& kind) {
-    const auto content = juce::String::createStringFromData(data.getData(), static_cast<int>(data.getSize()));
+    const auto content = plainText(data);
     const auto lower = kind.toLowerCase();
     if (lower == extension) { return readPlain(content); }
     if (lower == ".lrc") { return readLrc(content); }

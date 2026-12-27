@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../model/PlainText.h"
 #include "../import/FractalDrawing.h"
 #include "../model/GeneratorDrawing.h"
 #include "PreparedDrivers.h"
@@ -25,6 +26,6 @@ inline std::shared_ptr<const PreparedSource> grownBy(const Project& project, Pre
     const auto stored = clip.properties.find("fractal.depth");
     auto depth = stored != clip.properties.end() ? stored->second : Curve(asset.fractalDepth);
     drivers.drive(depth, scope, scopeClock, clip.id, "fractal.depth", findPropertySpec(fractalPropertySpecs, "fractal.depth"));
-    return fractal::clipSource(asset.data.toString(), depth.steady() ? 0.0 : contentEnd, project.frameRate, [&](double seconds) { return depth.evaluate(seconds); });
+    return fractal::clipSource(plainText(asset.data), depth.steady() ? 0.0 : contentEnd, project.frameRate, [&](double seconds) { return depth.evaluate(seconds); });
 }
 }

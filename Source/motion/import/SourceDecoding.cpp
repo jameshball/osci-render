@@ -1,4 +1,5 @@
 #include "SourceDecoding.h"
+#include "../model/PlainText.h"
 #include "TextLayout.h"
 #include "TimedTextFiles.h"
 #include "../model/GeneratorDrawing.h"
@@ -560,7 +561,7 @@ juce::Result decodeGpla(Asset& asset, const std::atomic<bool>* cancel, std::atom
                 return juce::Result::ok();
             }, cancel, progress);
     }
-    const auto text = asset.data.toString();
+    const auto text = plainText(asset.data);
     const auto parsed = juce::JSON::parse(text);
     const auto framesValue = parsed.getProperty("frames", {});
     const auto* frames = framesValue.getArray();
@@ -630,7 +631,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
     if (extension == juce::String(generatorExtension.data(), generatorExtension.size())) {
         // A generator at its defaults: each clip draws it from its own values.
         const auto* definition = generatorOf(asset);
-        if (definition == nullptr) { return juce::Result::fail("Unknown generator: " + asset.data.toString().trim()); }
+        if (definition == nullptr) { return juce::Result::fail("Unknown generator: " + plainText(asset.data).trim()); }
         std::vector<double> defaults;
         for (const auto& spec : definition->parameters) { defaults.push_back(spec.defaultValue); }
         asset.source = generator::clipSource(*definition, 0, 60, [&](double) { return defaults; });
@@ -688,7 +689,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         const auto settingsError = asset.bakeSettings.validate();
         if (!settingsError.empty()) { return juce::Result::fail(settingsError); }
         const auto& settings = asset.bakeSettings;
-        const auto script = asset.data.toString();
+        const auto script = plainText(asset.data);
         return prepareBaked(asset, sourceBakeKey(asset), [&] { return LuaBaker::bake(asset.name, script, settings, cancel, progress); },
             [&settings](const PreparedPointFrames& frames) {
                 return frames.frameCount() == settings.frameCount() && frames.frameRate() == settings.frameRate && frames.pointsPerFrame() == settings.pointsPerFrame;
@@ -744,7 +745,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
     }
     if (osci::files::isLottie(extension)) {
         const auto content = extension == ".lottie" ? osci::lottie::extractAnimationJsonFromDotLottie(asset.data)
-            : asset.data.toString();
+            : plainText(asset.data);
         if (content.isEmpty() || static_cast<std::size_t>(content.getNumBytesAsUTF8()) > maximumSourceBytes) {
             return juce::Result::fail("The Lottie source must contain an animation JSON no larger than 64 MiB.");
         }
@@ -777,7 +778,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
     }
     ImportShapes shapes;
     PreparedDrawing::Mesh faces;
-    const auto content = asset.data.toString();
+    const auto content = plainText(asset.data);
     if (extension == ".lsystem") {
         const auto prepared = motion::fractal::prepare(content, asset.fractalDepth, cancel);
         if (!prepared) { return juce::Result::fail(prepared.error); }
