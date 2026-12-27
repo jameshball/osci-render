@@ -290,6 +290,33 @@ public:
             expectEquals(square.coarseTraversalSamples(), std::int64_t(4), "or just its ends");
         }
 
+        beginTest("With too few samples for them all, the longest strokes are drawn as lines, not dots");
+        {
+            // Twenty squares, each smaller than the last, then twenty straight lines, each shorter.
+            const auto drawnOf = [&](bool closed) {
+                std::vector<std::unique_ptr<osci::Shape>> shapes;
+                for (int item = 0; item < 20; ++item) {
+                    const auto size = 1 - .04f * static_cast<float>(item), x = 3 * static_cast<float>(item);
+                    const std::array<osci::Point, 5> corners {osci::Point(x, 0, 0), osci::Point(x + size, 0, 0), osci::Point(x + size, size, 0), osci::Point(x, size, 0), osci::Point(x, 0, 0)};
+                    for (std::size_t side = 0; side < (closed ? 4u : 1u); ++side) { shapes.push_back(std::make_unique<osci::Line>(corners[side], corners[side + 1])); }
+                }
+                const motion::PreparedDrawing many(std::move(shapes));
+                const auto count = many.coarseTraversalSamples() - 5;
+                double drawn = 0;
+                for (std::int64_t index = 1; index < count; ++index) {
+                    const auto from = many.sampleTraversal(index - 1, count), to = many.sampleTraversal(index, count);
+                    if (!dark(from) && !dark(to)) { drawn += std::hypot(to.x - from.x, to.y - from.y); }
+                }
+                return drawn;
+            };
+            // 75 samples: ten whole squares, at seven each, are 32.8 round, and
+            // a little less where one more sample than its corners cuts them;
+            // eighteen of the lines, at four each, are 11.88 long.
+            const auto squares = drawnOf(true);
+            expect(squares > 29 && squares < 32.9, "squares: " + juce::String(squares));
+            expectWithinAbsoluteError(drawnOf(false), 11.88, .1, "lines");
+        }
+
         beginTest("A fading open stroke comes up from dark and goes down to it, its samples evenly spaced");
         {
             // Every sample is as bright as any other: one bunched in at an end would draw a bead.

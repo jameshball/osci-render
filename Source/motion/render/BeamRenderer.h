@@ -455,7 +455,7 @@ private:
         // Each layer's floor: the samples its complete strokes need. When the
         // floors do not all fit, the layer needing the most makes do with its
         // strokes' ends alone, and so on until the rest fit; past that, the
-        // heaviest keep their longest strokes (three samples each at least),
+        // heaviest keep their longest strokes (three samples a layer at least),
         // and only then does the last in the travel order drop.
         // Reflections go through all that before the rest does.
         std::int64_t budget = 0;
