@@ -276,14 +276,17 @@ private:
     bool diceBentSurfaces() {
         if (!anyBent()) { return true; }
         std::vector<DiceView> views;
-        if (view.has_value() && other == nullptr && (hides || frameHatching > 0)) { views.push_back({cameraEye, cameraProjection, reach, DepthBuffer::pixel}); }
+        const auto camera = view.has_value() && other == nullptr && (hides || frameHatching > 0);
+        if (camera) { views.push_back({cameraEye, cameraProjection, reach, DepthBuffer::pixel}); }
         for (const auto& light : composition.lights) {
             const auto state = composition.lightAt(light, time);
             if (!state.has_value() || !drawsShadows(*state)) { continue; }
             const auto cubePixel = 2 * DepthBuffer::overscan / ShadowBuffers::cubeAcross, singlePixel = 2 * DepthBuffer::overscan / ShadowBuffers::singleAcross;
             for (const auto& seen : lightEyes(*state)) { views.push_back({seen.eye, seen.projection, Reach {}, seen.cube ? cubePixel : singlePixel}); }
         }
-        return diceBent(items, world, placing(), views, workspace.dicer, workspace.bent, [this] { return cancelled(); });
+        // The faces of a wireframe hide nothing: only lights and hatching see them.
+        const auto solidOnly = views.size() == (camera ? 1u : 0u) && !(frameHatching > 0);
+        return diceBent(items, world, placing(), views, solidOnly, workspace.dicer, workspace.bent, [this] { return cancelled(); });
     }
     // Whether something bends any surface of the frame.
     bool anyBent() const {

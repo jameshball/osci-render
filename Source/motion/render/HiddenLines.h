@@ -148,9 +148,10 @@ struct BentMesh {
 
 // Dices every bent surface's faces once, for `views`: `world` holds each
 // item's mesh corners in the scene, and `place(item, point)` puts any point
-// of an item there. False when cancelled partway.
+// of an item there. `solidOnly`: as drawSurfaces has it, for views that look
+// at nothing else. False when cancelled partway.
 template <typename Place, typename Cancelled>
-bool diceBent(const std::vector<SceneItem>& items, const std::vector<std::vector<std::optional<Vec3>>>& world, Place&& place, std::span<const DiceView> views, Dicer& dicer, BentMesh& bent, Cancelled&& cancelled) {
+bool diceBent(const std::vector<SceneItem>& items, const std::vector<std::vector<std::optional<Vec3>>>& world, Place&& place, std::span<const DiceView> views, bool solidOnly, Dicer& dicer, BentMesh& bent, Cancelled&& cancelled) {
     bent.surfaces.resize(std::max(bent.surfaces.size(), items.size()));
     for (auto& surface : bent.surfaces) {
         surface.pieces.clear();
@@ -159,7 +160,7 @@ bool diceBent(const std::vector<SceneItem>& items, const std::vector<std::vector
     dicer.begin(views);
     for (std::size_t surface = 0; surface < items.size(); ++surface) {
         const auto& item = items[surface];
-        if (!item.bent || item.drawing == nullptr || item.drawing->faces().empty() || views.empty()) { continue; }
+        if (!item.bent || item.drawing == nullptr || item.drawing->faces().empty() || views.empty() || (solidOnly && !(item.solid > 0))) { continue; }
         const auto& mesh = item.drawing->faces();
         const auto& corners = world[surface];
         auto& into = bent.surfaces[surface];

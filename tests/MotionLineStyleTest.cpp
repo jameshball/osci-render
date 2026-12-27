@@ -6,6 +6,7 @@
 #include "../Source/motion/render/HiddenLineBaker.h"
 #include "../Source/motion/render/HiddenLines.h"
 #include "motion/TestProjects.h"
+#include "../Source/motion/cli/Recipe.h"
 
 // How a surface draws itself: its edges, its outline as the eye sees it, and
 // patterns over it that show its shape, each as bright as asked and lit as
@@ -15,6 +16,35 @@ public:
     MotionLineStyleTest() : juce::UnitTest("Motion line styles", "Motion") {}
 
     void runTest() override {
+        beginTest("Something see-through in front of an outline leaves all of it, straight or in a mirror; something solid doesn't");
+        {
+            // A cylinder's outline with a disc before it, seen as it is and in a mirror behind.
+            const auto drawnWith = [this](int solid, bool mirrored) {
+                const auto recipe = juce::JSON::parse(juce::String(R"({"duration": 1, "camera": {"lookAt": "Can", "properties": {"position.x": EYE, "position.z": 4}}, "objects": [
+                    {"name": "Can", "generator": "cylinder", "properties": {"generator.radius": 0.3, "generator.height": 0.9, "rotation.x": 0, "rotation.y": 0, "edges": 0, "outline": 100, "solid": 100}},
+                    {"name": "Disc", "generator": "ellipse", "properties": {"position.z": Z, "scale.x": 0.5, "scale.y": 0.5, "solid": SOLID}}MIRROR]})")
+                        .replace("SOLID", juce::String(solid)).replace("EYE", mirrored ? "2.4" : "0").replace("Z,", mirrored ? "-0.6," : "0.8,")
+                        .replace("MIRROR", mirrored ? R"(, {"name": "Glass", "generator": "rectangle", "properties": {"position.z": -1.2, "scale.x": 3, "scale.y": 3, "reflects": 100}})" : ""));
+                motion::Project project;
+                const auto built = motion::cli::Recipe::build(recipe, {}, project);
+                expect(built.wasOk(), built.getErrorMessage());
+                const motion::PreparedComposition prepared(project);
+                motion::hidden::Workspace workspace;
+                const auto frame = motion::hidden::cull(prepared, .5, workspace);
+                double length = 0;
+                if (frame == nullptr) { return length; }
+                if (!mirrored) { return frame->drawing(0) != nullptr ? static_cast<double>(frame->drawing(0)->length()) : 0.0; }
+                for (const auto& reflection : frame->reflections) { length += reflection.drawing != nullptr ? reflection.drawing->length() : 0; }
+                return length;
+            };
+            const auto clear = drawnWith(0, false), blocked = drawnWith(100, false);
+            // The can's own outline: two sides, and round each end.
+            expect(clear > 2 * .9 + 1.2, "all of it: " + juce::String(clear));
+            expect(blocked < clear * .85, "part of it hidden: " + juce::String(blocked) + " of " + juce::String(clear));
+            const auto seen = drawnWith(0, true), stopped = drawnWith(100, true);
+            expect(seen > stopped * 1.05, "in the mirror: " + juce::String(seen) + ", and " + juce::String(stopped) + " with the disc solid");
+        }
+
         beginTest("An outline alone draws a ball as the camera sees its edge");
         {
             const auto rim = [&](bool hiding) {

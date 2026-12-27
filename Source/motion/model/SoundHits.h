@@ -55,43 +55,74 @@ struct Range {
 
 namespace detail {
 // The sizes of the first half of a real signal's frequencies, by a plain
-// radix-2 transform. `size` is a power of two.
+// radix-2 transform, for two stretches of it at once: a transform is of pairs
+// of numbers, so one goes in each half and they are told apart after. `size`
+// is a power of two.
 class Transform {
 public:
-    explicit Transform(std::size_t size) : size(size), window(size), turns(size / 2), order(size), work(size) {
+    explicit Transform(std::size_t size) : size(size), window(size), order(size), real(size), imaginary(size) {
         for (std::size_t index = 0; index < size; ++index) {
             window[index] = .5 - .5 * std::cos(2 * std::numbers::pi * static_cast<double>(index) / static_cast<double>(size));
             std::size_t reversed = 0;
             for (std::size_t bit = 1, from = index; bit < size; bit <<= 1, from >>= 1) { reversed = reversed << 1 | (from & 1); }
             order[index] = reversed;
         }
-        for (std::size_t index = 0; index < turns.size(); ++index) { turns[index] = std::polar(1.0, -2 * std::numbers::pi * static_cast<double>(index) / static_cast<double>(size)); }
-        scale = 2 / std::accumulate(window.begin(), window.end(), 0.0);
-    }
-    // Squared sizes of `size / 2 + 1` frequencies of `samples`, windowed.
-    template <typename Read>
-    void run(Read&& read, std::vector<double>& squares) {
-        for (std::size_t index = 0; index < size; ++index) { work[order[index]] = read(index) * window[index]; }
+        // Each pass's turns one after another, so they are read in order.
+        turnsReal.reserve(size);
+        turnsImaginary.reserve(size);
         for (std::size_t length = 2; length <= size; length <<= 1) {
-            const auto half = length / 2, step = size / length;
-            for (std::size_t start = 0; start < size; start += length) {
-                for (std::size_t index = 0; index < half; ++index) {
-                    const auto odd = work[start + index + half] * turns[index * step];
-                    work[start + index + half] = work[start + index] - odd;
-                    work[start + index] += odd;
-                }
+            for (std::size_t index = 0; index < length / 2; ++index) {
+                const auto turn = std::polar(1.0, -2 * std::numbers::pi * static_cast<double>(index) / static_cast<double>(length));
+                turnsReal.push_back(turn.real());
+                turnsImaginary.push_back(turn.imag());
             }
         }
-        squares.resize(size / 2 + 1);
-        for (std::size_t index = 0; index < squares.size(); ++index) { squares[index] = std::norm(work[index]) * scale * scale; }
+        scale = 2 / std::accumulate(window.begin(), window.end(), 0.0);
+    }
+    // Squared sizes of `size / 2 + 1` frequencies of what `first` and `second`
+    // read, windowed.
+    template <typename First, typename Second>
+    void run(First&& first, Second&& second, std::vector<double>& firstSquares, std::vector<double>& secondSquares) {
+        for (std::size_t index = 0; index < size; ++index) {
+            real[order[index]] = first(index) * window[index];
+            imaginary[order[index]] = second(index) * window[index];
+        }
+        const auto* turnReal = turnsReal.data();
+        const auto* turnImaginary = turnsImaginary.data();
+        for (std::size_t half = 1; half < size; half <<= 1) {
+            for (std::size_t start = 0; start < size; start += half * 2) {
+                auto* lowReal = real.data() + start;
+                auto* lowImaginary = imaginary.data() + start;
+                auto* highReal = lowReal + half;
+                auto* highImaginary = lowImaginary + half;
+                for (std::size_t index = 0; index < half; ++index) {
+                    const auto oddReal = highReal[index] * turnReal[index] - highImaginary[index] * turnImaginary[index];
+                    const auto oddImaginary = highReal[index] * turnImaginary[index] + highImaginary[index] * turnReal[index];
+                    highReal[index] = lowReal[index] - oddReal;
+                    highImaginary[index] = lowImaginary[index] - oddImaginary;
+                    lowReal[index] += oddReal;
+                    lowImaginary[index] += oddImaginary;
+                }
+            }
+            turnReal += half;
+            turnImaginary += half;
+        }
+        firstSquares.resize(size / 2 + 1);
+        secondSquares.resize(size / 2 + 1);
+        const auto share = scale * scale / 4;
+        for (std::size_t index = 0; index <= size / 2; ++index) {
+            const auto mirrored = (size - index) % size;
+            const auto a = real[index], b = imaginary[index], c = real[mirrored], d = imaginary[mirrored];
+            firstSquares[index] = ((a + c) * (a + c) + (b - d) * (b - d)) * share;
+            secondSquares[index] = ((b + d) * (b + d) + (c - a) * (c - a)) * share;
+        }
     }
 
 private:
     std::size_t size;
     std::vector<double> window;
-    std::vector<std::complex<double>> turns;
     std::vector<std::size_t> order;
-    std::vector<std::complex<double>> work;
+    std::vector<double> turnsReal, turnsImaginary, real, imaginary;
     double scale = 1;
 };
 
@@ -178,16 +209,19 @@ inline void hear(Spectrum& spectrum, std::size_t first, std::size_t last, const 
     for (const auto& look : looks) {
         Transform transform(look.size);
         const auto weights = weightsFor(look.size, look.from, look.to);
-        std::vector<double> squares;
+        std::array<std::vector<double>, 2> squares;
         const auto size = static_cast<std::ptrdiff_t>(look.size);
-        for (auto frame = first; frame < last; ++frame) {
-            // Never past the end: a song that goes on would seem cut off there, and a cut sounds like a click.
-            const auto begins = std::min(static_cast<std::ptrdiff_t>(frame * hop) - size / 2, ends - size);
-            transform.run([&](std::size_t index) { return sampleAt(begins + static_cast<std::ptrdiff_t>(index)); }, squares);
-            for (const auto& band : weights) {
-                double sum = 0;
-                for (const auto& [bin, weight] : band.parts) { sum += squares[bin] * weight; }
-                spectrum.levels[frame * bandCount + band.band] = packed(std::sqrt(sum));
+        // Never past the end: a song that goes on would seem cut off there, and a cut sounds like a click.
+        const auto from = [&](std::size_t frame) { return std::min(static_cast<std::ptrdiff_t>(frame * hop) - size / 2, ends - size); };
+        for (auto frame = first; frame < last; frame += 2) {
+            const auto one = from(frame), other = from(std::min(frame + 1, last - 1));
+            transform.run([&](std::size_t index) { return sampleAt(one + static_cast<std::ptrdiff_t>(index)); }, [&](std::size_t index) { return sampleAt(other + static_cast<std::ptrdiff_t>(index)); }, squares[0], squares[1]);
+            for (std::size_t which = 0; which < 2 && frame + which < last; ++which) {
+                for (const auto& band : weights) {
+                    double sum = 0;
+                    for (const auto& [bin, weight] : band.parts) { sum += squares[which][bin] * weight; }
+                    spectrum.levels[(frame + which) * bandCount + band.band] = packed(std::sqrt(sum));
+                }
             }
         }
     }
@@ -233,14 +267,14 @@ Spectrum spectrumOf(std::size_t count, const Read& read, const std::atomic<bool>
     }
     work.forEach(bandCount, [&](std::size_t band) {
         const auto floor = std::max(loudest[band], top * .02) * std::pow(10.0, -55.0 / 20);
-        // The same few levels come up again and again.
-        std::vector<std::uint16_t> becomes(65536);
-        for (std::size_t level = 0; level < becomes.size(); ++level) {
-            becomes[level] = static_cast<std::uint16_t>(std::lround(std::clamp(20 * std::log10(detail::unpacked(static_cast<double>(level)) / floor + 1) / Spectrum::span, 0.0, 1.0) * 65535));
-        }
+        // The same few levels come up again and again: each is worked out once,
+        // when it first does.
+        std::vector<std::int32_t> becomes(65536, -1);
         for (std::size_t frame = 0; frame < spectrum.frames; ++frame) {
             auto& level = spectrum.levels[frame * bandCount + band];
-            level = becomes[level];
+            auto& known = becomes[level];
+            if (known < 0) { known = static_cast<std::int32_t>(std::lround(std::clamp(20 * std::log10(detail::unpacked(static_cast<double>(level)) / floor + 1) / Spectrum::span, 0.0, 1.0) * 65535)); }
+            level = static_cast<std::uint16_t>(known);
         }
     });
     return stopped() ? Spectrum {} : spectrum;
