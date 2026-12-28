@@ -897,6 +897,56 @@ public:
             }
         }
 
+        beginTest("A curve partly hidden is still a curve: its short pieces are joined only while every one is within a pixel");
+        {
+            // A disc of 360 sides, its edge partly inside a cube. A mesh is
+            // sized to fit, so the disc's radius is 5/6 of its scale.
+            constexpr int sides = 360;
+            juce::String obj, face("f");
+            for (int side = 0; side < sides; ++side) {
+                const auto angle = juce::MathConstants<double>::twoPi * side / sides;
+                obj << "v " << juce::String(std::cos(angle), 8) << " " << juce::String(std::sin(angle), 8) << " 0\n";
+                face << " " << side + 1;
+            }
+            obj << face << "\n";
+            auto pair = cubeProject(true);
+            auto mesh = std::make_shared<motion::Asset>();
+            mesh->id = 2;
+            mesh->name = "Disc.obj";
+            mesh->extension = ".obj";
+            mesh->data.append(obj.toRawUTF8(), obj.getNumBytesAsUTF8());
+            expect(motion::decodeAsset(*mesh).wasOk());
+            pair.assets.push_back(mesh);
+            auto& cube = pair.tracks.change(0).clips.front();
+            auto disc = cube;
+            cube.properties["position.x"] = motion::Curve(.42);
+            cube.properties["scale.x"] = cube.properties["scale.y"] = cube.properties["scale.z"] = motion::Curve(.1);
+            disc.id = 21;
+            disc.asset = mesh->id;
+            disc.properties["rotation.x"] = disc.properties["rotation.y"] = motion::Curve(0.0);
+            disc.properties["scale.x"] = disc.properties["scale.y"] = disc.properties["scale.z"] = motion::Curve(.5);
+            motion::Track discTrack;
+            discTrack.id = 11;
+            discTrack.insert(disc, pair.tempo());
+            pair.tracks.push_back(discTrack);
+            const motion::PreparedComposition prepared(pair);
+            motion::hidden::Workspace discSolver;
+            const auto frame = motion::hidden::cull(prepared, 1, discSolver);
+            const auto* drawn = frame != nullptr ? frame->drawing(1) : nullptr;
+            const auto* whole = prepared.clips[1].source->drawingAt(0);
+            expect(drawn != nullptr && whole != nullptr && drawn->length() < whole->length() * .97, "some of the disc's edge is hidden");
+            if (drawn != nullptr && whole != nullptr) {
+                double furthest = 0;
+                for (std::size_t index = 0; index < drawn->shapeCount(); ++index) {
+                    auto* shape = drawn->shape(index);
+                    const auto from = shape->nextVector(0), middle = shape->nextVector(.5f);
+                    furthest = std::max(furthest, static_cast<double>(std::hypot(from.x, from.y) - std::hypot(middle.x, middle.y)));
+                }
+                expect(drawn->shapeCount() < whole->shapeCount() / 2, "its short pieces are joined");
+                expect(furthest < .02, "and none strays from the circle: " + juce::String(furthest, 4) + " of its radius at most");
+            }
+        }
+
         beginTest("Profile: a frame of real meshes, and baking them");
         for (const auto& [model, bulge] : {std::pair {"teapot.obj", false}, std::pair {"lamp.obj", false}, std::pair {"teapot.obj", true}}) {
             const auto file = repositoryRoot().getChildFile("Resources/models").getChildFile(model);
