@@ -417,6 +417,10 @@ juce::PopupMenu MotionEditor::addSourceMenu() {
             for (std::size_t index = 0; index < apps.size(); ++index) {
                 sounds.addItem(item(AddMenuId::firstSound + 500 + static_cast<int>(index), apps[index].name, icons::glyph::screen(), [app = apps[index]](MotionEditor& editor) { editor.addLiveSound({app.name, app.id}); }));
             }
+            // One that's open but paused isn't there, which looks like a fault.
+            juce::PopupMenu::Item why("Apps are listed while they play");
+            why.isEnabled = false;
+            sounds.addItem(std::move(why));
         }
         menu.addSubMenu("Live sound", sounds, true, icons::stroked(icons::glyph::microphone(), icons::ink()));
     }
@@ -483,6 +487,15 @@ void MotionEditor::setUpProperties() {
     effectStack.onModulate = [this](motion::Id id, const std::string& property) { modulate(id, property, false); };
     effectStack.onShowOwner = [this](motion::Id id) { select(id); };
     propertyInspector.onMusicWanted = [this](motion::Id particles) { chooseMusicFor(particles); };
+    propertyInspector.onBurstsWait = [this] {
+        const juce::Component::SafePointer<MotionEditor> owner(this);
+        statusBar.show("Particles can't burst with live sound as it comes in. Record it, and they burst at its hits.", MotionStatusBar::Kind::notice, "Go to Record", [owner] {
+            if (owner == nullptr) { return; }
+            for (const auto& asset : owner->processor.document.mainProject().assets) {
+                if (asset->liveIdentity != nullptr && motion::livesound::isSource(asset->extension)) { return owner->showLiveSettings(asset->id); }
+            }
+        }, true);
+    };
     propertyInspector.onRouteModulator = [this](motion::Id modulator, motion::Id target, std::vector<std::string> properties) {
         const auto result = processor.document.routeModulator(modulator, target, properties);
         if (result.failed()) { statusBar.show(result.getErrorMessage()); return; }

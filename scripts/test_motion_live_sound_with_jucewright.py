@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Add a live sound and use it: on once added, a picture that follows it moving with the timeline stopped, turned off
 and on, another input chosen (one the system is blocking), off when its clip goes and when its project is opened
-again. The inputs are made up, so nobody is asked anything."""
+again, which offers to turn it on; recorded; and too much to work out live said so, with the way to Record. The inputs
+are made up, so nobody is asked anything."""
 import math
 import sys
 import time
@@ -94,6 +95,9 @@ with app:
     step("choose the side input", "click", "--name", "Side Input", "--role", "menuItem", "--exact")
     expect("The system blocks the side input", lambda: "permission to use the input" in line() if sys.platform == "linux" else "blocking the microphone" in line() and not shown("Inputs on"))
     save("blocked", 2)
+    step("another can still be chosen", "click", "--component-name", "Live picture")
+    expect("The inputs should be listed", lambda: any(node.get("name") == "Everything playing" for node in find(role="menuItem")))
+    step("leave it", "press", "escape")
     session.wait_for_undo("Choose input", 5.0)
     step("undo", "click", "--name", "Undo", "--exact")
     expect("Back to the desk microphone, still on", lambda: line().startswith("Desk Microphone") and shown("Inputs on"))
@@ -158,4 +162,93 @@ with app:
     print("recorded", recorded)
     if max(recorded) < max(still) * 1.4:
         raise RuntimeError("The square should jump with the recording")
+
+    def opening(path):
+        step("open another", "drop-files", "--file", path, "--class", "MotionEditor", "--exact")
+        time.sleep(1.5)
+        if any(node.get("visible") for node in find(name="Discard")):
+            step("discard", "click", "--name", "Discard", "--exact")
+            time.sleep(1.5)
+        # Playing on from the last one, it would go past where things are added.
+        if any(node.get("visible") for node in find(name="Pause")):
+            step("stop", "click", "--name", "Pause", "--exact")
+        step("from the start", "click", "--name", "Go to start", "--exact")
+
+    def add_live(name="Desk Microphone"):
+        step("sources", "click", "--name", "Sources", "--exact")
+        step("open source menu", "click", "--name", "Add source", "--exact")
+        expect("The menu should open", lambda: any(node.get("name") == "Live sound" for node in find(role="menuItem")))
+        step("open live sounds", "click", "--name", "Live sound", "--role", "menuItem", "--exact")
+        expect("Its inputs should be listed", lambda: any(node.get("name") == name for node in find(role="menuItem")))
+        step("add " + name, "click", "--name", name, "--role", "menuItem", "--exact")
+        expect("It should be on", lambda: shown("Inputs on"))
+
+    # By itself it moves nothing: what would is one click away.
+    opening(app.make({"name": "Plain", "duration": 10, "objects": [{"name": "Square", "generator": "rectangle"}]}, "plain"))
+    add_live()
+    save("alone", 2)
+    step("add a modulator", "click", "--name", "Add one", "--exact")
+    expect("A Music modulator should be there to use", lambda: any("Music hits" in str(node.get("name")) for node in find()))
+    save("added-modulator", 2)
+    if not any(node.get("name") == "Key scale" for node in find()):
+        raise RuntimeError("The shape should be selected, for something to drop it on")
+    step("save it", "press", "command + s")
+    time.sleep(1)
+    # Opened again it's off, and says so.
+    opening(app.make({"name": "Other", "duration": 5, "objects": [{"name": "Star", "generator": "star"}]}, "other"))
+    if shown("Inputs on"):
+        raise RuntimeError("Another project has nothing listening")
+    opening(str(session.artifact_dir / "plain.osci-motion"))
+    if shown("Inputs on"):
+        raise RuntimeError("Opening a project should never turn on a microphone")
+    save("reopened", 2)
+    step("turn it on from there", "click", "--name", "Turn it on", "--exact")
+    expect("On again", lambda: shown("Inputs on"))
+
+    # Recorded for longer than the composition lasts, there's a choice.
+    opening(app.make({"name": "Short", "duration": 2, "objects": [{"name": "Square", "generator": "rectangle"}]}, "short"))
+    add_live()
+    step("record on", "click", "--name", "Record live source", "--exact")
+    time.sleep(5)
+    step("keep it", "click", "--name", "Stop and keep", "--exact")
+    session.wait_for_undo("Add Live sound recording", 30)
+    step("use the long one", "click", "--name", "Use in its clips", "--exact")
+    longer = lambda: [node.get("name") for node in find(role="button") if str(node.get("name")).startswith("Make it 0:") and node.get("visible")]
+    expect("It should ask about the rest of it", lambda: bool(longer()))
+    save("longer", 2)
+    step("make room", "click", "--name", longer()[0], "--exact")
+    session.wait_for_undo("Use Live sound recording", 5)
+    time.sleep(1)
+    save("room", 2)
+
+    # Particles can't follow it as it comes, and say so.
+    opening(app.make({"name": "Parts", "duration": 10, "objects": [{"name": "Dots", "generator": "particles"}]}, "parts"))
+    add_live()
+    step("the particles", "click-xy", 300, 690)
+    step("burst with it", "click", "--name", "Bursts: With the music", "--exact")
+    expect("They should say they wait", lambda: any(node.get("name") == "Go to Record" for node in find() if node.get("visible")))
+    save("particles", 2)
+    step("go to record", "click", "--name", "Go to Record", "--exact")
+    expect("Its line and Record", lambda: line().startswith("Desk Microphone") and any(node.get("name") == "Record live source" and node.get("visible") for node in find()))
+
+    # Too much to work out as it comes says so, and leads to Record.
+    balls = 72
+    opening(app.make({"name": "Heavy", "duration": 10, "camera": {"properties": {"position.z": 3}},
+                      "objects": [{"name": "Lamp", "generator": "pointLight", "properties": {"position.x": 1.5, "position.y": 2, "position.z": 2, "light.shadows": 100}}]
+                      + [{"name": f"Ball {index}", "generator": "sphere", "properties": {"position.x": (index % 6 - 2.5) * .3, "position.y": (index // 6 % 6 - 2.5) * .3, "position.z": -.4 * (index // 36), "generator.radius": .16, "generator.segments": 48, "generator.rings": 24}} for index in range(balls)],
+                      "modulators": [{"name": "Music", "waveform": "soundtrack", "band": "bass", "routes": [{"to": f"Ball {index}", "property": "scale.x", "amount": .5} for index in range(balls)]}]}, "heavy"))
+    if shown("Live pace"):
+        raise RuntimeError("Nothing live is slow yet")
+    add_live()
+    expect("It should say how fast it goes", lambda: shown("Live pace"), 20)
+    save("heavy", 2)
+    step("why", "click", "--component-name", "Live pace")
+    expect("It should say why", lambda: any(node.get("name") == "Go to Record" and node.get("visible") for node in find()))
+    step("to record", "click", "--name", "Go to Record", "--exact")
+    step("record it", "click", "--name", "Record live source", "--exact")
+    expect("Recording should be said at the foot of the window", lambda: any(node.get("title") == "Recording" for node in find(componentName="Inputs on") if node.get("visible")))
+    save("heavy-recording", 2)
+    step("discard it", "click", "--name", "Discard recording", "--exact")
+    step("turn it off", "click", "--component-name", "Turn live source on or off")
+    expect("Off, nothing is slow", lambda: not shown("Live pace") and not shown("Inputs on"))
     print("Motion live sound smoke passed")

@@ -64,7 +64,7 @@ public:
             }
             words(hasSound(processor.document.project()) ? "Nothing to hear: it's muted, or there's nothing on its track."
                 : hasSound(processor.document.mainProject()) ? "The song is outside this composition, so what follows it only moves in the main one."
-                                                              : "No song in this project yet. Add one to see it here.");
+                                                              : "No song or live sound in this project yet. Add one to see it here.");
             return;
         }
         auto line = area.removeFromBottom(26);

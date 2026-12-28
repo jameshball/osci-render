@@ -15,6 +15,7 @@
 #include "LightState.h"
 #include "../../../modules/osci_gui/visualiser/osci_VisualiserGeometry.h"
 #include "../model/PropertySchema.h"
+#include "../model/LiveSoundSpans.h"
 #include "../model/LiveSounds.h"
 #include "../model/LuaClipBake.h"
 #include "SampleClock.h"
@@ -741,7 +742,8 @@ private:
     // it listens to: each once, with all the times it is there.
     std::vector<PreparedModulator::Live> liveFor(const Modulation& shape, const Project& project, const std::atomic<bool>* cancel, LiveSounds* sounds) {
         std::vector<PreparedModulator::Live> result;
-        for (auto& [sound, spans] : liveOn(shape.track, project, cancel, sounds)) { result.push_back({sounds->levels(sound, shape), std::move(spans)}); }
+        if (sounds == nullptr) { return result; }
+        for (auto& each : liveSoundsOn(project, shape.track, cancel)) { result.push_back({sounds->levels(each.sound->liveIdentity, shape), std::move(each.spans)}); }
         live.insert(live.end(), result.begin(), result.end());
         return result;
     }
@@ -750,28 +752,13 @@ private:
         std::vector<music::Shape::Coming> result;
         Modulation loud;
         loud.waveform = ModulationWaveform::soundtrack;
-        for (const auto& [sound, spans] : liveOn(0, project, cancel, sounds)) {
-            result.push_back({sounds->heights(sound, fall), spans});
+        if (sounds == nullptr) { return result; }
+        for (const auto& each : liveSoundsOn(project, 0, cancel)) {
+            result.push_back({sounds->heights(each.sound->liveIdentity, fall), each.spans});
             // Which also says when there's something to draw.
-            live.push_back({sounds->levels(sound, loud), spans});
+            live.push_back({sounds->levels(each.sound->liveIdentity, loud), each.spans});
         }
         return result;
-    }
-    // The sounds coming in on a track, or on any at 0, each with when it's there.
-    static std::vector<std::pair<std::shared_ptr<const LiveSourceIdentity>, std::vector<std::pair<double, double>>>> liveOn(Id track, const Project& project, const std::atomic<bool>* cancel, LiveSounds* sounds) {
-        std::vector<std::pair<std::shared_ptr<const LiveSourceIdentity>, std::vector<std::pair<double, double>>>> found;
-        const auto any = std::any_of(project.assets.begin(), project.assets.end(), [](const auto& asset) { return asset != nullptr && asset->liveIdentity != nullptr && asset->audio != nullptr; });
-        if (sounds == nullptr || !any) { return found; }
-        expandComposition(project, [&](const auto&, const std::vector<CompositionStage>& stages) {
-            const auto& leaf = stages.back();
-            if (leaf.track->kind != TrackKind::audio) { return; }
-            const auto asset = findAsset(project.assets, leaf.clip->asset);
-            if (asset == nullptr || asset->liveIdentity == nullptr) { return; }
-            auto at = std::find_if(found.begin(), found.end(), [&](const auto& each) { return each.first == asset->liveIdentity; });
-            if (at == found.end()) { at = found.insert(found.end(), {asset->liveIdentity, {}}); }
-            at->second.emplace_back(leaf.clipClock.start, leaf.clipClock.end());
-        }, cancel, track);
-        return found;
     }
     // All that plays, or one track by itself, and what has been heard of it.
     struct Listening {

@@ -62,6 +62,9 @@ public:
     std::function<void(motion::Id modulator, motion::Id target, std::vector<std::string> properties)> onRouteModulator;
     // Bursts of particles are to follow the music, and there isn't any.
     std::function<void(motion::Id particles)> onMusicWanted;
+    // Bursts are to follow a sound that is only coming in live, which they can't
+    // until it is recorded.
+    std::function<void()> onBurstsWait;
     // While a modulator hovers a field or row, the route it would make (none
     // when it leaves), so its effect shows before the drop.
     struct RouteRequest { motion::Id modulator = 0, target = 0; std::vector<std::string> properties; };

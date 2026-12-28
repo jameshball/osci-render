@@ -286,6 +286,7 @@ void MotionEditor::loadProject(const juce::File& file, bool example) {
                     if (owner != nullptr) { owner->prepareVideos(); }
                 });
             }
+            owner->offerInputs();
         });
     });
 }

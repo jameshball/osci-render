@@ -142,10 +142,10 @@ public:
         const auto drift = (speed == 1.0 ? 0.5 : 1.5) / rate;
         if (!planned || first != planFirst || end != planEnd || generation != planGeneration || rate != planRate || advancing != planAdvancing
             || std::abs(latched - planTime) > drift) {
+            planAdvancing = advancing;
             plan(composition, latched, first, end, rate, liveFrames);
             planGeneration = generation;
             planCycleRate = cycleRate;
-            planAdvancing = advancing;
         }
         auto point = evaluate(composition, index);
         if (planGain < 1) {
@@ -333,14 +333,14 @@ private:
         liveMoment() = {};
         const auto now = realtime ? composition.liveNow(time) : std::nullopt;
         if (now.has_value()) {
-            liveMoment() = {time, planCount, *now};
+            liveMoment() = {time, planCount, *now, !planAdvancing};
             if (liveHider != nullptr && composition.hiddenLines != nullptr) {
-                liveHider->want(time);
+                liveHider->want(time, !planAdvancing);
                 const auto* shown = liveHider->read(composition.hiddenLines.get());
                 if (shown != nullptr) {
                     liveFrame = shown->frame.get();
                     time = shown->time;
-                    liveMoment() = {time, planCount, shown->wall};
+                    liveMoment() = {time, planCount, shown->wall, shown->still};
                 }
             }
         }

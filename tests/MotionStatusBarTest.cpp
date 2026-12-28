@@ -80,6 +80,36 @@ public:
             expect(!mark.update(true, false, 4900));
         }
 
+        beginTest("A live picture says how slow it is once it has been slow for a while, and not when it keeps up");
+        {
+            MotionLivePace pace;
+            double now = 0, made = 0;
+            const auto run = [&](double seconds, double rate) {
+                auto said = 0;
+                for (const auto end = now + seconds * 1000; now < end; now += 33) {
+                    made += rate * .033;
+                    said = pace.update(static_cast<std::uint64_t>(made), now);
+                }
+                return said;
+            };
+            expectEquals(run(5, 58), 0, "a frame lost now and then is nothing to say");
+            expectEquals(run(1, 12), 0, "nor is one slow second");
+            expectWithinAbsoluteError(run(3, 12), 12, 1);
+            expect(run(3, 44) >= 43, "it doesn't come and go around one speed");
+            expectEquals(run(3, 58), 0);
+            expectEquals(run(4, 0), 1, "one that never comes is still said");
+            expectEquals(pace.update({}, now), 0, "with nothing coming in, nothing is late");
+            expectEquals(pace.update(static_cast<std::uint64_t>(made), now + 33), 0);
+            MotionStatusBar bar;
+            bar.setBounds(0, 0, 900, 20);
+            auto* mark = dynamic_cast<juce::TextButton*>(named(bar, "Live pace"));
+            expect(!mark->isVisible());
+            bar.setLivePace(12);
+            expect(mark->isVisible() && mark->getButtonText() == "Live at 12 fps");
+            bar.setLivePace(0);
+            expect(!mark->isVisible());
+        }
+
         beginTest("A problem during a task shows at once, and the task's line comes back when it goes");
         {
             MotionStatusBar bar;

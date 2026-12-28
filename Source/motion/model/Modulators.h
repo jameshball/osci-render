@@ -79,7 +79,11 @@ struct PreparedModulator {
         if (!std::isfinite(time)) { return 0; }
         if (shape.waveform == ModulationWaveform::soundtrack) {
             // Whichever is higher just then; steps count the hits of both.
-            auto heard = soundtrack != nullptr ? soundtrack->at(projectTime) : 0.0;
+            // Stopped on a loud moment of a song, that moment isn't playing: it
+            // would only hold up what the live sound is to move.
+            const auto waits = liveMoment().still && shape.follows != MusicFollows::steps
+                && std::any_of(live.begin(), live.end(), [projectTime](const auto& each) { return each.on(projectTime) && each.levels != nullptr && each.levels->heard(); });
+            auto heard = soundtrack != nullptr && !waits ? soundtrack->at(projectTime) : 0.0;
             for (const auto& each : live) {
                 const auto now = each.at(projectTime);
                 heard = shape.follows == MusicFollows::steps ? heard + now : std::max(heard, now);

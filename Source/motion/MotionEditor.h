@@ -197,6 +197,11 @@ private:
     // playhead; and how it's traced, beside the live picture.
     void addTextureSource(const motion::texture::Sender& sender);
     void addLiveSound(const motion::livesound::Input& input);
+    static bool followsTheMusic(const motion::Project& project);
+    void offerInputs();
+    void offerAwaitedInputs();
+    void useRecording(motion::Id live, motion::Id capture, std::function<void()> then);
+    void watchInputs();
     static MotionLiveSourcePanel::Picture liveSoundPicture(const motion::LiveSoundController::Sound& sound);
     MotionLiveSourcePanel::Picture livePicture(motion::Id id);
     juce::Result recordLivePicture(motion::Id id);
@@ -793,6 +798,9 @@ private:
     // Errors and warnings, raised above the status bar so they're seen.
     // When a frame was last simplified to fit the beam's time.
     MotionOverloadMark overloadMark;
+    MotionLivePace livePace;
+    // Those the project uses that weren't connected when it opened.
+    std::vector<motion::Id> awaitedInputs;
     motion::Id selection = 0;
     motion::Id curveTarget = 0;
     std::string curvePropertyName = "position.x";

@@ -3,8 +3,10 @@
 #include "CaptureEnding.h"
 #include "../model/AssetKinds.h"
 #include <JuceHeader.h>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <vector>
 
 namespace motion {
 // A live sound being recorded, in stereo, losing nothing, into a file of its own
@@ -45,7 +47,7 @@ public:
             const auto* from = channels[std::min(side, count - 1)];
             if (from == nullptr) { from = channels[0]; }
             const auto put = [&](int start, int size, int at) {
-                if (from != nullptr) { juce::FloatVectorOperations::copy(waiting.getWritePointer(side, start), from + at, size); } else { juce::FloatVectorOperations::clear(waiting.getWritePointer(side, start), size); }
+                if (from != nullptr) { juce::FloatVectorOperations::copy(waiting[static_cast<std::size_t>(side)].data() + start, from + at, size); } else { juce::FloatVectorOperations::clear(waiting[static_cast<std::size_t>(side)].data() + start, size); }
             };
             if (room.blockSize1 > 0) { put(room.startIndex1, room.blockSize1, 0); }
             if (room.blockSize2 > 0) { put(room.startIndex2, room.blockSize2, room.blockSize1); }
@@ -120,8 +122,8 @@ private:
             {
                 const auto space = queue.read(ready);
                 for (int side = 0; side < 2; ++side) {
-                    if (space.blockSize1 > 0) { block.copyFrom(side, 0, waiting, side, space.startIndex1, space.blockSize1); }
-                    if (space.blockSize2 > 0) { block.copyFrom(side, space.blockSize1, waiting, side, space.startIndex2, space.blockSize2); }
+                    if (space.blockSize1 > 0) { block.copyFrom(side, 0, waiting[static_cast<std::size_t>(side)].data() + space.startIndex1, space.blockSize1); }
+                    if (space.blockSize2 > 0) { block.copyFrom(side, space.blockSize1, waiting[static_cast<std::size_t>(side)].data() + space.startIndex2, space.blockSize2); }
                 }
             }
             const auto without = static_cast<int>(std::min<juce::int64>(skipped, ready));
@@ -142,7 +144,9 @@ private:
     const juce::File file {folder().getChildFile(juce::Uuid().toString() + ".flac")};
     const double began = now();
     static constexpr int room = 1 << 18;
-    juce::AudioBuffer<float> waiting {2, room};
+    // Plain samples: a juce::AudioBuffer notes whether it is clear, which both
+    // threads would touch at once.
+    std::array<std::vector<float>, 2> waiting {std::vector<float>(room), std::vector<float>(room)};
     juce::AbstractFifo queue {room};
     std::atomic<double> sampleRate {0}, firstAt {0}, endedAt {-1};
     std::atomic<CaptureEnding> why {CaptureEnding::none};

@@ -99,6 +99,8 @@ public:
     motion::LiveBlenderController& blenderInputs() { return *blender; }
     motion::LiveTextureController& textureInputs() { return *textures; }
     motion::LiveSoundController& soundInputs() { return *sounds; }
+    // See LiveHider::workedOut.
+    std::optional<std::uint64_t> livePicturesWorkedOut() const { return liveHider->workedOut(); }
     bool isPreparingComposition() const { return acceptedPreparationRevision != preparationRevision; }
     juce::String getPreparationError() const { return preparationError; }
     // Message thread: the soundtrack's loudness by band as the last prepared

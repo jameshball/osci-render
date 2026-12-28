@@ -26,6 +26,35 @@ private:
     double seen = -1.0e9;
 };
 
+// How many pictures a second to say a live one is down to, when working them
+// out can't keep up with the sound it follows: none until it has been slow for
+// two seconds, and a new number at most once a second.
+class MotionLivePace {
+public:
+    // `workedOut`: how many so far, or none while nothing waits for one.
+    int update(std::optional<std::uint64_t> workedOut, double milliseconds) {
+        if (!workedOut.has_value()) {
+            since.reset();
+            slowFor = shown = 0;
+            return 0;
+        }
+        if (since.has_value() && milliseconds - *since < 1000) { return shown; }
+        if (since.has_value()) {
+            const auto rate = static_cast<double>(*workedOut - from) * 1000 / (milliseconds - *since);
+            slowFor = rate < (shown > 0 ? 50 : 40) ? slowFor + 1 : 0;
+            shown = slowFor > 1 ? std::max(1, juce::roundToInt(rate)) : 0;
+        }
+        since = milliseconds;
+        from = *workedOut;
+        return shown;
+    }
+
+private:
+    std::optional<double> since;
+    std::uint64_t from = 0;
+    int slowFor = 0, shown = 0;
+};
+
 class MotionStatusBar final : public juce::Component, private juce::Timer {
 public:
     enum class Kind { notice, warning, error };
@@ -74,6 +103,14 @@ public:
         overload.setMouseCursor(juce::MouseCursor::PointingHandCursor);
         overload.onClick = [this] { if (onOverload) { onOverload(overload); } };
         addChildComponent(overload);
+        pace.setName("Live pace");
+        pace.setTooltip("This picture takes too long to work out to keep up with live sound. Click for what would help.");
+        pace.getProperties().set(motion::style::captionButton, true);
+        pace.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+        pace.setColour(juce::TextButton::textColourOffId, osci::Colours::warning());
+        pace.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        pace.onClick = [this] { if (onPace) { onPace(pace); } };
+        addChildComponent(pace);
         webcam.setName("Inputs on");
         webcam.getProperties().set(motion::style::captionButton, true);
         webcam.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
@@ -83,18 +120,20 @@ public:
         addChildComponent(webcam);
     }
 
-    // How many webcams and live sounds are on: said for as long as one is,
-    // whatever is selected. A click calls `onWebcam`.
-    void setInputsOn(int webcams, int sounds) {
-        if (webcams == webcamsOn && sounds == soundsOn) { return; }
+    // How many webcams and live sounds are on, and whether one is being
+    // recorded: said for as long as one is, whatever is selected. A click calls
+    // `onWebcam`.
+    void setInputsOn(int webcams, int sounds, bool recorded) {
+        if (webcams == webcamsOn && sounds == soundsOn && recorded == recording) { return; }
         webcamsOn = webcams;
         soundsOn = sounds;
+        recording = recorded;
         const auto camera = webcams > 1 ? juce::String(webcams) + " webcams" : juce::String("Webcam");
         const auto sound = sounds > 1 ? juce::String(sounds) + " live sounds" : juce::String("Live sound");
-        webcam.setButtonText((sounds == 0 ? camera : webcams == 0 ? sound : camera + " and " + sound.toLowerCase()) + " on");
-        webcam.setTooltip("osci-motion is " + juce::String(sounds == 0 ? "using a camera" : webcams == 0 ? "listening to an input" : "using a camera and listening to an input") + ". Click for its settings.");
+        webcam.setButtonText(recording ? juce::String("Recording") : (sounds == 0 ? camera : webcams == 0 ? sound : camera + " and " + sound.toLowerCase()) + " on");
+        webcam.setTooltip(recording ? juce::String("Recording into this project. Click to stop and keep it, or discard it.") : "osci-motion is " + juce::String(sounds == 0 ? "using a camera" : webcams == 0 ? "listening to an input" : "using a camera and listening to an input") + ". Click for its settings.");
         webcam.setTitle(webcam.getButtonText());
-        webcam.setVisible(webcams + sounds > 0);
+        webcam.setVisible(webcams + sounds > 0 || recording);
         resized();
         repaint();
     }
@@ -109,6 +148,19 @@ public:
         repaint();
     }
     std::function<void(juce::Component&)> onOverload;
+
+    // What a live picture that can't keep up is down to, or 0 when it does;
+    // a click calls `onPace` with it, to anchor what it opens.
+    void setLivePace(int picturesPerSecond) {
+        if (livePace == picturesPerSecond) { return; }
+        livePace = picturesPerSecond;
+        pace.setVisible(livePace > 0);
+        if (livePace > 0) { pace.setButtonText("Live at " + juce::String(livePace) + " fps"); }
+        pace.setTitle(pace.getButtonText());
+        resized();
+        repaint();
+    }
+    std::function<void(juce::Component&)> onPace;
 
     // `actionLabel` and `act`, when given: a button after the message that
     // does what it suggests, and clears it. `stays`: a notice that waits to
@@ -264,15 +316,17 @@ public:
     void paint(juce::Graphics& g) override {
         if (webcam.isVisible()) {
             const auto centre = static_cast<float>(webcam.getBounds().getCentreY());
-            g.setColour(motion::style::accent());
+            g.setColour(recording ? motion::style::error() : motion::style::accent());
             g.fillEllipse(juce::Rectangle<float>(7, 7).withCentre({static_cast<float>(webcam.getX()) + 7.5f, centre}));
             g.setColour(motion::style::hairline());
             g.fillRect(juce::Rectangle<float>(1, 10).withCentre({static_cast<float>(webcam.getRight()) + 4.0f, centre}));
         }
-        // The overload mark's dot, in its colour.
-        if (overload.isVisible()) {
-            g.setColour(osci::Colours::danger().withAlpha(.85f));
-            g.fillEllipse(juce::Rectangle<float>(5, 5).withCentre({static_cast<float>(overload.getX()) + 4.5f, static_cast<float>(overload.getBounds().getCentreY())}));
+        // The marks' dots, in their colours.
+        for (const auto* mark : {&overload, &pace}) {
+            if (mark->isVisible()) {
+                g.setColour(mark->findColour(juce::TextButton::textColourOffId));
+                g.fillEllipse(juce::Rectangle<float>(5, 5).withCentre({static_cast<float>(mark->getX()) + 4.5f, static_cast<float>(mark->getBounds().getCentreY())}));
+            }
         }
         if (message.getText().isEmpty() || current == Kind::notice) { return; }
         const auto colour = current == Kind::error ? osci::Colours::danger() : osci::Colours::warning();
@@ -291,9 +345,11 @@ public:
             area.removeFromRight(8);
             webcam.setBounds(area.removeFromRight(width).withSizeKeepingCentre(width, 20));
         }
-        if (overload.isVisible()) {
-            const auto width = juce::roundToInt(juce::TextLayout::getStringWidth(motion::style::buttonFont(overload), overload.getButtonText())) + 22;
-            overload.setBounds(area.removeFromRight(width).withSizeKeepingCentre(width, 20));
+        for (auto* mark : {&pace, &overload}) {
+            if (mark->isVisible()) {
+                const auto width = juce::roundToInt(juce::TextLayout::getStringWidth(motion::style::buttonFont(*mark), mark->getButtonText())) + 22;
+                mark->setBounds(area.removeFromRight(width).withSizeKeepingCentre(width, 20));
+            }
         }
         area.removeFromRight(motion::style::padding);
         // The action keeps its whole label; the message gives way to it.
@@ -408,8 +464,10 @@ private:
 
     juce::Label message, stats;
     juce::String statsDetails;
-    juce::TextButton action, overload, webcam;
+    juce::TextButton action, overload, pace, webcam;
+    int livePace = 0;
     int webcamsOn = 0, soundsOn = 0;
+    bool recording = false;
     std::function<void()> onAction;
     juce::Rectangle<int> pill;
     osci::CloseButton dismiss {"Dismiss message"};

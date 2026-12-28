@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -24,6 +25,7 @@ public:
         // of, on the timeline and by the clock (see LiveMoment).
         const Bake* of = nullptr;
         double time = 0, wall = 0;
+        bool still = false;
         std::uint64_t order = 0;
     };
 
@@ -60,9 +62,10 @@ public:
         wake.notify_all();
     }
 
-    // The thread that draws, before each picture: where the timeline is, and
-    // that a sound is coming in there. Never waits.
-    void want(double time) {
+    // The thread that draws, before each picture: where the timeline is, whether
+    // it is stopped, and that a sound is coming in there. Never waits.
+    void want(double time, bool still) {
+        wantedStill.store(still, std::memory_order_relaxed);
         wantedTime.store(time, std::memory_order_relaxed);
         wantedAt.store(clock(), std::memory_order_release);
     }
@@ -75,6 +78,10 @@ public:
             if (newest.load(std::memory_order_seq_cst) == shown) { return shown != nullptr && shown->of == bake ? shown : nullptr; }
         }
     }
+
+    // Message thread: how many frames it has worked out so far, to say how fast
+    // that goes; none while nothing waits for one.
+    std::optional<std::uint64_t> workedOut() const { return wanted() ? std::optional(finished.load(std::memory_order_relaxed)) : std::nullopt; }
 
     static double clock() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     static constexpr double framesPerSecond = 60;
@@ -131,25 +138,28 @@ private:
             const auto time = wantedTime.load(std::memory_order_relaxed);
             const auto wall = composition.liveNow(time);
             if (!wall.has_value()) { continue; }
-            liveMoment() = {time, ++made, *wall};
+            const auto still = wantedStill.load(std::memory_order_relaxed);
+            liveMoment() = {time, ++made, *wall, still};
             auto frame = cull(composition, time, *workspace, &job.cancel);
             if (frame == nullptr) { return; }
-            publish(std::move(frame), job, time, *wall, turn);
+            publish(std::move(frame), job, {time, made, *wall, still}, turn);
         }
     }
     bool wanted() const { return clock() - wantedAt.load(std::memory_order_acquire) < .25; }
 
-    void publish(std::unique_ptr<const Frame> frame, const Job& job, double time, double wall, std::uint64_t order) {
+    void publish(std::unique_ptr<const Frame> frame, const Job& job, const LiveMoment& moment, std::uint64_t order) {
         auto shown = std::make_unique<Shown>();
         shown->frame = std::move(frame);
         shown->of = job.bake.get();
-        shown->time = time;
-        shown->wall = wall;
+        shown->time = moment.time;
+        shown->wall = moment.wall;
+        shown->still = moment.still;
         shown->order = order;
         const std::lock_guard<std::mutex> lock(mutex);
         // One begun later has been shown already.
         if (current == nullptr || current.get() != &job || (!kept.empty() && kept.back()->order >= order)) { return; }
         newest.store(shown.get(), std::memory_order_seq_cst);
+        finished.fetch_add(1, std::memory_order_relaxed);
         kept.push_back(std::move(shown));
         const auto* held = reading.load(std::memory_order_seq_cst);
         std::erase_if(kept, [&](const auto& each) { return each.get() != held && each != kept.back(); });
@@ -165,6 +175,7 @@ private:
     std::atomic<const Shown*> newest {nullptr};
     mutable std::atomic<const Shown*> reading {nullptr};
     std::atomic<double> wantedTime {0}, wantedAt {-1};
-    std::atomic<std::uint64_t> taken {0};
+    std::atomic<bool> wantedStill {false};
+    std::atomic<std::uint64_t> taken {0}, finished {0};
 };
 }

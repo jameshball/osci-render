@@ -223,6 +223,8 @@ public:
         bool connected = false;
         camera::State state = camera::State::starting;
     };
+    // As a live sound's.
+    std::function<void(const Webcam&)> onLost, onBack;
     std::optional<Webcam> webcam(Id id) {
         const auto* asset = liveAsset(id);
         const auto sender = asset != nullptr ? texture::decode(asset->data) : std::nullopt;
@@ -341,11 +343,13 @@ private:
         double countedAt = 0, rate = 0;
         // When a camera that couldn't be had was last tried again.
         double retriedAt = 0;
+        bool ran = false, lost = false;
     };
     static constexpr std::size_t maximumInputs = 16;
 
     void turn(Session& session, bool on) {
         session.on = on;
+        session.ran = session.lost = false;
         if (!on) {
             session.input->endCapture();
             session.input->disconnect();
@@ -378,6 +382,17 @@ private:
         const auto& lens = session.input->shared();
         if (!look || lens == nullptr || lens->opening()) { return; }
         const auto state = lens->state();
+        const auto tell = [&](const auto& told) {
+            const auto now = webcam(asset.id);
+            if (now.has_value() && told) { told(*now); }
+        };
+        if (state == camera::State::running) {
+            session.ran = true;
+            if (std::exchange(session.lost, false)) { tell(onBack); }
+        } else if (session.ran && !session.lost && (state == camera::State::unplugged || state == camera::State::busy || state == camera::State::failed)) {
+            session.lost = true;
+            tell(onLost);
+        }
         if (state == camera::State::unplugged || state == camera::State::failed) {
             const auto& devices = cameras();
             if (std::any_of(devices.begin(), devices.end(), [&](const auto& device) { return device.id == sender.camera; })) { lens->reopen(); }

@@ -13,11 +13,13 @@ namespace motion {
 // planned, which may be again and again at one project time while the timeline
 // is stopped. 0 where nothing live is drawn: a bake, or an export. `wall`: that
 // moment by the clock LiveLevels go by, so that all of a picture is of one
-// moment, however long it takes to work out and whoever draws it.
+// moment, however long it takes to work out and whoever draws it. `still`: the
+// timeline is stopped there, so what a song gives is only held.
 struct LiveMoment {
     double time = 0;
     std::uint64_t count = 0;
     double wall = 0;
+    bool still = false;
 };
 inline LiveMoment& liveMoment() {
     thread_local LiveMoment moment;

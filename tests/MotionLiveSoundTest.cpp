@@ -156,7 +156,7 @@ public:
                 struct Line final : motion::soundinput::Stream {
                     Line(Pretend& owner, motion::soundinput::Receive receive) : owner(owner), receive(std::move(receive)) { owner.line = this; ++owner.opened; }
                     ~Line() override { if (owner.line == this) { owner.line = nullptr; } }
-                    motion::soundinput::State state() const override { return motion::soundinput::State::running; }
+                    motion::soundinput::State state() const override { return owner.now; }
                     Pretend& owner;
                     motion::soundinput::Receive receive;
                 };
@@ -171,14 +171,19 @@ public:
                     for (std::size_t index = 0; index + 1 < mono.size(); ++index) { doubled.insert(doubled.end(), {mono[index], (mono[index] + mono[index + 1]) / 2}); }
                     for (std::size_t from = 0; from + 512 <= doubled.size(); from += 512) {
                         const std::array<const float*, 2> channels {doubled.data() + from, doubled.data() + from};
+                        if (from == 0) { playedAfter = juce::Time::getMillisecondCounterHiRes(); }
                         line->receive(channels.data(), 2, 512, 48000);
+                        if (from == 0) { playedBefore = juce::Time::getMillisecondCounterHiRes(); }
                         // Twice as fast as it would come, which a checked build keeps up with.
                         juce::Thread::sleep(5);
                     }
                     juce::Thread::sleep(100);
                 }
                 Line* line = nullptr;
+                motion::soundinput::State now = motion::soundinput::State::running;
                 int opened = 0;
+                // The first of it was taken between these.
+                double playedAfter = 0, playedBefore = 0;
                 juce::String last;
             };
             auto own = std::make_unique<Pretend>();
@@ -215,9 +220,12 @@ public:
                 // Asked for again, it's the same one, still counting.
                 expect(sounds.levels(identity(), counting) == counted);
                 // Recorded, it's what was played, in stereo, after as much silence as its clip was already under way for.
+                const auto askedAfter = juce::Time::getMillisecondCounterHiRes();
                 expect(sounds.beginCapture(id, .5, 0).wasOk() && sounds.capturing(id) && !sounds.beginCapture(id, 0, 0).wasOk());
+                const auto askedBefore = juce::Time::getMillisecondCounterHiRes();
                 const auto played = drums(4);
                 pretend.play(played);
+                const auto soonest = 24000 + (pretend.playedAfter - askedBefore) * 48 - 512, latest = 24000 + (pretend.playedBefore - askedAfter) * 48 - 512;
                 const auto recording = sounds.finishCapture(id);
                 expect(recording != nullptr && !sounds.capturing(id) && recording->ending() == motion::CaptureEnding::none);
                 juce::MemoryBlock data;
@@ -231,18 +239,35 @@ public:
                     reader->read(&read, 0, read.getNumSamples(), 0, true, true);
                     int first = 0;
                     while (first < read.getNumSamples() && read.getSample(0, first) == 0) { ++first; }
-                    // From when its first block came, which is a few hundredths after it was asked for.
-                    expect(first >= 23990 && first < 24000 + 2400, "begins at " + juce::String(first));
+                    // From when its first block came, however long after it was asked for that was.
+                    expect(first > soonest - 100 && first < latest + 100, "begins at " + juce::String(first) + ", not between " + juce::String(soonest) + " and " + juce::String(latest));
                     auto furthest = 0.0f;
                     const auto whole = static_cast<int>(played.size() * 2 / 512 * 512);
                     expect(read.getNumSamples() - first >= whole - 512 && read.getNumSamples() - first <= whole + 512, juce::String(read.getNumSamples() - first) + " of " + juce::String(whole));
                     for (int sample = 0; sample + 1 < whole - 512 && first + sample < read.getNumSamples(); sample += 2) { furthest = std::max(furthest, std::abs(read.getSample(1, first + sample) - played[static_cast<std::size_t>(sample / 2)])); }
                     expect(furthest < 1.0f / 8000, juce::String(furthest));
                 }
+                // Unplugged, it gives nothing, rather than hold what it moves where it was; and says so, once, and when it's back.
+                auto lost = 0, back = 0;
+                sounds.onLost = [&](const auto&) { ++lost; };
+                sounds.onBack = [&](const auto&) { ++back; };
+                sounds.follow();
+                expect(counted->heard() && lost == 0 && back == 0);
+                pretend.now = motion::soundinput::State::unplugged;
+                sounds.follow();
+                sounds.follow();
+                expect(!counted->heard() && counted->ago(0) == 0 && lost == 1 && back == 0, "unplugged");
+                pretend.now = motion::soundinput::State::running;
+                sounds.follow();
+                expect(lost == 1 && back == 1);
+                pretend.play(drums(1));
+                for (int wait = 0; wait < 100 && !counted->heard(); ++wait) { juce::Thread::sleep(20); }
+                expect(counted->heard(), "and is listened to again");
+                const auto opened = pretend.opened;
                 // Another input chosen carries on, on that one.
                 expect(document.setLiveSoundInput(id, motion::livesound::encode({"Side", "side"})).wasOk());
                 sounds.follow();
-                expect(pretend.opened == 2 && pretend.last == "side" && sounds.sound(id)->on);
+                expect(pretend.opened == opened + 1 && pretend.last == "side" && sounds.sound(id)->on);
                 sounds.turn(id, false);
                 expect(pretend.line == nullptr && counted->ago(0) == 0 && !sounds.sound(id)->on);
                 sounds.turn(id, true);
@@ -250,6 +275,15 @@ public:
                 clipped(false);
                 sounds.follow();
                 expect(pretend.line == nullptr && sounds.on().empty());
+                // Its clip back again, it stays off until it is turned on, but that is offered.
+                auto offered = 0;
+                sounds.onReturned = [&] { ++offered; };
+                sounds.follow();
+                expect(offered == 0);
+                clipped(true);
+                sounds.follow();
+                sounds.follow();
+                expect(offered == 1 && pretend.line == nullptr && sounds.on().empty());
             }
             motion::soundinput::System::replacement() = nullptr;
         }
@@ -310,6 +344,50 @@ public:
             motion::BeamRenderer offline;
             expectWithinAbsoluteError(reaches(live, offline, 3), quiet, 1.0e-6);
             expectWithinAbsoluteError(reaches(exported, beam, 3), quiet, 1.0e-6);
+        }
+
+        beginTest("A modulator that listens to a song's own track leaves a live sound beside it alone, and a stopped song holds nothing up");
+        {
+            struct Heard final : motion::LiveSounds {
+                std::shared_ptr<motion::LiveLevels> given = std::make_shared<motion::LiveLevels>();
+                std::shared_ptr<const motion::LiveLevels> levels(const std::shared_ptr<const motion::LiveSourceIdentity>&, const Modulation&) override { return given; }
+            } heard;
+            auto microphone = std::make_shared<motion::Asset>();
+            microphone->id = 2;
+            microphone->extension = motion::livesound::extension;
+            microphone->data = motion::livesound::encode({"Desk", "desk"});
+            expect(motion::decodeAsset(*microphone).wasOk());
+            motion::Project project;
+            project.duration = 6;
+            project.assets = {microphone};
+            project.tracks.push_back(motion::test::trackOf(3, 4, *microphone, 6));
+            motion::Track song;
+            song.id = 9;
+            song.name = "Song";
+            song.kind = motion::TrackKind::audio;
+            project.tracks.push_back(song);
+            expect(motion::liveSoundsOn(project, 0).size() == 1 && motion::liveSoundsOn(project, 3).size() == 1);
+            expect(motion::liveSoundsOn(project, 9).empty(), "only what is on the track");
+            project.tracks.change(0).muted = true;
+            expect(motion::liveSoundsOn(project, 0).empty() && motion::liveSoundsOn(project, 3).size() == 1, "muted, only by itself");
+
+            motion::PreparedModulator music;
+            music.shape = shaped(MusicFollows::loudness);
+            auto loud = std::make_shared<motion::SoundtrackEnvelope>();
+            loud->values.assign(2000, .9f);
+            music.soundtrack = loud;
+            music.live.push_back({heard.given, {{0, 6}}});
+            const auto at = [&](bool still) {
+                motion::liveMoment() = {3, 1, heard.given->latest(), still};
+                const auto value = music.value(3, 3);
+                motion::liveMoment() = {};
+                return value;
+            };
+            expect(at(true) > .5, "nothing coming in yet, the song is all there is");
+            heard.given->add(.2, 1.0);
+            expectWithinAbsoluteError(at(false), .9, .05);
+            expectWithinAbsoluteError(at(true), .2, .01);
+            expect(music.value(3, 3) > .5, "and an export hears the song");
         }
 
         beginTest("A solid that follows it hides what it would at that size, all of the picture of one moment");

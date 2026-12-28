@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "../Source/motion/model/Document.h"
 #include "../Source/motion/import/SourceDecoding.h"
+#include "../Source/motion/live/SoundSource.h"
 #include "../Source/motion/model/PropertyTarget.h"
 
 class MotionClipboardTest : public juce::UnitTest {
@@ -148,6 +149,52 @@ public:
             expect(replaced != nullptr && replaced->asset == triangle && replaced->name == "triangle.obj", "The clip draws the capture, renamed after it");
             expect(f.undo.undo());
             expect(f.document.liveSourcesInUse().size() == 1);
+        }
+        beginTest("A recording that went on past the end of the composition can have room made for it");
+        {
+            Fixture f; f.initialise();
+            motion::Id live = 0;
+            expect(f.document.addLiveSound(motion::livesound::encode({"Desk", "desk"}), "Live sound", live).wasOk());
+            auto project = f.document.mainProject();
+            project.duration = 8;
+            motion::Track row;
+            row.id = f.document.newId(); row.name = "Live"; row.kind = motion::TrackKind::audio;
+            auto clip = motion::Document::makeClip(f.document.newId(), *motion::findAsset(project.assets, live), 0);
+            clip.start = 2;
+            clip.duration = 6;
+            row.insert(clip, motion::Tempo(120));
+            project.tracks.push_back(row);
+            const auto silence = [](double seconds) {
+                return motion::PreparedAudio::create(8000, 1, static_cast<std::uint64_t>(seconds * 8000), [](float* const* channels, std::size_t count, std::size_t, std::size_t frames) {
+                    for (std::size_t channel = 0; channel < count; ++channel) { std::fill_n(channels[channel], frames, 0.0f); }
+                    return true;
+                }).audio;
+            };
+            auto recording = std::make_shared<motion::Asset>();
+            recording->id = f.document.newId();
+            recording->name = "Take";
+            recording->extension = ".wav";
+            recording->audio = silence(20);
+            auto brief = std::make_shared<motion::Asset>(*recording);
+            brief->id = f.document.newId();
+            brief->audio = silence(5);
+            project.assets.push_back(recording);
+            project.assets.push_back(brief);
+            f.document.reset(std::move(project));
+            const auto first = f.clip(f.first)->end(), last = f.clip(f.second)->end();
+            expect(!f.document.longerThanItsClip(live, brief->id).has_value());
+            const auto longer = f.document.longerThanItsClip(live, recording->id);
+            expect(longer.has_value());
+            expectWithinAbsoluteError(longer.value_or(0), 22.0, .01);
+            expect(f.document.drawSourceInstead(live, recording->id, true).wasOk());
+            expectWithinAbsoluteError(f.document.project().duration, 22.0, .01);
+            expectWithinAbsoluteError(f.clip(clip.id)->end(), 22.0, .01);
+            expectEquals(f.clip(f.first)->end(), first, "what ended before stays as it was");
+            expect(std::abs(last - 8) > .01 || std::abs(f.clip(f.second)->end() - 22) < .01, "and what lasted to the end still does");
+            expect(f.undo.undo());
+            expectEquals(f.document.project().duration, 8.0, "in one step");
+            expect(f.document.drawSourceInstead(live, recording->id).wasOk());
+            expectEquals(f.document.project().duration, 8.0);
         }
         beginTest("Pasting onto occupied time creates one overflow track below the original");
         {

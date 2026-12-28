@@ -464,7 +464,12 @@ public:
     std::vector<std::shared_ptr<const Asset>> liveSourcesInUse() const;
     // Every clip of `from` draws `to` instead, keeping its keys and effects:
     // a capture in place of the live source it recorded.
-    juce::Result drawSourceInstead(Id from, Id to);
+    // `whole`: with room for all of it, when it is longer than the clip it
+    // takes the place of (see longerThanItsClip).
+    juce::Result drawSourceInstead(Id from, Id to, bool whole = false);
+    // How long the composition being edited would have to be to hold all of a
+    // recording in place of a source's clip; none when it fits as it is.
+    std::optional<double> longerThanItsClip(Id from, Id to) const;
     // `project` without the clips of its live sources, to export the rest.
     static Project withoutLiveSources(Project project);
     // The composition `length` long, every clip cut at its end and those

@@ -5,6 +5,7 @@
 #include "SoundRecording.h"
 #include "SoundSource.h"
 #include "../model/Document.h"
+#include "../model/LiveSoundSpans.h"
 #include "../model/LiveSounds.h"
 #include <map>
 
@@ -115,9 +116,21 @@ public:
         }
         ears->hush();
     }
+    // One that has stopped coming in gives nothing, rather than hold what it
+    // moves where it was, or the others back at when it stopped.
+    void hushIfStopped() {
+        const auto now = state();
+        if (now == soundinput::State::running || now == soundinput::State::starting) { return; }
+        const juce::ScopedLock lock(stepping);
+        const juce::SpinLock::ScopedLockType quick(guard);
+        for (const auto& each : listening) { each->hush(); }
+    }
     // How loud it has been, at its loudest, since this was last asked: 1 is
     // as loud as it can be.
     float loudest() { return peak.exchange(0); }
+    // Whether nothing at all has come in for a few seconds, on an input that is
+    // running: one that is muted, or an app that has paused.
+    bool silent() const { return state() == soundinput::State::running && juce::Time::getMillisecondCounterHiRes() - soundAt.load(std::memory_order_relaxed) > 3000; }
     // The last few seconds of it.
     const std::shared_ptr<LiveBands>& bands() const { return heard; }
     // Records what comes in from now on, or no longer does.
@@ -157,6 +170,8 @@ private:
         fill(space.startIndex1, space.blockSize1, 0);
         fill(space.startIndex2, space.blockSize2, space.blockSize1);
         if (most > peak.load(std::memory_order_relaxed)) { peak.store(most, std::memory_order_relaxed); }
+        // Under -90 dB, not even a quiet room's hiss.
+        if (most > 3.0e-5f) { soundAt.store(juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed); }
     }
 
     void run() override {
@@ -219,6 +234,7 @@ private:
     juce::AbstractFifo queue {room};
     std::atomic<double> sampleRate {48000};
     std::atomic<float> peak {0};
+    std::atomic<double> soundAt {juce::Time::getMillisecondCounterHiRes()};
     LiveListener listener;
     const std::shared_ptr<LiveBands> heard = std::make_shared<LiveBands>();
     juce::CriticalSection stepping;
@@ -246,7 +262,15 @@ public:
         // Another app's, not an input's.
         bool on = false, connected = false, app = false;
         soundinput::State state = soundinput::State::starting;
+        // On, and nothing at all is coming in.
+        bool silent = false;
     };
+    // One that was coming in and stopped without being turned off, and once it
+    // is back.
+    std::function<void(const Sound&)> onLost, onBack;
+    // One that was on when the last clip of it went is on the timeline again
+    // (undone, or pasted), and off.
+    std::function<void()> onReturned;
     std::optional<Sound> sound(Id id) {
         const auto asset = liveAsset(id);
         const auto input = asset != nullptr ? livesound::decode(asset->data) : std::nullopt;
@@ -260,6 +284,7 @@ public:
         if (found != sessions.end() && found->second.input != nullptr) {
             result.on = true;
             result.state = found->second.input->state();
+            result.silent = found->second.input->silent();
         }
         return result;
     }
@@ -344,15 +369,24 @@ public:
         std::shared_ptr<LiveEars> ears;
     };
     std::optional<Heard> heardAt(double time, Id track) {
-        for (const auto& [asset, on] : placed(track)) {
+        for (const auto& each : placed(track)) {
+            const auto& asset = each.sound;
             const auto found = sessions.find(asset->liveIdentity);
-            if (!on(time) || found == sessions.end() || found->second.input == nullptr || found->second.input->state() != soundinput::State::running) { continue; }
+            if (!each.on(time) || found == sessions.end() || found->second.input == nullptr || found->second.input->state() != soundinput::State::running) { continue; }
             return Heard {found->second.input->bands(), earsOf(asset->liveIdentity)};
         }
         return std::nullopt;
     }
     // Whether there is any on it, coming in or not.
     bool anyOn(Id track) const { return !placed(track).empty(); }
+    // When one is there to be heard, where the project is being edited.
+    std::vector<std::pair<double, double>> spansOf(Id id) const {
+        const auto asset = liveAsset(id);
+        for (const auto& each : placed(0)) {
+            if (asset != nullptr && each.sound->liveIdentity == asset->liveIdentity) { return each.spans; }
+        }
+        return {};
+    }
     // As the project is now: also on a timer.
     void follow() {
         const auto& project = document.mainProject();
@@ -361,6 +395,7 @@ public:
             const auto input = found != project.assets.end() ? livesound::decode((*found)->data) : std::nullopt;
             auto& session = each->second;
             if (!input.has_value() || (document.assetUses((*found)->id) == 0 && session.recording == nullptr)) {
+                if (session.input != nullptr) { left.push_back(each->first); }
                 disconnect(each->first, session);
                 each = sessions.erase(each);
                 continue;
@@ -370,11 +405,14 @@ public:
             // Another input chosen carries on, if it was on.
             if (session.device != input->id) {
                 session.device = input->id;
+                session.ran = session.lost = false;
                 if (session.input != nullptr) { connect(each->first, session); }
             }
             ++each;
         }
         retry();
+        watch();
+        welcomeBack();
         const juce::SpinLock::ScopedLockType lock(earsGuard);
         std::erase_if(ears, [](const auto& each) { return each.first.expired(); });
     }
@@ -384,6 +422,8 @@ private:
         juce::String device;
         std::shared_ptr<LiveSoundInput> input;
         std::shared_ptr<SoundRecording> recording;
+        // Whether it has come in since it was turned on, and has stopped since.
+        bool ran = false, lost = false;
     };
     Session* sessionOf(Id id) {
         const auto asset = liveAsset(id);
@@ -395,20 +435,17 @@ private:
         return session != nullptr ? session->recording.get() : nullptr;
     }
 
-    // The live sounds on a track, or on all of them, and when each is.
-    std::vector<std::pair<std::shared_ptr<const Asset>, std::function<bool(double)>>> placed(Id track) const {
-        std::vector<std::pair<std::shared_ptr<const Asset>, std::function<bool(double)>>> result;
-        const auto& project = document.mainProject();
-        for (const auto& each : project.tracks) {
-            if (each.kind != TrackKind::audio || (track != 0 && each.id != track)) { continue; }
-            for (const auto& clip : each.clips) {
-                const auto asset = liveAsset(clip.asset);
-                if (asset == nullptr) { continue; }
-                const auto timing = clip.timing(project.tempo());
-                result.emplace_back(asset, [from = timing.start, to = timing.end()](double time) { return time >= from && time < to; });
-            }
+    // The live sounds on a track, or on all of them, and when each is, as what
+    // follows them has it.
+    const std::vector<LiveSoundSpans>& placed(Id track) const {
+        const std::pair version {document.generation(), document.revision()};
+        if (placesOf != version || placesScope != document.scopeGeneration()) {
+            places.clear();
+            placesOf = version;
+            placesScope = document.scopeGeneration();
         }
-        return result;
+        const auto found = places.find(track);
+        return found != places.end() ? found->second : places.emplace(track, liveSoundsOn(document.project(), track)).first->second;
     }
     std::shared_ptr<const Asset> liveAsset(Id id) const {
         const auto asset = findAsset(document.mainProject().assets, id);
@@ -440,6 +477,48 @@ private:
         session.input->remove(earsOf(sound));
         session.input = nullptr;
     }
+    void welcomeBack() {
+        auto back = false;
+        std::erase_if(left, [&](const auto& identity) {
+            const auto& assets = document.mainProject().assets;
+            const auto found = std::find_if(assets.begin(), assets.end(), [&](const auto& asset) { return asset->liveIdentity == identity; });
+            // Turned on again by hand, there is nothing to say.
+            const auto on = sessions.find(identity);
+            if (on != sessions.end() && on->second.input != nullptr) { return true; }
+            const auto here = found != assets.end() && document.assetUses((*found)->id) > 0;
+            back = back || here;
+            return here;
+        });
+        if (back && onReturned) { onReturned(); }
+    }
+    void watch() {
+        for (const auto& [sound, session] : sessions) {
+            if (session.input != nullptr) { session.input->hushIfStopped(); }
+        }
+        std::vector<std::pair<Id, bool>> news;
+        for (const auto& asset : document.mainProject().assets) {
+            const auto found = asset->liveIdentity != nullptr ? sessions.find(asset->liveIdentity) : sessions.end();
+            if (found == sessions.end()) { continue; }
+            auto& session = found->second;
+            if (session.input == nullptr) {
+                session.ran = session.lost = false;
+                continue;
+            }
+            const auto state = session.input->state();
+            if (state == soundinput::State::running) {
+                session.ran = true;
+                if (std::exchange(session.lost, false)) { news.emplace_back(asset->id, false); }
+            } else if (session.ran && !session.lost && (state == soundinput::State::unplugged || state == soundinput::State::busy || state == soundinput::State::failed)) {
+                session.lost = true;
+                news.emplace_back(asset->id, true);
+            }
+        }
+        for (const auto& [id, gone] : news) {
+            const auto now = sound(id);
+            const auto& tell = gone ? onLost : onBack;
+            if (now.has_value() && tell) { tell(*now); }
+        }
+    }
     // One that went away, or that another app had, is tried again.
     void retry() {
         const auto now = juce::Time::getMillisecondCounterHiRes() / 1000;
@@ -460,6 +539,13 @@ private:
 
     Document& document;
     std::map<std::shared_ptr<const LiveSourceIdentity>, Session> sessions;
+    // Those that went off with the last clip of them. Another project's are
+    // other sources.
+    std::vector<std::shared_ptr<const LiveSourceIdentity>> left;
+    // Where they are, worked out once for each version of the project.
+    mutable std::map<Id, std::vector<LiveSoundSpans>> places;
+    mutable std::pair<std::uint64_t, std::uint64_t> placesOf {0, 0};
+    mutable std::uint64_t placesScope = 0;
     juce::SpinLock earsGuard;
     std::vector<std::pair<std::weak_ptr<const LiveSourceIdentity>, std::shared_ptr<LiveEars>>> ears;
     std::vector<soundinput::Device> known;

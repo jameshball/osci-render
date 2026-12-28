@@ -1,6 +1,7 @@
 #include "MotionEditor.h"
 #include "OutputChannels.h"
 #include "ui/BeamOverload.h"
+#include "ui/LivePace.h"
 #include "ui/MenuIcons.h"
 #include "ui/PopoverKeys.h"
 #include "ui/StartScreen.h"
@@ -139,7 +140,22 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
         auto on = processor.textureInputs().webcamsOn();
         const auto sounds = processor.soundInputs().on();
         on.insert(on.end(), sounds.begin(), sounds.end());
+        // The one being recorded, to stop it.
+        for (const auto& source : processor.document.mainProject().assets) {
+            if (source->liveIdentity != nullptr && liveCapturing(source->id)) { on.insert(on.begin(), source->id); }
+        }
         if (!on.empty()) { showLiveSettings(on.front()); }
+    };
+    watchInputs();
+    // A live picture that can't keep up: why, and Record, which doesn't have to.
+    statusBar.onPace = [this](juce::Component& mark) {
+        auto popover = std::make_unique<motion::ui::LivePacePopover>();
+        auto* raw = popover.get();
+        raw->onChoose = [this, raw] {
+            if (const auto on = processor.soundInputs().on(); !on.empty()) { showLiveSettings(on.front()); }
+            dismissPopover(raw);
+        };
+        showPopover(std::move(popover), getLocalArea(&statusBar, mark.getBounds()));
     };
     statusBar.onOverload = [this](juce::Component& mark) {
         const auto rate = processor.document.mainProject().sampleRate;
@@ -416,6 +432,9 @@ MotionEditor::~MotionEditor() {
     processor.blenderInputs().cancelAllCaptures();
     processor.textureInputs().cancelAllCaptures();
     processor.soundInputs().cancelAllCaptures();
+    processor.soundInputs().onLost = processor.soundInputs().onBack = {};
+    processor.soundInputs().onReturned = {};
+    processor.textureInputs().onLost = processor.textureInputs().onBack = {};
     stopTimer();
     visualiser.openSettings = {};
     visualiser.closeSettings = {};
@@ -708,7 +727,11 @@ void MotionEditor::timerCallback() {
                 details.add((bake != nullptr && bake->full() ? "The frames around the playhead are baked: " : "Every frame baked: ") + baked.joinIntoString(", "));
             }
         }
-        statusBar.setInputsOn(static_cast<int>(processor.textureInputs().webcamsOn().size()), static_cast<int>(processor.soundInputs().on().size()));
+        const auto& sources = processor.document.mainProject().assets;
+        const auto recording = std::any_of(sources.begin(), sources.end(), [this](const auto& source) { return source->liveIdentity != nullptr && liveCapturing(source->id); });
+        statusBar.setInputsOn(static_cast<int>(processor.textureInputs().webcamsOn().size()), static_cast<int>(processor.soundInputs().on().size()), recording);
+        if (!awaitedInputs.empty()) { offerAwaitedInputs(); }
+        statusBar.setLivePace(livePace.update(processor.livePicturesWorkedOut(), juce::Time::getMillisecondCounterHiRes()));
         statusBar.setOverloaded(overloadMark.update(overloading, prepared, juce::Time::getMillisecondCounterHiRes()));
         statusBar.setStatistics(line.joinIntoString(dot), details.joinIntoString("\n"));
     }

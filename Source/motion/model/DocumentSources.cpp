@@ -59,7 +59,28 @@ std::vector<std::shared_ptr<const Asset>> Document::liveSourcesInUse() const {
     return result;
 }
 
-juce::Result Document::drawSourceInstead(Id from, Id to) {
+std::optional<double> Document::longerThanItsClip(Id from, Id to) const {
+    if (scopeId != 0) { return std::nullopt; }
+    const auto recording = findAsset(mainProject().assets, to);
+    if (recording == nullptr || recording->audio == nullptr) { return std::nullopt; }
+    const auto& here = project();
+    const Clip* only = nullptr;
+    for (const auto& track : here.tracks) {
+        for (const auto& clip : track.clips) {
+            if (clip.asset != from) { continue; }
+            // In several pieces, each is a part someone chose.
+            if (only != nullptr) { return std::nullopt; }
+            only = &clip;
+        }
+    }
+    if (only == nullptr) { return std::nullopt; }
+    const auto timing = only->timing(here.tempo());
+    const auto needed = timing.projectTime(recording->audio->duration());
+    // Only one that went on past the end was cut short by it.
+    return timing.end() >= here.duration - .01 && needed > here.duration + .5 ? std::optional(needed) : std::nullopt;
+}
+
+juce::Result Document::drawSourceInstead(Id from, Id to, bool whole) {
     const auto& assets = mainProject().assets;
     const auto original = findAsset(assets, from);
     const auto replacement = findAsset(assets, to);
@@ -69,7 +90,8 @@ juce::Result Document::drawSourceInstead(Id from, Id to) {
     // Clips still named after the old source take the new one's name.
     const auto oldName = original->name.toStdString();
     const auto newName = replacement->name.toStdString();
-    editProject("Use " + replacement->name, [from, to, &oldName, &newName](Project& project) {
+    const auto room = whole ? longerThanItsClip(from, to) : std::nullopt;
+    editProject("Use " + replacement->name, [from, to, room, &oldName, &newName](Project& project) {
         const auto trackUses = [from](const Track& track) {
             return std::any_of(track.clips.begin(), track.clips.end(), [from](const auto& clip) { return clip.asset == from; });
         };
@@ -83,6 +105,24 @@ juce::Result Document::drawSourceInstead(Id from, Id to) {
                 }
             });
         });
+        if (!room.has_value()) { return; }
+        // The recording's clip, and every picture and camera that lasted to
+        // the end, last to the new one.
+        const auto before = project.duration, after = *room;
+        const auto lasts = [&project, before](const Clip& clip) { return clip.timing(project.tempo()).end() >= before - .01; };
+        const auto grows = [&](const Track& track) { return std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip) { return lasts(clip) && (track.kind == TrackKind::visual || clip.asset == to); }); };
+        project.tracks.changeEach(grows, [&](Track& track) {
+            for (auto& clip : track.clips) {
+                if (!lasts(clip) || (track.kind != TrackKind::visual && clip.asset != to)) { continue; }
+                auto timing = clip.timing(project.tempo());
+                timing.setEnd(after);
+                clip.setTiming(timing, project.tempo());
+            }
+        });
+        for (auto& cut : project.cameraCuts) {
+            if (cut.end() >= before - .01) { cut.duration = after - cut.start; }
+        }
+        project.duration = after;
     });
     return juce::Result::ok();
 }

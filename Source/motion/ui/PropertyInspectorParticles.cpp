@@ -77,8 +77,12 @@ void MotionPropertyInspector::burstWithMusic() {
         if (onMusicWanted) { onMusicWanted(target); }
         return;
     }
+    const auto burst = [this](motion::Id particles, motion::Id track) {
+        motion::ui::burstWithMusic(processor.document, particles, track);
+        if (motion::onlyLiveSound(processor.document.project(), track) && onBurstsWait) { onBurstsWait(); }
+    };
     if (tracks.size() == 1) {
-        motion::ui::burstWithMusic(processor.document, target, 0);
+        burst(target, 0);
         return;
     }
     const auto* clip = motion::findClip(document.project(), target);
@@ -89,8 +93,8 @@ void MotionPropertyInspector::burstWithMusic() {
     menu.addItem(1, "All the music", true, now == motion::Id(0));
     menu.addSeparator();
     for (std::size_t index = 0; index < tracks.size(); ++index) { menu.addItem(static_cast<int>(index) + 2, juce::String(tracks[index].second), true, now == tracks[index].first); }
-    motion::ui::showDocumentMenu(menu, *this, document, juce::PopupMenu::Options().withTargetComponent(&whenTiles->tile(1)).withMinimumWidth(whenTiles->tile(1).getWidth()), [this, tracks, particles = target](int result) {
-        motion::ui::burstWithMusic(processor.document, particles, result == 1 ? motion::Id(0) : tracks[static_cast<std::size_t>(result) - 2].first);
+    motion::ui::showDocumentMenu(menu, *this, document, juce::PopupMenu::Options().withTargetComponent(&whenTiles->tile(1)).withMinimumWidth(whenTiles->tile(1).getWidth()), [burst, tracks, particles = target](int result) {
+        burst(particles, result == 1 ? motion::Id(0) : tracks[static_cast<std::size_t>(result) - 2].first);
     });
 }
 
@@ -119,7 +123,8 @@ bool MotionPropertyInspector::refreshParticles(const motion::PropertyTarget& fou
         whenTiles->setState(0, setOff.empty());
         whenTiles->setState(1, !setOff.empty());
         whenTiles->rename(1, listened.isNotEmpty() ? "With " + listened : song ? juce::String("With the music") : juce::String(juce::CharPointer_UTF8("With the music\xe2\x80\xa6")),
-            listened.isNotEmpty() ? "At each hit of " + listened : song ? juce::String("At each of the music's hits") : juce::String("Choose a song, and burst at each of its hits"));
+            listened.isNotEmpty() && motion::onlyLiveSound(processor.document.project(), setOff.front()->shape.track) ? "At each hit of " + listened + ", once you've recorded it"
+            : listened.isNotEmpty() ? "At each hit of " + listened : song ? juce::String("At each of the music's hits") : juce::String("Choose a song, and burst at each of its hits"));
         whenTiles->setLocked(found.locked);
     }
     for (std::size_t index = 0; index < motion::particles::wayNames.size(); ++index) { wayTiles->setState(index, index == static_cast<std::size_t>(chosen.way)); }

@@ -368,7 +368,7 @@ private:
         turn.setTitle(turn.getButtonText());
         record.setEnabled(true);
         const auto* asset = liveAsset();
-        record.setTooltip(asset != nullptr && motion::livesound::isSource(asset->extension) ? "Records what it hears into this project, along with the timeline" : "Records a video, without sound, into this project, along with the timeline");
+        record.setTooltip(asset != nullptr && motion::livesound::isSource(asset->extension) ? "Records what it hears into this project, along with the timeline, for up to ten minutes or so" : "Records a video, without sound, into this project, along with the timeline");
     }
     // Its line across the full width (nothing here can be keyed), then one
     // button, or two sharing it.

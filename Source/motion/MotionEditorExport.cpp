@@ -95,11 +95,14 @@ bool MotionEditor::waitsForCapture(bool video, std::function<void()> exportWitho
         : "Export draws every frame offline, so it can't wait for live sources. Record " + (many ? "each of them" : names[0]) + " while it plays: its clips then draw the recording, and you can export.";
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const auto first = live.front()->id;
-    auto sheet = std::make_unique<motion::ui::MessageSheet>("Record before exporting", message, "Record", [owner, first, video] {
+    auto sheet = std::make_unique<motion::ui::MessageSheet>("Record before exporting", message, "Go to Record", [owner, first, video] {
         if (owner == nullptr) { return; }
         owner->captureForExport = first;
         owner->captureForExportGeneration = owner->processor.document.generation();
         owner->captureForVideo = video;
+        // Off, there would be nothing to record yet.
+        if (const auto sound = owner->processor.soundInputs().sound(first); sound.has_value() && !sound->on) { owner->processor.soundInputs().turn(first, true); }
+        if (const auto webcam = owner->processor.textureInputs().webcam(first); webcam.has_value() && !webcam->on) { owner->processor.textureInputs().turn(first, true); }
         owner->showLiveSettings(first);
     }, names.joinIntoString(", "));
     sheet->addAlternative(many ? "Export without them" : "Export without it", std::move(exportWithout));
