@@ -1200,31 +1200,32 @@ private:
             auto first = found.first, last = found.last;
             while (last - first > 1 && lengthOf(probes[first]) < sliver) { ++first; }
             while (last - first > 1 && lengthOf(probes[last - 1]) < sliver) { --last; }
-            // Joined pieces keep where they start and end on the frame; a
-            // joined line, whose middle is new, is measured again.
+            // Joined pieces keep where they start and end on the frame, and
+            // every point they were joined at; a joined line, whose middle
+            // is new, is measured again.
             struct Joined {
                 std::unique_ptr<osci::Shape> shape;
                 std::optional<Screen> start, end;
                 double length;
-                bool remeasure = false;
+                std::vector<Screen> met;
             };
             std::vector<Joined> joined;
             std::vector<double> joinedWeights;
             for (auto index = first; index < last; ++index) {
                 auto& piece = pieces[index];
                 const auto& at = probes[index];
-                if (!joined.empty() && joinable(*joined.back().shape, joined.back().start, joined.back().end, *piece.shape, at.back())) {
+                if (!joined.empty() && joinable(*joined.back().shape, joined.back().start, joined.back().met, joined.back().end, *piece.shape, at.back())) {
                     auto& previous = joined.back();
                     previous.shape = std::make_unique<osci::Line>(previous.shape->nextVector(0), piece.shape->nextVector(1));
+                    previous.met.push_back(*previous.end);
                     previous.end = at.back();
-                    previous.remeasure = true;
                 } else {
-                    joined.push_back({std::move(piece.shape), at.front(), at.back(), lengthOf(at)});
+                    joined.push_back({std::move(piece.shape), at.front(), at.back(), lengthOf(at), {}});
                     joinedWeights.push_back(litWeight(piece.brightness, xyOnly));
                 }
             }
             double length = 0;
-            for (auto& shape : joined) { length += shape.remeasure ? onScreen(*shape.shape, clip) : shape.length; }
+            for (auto& shape : joined) { length += !shape.met.empty() ? onScreen(*shape.shape, clip) : shape.length; }
             if (length < shortestOnScreen) { continue; }
             auto& stroke = strokes.emplace_back();
             for (auto& shape : joined) { stroke.shapes.push_back(std::move(shape.shape)); }
@@ -1272,14 +1273,18 @@ private:
     }
     // Two straight pieces drawn as one when where they meet is within a pixel
     // of the line joining their far ends, on screen: `a` from `p` to `q`,
-    // `b` on to `r`.
-    static bool joinable(osci::Shape& a, const std::optional<Screen>& p, const std::optional<Screen>& q, osci::Shape& b, const std::optional<Screen>& r) {
+    // `b` on to `r`. So must every point `a` was itself joined at be (`met`):
+    // asking only of the last would flatten a curve bit by bit.
+    static bool joinable(osci::Shape& a, const std::optional<Screen>& p, const std::vector<Screen>& met, const std::optional<Screen>& q, osci::Shape& b, const std::optional<Screen>& r) {
         if (dynamic_cast<osci::Line*>(&a) == nullptr || dynamic_cast<osci::Line*>(&b) == nullptr) { return false; }
         if (!p.has_value() || !q.has_value() || !r.has_value()) { return false; }
         const auto dx = r->x - p->x, dy = r->y - p->y;
         const auto span = dx * dx + dy * dy;
-        const auto t = span > 0 ? std::clamp(((q->x - p->x) * dx + (q->y - p->y) * dy) / span, 0.0, 1.0) : 0.0;
-        return std::hypot(q->x - (p->x + dx * t), q->y - (p->y + dy * t)) <= DepthBuffer::pixel;
+        const auto near = [&](const Screen& point) {
+            const auto t = span > 0 ? std::clamp(((point.x - p->x) * dx + (point.y - p->y) * dy) / span, 0.0, 1.0) : 0.0;
+            return std::hypot(point.x - (p->x + dx * t), point.y - (p->y + dy * t)) <= DepthBuffer::pixel;
+        };
+        return near(*q) && std::all_of(met.begin(), met.end(), near);
     }
 
     const PreparedComposition& composition;
