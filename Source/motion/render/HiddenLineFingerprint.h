@@ -21,7 +21,43 @@ public:
         const auto* camera = composition.activeCamera(time);
         // Hatching, as reflections do, bakes the colours it is drawn in.
         const auto hatching = camera != nullptr ? camera->hatching(time) : 0.0;
-        colours = composition.reflects(time) || hatching > 0;
+        const auto blending = std::any_of(composition.blends.begin(), composition.blends.end(), [time](const PreparedBlend& blend) { return blend.active(time); });
+        colours = composition.reflects(time) || hatching > 0 || blending;
+        for (const auto& blend : composition.blends) {
+            if (blend.active(time)) { add(static_cast<double>(blend.kind), static_cast<double>(blend.pieces), blend.start, blend.end, blend.share(time), blend.letters ? 1.0 : 0.0, blend.single ? 1.0 : 0.0); }
+        }
+        // Which piece of one goes to which of the other is worked out as they
+        // are half way through.
+        for (const auto& blend : composition.blends) {
+            if (!blend.active(time) || blend.kind != BlendKind::morph) { continue; }
+            const auto middle = (blend.start + blend.end) / 2;
+            for (const auto* side : {&blend.from, &blend.to}) {
+                for (const auto index : *side) {
+                    const auto& clip = composition.clips[index];
+                    if (!clip.active(middle)) { continue; }
+                    add(clip.source != nullptr ? static_cast<double>(clip.source->frameIndex(clip.sourceTime(middle))) : 0.0);
+                    addStage(clip, clip.drawnAt(middle));
+                    for (const auto& ancestor : clip.ancestors) { addStage(ancestor, clip.drawnAt(middle)); }
+                    addEffects(clip.rootEffects, clip.drawnAt(middle));
+                }
+            }
+        }
+        if (blending) {
+            // How much of the beam each side takes.
+            for (const auto& blend : composition.blends) {
+                if (!blend.active(time)) { continue; }
+                for (const auto* side : {&blend.from, &blend.to}) {
+                    for (const auto index : *side) { add(composition.clips[index].active(time) ? composition.clips[index].beam(time) : 0.0); }
+                }
+            }
+            // Which tear each glitch in one is on.
+            for (const auto& [index, clip] : composition.torn) {
+                if (!clip.active(time)) { continue; }
+                clip.eachEffectAt(clip.drawnAt(time), [&](const PreparedEffect& effect, double local) {
+                    if (effect.leftOut) { addEffect(effect, local); }
+                });
+            }
+        }
         add(camera != nullptr ? static_cast<double>(camera - composition.cameras.data()) : -1.0);
         if (camera != nullptr) {
             add(hatching, hatching > 0 ? static_cast<double>(camera->hatchDetail(time)) : 0.0);
@@ -47,17 +83,27 @@ public:
             add(clip.visible(time) ? 1.0 : 0.0, clip.liveIdentity != nullptr ? 1.0 : 0.0, clip.lit(time), clip.reflects(time), clip.solid(time));
             const auto lines = clip.lines(time);
             // Its noise's turn is 0 while it draws no noise.
-            add(lines.edges, lines.outline, lines.detail, lines.noiseTurn);
+            add(lines.edges, lines.outline, lines.detail, lines.noiseTurn, lines.simplify);
             for (const auto amount : lines.patterns) { add(amount); }
             // The drawing it shows (frames that repeat one are the same), or
             // for a point source the frame and which frames they are.
-            const auto frame = clip.source != nullptr ? clip.source->frameIndex(clip.localTime(time)) : 0;
+            const auto frame = clip.source != nullptr ? clip.source->frameIndex(clip.sourceTime(time)) : 0;
             const auto* drawing = clip.source != nullptr ? clip.source->drawingAt(frame) : nullptr;
             const auto* points = clip.source != nullptr ? clip.source->pointFrames() : nullptr;
             add(drawing != nullptr ? static_cast<double>(drawing->serial()) : -2.0 - static_cast<double>(frame), points != nullptr ? static_cast<double>(points->serial()) : 0.0);
-            addStage(clip, time);
-            for (const auto& ancestor : clip.ancestors) { addStage(ancestor, time); }
-            addEffects(clip.rootEffects, time);
+            if (clip.particles != nullptr && clip.particles->swarm != nullptr) { add(static_cast<double>(clip.particles->source->sharedDrawingAt(0)->serial()), static_cast<double>(clip.particles->frameAt(clip.particlesAt(time)))); }
+            // A copy Delay makes is posed as the clip was a moment before.
+            const auto drawn = clip.drawnAt(time);
+            add(clip.brightness(time));
+            if (clip.music.has_value()) {
+                const auto& place = clip.music->at(drawn);
+                add(place.at.x, place.at.y, place.at.z, place.turn, place.size.x, place.size.y, place.size.z, place.angle);
+                // A ridge's heights are looked up as it is drawn.
+                if (clip.music->whole().kind == GeneratorKind::landscape) { add(place.heard, place.back, place.gain, clip.music->whole().heights != nullptr ? static_cast<double>(clip.music->whole().heights->serial) : 0.0); }
+            }
+            addStage(clip, drawn);
+            for (const auto& ancestor : clip.ancestors) { addStage(ancestor, drawn); }
+            addEffects(clip.rootEffects, drawn);
         }
     }
     bool operator==(const Fingerprint& other) const { return values == other.values; }
@@ -84,12 +130,25 @@ private:
         if (colours) { add(pose.colour[0], pose.colour[1], pose.colour[2]); }
     }
     void addEffects(const std::vector<PreparedEffect>& effects, double time) {
-        for (const auto& effect : effects) {
-            const auto parameters = effect.parametersAt(time);
-            add(parameters.active ? 1.0 : 0.0);
-            if (!parameters.active) { continue; }
-            add(static_cast<double>(effect.kind), static_cast<double>(effect.copy));
-            for (std::size_t index = 0; index < effect.count; ++index) { add(parameters.values[index]); }
+        for (const auto& effect : effects) { addEffect(effect, time); }
+    }
+    void addEffect(const PreparedEffect& effect, double time) {
+        const auto parameters = effect.parametersAt(time);
+        add(parameters.active ? 1.0 : 0.0);
+        if (!parameters.active) { return; }
+        add(static_cast<double>(effect.kind), static_cast<double>(effect.copy));
+        for (std::size_t index = 0; index < effect.count; ++index) { add(parameters.values[index]); }
+        if (effect.kind == EffectKind::glitch) { add(static_cast<double>(parameters.tear)); }
+        if (effect.kind == EffectKind::jelly) { addJelly(effect.jellyAt(time)); }
+    }
+    // How it moved before, not where it is now, is what shapes it.
+    void addJelly(const jelly::Shape& shape) {
+        add(shape.active ? 1.0 : 0.0);
+        if (!shape.active) { return; }
+        add(shape.foot, shape.top, shape.middleX, shape.middleZ, shape.widest, shape.drop.x, shape.drop.y, shape.drop.z);
+        for (std::size_t layer = 0; layer < jelly::layerCount; ++layer) {
+            add(shape.tall[layer], shape.lean[layer].x, shape.lean[layer].y, shape.lean[layer].z);
+            for (const auto& column : shape.turn[layer].columns) { add(column.x, column.y, column.z); }
         }
     }
     void addStage(const PreparedClipStage& stage, double time) {

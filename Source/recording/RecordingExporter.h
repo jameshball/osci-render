@@ -7,6 +7,8 @@ class FFmpegEncoderManager;
 struct RecordingExportResult {
     bool succeeded = true;
     juce::String message;
+    // The take itself failed (FFmpeg couldn't finish it), not the save.
+    bool recordingFailed = false;
 
     explicit operator bool() const { return succeeded; }
 };

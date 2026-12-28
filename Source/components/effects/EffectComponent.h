@@ -119,13 +119,8 @@ private:
 
     std::unique_ptr<osci::SvgButton> sidechainButton;
 
-    osci::SvgButton linkButton = osci::SvgButton(effect.parameters[index]->name + " Link",
-        BinaryData::link_svg,
-        juce::Colours::white,
-        juce::Colours::red,
-        nullptr,
-        BinaryData::link_svg
-    );
+    // A broken chain while off, a chain while linked (osci::icons).
+    osci::SvgButton linkButton = osci::SvgButton(effect.parameters[index]->name + " Link", osci::icons::svgOf(osci::icons::linkOffPath), juce::Colours::white, juce::Colours::red, nullptr, osci::icons::svgOf(osci::icons::linkPath));
 
     osci::ContextMenuLabel label;
 

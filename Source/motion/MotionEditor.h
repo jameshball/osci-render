@@ -16,6 +16,7 @@
 #include "ui/CurveList.h"
 #include "ui/SceneToolbar.h"
 #include "ui/CameraPanel.h"
+#include "ui/BlendPanel.h"
 #include "ui/ClipTimingPanel.h"
 #include "ui/EffectLibrary.h"
 #include "ui/EffectStack.h"
@@ -28,11 +29,16 @@
 #include "ui/StatusBar.h"
 #include "ui/MotionIcons.h"
 #include "ui/TextAnimationPanel.h"
+#include "ui/SourceSettingsPanel.h"
+#include "ui/LiveSourcePanel.h"
 #include "ui/ModelSizeInspector.h"
+#include "ui/SceneFileInspector.h"
+#include "ui/ImportStrip.h"
 #include "ui/OutputPanel.h"
 #include "ui/CompositionPanel.h"
 #include "ui/ScopeTransport.h"
 #include "ui/SearchBox.h"
+#include "search/MissLog.h"
 #include <deque>
 #include <variant>
 
@@ -53,6 +59,7 @@ public:
     // changes are lost.
     void openProject(const juce::File& file) override;
     void resetToDefault() override;
+    bool hasUnsavedChanges() const override { return processor.document.unsaved(); }
     void projectSaved() override { processor.document.markSaved(); }
     // The Scope's next frame becomes the project's picture as it is saved.
     void beforeSaving(std::function<void()> write) override;
@@ -72,15 +79,46 @@ public:
 
 
 private:
+    // Runs `then` once what is being edited in the Scene, if anything, is in
+    // the project. What can't be used as it is stays in its editor, and it says so.
+    void withSceneEdits(std::function<void()> then);
+    bool sceneEditsLeft() const;
+    void sayEditsLeft();
+    // Runs `then` once no live source is recording: asks whether to keep what
+    // is, and a kept recording is in the project first. Not if it can't be kept.
+    void withRecordings(std::function<void()> then);
+    juce::Component::SafePointer<osci::ComponentOverlay> recordingQuestion;
+    // Runs `then` once every import has ended, after whatever waits already,
+    // and only if the same project is still open. `kept`: it waits for a
+    // recording to be kept, and doesn't go on if it can't be.
+    struct AfterImports {
+        std::uint64_t generation = 0;
+        std::function<void()> then;
+        bool kept = false;
+    };
+    void afterImporting(std::function<void()> then, bool kept = false);
+    void continueAfterImports();
+    std::vector<AfterImports> afterImports;
+    // Whether the app can quit at once; if not, it asks, and quits itself.
+    bool mayQuit();
+    // Everything asked: it quits.
+    bool quitting = false;
+    // When it last said that what is in the Scene's editor can't be used as it
+    // is: quitting again soon after leaves without it.
+    double toldEditsLeft = 0;
+    bool justToldEditsLeft() const { return toldEditsLeft > 0 && juce::Time::getMillisecondCounterHiRes() - toldEditsLeft < 15000; }
     // Runs `then` at once when nothing would be lost, else once the user
     // agrees to discard the unsaved changes; `doing` says what discards them.
     void afterDiscarding(const juce::String& doing, std::function<void()> then);
+    void askToDiscard(const juce::String& doing, std::function<void()> then);
     // `example`: one of those that ship with osci-motion, opened as a new
     // project of its own (saving asks where), not as that file.
     void loadProject(const juce::File& file, bool example = false);
     void openExample(const juce::String& resource);
     // Where an export goes unless told otherwise: in the last folder used,
     // named for the project. A name chosen without the extension gets it.
+    // What an export is called: the saved project's name, else the composition's.
+    juce::String exportName() const;
     juce::File defaultExportFile(const juce::String& extension) const;
     juce::String suggestedProjectName() const override { return processor.document.mainProject().name; }
     // Above the status bar, over the timeline: off the Scope, whose OpenGL
@@ -105,8 +143,10 @@ private:
     void setUpCompositionNavigation();
     void setUpScene();
     void setUpScope();
-    // The canvas popover (any size), from the composition's Canvas field.
+    // The canvas popover (any size), from a Canvas field: Composition's sets
+    // the project's canvas; Export video's only picks a size, from `shown`.
     void showCanvasSettings(juce::Component& anchor);
+    void pickCanvas(juce::Component& anchor, VisualiserRenderSize shown, std::function<void(VisualiserRenderSize)> picked);
     void setUpTransport();
     void setUpLibrary();
     void setUpProperties();
@@ -120,6 +160,8 @@ private:
     // The title of the sheet that prepares it, so the two steps read as one.
     juce::String offlineRenderTitle() const override { return "Exporting video"; }
     void showOfflineRenderFailure(const juce::String& errorMessage, const juce::File& outputFile) override;
+    // A render from the command line has nobody to ask.
+    bool canOfferDownloads() const override { return commandLineRender == juce::File(); }
 #endif
     struct SourceRequest {
         juce::File file;
@@ -131,13 +173,13 @@ private:
         std::optional<motion::BakeSettings> retrySettings;
         juce::String preparationError;
         std::optional<motion::TextSettings> textSettings;
-        std::optional<int> fractalDepth;
         std::optional<bool> originalSize; // a 3D object kept at its file's size
-        // A video's frames, prepared in its settings sheet with these
-        // settings, as the cache they are saved as.
-        std::shared_ptr<const juce::MemoryBlock> preparedVideo;
+        // Settings changed in Properties: a newer change stops this one.
+        bool settingsChange = false;
+        juce::String undoName; // what the change is called in Undo, if not by its kind
         motion::Id relink = 0; // source replaced in place by this file
         motion::Id track = 0;  // dropped on this timeline track (0: a new track)
+        motion::Id bursts = 0; // particles to burst with this song
     };
     void beginSourceImport(SourceRequest request, motion::BakeSettings settings = {}, motion::RasterSettings rasterSettings = {});
     void moveEffectTo(motion::Id effect, motion::Id owner, bool copy);
@@ -146,11 +188,23 @@ private:
     // The clips parts were extracted from, selected again if the extraction is undone.
     std::vector<motion::Id> selectionBeforeExtract;
     void showNextPreparationSettings();
-    void showBlenderSettings(motion::Id id = 0);
+    // Prepares videos that couldn't be as their project opened: one, or all.
+    void prepareVideos(motion::Id only = 0);
+    // A Blender source, listening on a port no other uses, with a clip at
+    // the playhead; its settings are in Properties.
+    void addBlenderSource();
     // A picture another app shares (Syphon, Spout): added, with a clip at the
     // playhead; and how it's traced, beside the live picture.
     void addTextureSource(const motion::texture::Sender& sender);
-    void showTextureSettings(motion::Id id);
+    MotionLiveSourcePanel::Picture livePicture(motion::Id id);
+    juce::Result recordLivePicture(motion::Id id);
+    void sayMissingLetters(const motion::Asset& asset);
+    std::optional<std::pair<juce::String, double>> firstSound() const;
+    juce::String saidMissing;
+    void stopPlayingWithRecording();
+    // Record started the timeline, so stopping it stops that too.
+    bool recordingPlays = false;
+    std::vector<MotionLiveSourcePanel::Choice> livePictureChoices(motion::Id id);
     // A live source's capture, Blender's or a shared picture's alike: begun,
     // or kept if one runs; cancelled; kept as a source of its own (and its
     // settings closed). One that ends by itself is kept as it ends.
@@ -159,10 +213,13 @@ private:
     void cancelLiveCapture(motion::Id id);
     juce::Result keepLiveCapture(motion::Id id);
     void keepEndedCaptures();
-    // The settings of a live source of either kind.
+    // A live source's settings, of either kind: its clips selected, so
+    // Properties shows them.
     void showLiveSettings(motion::Id id);
     void chooseSourceFile();
     bool importSourceFile(const juce::File& file, motion::Id relink, std::optional<std::pair<double, motion::Id>> placement = std::nullopt);
+    // A song for particles to burst with.
+    void chooseMusicFor(motion::Id particles);
     void importSourceFiles(juce::Array<juce::File> files, std::optional<std::pair<double, motion::Id>> placement);
     void replaceSourceFile(motion::Id asset);
     std::deque<SourceRequest> preparationRequests;
@@ -241,6 +298,14 @@ private:
     // `settings` over its defaults.
     void addGenerator(const motion::GeneratorDefinition& definition, std::optional<motion::LightPreset> preset = std::nullopt, std::string_view named = {}, const motion::PropertyMap& settings = {});
     void addMirror(const motion::MirrorPreset& preset);
+    // A new burst is one dot on its first frame: the playhead goes on to where
+    // it has opened, and back should it be undone.
+    void showBurst(motion::Id clip);
+    struct ShownBurst {
+        motion::Id clip = 0;
+        double from = 0, to = 0;
+    };
+    std::optional<ShownBurst> shownBurst;
     void previewDrawing();
     // A new drawing becomes a source with a clip of its own at the playhead
     // as soon as it has a stroke, and is edited from then on.
@@ -284,6 +349,8 @@ private:
     // can take its picture without waiting for the next frame.
     juce::Image recentFrame;
     double recentFrameRequested = 0;
+    // Encodes the session's picture from recentFrame, one at a time.
+    juce::ThreadPool pictureEncoder {juce::ThreadPoolOptions {}.withThreadName("Project picture").withNumberOfThreads(1)};
     void showLuaEditor(SourceRequest request);
     // A new Lua source, written from a short working script.
     void newScript();
@@ -299,8 +366,20 @@ private:
     }
     // `leaveOutLive`: export without the clips of live sources.
     // Audio as an Output choice plays it: the project's audio, or the beam.
-    void exportSignal(MotionProcessor::OutputMode mode, bool leaveOutLive = false);
+    // The Export audio sheet: what the audio carries, then exportSignal.
+    void exportAudio();
+    // What it last exported, to start from next time.
+    std::optional<MotionProcessor::OutputMode> lastAudioExport;
+    // The project (its generation) whose last video carried the beam: its
+    // next one offers the beam again. Sound or none is the project's own
+    // choice, in its export settings.
+    std::optional<std::uint64_t> videoBeamGeneration;
+    // `stretches`: only those (the loop range), else the whole composition.
+    void exportSignal(MotionProcessor::OutputMode mode, bool leaveOutLive = false, std::optional<motion::Stretches> stretches = std::nullopt);
     void exportVideo(bool leaveOutLive = false);
+    // `message`, for a source that couldn't be made, and what to do if it may
+    // have been the FFmpeg this computer had already.
+    juce::String videoFailure(const juce::String& extension, const juce::String& message);
     // True when FFmpeg is ready. Otherwise offers to download it, shows the
     // download in the status bar, and calls `resume` once it is in place.
     bool ffmpegReady(std::function<void()> resume);
@@ -315,6 +394,7 @@ private:
     std::uint64_t captureForExportGeneration = 0;
     bool captureForVideo = false;
     MotionProcessor::OutputMode captureForSignal = MotionProcessor::OutputMode::xyrgb;
+    std::optional<motion::Stretches> captureForSignalStretches;
     // A capture of the live source `live` was saved as `capture`.
     // `why` it ended by itself, if it did.
     void captured(motion::Id live, motion::Id capture, const juce::String& why = {});
@@ -344,8 +424,8 @@ private:
     double snapDivision(int index) const;
     void refreshTiming();
     void refreshOutputChoices();
-    // A device chosen since that has too few channels for the beam's
-    // brightness plays it on X and Y, and says so.
+    // A device chosen since that has too few outputs for the routing plays
+    // what of it fits, and says so.
     void keepOutputPlayable();
     // Keyboard shortcuts are data: each command appears in a menu with its
     // shortcut and is dispatched from keyPressed when no focused view used it.
@@ -372,6 +452,8 @@ private:
     void seekAndReveal(double time);
     void toggleLoop();
     void setLoopEdge(bool start);
+    // One end of the loop at `at`, the other kept (or the composition's).
+    void setLoopEdgeAt(bool start, double at, bool enabled);
     void loopSelection();
     bool setLoop(double start, double end, bool enabled, juce::String label);
     void loadLayout();
@@ -400,6 +482,19 @@ private:
     // A refresh waiting for the typing to pause.
     bool searchRefreshPending = false;
     juce::String searchedText;
+    // Searches that came to nothing, kept on this computer, with what was
+    // done next: the last words searched (Escape clears them before it
+    // closes) and what they found, the last words that found nothing to run,
+    // and whether a result was run.
+    motion::search::MissLog searchMisses;
+    juce::String searchLastWords, searchDeadEnd;
+    int searchLastResults = 0, searchLastRunnable = 0, searchDeadEndResults = 0;
+    bool searchRan = false;
+    // The project as a miss left it, so the next edit counts as what came next.
+    std::uint64_t searchMissRevision = 0;
+    void followSearchMiss();
+    // Where the miss log is kept: beside the app's other settings.
+    static juce::File searchMissFile(MotionProcessor& owner);
     void setUpSearch();
     // Focuses the field (with `query`, if given) and lists what matches.
     void openSearch(const juce::String& query = {});
@@ -432,7 +527,13 @@ private:
     void indexSettings();
     void indexObjects();
     void indexTools();
+    // The right-click menus of what is selected (its clip, track, group,
+    // source and effects), as they would show.
+    void indexContext();
     void indexGoals();
+    // A right-click menu's items, found under `path` and run as the menu runs
+    // them, but for those the menus or keys already give.
+    void addContextEntries(const juce::PopupMenu& menu, const juce::String& path, std::function<void(int)> choose, std::function<bool(int)> ticked = {});
     // A menu's items, and its submenus', as entries found under `path`;
     // `choose` runs an item that has an id rather than an action;
     // `ticked` says whether an item (by id) is ticked now; `unavailable`:
@@ -503,6 +604,7 @@ private:
     osci::ScrollFadeViewport graphSideViewport;
     juce::Component graphSide;
     void layoutGraphSide();
+    void placePartPick();
     void refreshKeyPanel();
     MotionModulatorLibrary modulatorLibrary;
     osci::TabBar libraryTabs;
@@ -513,6 +615,12 @@ private:
     osci::PanelDivider timelineDivider { false }, previewDivider { true };
     double timelineFraction = 0.34, previewFraction = 0.5;
     double dividerStart = 0;
+    // A divider's double-click glides its panels back (200 ms) rather than
+    // jumping; a drag takes over at once.
+    void glideFraction(double& fraction, double target);
+    double* glidingFraction = nullptr;
+    double glideFrom = 0, glideTo = 0, glideStart = 0;
+    std::optional<juce::VBlankAttachment> fractionGlide;
     int previewWidth = 1, workspaceHeight = 1;
     juce::Label compositionTitle;
     MotionSceneToolbar sceneTools;
@@ -532,11 +640,18 @@ private:
     void showInComposition(std::function<juce::Component&()> part);
     // Properties lead: a clip's timing, then a text clip's character animation.
     osci::SectionStack inspectorLead;
+    MotionLiveSourcePanel liveSource { processor };
+    MotionSourceSettingsPanel sourceSettings { processor };
     MotionTextAnimationPanel textAnimation { processor };
     MotionModelSizeInspector modelSize { processor };
+    MotionSceneFileInspector sceneFile { processor };
+    MotionImportStrip importStrip;
+    MotionImportPatience importPatience;
+    bool expectingImport = false;
     // A 3D object's size, from Properties: fitted or its file's own.
     void setModelOriginalSize(motion::Id asset, bool original);
     MotionCompositionPanel compositionSettings { processor };
+    MotionBlendPanel blendPanel { processor };
     // With nothing selected, Properties ends with the composition's effects
     // and then the project's description.
     osci::SectionStack compositionTrail;
@@ -546,7 +661,33 @@ private:
         std::uint64_t generation;
     };
     std::optional<QueuedTextAnimation> queuedTextAnimation;
+    // A source's settings changed in Properties, prepared once the
+    // preparation under way ends (one of its own is stopped).
+    struct QueuedSourceSettings {
+        motion::Id asset;
+        motion::RasterSettings settings;
+        std::uint64_t generation;
+    };
+    std::optional<QueuedSourceSettings> queuedSourceSettings;
+    void applySourceSettings(motion::Id asset, motion::RasterSettings settings);
+    // The library tab showing, to bring a new page in from its side.
+    int shownLibraryTab = 0;
     juce::Component::SafePointer<juce::CallOutBox> popover;
+    // The popover coming in: quickly there, sliding a few pixels away from
+    // what it points at.
+    osci::WindowEntrance popoverEntrance {*this};
+    juce::Point<int> popoverOffset;
+    // A popover's window passes on the keys nothing in it used, for the
+    // shortcuts that work behind it (behindPopover).
+    struct PopoverKeys final : juce::KeyListener {
+        explicit PopoverKeys(MotionEditor& owner) : editor(owner) {}
+        bool keyPressed(const juce::KeyPress& key, juce::Component*) override { return editor.popoverKeyPressed(key); }
+        MotionEditor& editor;
+    };
+    PopoverKeys popoverKeys {*this};
+    bool popoverKeyPressed(const juce::KeyPress& key);
+    // The window's shortcuts, once no focused view used the key.
+    bool runShortcut(const juce::KeyPress& key);
     // The Scope filling the window (its full-screen control or Escape).
     bool scopeFullScreen = false;
     void setScopeFullScreen(bool value);
@@ -568,6 +709,10 @@ private:
     // playhead, without asking (off when osci-motion opens).
     motion::icons::Button autoKeyButton { "Auto-key", motion::icons::Icon::autoKey };
     void setAutoKey(bool on);
+    // Whatever makes a modulator opens Modulators at it, so nothing that makes
+    // one has to. An undo, a redo or a copy isn't an edit that makes one.
+    void showNewModulator(const motion::Project& before);
+    void explainNewJelly(const motion::Project& before);
     // A change to what wasn't animated, made past its clip's start, offers
     // to animate (or with auto-key, does). The changes wait here for it.
     void editRecorded(const motion::Project& before);
@@ -578,7 +723,15 @@ private:
     // Undo and redo in the transport's style; the shared control stays out.
     // Right-clicked, each lists its steps, to go back (or on) several at once.
     osci::WithPopupMenu<motion::icons::Button> undoButton { "Undo", motion::icons::Icon::undo }, redoButton { "Redo", motion::icons::Icon::redo };
-    juce::Label undoDescription;
+    // The last step's words beside Undo; a click on them, either button,
+    // lists the steps as right-clicking Undo does.
+    struct HistoryLabel final : juce::Label {
+        std::function<void()> onClick;
+        void mouseUp(const juce::MouseEvent& event) override {
+            if (event.mouseWasClicked() && onClick) { onClick(); }
+        }
+    };
+    HistoryLabel undoDescription;
     void refreshUndo();
     // The menu bar's menus, in order, and ids clear of the menu model's own
     // (1-based per item) for the items added to them here.
@@ -591,7 +744,7 @@ private:
     // The add menu's items, and the first id of each list in it.
     struct AddMenuId {
         static constexpr int importFile = 1, blenderSource = 2, drawing = 3, newScript = 4, text = 5;
-        static constexpr int firstExample = 100, firstGenerator = 1000, firstLightPreset = 2000, firstMirror = 3000, firstTexture = 4000;
+        static constexpr int firstExample = 100, firstGenerator = 1000, firstLightPreset = 2000, firstMirror = 3000, firstTexture = 4000, firstWebcam = 5000;
     };
     juce::Label timeLabel;
     motion::TimeGrid positionEditGrid;
@@ -612,24 +765,29 @@ private:
     juce::Component* visualiserControls = nullptr;
     motion::Id soundtrackClip() const;
     void detectTempo();
+    // Audio just imported: if it has a clear tempo other than the project's,
+    // the status bar offers to use it.
+    void offerTempoFrom(motion::Id clip, std::shared_ptr<const motion::PreparedAudio> audio);
     void tap();
     MotionOutputButton outputButton;
     juce::Component::SafePointer<MotionOutputPanel> outputPanel;
     // The device the routing is for.
     juce::String routingDevice;
-    // Where the sound and the beam play: the Output panel, and applying a
-    // routing (the device opened with outputs enough for it).
-    void showOutputPanel();
+    // As many outputs as it last refused to turn on.
+    int outputsRefused = 0;
+    // Where the audio tracks and the scope signal play: the Output panel, and
+    // applying a routing (the device opened with outputs enough for it).
+    // `guide`: what to do first, said in the panel until the scope signal is on.
+    void showOutputPanel(const juce::String& guide = {});
     juce::Result applyRouting(motion::OutputRouting routing);
-    bool restoreRouting();
+    juce::Result openOutputs(const motion::OutputRouting& routing);
+    std::optional<motion::OutputRouting> savedRouting();
     MotionOutputPanel::Device outputDevice() const;
     MotionPropertyInspector propertyInspector;
     MotionStatusBar statusBar;
     // Errors and warnings, raised above the status bar so they're seen.
-    MotionStatusAlert alert;
-    void layoutAlert();
     // When a frame was last simplified to fit the beam's time.
-    double overloadSeenAt = -1.0e9;
+    MotionOverloadMark overloadMark;
     motion::Id selection = 0;
     motion::Id curveTarget = 0;
     std::string curvePropertyName = "position.x";
@@ -644,31 +802,56 @@ private:
         std::atomic<double> progress { 0.0 };
         juce::String name;
         std::uint64_t generation = 0;
+        motion::Id settingsOf = 0; // the source whose settings this applies
+        motion::Id changes = 0; // the source this prepares again, whatever changed
+        bool superseded = false; // stopped for a newer change to the same source
+        int unread = 0; // lines of lyrics with no time it could read
+        // A 3D scene: the frame it is on of how many, then its lines made.
+        bool scene = false;
+        // Known to take a while: said from the start.
+        bool slow = false;
+        std::atomic<int> frame {0}, frames {0};
+        std::atomic<bool> building {false};
     };
     std::vector<std::shared_ptr<ImportState>> pendingImports;
     // An import ended, however it ended: a text animation change waiting for
     // it goes ahead.
     void importEnded(const std::shared_ptr<ImportState>& task);
+    void importScene(const juce::File& file, double time, motion::Id group = 0);
+    void askForBlender(const juce::File& file, double time, motion::Id group);
+    void updateScene(motion::Id group);
+    void replaceSceneFile(motion::Id group);
+    bool sceneFileChanged(motion::Id group) const;
+    void watchSceneFiles();
+    void showImportProgress();
+    // When each scene's file was last seen saved, by its group.
+    std::map<motion::Id, juce::int64> sceneFilesSeen;
+    juce::uint32 sceneFilesLookedAt = 0;
     // Every import stops, and so does a text animation change waiting for one.
     void cancelImports();
     // The live source settings open, if any, and whose.
-    juce::Component::SafePointer<motion::ui::Sheet> liveSettings;
-    motion::Id liveSettingsId = 0;
     struct ExportState {
         std::atomic<bool> cancelled { false };
         std::atomic<double> progress { 0.0 };
         std::atomic<double> soundtrackProgress { 0.0 };
         bool videoWithAudio = false;
+        // A video's audio is the beam's XY rather than the sound.
+        bool videoBeam = false;
         double sampleRate = 48000;
-        // Stills: only the stretches up to them are rendered.
+        // Only these are rendered: the loop range, or for stills the
+        // stretches up to them.
         std::optional<motion::Stretches> stretches;
     };
     std::shared_ptr<ExportState> exportState;
+    // Why the last video export failed, for a render from the command line,
+    // which has nobody to show it to.
+    juce::String exportFailure;
     juce::ThreadPool exports { 1 };
     // An audio export's line in the status bar ("Exporting name.wav"),
     // while one runs.
     juce::String exportTask;
     juce::String lastPreparationError;
+    std::uint64_t shownLoudnessRevision = 0, shownPlayingRevision = 0;
 
     MainMenuBarModel menus;
     osci::PanelHeader viewportHeader;
@@ -678,8 +861,8 @@ private:
     osci::PanelHeader inspectorHeader;
     osci::PanelHeader timelineHeader { "Timeline" };
     juce::Rectangle<int> libraryBounds, viewportBounds, inspectorBounds, timelineBounds;
-    // Between the menus and the transport.
-    juce::Rectangle<int> menuRule;
+    // Between the timeline's tabs and the transport.
+    juce::Rectangle<int> transportRule;
     // Last, so it stops before anything it moves goes.
     juce::VBlankAttachment displaySync { this, [this] { displayFrame(); } };
 };

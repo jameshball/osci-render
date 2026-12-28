@@ -20,6 +20,8 @@ public:
             } else if (onLanes) {
                 onLanes(id);
             }
+            // Then it turns to how the timeline now shows it.
+            disclosure.turn.turnTo(!disclosure.getToggleState());
         };
         addChildComponent(disclosure);
         name.onTextChange = [this] { if (onRename) { onRename(id, name.getText().trim().toStdString()); } };
@@ -57,10 +59,12 @@ public:
         name.setName("Track name " + juce::String(id));
         disclosure.setName(group ? "Fold group " + juce::String(id) : "Key lanes " + juce::String(id));
         disclosure.setTitle(group ? "Fold " + label : "Key lanes of " + label);
-        disclosure.setTooltip(group ? juce::String() : "Show or hide key lanes");
+        disclosure.setTooltip(group ? juce::String() : "Show or hide lanes");
         name.setFont(group ? motion::style::title() : motion::style::body());
         if (!name.isBeingEdited()) { name.setText(juce::String(track.name), juce::dontSendNotification); }
-        name.setTooltip("Double-click to rename");
+        // A long name is cut short in the header; its tooltip says it whole,
+        // as a marker's does.
+        name.setTooltip(label + ": double-click to rename");
         name.setName("Track name " + juce::String(track.id));
         mute.setName("Mute track " + juce::String(track.id));
         solo.setName("Solo track " + juce::String(track.id));
@@ -188,14 +192,13 @@ private:
         void mouseExit(const juce::MouseEvent&) override { header.showLock(); }
         MotionTrackHeader& header;
     } hover {*this};
+    // The fold every panel uses: pointing right while folded, down while
+    // open, turning between.
     class FoldButton : public juce::TextButton {
+    public:
+        motion::style::FoldTurn turn {*this};
         void paintButton(juce::Graphics& g, bool over, bool) override {
-            g.setColour(osci::Colours::text().withAlpha(over ? 1.0f : 0.65f));
-            const auto x = getWidth() * 0.5f;
-            const auto y = getHeight() * 0.5f;
-            juce::Path path;
-            if (getToggleState()) { path.addTriangle(x - 2, y - 4, x + 3, y, x - 2, y + 4); } else { path.addTriangle(x - 4, y - 2, x + 4, y - 2, x, y + 3); }
-            g.fillPath(path);
+            motion::style::drawFold(g, getLocalBounds().toFloat().withSizeKeepingCentre(8, 8), turn.at(!getToggleState()), osci::Colours::text().withAlpha(over ? 1.0f : 0.65f));
         }
     } disclosure;
     juce::Label name;

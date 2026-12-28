@@ -95,11 +95,20 @@ public:
     void setProperty(const std::string& key, std::any value);
     
 #if OSCI_PREMIUM
-    // Get the ffmpeg binary file
-    juce::File getFFmpegFile() const { return applicationFolder.getChildFile(ffmpegFileName); }
-    
+    // The FFmpeg to use: the one the app downloaded, or one found already
+    // installed (see InstalledFFmpeg.h). With neither, where a download goes.
+    juce::File getFFmpegFile() const;
+    // Whether there is one that works, looking for an installed one if the app
+    // has none of its own (which can take a second the first time).
+    bool hasFFmpeg();
+
     // Check if ffmpeg exists, if not download it
-    bool ensureFFmpegExists(std::function<void()> onStart = nullptr, std::function<void()> onSuccess = nullptr);
+    bool ensureFFmpegExists(std::function<void()> onStart = nullptr, std::function<void()> onSuccess = nullptr, const juce::String& question = "FFmpeg is required to process video files.\n\nWould you like to download it now?");
+    // An FFmpeg job failed. If it was an installed one, it isn't used again, so
+    // the next try offers a download. True if it was.
+    bool refuseInstalledFFmpeg();
+    // `message`, and what to do about it if that was so.
+    juce::String afterFFmpegFailure(const juce::String& message);
     // Verify the downloaded ffmpeg binary actually runs on this system.
     // Returns true if ffmpeg -version exits successfully. Result is cached.
     bool validateFFmpegBinary();
@@ -169,6 +178,9 @@ public:
     // shouldn't be accessed by audio thread, but needs to persist when GUI is closed
     // so should only be accessed by message thread
     juce::String currentProjectFile;
+    // Changed since the project was opened, saved or started: the standalone
+    // window's title marks it. Set from any thread.
+    std::atomic<bool> projectEdited = false;
     
     // Methods to get/set the last opened directory as a global setting
     juce::File getLastOpenedDirectory();
@@ -228,6 +240,9 @@ public:
     bool isRgbEnabled() const { return rgbEnabled; }
     bool getForceDisableBrightnessInput() const { return forceDisableBrightnessInput.load(); }
     bool getForceDisableRgbInput() const { return forceDisableRgbInput.load(); }
+
+    // A saved osci-render or sosci project, or null where the data isn't one that can be opened.
+    static std::unique_ptr<juce::XmlElement> readProject(const void* data, int sizeInBytes);
 
     void setOfflineRenderActive(bool active) { offlineRenderActive.store(active); }
     bool isOfflineRenderActive() const { return offlineRenderActive.load(); }
@@ -305,6 +320,11 @@ private:
 
 #if OSCI_PREMIUM
     bool ffmpegValidated = false;
+#if OSCI_PREMIUM
+    // An FFmpeg this computer had already.
+    mutable juce::SpinLock installedFFmpegLock;
+    juce::File installedFFmpeg;
+#endif
 #endif
 
     // Maps paramID → AudioProcessorParameter* for O(1) lookup in valueTreePropertyChanged

@@ -46,7 +46,8 @@ public:
     virtual ~VideoRecordingBackend() = default;
     virtual bool start(const juce::String& command) = 0;
     virtual bool write(std::span<const std::uint8_t> frame) = 0;
-    virtual bool finish() = 0;
+    // Waits for the encoder to finish the file; shouldAbort, polled meanwhile, stops it early.
+    virtual bool finish(const std::function<bool()>& shouldAbort) = 0;
 };
 
 class AudioRecordingBackend {
@@ -87,7 +88,10 @@ public:
     LiveRecordingResult start(const LiveRecordingConfiguration& configuration);
     VideoFrame acquireVideoFrame();
     void writeAudioBlock(const juce::AudioBuffer<float>& buffer);
-    LiveRecordingArtifacts finish();
+    // Stops taking frames and audio straight away; finish() then completes the files.
+    void stopCapture();
+    LiveRecordingArtifacts finish(const std::function<bool()>& shouldAbort = {});
+    [[nodiscard]] juce::String getOutputFileExtension() const { return artifacts.getOutputFileExtension(); }
 
     bool isRecording() const;
     bool capturesVideo() const { return recordingVideo.load(std::memory_order_acquire); }

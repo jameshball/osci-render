@@ -1,0 +1,172 @@
+/* osci-motion's look for mockups. Every value comes from
+   Source/motion/ui/MotionStyle.h and the shared osci theme
+   (modules/osci_gui/lookandfeel/osci_LookAndFeel.cpp); keep them in step. */
+
+@font-face { font-family: "Fira Sans"; font-weight: 400; src: url("../../Resources/fonts/FiraSans-Regular.ttf"); }
+@font-face { font-family: "Fira Sans"; font-weight: 600; src: url("../../Resources/fonts/FiraSans-SemiBold.ttf"); }
+@font-face { font-family: "Fira Sans"; font-weight: 700; src: url("../../Resources/fonts/FiraSans-Bold.ttf"); }
+@font-face { font-family: "Fira Sans"; font-style: italic; src: url("../../Resources/fonts/FiraSans-Italic.ttf"); }
+
+:root {
+    /* Theme (dark). */
+    --very-dark: #111215;
+    --surface: #191a1d;
+    --surface-raised: #252629;
+    --surface-sunken: #08090b;
+    --even-darker: #222428;
+    --darkerer: #32353a;
+    --darker: #44474d;
+    --dark: #575a60;
+    --grey: #6b6e75;
+    --text: #f8f8f2;
+    --text-muted: rgb(248 248 242 / .78);
+    --text-subtle: rgb(248 248 242 / .56);
+    --scope: #000;
+
+    /* MotionStyle.h */
+    --brand: #56d836;
+    --accent: var(--brand);
+    --accent-fill: rgb(86 216 54 / .12);
+    --accent-strong: rgb(86 216 54 / .5);
+    --on-fill: rgb(255 255 255 / .16);
+    --hover-fill: rgb(255 255 255 / .05);
+    --rest-fill: rgb(255 255 255 / .07);
+    --hairline: rgb(255 255 255 / .08);
+    --press-fill: rgb(255 255 255 / .12);
+    --grid-minor: rgb(255 255 255 / .03);
+    --grid-major: rgb(255 255 255 / .055);
+    --key: #72de98;
+    --playhead: var(--key);
+    --marker: #eb9a5c;
+    --tempo: #8fb6e8;
+    --selection: #9affb3;
+    --result: #bfa6ff;
+    --tangent: #e7bc6c;
+    --motion-path: #b8d4ea;
+    --waveform: #97c7df;
+    --error: #e98080;
+    --axis-x: #e07a7a;
+    --axis-y: #7ad69a;
+    --axis-z: #7aa6e0;
+    --clip-visual: #2e5a63;
+    --clip-audio: #2f4657;
+    --clip-composition: #464b58;
+
+    --gap: 4px;
+    --padding: 8px;
+    --control-height: 24px;
+    --radius-small: 2px;
+    --radius-control: 4px;
+    --radius-panel: 6px;
+    --icon-large: 18px;
+    --icon-medium: 16px;
+    --icon-small: 14px;
+
+    /* The hover fade every button uses (Fade: 120 ms, ease out). */
+    --fade: 120ms cubic-bezier(0, 0, .58, 1);
+
+    --type: .9;
+    --title: calc(13px * var(--type));
+    --body: calc(13px * var(--type));
+    --caption: calc(11px * var(--type));
+    --display: calc(19px * var(--type));
+    --font: "Fira Sans", sans-serif;
+    --mono: Menlo, monospace;
+}
+
+/* Type styles: the only ones the app has. JUCE sizes a font by its
+   ascent plus descent, not its em, so the app's 13 is CSS's 11.7px and its
+   11 is 9.9px (measured against the app; --type scales them). */
+.t-title { font: 700 var(--title) var(--font); }
+.t-body { font: 400 var(--body) var(--font); }
+.t-caption { font: 400 var(--caption) var(--font); }
+.t-heading { font: 700 var(--caption) var(--font); }
+.t-display { font: 700 var(--display) var(--font); }
+.t-mono { font: 400 13px/1.2 var(--mono); }
+.muted { color: var(--text-muted); }
+.subtle { color: var(--text-subtle); }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--very-dark); color: var(--text); font: 400 var(--body)/1.2 var(--font); -webkit-font-smoothing: subpixel-antialiased; }
+
+/* A canvas the size of the app's window (or a crop of it), for absolute
+   layouts measured from the running app. */
+.stage { position: relative; overflow: hidden; background: var(--very-dark); }
+.abs { position: absolute; }
+
+m-icon { display: inline-grid; place-items: center; width: var(--icon, var(--icon-large)); height: var(--icon, var(--icon-large)); flex: none; }
+m-icon svg { width: 100%; height: 100%; display: block; }
+
+/* Surfaces. */
+.panel { background: var(--surface); border-radius: var(--radius-panel); }
+.floating { background: var(--very-dark); border: 1px solid var(--hairline); border-radius: var(--radius-panel); }
+.well { background: rgb(0 0 0 / .35); border-radius: var(--radius-control); }
+.panel-header { height: 30px; display: flex; align-items: center; padding: 0 8px; font: 700 var(--title) var(--font); }
+.rule { height: 1px; background: var(--hairline); }
+
+/* Buttons. A square icon button: hover fades in a wash; on is neutral white. */
+/* Its fill sits 1 px inside the cell (bounds.reduced(1) in the app). */
+.icon-button { width: 28px; height: 28px; display: grid; place-items: center; position: relative; color: rgb(248 248 242 / .72); transition: color var(--fade); }
+.icon-button::before { content: ""; position: absolute; inset: 1px; border-radius: var(--radius-control); background: transparent; transition: background-color var(--fade); }
+.icon-button > * { position: relative; }
+.icon-button:is(:hover, .hover) { color: var(--text); }
+.icon-button:is(:hover, .hover)::before { background: var(--hover-fill); }
+.icon-button.on { color: #fff; }
+.icon-button.on::before { background: var(--on-fill); }
+/* A floating strip of tools (ToolStrip): 28 px cells, 3 px in from its
+   outer edge (border included), groups 9 px apart with a hairline between. */
+.toolstrip { padding: 2px; }
+.toolstrip .sep { height: 9px; position: relative; }
+.toolstrip .sep::after { content: ""; position: absolute; left: 4px; right: 4px; top: 4px; height: 1px; background: var(--hairline); }
+.text-button { height: 24px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-control); background: var(--surface-raised); color: var(--text); }
+.text-button.primary { background: var(--accent-strong); }
+.field { height: 24px; padding: 0 8px; display: flex; align-items: center; border-radius: var(--radius-control); background: var(--rest-fill); }
+
+/* Tabs: name in title type, the chosen one underlined in the accent. */
+.tabs { display: flex; height: 30px; align-items: stretch; }
+.tab { padding: 0 8px; display: flex; align-items: center; font: 700 var(--title) var(--font); color: var(--text-subtle); position: relative; }
+.tab.on { color: var(--text); }
+.tab.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 2px; height: 2px; border-radius: 1px; background: var(--accent); }
+
+/* Properties rows. */
+.section-heading { font: 700 var(--caption) var(--font); color: var(--text); padding: 12px 8px 6px; }
+.prop-row { display: flex; align-items: center; height: 24px; gap: 4px; padding: 0 8px; font: 400 var(--caption) var(--font); color: var(--text-muted); }
+.key-diamond { width: 9px; height: 9px; border: 1px solid var(--text-subtle); transform: rotate(45deg); }
+
+/* Properties (MotionPropertyInspector): 292 px of content, rows 8 px in,
+   24 px tall on a 28 px pitch; caption | value field (140 px in, 66 wide) |
+   modulate chip | key. */
+.inspector { width: 292px; background: var(--surface); padding: 10px 0 8px; }
+.inspector .heading { height: 16px; margin: 0 8px 4px; display: flex; align-items: center; justify-content: space-between; font: 700 var(--caption) var(--font); }
+.inspector .heading .note { font: 400 var(--caption) var(--font); color: var(--text-subtle); }
+.inspector .row { height: 24px; margin: 0 8px 4px; display: grid; grid-template-columns: 140px 66px 6px 18px 16px 18px; align-items: center; font: 400 var(--caption) var(--font); color: var(--text-muted); }
+.inspector .row > .caption { white-space: nowrap; }
+.inspector .row > .value { grid-column: 2; }
+.inspector .row > .chip { grid-column: 4; }
+.inspector .row > .key { grid-column: 6; justify-self: center; }
+.inspector .row.wide { grid-template-columns: 70px 1fr 6px 18px 16px 18px; }
+.inspector .row.wide > .value { grid-column: 2; }
+.inspector .section + .section { border-top: 1px solid var(--hairline); margin-top: 12px; padding-top: 9px; }
+/* A control wider than a value field ends where the fields end. */
+.inspector .row > .value.wide { width: 136px; justify-self: end; }
+.inspector .row > .value.switch { justify-self: end; }
+.inspector .heading .end { margin-right: 70px; }
+/* A scrub field's value is drawn at 13 px em (measured). */
+.value-field { height: 24px; border-radius: var(--radius-control); background: var(--very-dark); color: var(--text); font: 400 13px var(--font); display: flex; align-items: center; justify-content: flex-end; padding: 0 8px; }
+.key { width: 9px; height: 9px; border: 1px solid rgb(248 248 242 / .5); transform: rotate(45deg); }
+.key.on { background: var(--key); border-color: var(--key); }
+.switch { width: 28px; height: 16px; border-radius: 8px; background: rgb(255 255 255 / .2); position: relative; justify-self: end; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 6px; background: #f2f2ee; }
+.switch.on { background: var(--accent-strong); }
+.switch.on::after { left: 16px; background: #fff; }
+.combo { height: 24px; border-radius: var(--radius-control); background: var(--very-dark); color: var(--text); font: 400 var(--body) var(--font); display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 8px; }
+.combo::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--text-muted); border-bottom: 1.5px solid var(--text-muted); transform: translateY(-2px) rotate(45deg); }
+.menu-link { font: 400 var(--caption) var(--font); color: var(--text-muted); display: inline-flex; align-items: center; gap: 4px; }
+.menu-link::after { content: ""; width: 5px; height: 5px; border-right: 1.3px solid currentColor; border-bottom: 1.3px solid currentColor; transform: translateY(-1px) rotate(45deg); }
+.disclosure { margin: 2px 8px 4px; height: 20px; display: flex; align-items: center; gap: 6px; font: 400 var(--caption) var(--font); color: var(--text-subtle); }
+.disclosure::before { content: ""; width: 5px; height: 5px; border-right: 1.3px solid currentColor; border-bottom: 1.3px solid currentColor; transform: rotate(-45deg); }
+.disclosure.open::before { transform: rotate(45deg); }
+/* A segmented choice (Wireframe | Solid, presets). */
+.segments { display: flex; height: 24px; border-radius: var(--radius-control); background: var(--very-dark); padding: 2px; gap: 2px; }
+.segments > * { flex: 1; display: grid; place-items: center; border-radius: 3px; font: 400 var(--caption) var(--font); color: var(--text-muted); }
+.segments > .on { background: var(--on-fill); color: #fff; }

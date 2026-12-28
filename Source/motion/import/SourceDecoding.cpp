@@ -1,8 +1,12 @@
 #include "SourceDecoding.h"
+#include "../model/PlainText.h"
+#include "TextLayout.h"
+#include "TimedTextFiles.h"
 #include "../model/GeneratorDrawing.h"
 #include "BakedSourceArchive.h"
 #include "LuaBaker.h"
 #include "RasterSourcePreparer.h"
+#include "VideoLines.h"
 #include "VideoSourcePreparer.h"
 #include "../live/BlenderCaptureArchive.h"
 #include "../live/PreparedBlenderFrame.h"
@@ -10,8 +14,10 @@
 #include "../model/Drawing.h"
 #include "../model/SourceParts.h"
 #include "../model/MeshFaces.h"
+#include "MeshAnimation.h"
 #include "../model/DrawingFill.h"
 #include "FractalPreparation.h"
+#include "../../../modules/osci_file_import/third_party/chinese_postman/ParallelWork.h"
 #include "../../../modules/osci_file_import/third_party/tinyobjloader/tiny_obj_loader.h"
 #include <cstring>
 #include <new>
@@ -60,10 +66,55 @@ juce::String videoBakeKey(const Asset& asset) {
         metadata.writeDouble(settings.videoFrameRate);
         metadata.writeInt64(static_cast<juce::int64>(settings.pointsPerFrame));
         if (settings.mode == RasterSettings::Mode::hilbert) { metadata.writeInt(static_cast<int>(settings.shading)); }
+        if (settings.mode == RasterSettings::Mode::sketch) { metadata.writeDouble(settings.lines); }
+        if (settings.mode == RasterSettings::Mode::contours && settings.smooth) { metadata.writeBool(true); }
     });
 }
 
 juce::Result keepMissing(Asset& asset, std::atomic<double>* progress);
+
+// More than this much traced video plays from disk rather than from memory
+// (and the project).
+constexpr std::uint64_t mostVideoInMemory = 64 * 1024 * 1024;
+
+// A video played from disk, by the frames kept for `key` or made for it. Not
+// one short enough to keep in memory: `asset.source` is left as it was.
+juce::Result streamVideo(Asset& asset, const juce::String& key, const juce::File& decoder, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
+    const auto& settings = asset.rasterSettings;
+    auto frames = VideoLines::framesKept(key);
+    if (frames == 0) {
+        std::unique_ptr<juce::TemporaryFile> copy;
+        if (!asset.isLinked()) {
+            copy = std::make_unique<juce::TemporaryFile>(".mov");
+            if (!copy->getFile().replaceWithData(asset.data.getData(), asset.data.getSize())) { return juce::Result::fail("Couldn't create a temporary copy of the video."); }
+        }
+        const auto seconds = VideoSourcePreparer::duration(copy != nullptr ? copy->getFile() : asset.linked, decoder);
+        frames = static_cast<std::uint64_t>(std::max(0.0, std::ceil(seconds * settings.videoFrameRate - 1.0e-3)));
+        if (frames * settings.pointsPerFrame * sizeof(PointSample) <= mostVideoInMemory) { return juce::Result::ok(); }
+        // Some broken recordings say they're days long.
+        if (frames > PreparedPointFrames::mostStreamed) { return juce::Result::fail("This video says it lasts " + juce::String(juce::roundToInt(seconds / 3600)) + " hours, more than osci-motion can play. If it doesn't, its file is damaged: converting it may mend it."); }
+    }
+    auto opened = VideoLines::open({.key = key, .file = asset.linked, .data = asset.isLinked() ? nullptr : std::make_shared<const juce::MemoryBlock>(asset.data), .decoder = decoder, .settings = settings, .frames = frames});
+    if (opened.lines == nullptr) { return juce::Result::fail(opened.error); }
+    // Its first frame, so that one that can't be decoded says so now.
+    std::vector<PointSample> first(settings.pointsPerFrame);
+    for (int waited = 0; !opened.lines->read(0, first.data()); ++waited) {
+        if (cancelled(cancel)) { return juce::Result::fail("Video preparation cancelled."); }
+        if (opened.lines->failed() || waited > 3000) {
+            return juce::Result::fail(opened.lines->whyFailed());
+        }
+        opened.lines->want(0);
+        juce::Thread::sleep(10);
+    }
+    const auto streamed = PreparedPointFrames::stream(settings.videoFrameRate, frames, settings.pointsPerFrame, std::move(opened.lines));
+    if (!streamed) { return juce::Result::fail(juce::String(streamed.error)); }
+    asset.source = std::make_shared<const PreparedSource>(streamed.source);
+    asset.audio.reset();
+    asset.bakedData.reset();
+    asset.bakeKey = key;
+    if (progress != nullptr) { progress->store(1); }
+    return juce::Result::ok();
+}
 
 // A source kept with a baked cache: the saved cache when its key matches,
 // or `bake()` run afresh and archived. Either way the frames must have the
@@ -82,7 +133,11 @@ juce::Result prepareBaked(Asset& asset, const juce::String& key, const std::func
     } else {
         prepared = bake();
         if (prepared) {
-            auto encoded = BakedSourceArchive::encode(*prepared.source);
+            // Making the frames took the first half of the way (see madeShare).
+            auto encoded = BakedSourceArchive::encode(*prepared.source, [&](double share) {
+                if (progress != nullptr) { progress->store(PreparedPointFrames::madeShare + (1 - PreparedPointFrames::madeShare) * share); }
+                return !cancelled(cancel);
+            });
             if (!encoded) { return juce::Result::fail(encoded.error); }
             archive = std::move(encoded.data);
         }
@@ -98,37 +153,47 @@ juce::Result prepareBaked(Asset& asset, const juce::String& key, const std::func
     return juce::Result::ok();
 }
 
-// A linked file not where the project says: kept, so its clips stay as they
-// were and are saved, silent and drawing nothing (or a video's frames the
-// project holds) until it's back or replaced.
-juce::Result keepMissing(Asset& asset, std::atomic<double>* progress) {
-    asset.missing = true;
+// Silence for sound, an empty drawing for anything else.
+void drawNothing(Asset& asset) {
     asset.source.reset();
     asset.audio.reset();
-    if (progress != nullptr) { progress->store(1); }
     if (osci::files::isAudio(asset.extension)) {
         const auto silence = PreparedAudio::create(48000, 1, 1, [](float* const* destination, std::size_t, std::size_t, std::size_t frames) {
             std::fill(destination[0], destination[0] + frames, 0.0f);
             return true;
         });
-        if (!silence) { return juce::Result::fail(juce::String(silence.error)); }
         asset.audio = silence.audio;
+        return;
+    }
+    std::vector<std::shared_ptr<const PreparedDrawing>> blank;
+    blank.push_back(std::make_shared<const PreparedDrawing>(std::vector<std::unique_ptr<osci::Shape>> {}));
+    asset.source = std::make_shared<const PreparedSource>(std::move(blank), 1.0);
+}
+
+// A linked file not where the project says: kept, so its clips stay as they
+// were and are saved, silent and drawing nothing (or a video's frames the
+// project holds) until it's back or replaced.
+juce::Result keepMissing(Asset& asset, std::atomic<double>* progress) {
+    asset.missing = true;
+    drawNothing(asset);
+    if (progress != nullptr) { progress->store(1); }
+    if (osci::files::isAudio(asset.extension)) { return asset.audio != nullptr ? juce::Result::ok() : juce::Result::fail("Not enough memory to keep a missing sound's place."); }
+    if (asset.bakedData.getSize() == 0 && osci::files::isVideo(asset.extension) && VideoLines::framesKept(asset.bakeKey) > 0) {
+        // Played from disk before: by the frames this computer still has.
+        const auto key = asset.bakeKey;
+        streamVideo(asset, key, VideoSourcePreparer::usualDecoder(), nullptr, progress);
         return juce::Result::ok();
     }
     if (asset.bakedData.getSize() > 0) {
         const auto frames = BakedSourceArchive::decode(asset.bakedData);
         if (frames && frames.source->frameRate() == asset.rasterSettings.videoFrameRate && frames.source->pointsPerFrame() == asset.rasterSettings.pointsPerFrame) {
             asset.source = std::make_shared<const PreparedSource>(frames.source);
-            return juce::Result::ok();
         }
     }
-    std::vector<std::shared_ptr<const PreparedDrawing>> blank;
-    blank.push_back(std::make_shared<const PreparedDrawing>(std::vector<std::unique_ptr<osci::Shape>> {}));
-    asset.source = std::make_shared<const PreparedSource>(std::move(blank), 1.0);
     return juce::Result::ok();
 }
 
-// An OBJ's faces as triangles (polygons fanned), in the normalised space its
+// An OBJ's faces as triangles, in the normalised space its
 // edges are drawn in: the vertices WorldObject centred and scaled.
 PreparedDrawing::Mesh meshFaces(const std::string& content, const std::vector<float>& vertices) {
     tinyobj::ObjReaderConfig config;
@@ -140,13 +205,16 @@ PreparedDrawing::Mesh meshFaces(const std::string& content, const std::vector<fl
     const auto count = static_cast<int>(vertices.size() / 3);
     mesh.vertices.reserve(static_cast<std::size_t>(count));
     for (std::size_t index = 0; index + 2 < vertices.size(); index += 3) { mesh.vertices.emplace_back(vertices[index], vertices[index + 1], vertices[index + 2]); }
+    std::vector<std::uint32_t> face;
     for (const auto& shape : reader.GetShapes()) {
         std::size_t offset = 0;
         for (const auto corners : shape.mesh.num_face_vertices) {
-            for (std::size_t corner = 2; corner < corners; ++corner) {
-                const auto a = shape.mesh.indices[offset].vertex_index, b = shape.mesh.indices[offset + corner - 1].vertex_index, c = shape.mesh.indices[offset + corner].vertex_index;
-                if (a >= 0 && b >= 0 && c >= 0 && a < count && b < count && c < count) { mesh.triangles.push_back({static_cast<std::uint32_t>(a), static_cast<std::uint32_t>(b), static_cast<std::uint32_t>(c)}); }
+            face.clear();
+            for (std::size_t corner = 0; corner < corners; ++corner) {
+                const auto vertex = shape.mesh.indices[offset + corner].vertex_index;
+                if (vertex >= 0 && vertex < count) { face.push_back(static_cast<std::uint32_t>(vertex)); }
             }
+            motion::mesh::splitFace(face, mesh.vertices, [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) { mesh.triangles.push_back({a, b, c}); });
             offset += corners;
         }
     }
@@ -207,6 +275,32 @@ juce::Result prepareSourceFrames(Asset& asset, int frameCount, double frameRate,
     if (progress != nullptr) {
         progress->store(1.0, std::memory_order_relaxed);
     }
+    return juce::Result::ok();
+}
+
+// An animated 3D object: each of its meshes made a drawing once, shared by
+// every frame that shows it.
+juce::Result prepareMeshAnimation(Asset& asset, const std::atomic<bool>* cancel, std::atomic<double>* progress) {
+    meshanimation::Animation animation;
+    const auto read = meshanimation::read(asset.data, animation);
+    if (read.failed()) { return read; }
+    if (animation.frames.size() > maximumSourceFrames) { return juce::Result::fail("An animated model can have up to 3600 frames. Shorten it or export fewer frames a second."); }
+    std::vector<std::shared_ptr<const PreparedDrawing>> drawings(animation.meshes.size());
+    std::atomic<std::size_t> made {0};
+    ParallelWork work(std::min(8, juce::SystemStats::getNumPhysicalCpus()));
+    work.forEach(drawings.size(), [&](std::size_t index) {
+        if (cancelled(cancel)) { return; }
+        drawings[index] = meshanimation::drawingOf(animation.meshes[index]);
+        animation.meshes[index] = {};
+        if (progress != nullptr) { progress->store(static_cast<double>(++made) / static_cast<double>(drawings.size() + 1), std::memory_order_relaxed); }
+    }, drawings.size() > 1);
+    if (cancelled(cancel)) { return juce::Result::fail("Source import cancelled."); }
+    const auto nothing = std::make_shared<const PreparedDrawing>(std::vector<std::unique_ptr<osci::Shape>> {});
+    std::vector<std::shared_ptr<const PreparedDrawing>> frames;
+    for (const auto mesh : animation.frames) { frames.push_back(mesh < 0 ? nothing : drawings[static_cast<std::size_t>(mesh)]); }
+    asset.source = std::make_shared<PreparedSource>(std::move(frames), animation.frameRate);
+    asset.audio.reset();
+    if (progress != nullptr) { progress->store(1.0, std::memory_order_relaxed); }
     return juce::Result::ok();
 }
 
@@ -467,7 +561,7 @@ juce::Result decodeGpla(Asset& asset, const std::atomic<bool>* cancel, std::atom
                 return juce::Result::ok();
             }, cancel, progress);
     }
-    const auto text = asset.data.toString();
+    const auto text = plainText(asset.data);
     const auto parsed = juce::JSON::parse(text);
     const auto framesValue = parsed.getProperty("frames", {});
     const auto* frames = framesValue.getArray();
@@ -487,6 +581,11 @@ juce::Result decodeGpla(Asset& asset, const std::atomic<bool>* cancel, std::atom
             return juce::Result::ok();
         }, cancel, progress);
 }
+}
+
+void keepUnprepared(Asset& asset, const juce::String& why) {
+    asset.unprepared = why;
+    drawNothing(asset);
 }
 
 juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::atomic<double>* progress, const juce::File& videoDecoder) try {
@@ -513,6 +612,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         return juce::Result::ok();
     }
     asset.missing = false;
+    asset.unprepared.clear();
     if (asset.isLinked()) {
         if (!asset.linked.existsAsFile()) { return keepMissing(asset, progress); }
     } else if (asset.data.getSize() == 0 || asset.data.getSize() > maximumSourceBytes) {
@@ -531,7 +631,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
     if (extension == juce::String(generatorExtension.data(), generatorExtension.size())) {
         // A generator at its defaults: each clip draws it from its own values.
         const auto* definition = generatorOf(asset);
-        if (definition == nullptr) { return juce::Result::fail("Unknown generator: " + asset.data.toString().trim()); }
+        if (definition == nullptr) { return juce::Result::fail("Unknown generator: " + plainText(asset.data).trim()); }
         std::vector<double> defaults;
         for (const auto& spec : definition->parameters) { defaults.push_back(spec.defaultValue); }
         asset.source = generator::clipSource(*definition, 0, 60, [&](double) { return defaults; });
@@ -559,7 +659,21 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         const auto invalid = asset.rasterSettings.validate();
         if (!invalid.empty()) { return juce::Result::fail(invalid); }
         const auto& settings = asset.rasterSettings;
-        return prepareBaked(asset, videoBakeKey(asset), [&] { return asset.isLinked() ? VideoSourcePreparer::prepare(asset.linked, videoDecoder, settings, cancel, progress) : VideoSourcePreparer::prepare(asset.data, videoDecoder, settings, cancel, progress); },
+        const auto decoder = videoDecoder != juce::File() ? videoDecoder : VideoSourcePreparer::usualDecoder();
+        if (asset.bakedData.getSize() == 0) {
+            asset.source.reset();
+            const auto streamed = streamVideo(asset, videoBakeKey(asset), decoder, cancel, progress);
+            if (streamed.failed() || asset.source != nullptr) { return streamed; }
+        }
+        // Traced now, a video too long for its points per frame keeps the
+        // fewer it was drawn with, so its settings and cache say what it is.
+        if (asset.bakedData.getSize() == 0) {
+            auto traced = asset.isLinked() ? VideoSourcePreparer::prepare(asset.linked, decoder, settings, cancel, progress) : VideoSourcePreparer::prepare(asset.data, decoder, settings, cancel, progress);
+            if (traced) { asset.rasterSettings.pointsPerFrame = traced.source->pointsPerFrame(); }
+            return prepareBaked(asset, videoBakeKey(asset), [&] { return std::move(traced); },
+                [&settings](const PreparedPointFrames& frames) { return frames.frameRate() == settings.videoFrameRate && frames.pointsPerFrame() == settings.pointsPerFrame; }, cancel, progress);
+        }
+        return prepareBaked(asset, videoBakeKey(asset), [] { return PreparedPointFrames::Result {nullptr, "The video's cache is missing."}; },
             [&settings](const PreparedPointFrames& frames) { return frames.frameRate() == settings.videoFrameRate && frames.pointsPerFrame() == settings.pointsPerFrame; }, cancel, progress);
     }
     if (osci::files::isImage(extension)) {
@@ -575,7 +689,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         const auto settingsError = asset.bakeSettings.validate();
         if (!settingsError.empty()) { return juce::Result::fail(settingsError); }
         const auto& settings = asset.bakeSettings;
-        const auto script = asset.data.toString();
+        const auto script = plainText(asset.data);
         return prepareBaked(asset, sourceBakeKey(asset), [&] { return LuaBaker::bake(asset.name, script, settings, cancel, progress); },
             [&settings](const PreparedPointFrames& frames) {
                 return frames.frameCount() == settings.frameCount() && frames.frameRate() == settings.frameRate && frames.pointsPerFrame() == settings.pointsPerFrame;
@@ -613,6 +727,8 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         }
         return juce::Result::ok();
     }
+    if (extension == timedtext::extension) { return prepareLyrics(asset, cancel, progress); }
+    if (extension == meshanimation::extension) { return prepareMeshAnimation(asset, cancel, progress); }
     if (extension == ".gpla") {
         return decodeGpla(asset, cancel, progress);
     }
@@ -629,7 +745,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
     }
     if (osci::files::isLottie(extension)) {
         const auto content = extension == ".lottie" ? osci::lottie::extractAnimationJsonFromDotLottie(asset.data)
-            : asset.data.toString();
+            : plainText(asset.data);
         if (content.isEmpty() || static_cast<std::size_t>(content.getNumBytesAsUTF8()) > maximumSourceBytes) {
             return juce::Result::fail("The Lottie source must contain an animation JSON no larger than 64 MiB.");
         }
@@ -662,7 +778,7 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
     }
     ImportShapes shapes;
     PreparedDrawing::Mesh faces;
-    const auto content = asset.data.toString();
+    const auto content = plainText(asset.data);
     if (extension == ".lsystem") {
         const auto prepared = motion::fractal::prepare(content, asset.fractalDepth, cancel);
         if (!prepared) { return juce::Result::fail(prepared.error); }
@@ -696,29 +812,19 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         }
         shapes = svg.draw();
     } else if (extension == ".txt") {
-        if (content.length() > 16384) {
+        if (content.length() > TextSettings::mostLetters) {
             return juce::Result::fail("Text sources support up to 16,384 characters. Split longer text into separate sources.");
         }
         const auto error = asset.textSettings.validate();
         if (error.isNotEmpty()) { return juce::Result::fail(error); }
-        const auto font = asset.textSettings.font(30);
         // Motion titles retain their natural proportions and explicit line breaks.
         // The synth's fitted two-line text box is unsuitable for composition work.
-        juce::GlyphArrangement glyphs;
-        juce::StringArray lines;
-        lines.addLines(content);
-        float baseline = 0.0f;
-        for (const auto& line : lines) {
-            if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }
-            juce::GlyphArrangement row;
-            row.addLineOfText(font, line, 0.0f, baseline);
-            const auto width = row.getBoundingBox(0, row.getNumGlyphs(), true).getWidth();
-            const auto offset = asset.textSettings.alignment == 1 ? -0.5f * width : asset.textSettings.alignment == 2 ? -width : 0.0f;
-            row.moveRangeOfGlyphs(0, row.getNumGlyphs(), offset, 0.0f);
-            glyphs.addGlyphArrangement(row);
-            baseline += font.getHeight() * static_cast<float>(asset.textSettings.lineSpacing);
-        }
-        if (asset.textSettings.animated()) { return prepareAnimatedText(asset, glyphs, font.getHeight(), cancel, progress); }
+        constexpr float height = 30;
+        asset.missingLetters.clear();
+        const auto glyphs = textlayout::rows(asset.textSettings, content, height, &asset.missingLetters);
+        if (cancelled(cancel)) { return juce::Result::fail("Source preparation cancelled."); }
+        if (glyphs.getNumGlyphs() == 0 && asset.missingLetters.isNotEmpty()) { return juce::Result::fail(textlayout::missingMessage(asset.missingLetters)); }
+        if (asset.textSettings.animated()) { return prepareAnimatedText(asset, glyphs, asset.textSettings.font(height).getHeight(), cancel, progress); }
         juce::Path path;
         glyphs.createPath(path);
         SvgParser::pathToShapes(path, shapes, true);
@@ -735,9 +841,5 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
     return juce::Result::fail("Source preparation failed: " + juce::String::fromUTF8(error.what()));
 } catch (...) {
     return juce::Result::fail("Source preparation failed. Check that the file is valid and try a simpler source.");
-}
-
-juce::String videoCacheKey(const Asset& asset) {
-    return videoBakeKey(asset);
 }
 }

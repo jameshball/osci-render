@@ -1,0 +1,9 @@
+Name: AudioUnitSDK
+License: Apache-2.0
+Version: 1.1.0
+URL: https://github.com/apple/AudioUnitSDK
+Platform: macOS
+
+Copyright (c) Apple Inc.
+
+Licensed under the Apache License, Version 2.0, whose full text is at the end of this list.

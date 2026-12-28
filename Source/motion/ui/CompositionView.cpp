@@ -111,6 +111,8 @@ void MotionCompositionView::frameSelection() {
     cancelGesture();
     setDrivenCamera(0);
     if (prepared == nullptr) { return; }
+    cameraGlide.reset();
+    const auto before = camera;
     const auto time = editingTime();
     const auto hasSelection = std::any_of(prepared->clips.begin(), prepared->clips.end(), [&](const auto& clip) { return clip.editorId() == selected && clip.active(time); });
     motion::Vec3 minimum { 1e12, 1e12, 1e12 }, maximum { -1e12, -1e12, -1e12 };
@@ -148,8 +150,48 @@ void MotionCompositionView::frameSelection() {
         const auto clear = view.withLeft(std::max(view.getX(), static_cast<float>(coveredLeft + 8)));
         const auto radius = std::max(0.05, (maximum - minimum).length() * 0.5) * view.getWidth() / std::max(1.0f, clear.getWidth());
         if (camera.frame((minimum + maximum) * 0.5, radius)) { camera.pan(clear.getCentreX() - view.getCentreX(), 0, view.getHeight()); }
+        glideCameraFrom(before);
     }
     repaint();
+}
+
+void MotionCompositionView::glideCameraFrom(const motion::editor::Camera& from) {
+    // Only between free views: it orbits round its centre as that moves,
+    // turning the shorter way, as Blender's smooth view does.
+    cameraGlide.reset();
+    const auto steerable = !osci::reduceMotion() && !from.rig.has_value() && !camera.rig.has_value() && from.valid() && camera.valid();
+    if (!steerable || from.distance() <= 0 || camera.distance() <= 0 || std::abs(from.fovDegrees - camera.fovDegrees) > 1e-9) { return; }
+    const auto pi = juce::MathConstants<double>::pi;
+    const auto turn = std::max(std::abs(std::remainder(camera.yaw - from.yaw, 2 * pi)), std::abs(camera.pitch - from.pitch));
+    glideTime = 170.0 + 80.0 * std::min(1.0, turn / pi);
+    glideFrom = from;
+    glideTo = camera;
+    glideStart = motion::style::animationClock();
+    camera = from;
+    glideLast = camera;
+    cameraGlide.emplace(this, [this] {
+        const auto same = [](const motion::editor::Camera& a, const motion::editor::Camera& b) {
+            return (a.position - b.position).length() < 1e-12 && (a.pivot - b.pivot).length() < 1e-12 && a.yaw == b.yaw && a.pitch == b.pitch && a.fovDegrees == b.fovDegrees;
+        };
+        // Moved some other way meanwhile: that wins.
+        if (!same(camera, glideLast)) {
+            cameraGlide.reset();
+            return;
+        }
+        static const auto curve = juce::Easings::createCubicBezier(.25f, .9f, .3f, 1.0f);
+        const auto t = std::clamp((motion::style::animationClock() - glideStart) / glideTime, 0.0, 1.0);
+        const auto eased = static_cast<double>(curve(static_cast<float>(t)));
+        auto next = glideTo;
+        next.yaw = glideFrom.yaw + std::remainder(glideTo.yaw - glideFrom.yaw, 2 * juce::MathConstants<double>::pi) * eased;
+        next.pitch = glideFrom.pitch + (glideTo.pitch - glideFrom.pitch) * eased;
+        next.pivot = glideFrom.pivot + (glideTo.pivot - glideFrom.pivot) * eased;
+        const auto distance = std::exp(std::lerp(std::log(glideFrom.distance()), std::log(glideTo.distance()), eased));
+        next.position = next.pivot - next.forward() * distance;
+        camera = t >= 1.0 ? glideTo : next;
+        glideLast = camera;
+        repaint();
+        if (t >= 1.0) { cameraGlide.reset(); }
+    });
 }
 
 juce::String MotionCompositionView::driveBlocker(motion::Id id) const {
@@ -206,12 +248,14 @@ void MotionCompositionView::setViewPreset(ViewPreset preset) {
     setNavigating(false);
     // A view chosen outright is the Scene's own, not a camera's.
     setDrivenCamera(0);
+    const auto before = camera;
     const auto distance = std::clamp(camera.distance() > 0 ? camera.distance() : 4.0, motion::editor::Camera::minimumDistance, motion::editor::Camera::maximumDistance);
     const auto pi = juce::MathConstants<double>::pi;
     const auto limit = motion::editor::Camera::pitchLimit;
     camera.pitch = preset == ViewPreset::top ? -limit : preset == ViewPreset::bottom ? limit : 0.0;
     camera.yaw = preset == ViewPreset::back ? pi : preset == ViewPreset::right ? -pi / 2 : preset == ViewPreset::left ? pi / 2 : 0.0;
     camera.position = camera.pivot - camera.forward() * distance;
+    glideCameraFrom(before);
     repaint();
 }
 
@@ -224,6 +268,12 @@ void MotionCompositionView::preview(const motion::Project& project) {
         return;
     }
     prepare(project);
+}
+
+void MotionCompositionView::soundHeard() {
+    if (prepared == nullptr || shownProject == nullptr) { return; }
+    const auto waits = std::any_of(prepared->clips.begin(), prepared->clips.end(), [](const auto& clip) { return clip.awaitsSound || (clip.music.has_value() && clip.music->whole().standsIn); });
+    if (waits) { prepare(motion::Project(*shownProject)); }
 }
 
 void MotionCompositionView::prepare(const motion::Project& project) {
@@ -253,8 +303,10 @@ void MotionCompositionView::paint(juce::Graphics& g) {
         double started = juce::Time::getMillisecondCounterHiRes();
         ~Timed() { last = juce::Time::getMillisecondCounterHiRes() - started; }
     } timed {lastPaintMilliseconds};
-    // Looking through, the view moves with the camera at the display's rate.
-    if (lockedCamera != 0) { followCamera(); }
+    // Looking through, the view moves with the camera at the display's rate,
+    // unless it has just been moved: syncCamera decides what that does first.
+    const auto viewMoved = lastPose.has_value() && !(viewPose() == *lastPose);
+    if (lockedCamera != 0 && !viewMoved) { followCamera(); }
     const auto liveFrames = processor.liveSourcePreview();
     g.fillAll(osci::Colours::veryDark());
     // The ground grid; its two axes take X's and Y's colours. Seen edge-on
@@ -282,6 +334,11 @@ void MotionCompositionView::paint(juce::Graphics& g) {
         // the tool strip on the left, and on two lines in a narrow Scene;
         // at the foot when a camera is drawn in the middle.
         const auto message = prepared == nullptr ? juce::String("Preparing...") : emptyMessage();
+        // Nothing to say while what was dropped is on its way.
+        if (message.isEmpty()) {
+            paintOrientation(g);
+            return;
+        }
         const auto room = getLocalBounds().withTrimmedLeft(48).reduced(12, 0);
         const auto width = juce::TextLayout::getStringWidth(motion::style::body(), message) + 28;
         const auto lines = width <= static_cast<float>(room.getWidth()) ? 1 : 2;
@@ -300,7 +357,7 @@ void MotionCompositionView::paint(juce::Graphics& g) {
     // whatever their colour.
     const auto anySelected = !partMode && (marquee.has_value() ? !marqueeClips.empty() || (marqueeAdds && selected != 0) : selected != 0);
     const motion::PreparedClip* clip = nullptr;
-    bool highlighted = false, pickable = false;
+    bool highlighted = false, dropTarget = false, pickable = false;
     auto chosen = picked.end();
     auto boxed = marqueeParts.end();
     for (const auto& piece : screenPieces()) {
@@ -312,7 +369,8 @@ void MotionCompositionView::paint(juce::Graphics& g) {
             const auto current = id == selected || (isSelected && isSelected(id)) || inSelectedGroup(id);
             const auto boxing = marquee.has_value() && !partMode;
             const auto inBox = std::find(marqueeClips.begin(), marqueeClips.end(), id) != marqueeClips.end();
-            highlighted = !partMode && ((boxing ? inBox || (marqueeAdds && current) : current) || (dropHover.has_value() && *dropHover != 0 && id == *dropHover));
+            dropTarget = !partMode && dropHover.has_value() && *dropHover != 0 && id == *dropHover;
+            highlighted = !partMode && (boxing ? inBox || (marqueeAdds && current) : current);
             // Picking parts, objects that can only be picked whole step back.
             pickable = partMode && partDrawing(*clip) != nullptr;
             chosen = pickable && (!marquee.has_value() || marqueeAdds) ? picked.find(id) : picked.end();
@@ -321,14 +379,20 @@ void MotionCompositionView::paint(juce::Graphics& g) {
         // Long, fast jumps in a traced beam fade so the shape reads over them.
         auto alpha = piece.shape < 0 ? std::min(1.0f, 12.0f / std::max(1.0f, piece.line.getLength())) * .8f : .85f;
         if (partMode && !pickable) { alpha *= .3f; }
-        if (anySelected && !highlighted) { alpha *= .55f; }
+        if (anySelected && !highlighted && !dropTarget) { alpha *= .55f; }
         // Lines beyond the orbit pivot fade with depth, so 3D reads at a glance.
         alpha *= depthFade(piece.depth);
         const auto shape = static_cast<std::size_t>(std::max(0, piece.shape));
         const auto isChosen = piece.shape >= 0 && ((chosen != picked.end() && chosen->second.shapes.contains(shape)) || (boxed != marqueeParts.end() && boxed->second.shapes.contains(shape)));
         const auto hovered = pickable && piece.shape >= 0 && hoverPart.has_value() && hoverPart->clip == clip->editorId() && hoverShapes.contains(shape);
-        if (highlighted || isChosen) {
+        if (isChosen || dropTarget) {
+            // A part picked, or where a dragged effect would land.
             highlightedLines.add(piece.line, motion::style::selection().withAlpha(alpha));
+        } else if (highlighted) {
+            // A selected object keeps its own colour and fades, and glows in
+            // it (not on its jumps), so it stands out and its colour reads.
+            if (piece.shape >= 0) { selectionGlow.add(piece.line, piece.colour.withMultipliedAlpha(alpha * .3f)); }
+            highlightedLines.add(piece.line, piece.colour.withMultipliedAlpha(alpha));
         } else if (hovered) {
             hoveredLines.add(piece.line, juce::Colours::white);
         } else {
@@ -337,6 +401,7 @@ void MotionCompositionView::paint(juce::Graphics& g) {
         }
     }
     lines.stroke(g, 1.0f);
+    selectionGlow.stroke(g, 4.0f);
     highlightedLines.stroke(g, 1.4f);
     hoveredLines.stroke(g, 2.0f);
     paintCameras(g, time);
@@ -825,15 +890,7 @@ bool MotionCompositionView::applyTransform(motion::Project& project, motion::Id 
     if (anyChange) {
         const auto scaling = gesture == Gesture::uniformScale || gesture == Gesture::scaleAxis;
         const std::string prefix = scaling ? "scale." : gesture == Gesture::rotateAxis ? "rotation." : "position.";
-        std::array<motion::Curve*, 3> axes {};
-        bool animated = false;
-        for (int axis = 0; axis < 3; ++axis) {
-            axes[static_cast<std::size_t>(axis)] = target->curve(prefix + "xyz"[axis]);
-            animated = animated || (axes[static_cast<std::size_t>(axis)] != nullptr && axes[static_cast<std::size_t>(axis)]->animated());
-        }
-        for (auto* curve : axes) {
-            if (animated && curve != nullptr) { curve->setKeyValue(localTime, curve->evaluateBase(localTime)); }
-        }
+        motion::keyedit::keyTogether({target->curve(prefix + "x"), target->curve(prefix + "y"), target->curve(prefix + "z")}, localTime);
     }
     return anyChange;
 }
@@ -861,7 +918,7 @@ juce::String MotionCompositionView::centreAnchor(motion::Id id) {
     // The middle of the source's own geometry at the playhead, before effects.
     const auto* source = clip->resolveSource(processor.liveSourcePreview().get());
     if (source == nullptr) { return "This object has nothing to centre on"; }
-    const auto frame = source->frameIndex(clip->localTime(clipTime(*clip, time)));
+    const auto frame = source->frameIndex(clip->sourceTime(clipTime(*clip, time)));
     motion::Vec3 low {1.0e300, 1.0e300, 1.0e300}, high {-1.0e300, -1.0e300, -1.0e300};
     bool any = false;
     const auto include = [&](const osci::Point& point) {
@@ -870,7 +927,8 @@ juce::String MotionCompositionView::centreAnchor(motion::Id id) {
         high = {std::max(high.x, static_cast<double>(point.x)), std::max(high.y, static_cast<double>(point.y)), std::max(high.z, static_cast<double>(point.z))};
         any = true;
     };
-    const auto* drawing = source->drawingAt(frame);
+    const auto exact = clip->exactDrawing(clipTime(*clip, time));
+    const auto* drawing = exact != nullptr ? exact.get() : source->drawingAt(frame);
     if (drawing != nullptr) {
         for (std::size_t index = 0; index < drawing->shapeCount(); ++index) {
             auto* shape = drawing->shape(index);
@@ -1138,7 +1196,9 @@ void MotionCompositionView::mouseWheelMove(const juce::MouseEvent& event, const 
     if (navigating || edit.active()) { return; }
     // Over a handle with a count, scrolling steps it.
     hoverGeneratorHandle = handleAt(event.position);
-    if (hoverGeneratorHandle >= 0 && !wheel.isInertial && stepHandleCount(std::abs(wheel.deltaY) >= std::abs(wheel.deltaX) ? wheel.deltaY : -wheel.deltaX)) { return; }
+    if (!smoothWheel.isSlice() && hoverGeneratorHandle >= 0 && !wheel.isInertial && stepHandleCount(std::abs(wheel.deltaY) >= std::abs(wheel.deltaX) ? wheel.deltaY : -wheel.deltaX)) { return; }
+    // A mouse wheel's clicks dolly in a glide rather than a jump.
+    if (smoothWheel.take(event, wheel)) { return; }
     const auto pixels = juce::Point<double>(wheel.deltaX, wheel.deltaY) * 256.0;
     // Orbiting and panning carry on with the trackpad's momentum once the
     // fingers lift, as scrolling does anywhere; zooming stops where it is let go.
@@ -1266,7 +1326,7 @@ juce::String MotionCompositionView::emptyMessage() const {
             if (!silenced && timing.start > now && (!next.has_value() || timing.start < *next)) { next = timing.start; }
         }
     }
-    if (!any) { return "Drop files here, or choose Add source"; }
+    if (!any) { return expecting ? juce::String() : juce::String("Drop files here, or choose Add source"); }
     if (hidden) { return "Clips here are on muted or un-soloed tracks"; }
     const auto grid = project.timeGrid();
     const auto at = "Nothing on screen at " + juce::String(grid.positionLabel(now));
@@ -1563,8 +1623,23 @@ void MotionCompositionView::syncCamera() {
         setDrivenCamera(0);
         return;
     }
-    // The view drives the camera only while the transport is stopped.
-    if (lastPose.has_value() && !(view == *lastPose) && !processor.playing.load() && documentPose(lockedCamera).has_value()) {
+    const auto& cameras = processor.document.project().cameras;
+    const auto shown = std::find_if(cameras.begin(), cameras.end(), [this](const auto& item) { return item.id == lockedCamera; });
+    const auto keyedCamera = shown != cameras.end() && std::any_of(shown->properties.begin(), shown->properties.end(), [](const auto& entry) { return entry.second.animated(); });
+    const auto playing = processor.playing.load();
+    if (!playing) { toldKeyedWhilePlaying = false; }
+    // While playing, a keyed camera follows its keys: moving the view says
+    // so and the view goes back to the camera, rather than keying the camera
+    // later, wherever playback stops.
+    if (lastPose.has_value() && !(view == *lastPose) && playing && keyedCamera && documentPose(lockedCamera).has_value()) {
+        if (!std::exchange(toldKeyedWhilePlaying, true) && onStatus) {
+            onStatus(juce::String(shown->name) + " follows its keys while playing. Pause to move it, which keys it at the playhead.");
+        }
+        lastPose.reset();
+    }
+    // Otherwise the view drives the camera: one without keys has the same
+    // pose throughout, so it moves while playing too.
+    if (lastPose.has_value() && !(view == *lastPose) && documentPose(lockedCamera).has_value()) {
         const auto id = lockedCamera;
         const auto time = cameraTime();
         processor.document.editCoalesced("Move camera", "camera-view:" + juce::String(static_cast<juce::int64>(id)), [id, time, view](motion::Project& project) {
@@ -1627,7 +1702,7 @@ bool MotionCompositionView::followCamera() {
     // view once shown, rather than being shown again every tick.
     pose->pitch = std::clamp(pose->pitch, -motion::editor::Camera::pitchLimit * 180 / std::numbers::pi, motion::editor::Camera::pitchLimit * 180 / std::numbers::pi);
     pose->fov = std::clamp(pose->fov, 1.0, 150.0);
-    if (lastPose.has_value() && pose->near(*lastPose)) { return false; }
+    if (lastPose.has_value() && pose->isCloseTo(*lastPose)) { return false; }
     const auto distance = std::clamp(camera.distance() > 0 ? camera.distance() : 4.0, motion::editor::Camera::minimumDistance, motion::editor::Camera::maximumDistance);
     camera.position = {pose->x, pose->y, pose->z};
     camera.pitch = std::clamp(pose->pitch * std::numbers::pi / 180, -motion::editor::Camera::pitchLimit, motion::editor::Camera::pitchLimit);
@@ -1653,7 +1728,7 @@ std::optional<motion::ui::generator_handles::Context> MotionCompositionView::han
 std::vector<MotionCompositionView::ShownHandle> MotionCompositionView::shownHandles(const motion::ui::generator_handles::Context& context) const {
     std::vector<ShownHandle> result;
     const auto view = camera.view();
-    const auto list = motion::generator::handles(*context.definition, context.values);
+    const auto list = context.handles();
     for (std::size_t index = 0; index < list.size(); ++index) {
         const auto at = screenPoint(view, context.world(list[index].at));
         if (at.has_value() && getLocalBounds().toFloat().expanded(8).contains(*at)) { result.push_back({index, list[index], *at}); }
@@ -1686,6 +1761,32 @@ void MotionCompositionView::paintGeneratorHandles(juce::Graphics& g) const {
     if (handleDrag.has_value()) { context->values = handleDrag->values; }
     const auto shown = shownHandles(*context);
     const auto lit = handleDrag.has_value() ? static_cast<int>(handleDrag->index) : hoverGeneratorHandle;
+    // What particles' handles are on: a fan or an area, and one's way.
+    if (context->particles.has_value()) {
+        const auto view = camera.view();
+        const auto guides = context->particleHandles();
+        const auto traced = [&](const std::vector<motion::Vec3>& points) {
+            juce::Path path;
+            bool begun = false;
+            for (const auto& point : points) {
+                const auto at = screenPoint(view, context->world(point));
+                if (!at.has_value()) { begun = false; continue; }
+                if (begun) { path.lineTo(*at); } else { path.startNewSubPath(*at); }
+                begun = true;
+            }
+            return path;
+        };
+        g.setColour(osci::Colours::text().withAlpha(.7f));
+        for (const auto& line : guides.lines) { g.strokePath(traced(line), juce::PathStrokeType(1.2f)); }
+        const float dashes[] {2.5f, 4.0f};
+        juce::Path dashed;
+        const auto way = traced(guides.path);
+        if (!way.isEmpty()) {
+            juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createDashedStroke(dashed, way, dashes, 2);
+            g.setColour(osci::Colours::text().withAlpha(.95f));
+            g.fillPath(dashed);
+        }
+    }
     for (const auto& item : shown) { motion::ui::generator_handles::paint(g, item.at, item.handle, static_cast<int>(item.index) == lit); }
     for (const auto& item : shown) {
         if (static_cast<int>(item.index) == lit) { motion::ui::generator_handles::paintHint(g, item.at, motion::ui::generator_handles::hint(*context, item.handle), getLocalBounds().toFloat(), getLocalBounds().toFloat().removeFromTop(96).removeFromRight(96)); }
@@ -1719,7 +1820,7 @@ void MotionCompositionView::dragHandle(const juce::MouseEvent& event) {
             }
         }
         if (!to.has_value()) { return; }
-        next = motion::generator::drag(definition, drag.index, drag.values, drag.previous, *to, event.mods.isShiftDown());
+        next = drag.context.dragged(drag.index, drag.handle, drag.values, drag.previous, *to, event.mods.isShiftDown());
         drag.previous = *to;
     }
     drag.values = next;

@@ -1,0 +1,7 @@
+Name: Material Symbols
+License: Apache-2.0
+URL: https://github.com/google/material-design-icons
+
+Icons by Google.
+
+Licensed under the Apache License, Version 2.0, whose full text is at the end of this list.

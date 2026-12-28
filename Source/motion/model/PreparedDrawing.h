@@ -194,12 +194,16 @@ public:
     // The exact geometry, for drawing and picking. Evaluating a shape leaves
     // it unchanged (lengths are cached at construction), as sample() relies on.
     std::size_t shapeCount() const { return shapes.size(); }
+    // What its shapes hold beside themselves (the points of a spark's tail).
+    void holds(std::size_t bytes) { held = bytes; }
+    // How much of the beam's time a shape takes, in the units of its length.
+    double beamOf(std::size_t index) const { return index < ends.size() ? ends[index] - (index == 0 ? 0.0 : ends[index - 1]) : 0.0; }
     // Roughly how much memory it holds, for a cache to budget by.
     std::size_t bytes() const {
         // A shape (a line or a curve), its pointer, its end and its rank.
         constexpr std::size_t perShape = 96;
         const auto traversal = [](const Traversal& item) { return item.segments.size() * sizeof(TraversalSegment) + item.strokes.size() * sizeof(TraversalStroke); };
-        return sizeof(*this) + shapes.size() * perShape + discontinuities.size() * sizeof(double) + traversal(detailed) + traversal(coarse)
+        return sizeof(*this) + held + shapes.size() * perShape + discontinuities.size() * sizeof(double) + traversal(detailed) + traversal(coarse)
             + meshFaces.vertices.size() * sizeof(osci::Point) + meshFaces.triangles.size() * sizeof(meshFaces.triangles[0]) + facesOfShapes.size() * sizeof(facesOfShapes[0]);
     }
     osci::Shape* shape(std::size_t index) const { return index < shapes.size() ? shapes[index].get() : nullptr; }
@@ -221,6 +225,7 @@ private:
     Mesh meshFaces;
     std::vector<std::array<std::int32_t, 2>> facesOfShapes;
     bool fading = false, turning = false;
+    std::size_t held = 0;
     // A run of a stroke walked as one: shapes joined smoothly, from where the
     // stroke starts or turns a corner to the next.
     struct TraversalSegment {
@@ -294,6 +299,14 @@ private:
         if (!fading) { return false; }
         return !connected(end, start) || !corner(lastShape, firstShape);
     }
+    // The fewest lit samples that look like a stroke: its ends if it's
+    // straight, one between if it bends, and a square of them if it closes,
+    // as its ends are then one place and would draw a dot.
+    std::int64_t litNeeded(const TraversalStroke& stroke) const {
+        const auto first = detailed.segments[stroke.first].firstShape, last = detailed.segments[stroke.last].lastShape;
+        if (connected(shapes[first]->nextVector(0), shapes[last]->nextVector(1))) { return 5; }
+        return first == last ? 2 : 3;
+    }
     void prepareTraversal() {
         if (!(total > 0) || !std::isfinite(total)
             || shapes.size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max() / 4)) { return; }
@@ -354,27 +367,29 @@ private:
             return coarse.segments[a].lengthEnd - coarse.segments[a].lengthStart > coarse.segments[b].lengthEnd - coarse.segments[b].lengthStart;
         });
         rankedLengths.assign(ranked.size() + 1, 0.0);
+        rankedSamples.assign(ranked.size() + 1, 0);
         for (std::size_t index = 0; index < ranked.size(); ++index) {
             const auto& segment = coarse.segments[ranked[index]];
             rankedLengths[index + 1] = rankedLengths[index] + (segment.lengthEnd - segment.lengthStart);
+            rankedSamples[index + 1] = rankedSamples[index] + 2 + litNeeded(detailed.strokes[ranked[index]]);
         }
     }
 
     // Fewer samples than its strokes' ends need: as many whole strokes as
-    // fit, longest first, each dark where it starts and ends with at least a
-    // lit sample between, and samples to spare shared by length among them.
-    // Which strokes are drawn depends only on their lengths, so it holds
-    // still from cycle to cycle rather than tracing every stroke too thinly
-    // to show and letting short ones blink.
+    // fit, longest first, each dark where it starts and ends and lit between
+    // as often as its shape needs (see litNeeded), and samples to spare
+    // shared by length among them. Which strokes are drawn depends only on
+    // their lengths, so it holds still from cycle to cycle rather than
+    // tracing every stroke too thinly to show and letting short ones blink.
     osci::Point sampleLongest(std::int64_t index, std::int64_t count) const {
-        constexpr std::int64_t least = 3;
-        const auto kept = std::min<std::int64_t>(static_cast<std::int64_t>(ranked.size()), count / least);
-        if (kept <= 0 || index < 0 || index >= count) { return osci::Point(0, 0, 0, 0, 0, 0); }
-        const auto extra = count - least * kept;
+        if (ranked.empty() || count < 3 || index < 0 || index >= count) { return osci::Point(0, 0, 0, 0, 0, 0); }
+        const auto fitting = std::upper_bound(rankedSamples.begin(), rankedSamples.end(), count) - rankedSamples.begin() - 1;
+        const auto kept = std::max<std::int64_t>(1, fitting);
+        const auto extra = std::max<std::int64_t>(0, count - rankedSamples[static_cast<std::size_t>(kept)]);
         const auto keptLength = rankedLengths[static_cast<std::size_t>(kept)];
         const auto startOf = [&](std::int64_t rank) {
             const auto share = keptLength > 0 ? static_cast<std::int64_t>(rankedLengths[static_cast<std::size_t>(rank)] / keptLength * static_cast<double>(extra)) : 0;
-            return least * rank + std::min(extra, share);
+            return rankedSamples[static_cast<std::size_t>(rank)] + std::min(extra, share);
         };
         // The kept stroke the sample falls in.
         std::int64_t low = 0, high = kept - 1;
@@ -383,14 +398,17 @@ private:
             if (startOf(middle) <= index) { low = middle; } else { high = middle - 1; }
         }
         const auto first = startOf(low), samples = (low + 1 == kept ? count : startOf(low + 1)) - first;
-        const auto& segment = coarse.segments[ranked[static_cast<std::size_t>(low)]];
+        const auto stroke = ranked[static_cast<std::size_t>(low)];
+        const auto& segment = coarse.segments[stroke];
         const auto step = index - first;
         if (step == 0 || step == samples - 1) {
             auto point = step == 0 ? shapes[segment.firstShape]->nextVector(0) : shapes[segment.lastShape]->nextVector(1);
             point.r = point.g = point.b = 0;
             return point;
         }
-        const auto progress = (static_cast<double>(step) - .5) / static_cast<double>(samples - 2);
+        // A fading one's lit samples sit half a step in from its ends, as ever.
+        const auto inside = coarse.strokes[stroke].fades || samples < 4;
+        const auto progress = inside ? (static_cast<double>(step) - .5) / static_cast<double>(samples - 2) : static_cast<double>(step - 1) / static_cast<double>(samples - 3);
         return pointAlong(segment, segment.lengthStart + (segment.lengthEnd - segment.lengthStart) * progress);
     }
 
@@ -424,6 +442,8 @@ private:
     double total = 0.0, drawn = 0.0;
     std::vector<std::size_t> ranked;
     std::vector<double> rankedLengths;
+    // How many samples the longest strokes need between them, up to each.
+    std::vector<std::int64_t> rankedSamples;
 };
 
 }

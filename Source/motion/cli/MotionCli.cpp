@@ -1,8 +1,11 @@
-#include <JuceHeader.h>
+#include "MotionCli.h"
+#include "CommandNames.h"
 #include "FrameStats.h"
 #include "SignalDiff.h"
 #include "ScopeRender.h"
+#include "PropertyReference.h"
 #include "../export/SignalExporter.h"
+#include "../import/VideoSourcePreparer.h"
 #include "../../video/VideoEncodingConstants.h"
 
 // osci-motion on the command line: projects drawn offline exactly as Export
@@ -30,6 +33,11 @@ juce::StringArray positional(const juce::ArgumentList& args) {
     return found;
 }
 
+bool isNumber(const juce::String& text) {
+    const auto trimmed = text.trim();
+    return trimmed.isNotEmpty() && trimmed.containsOnly("0123456789.-+eE") && trimmed.containsAnyOf("0123456789");
+}
+
 // --rate, or 0: the project's own (48 kHz times its ratio).
 double sampleRateOf(const juce::ArgumentList& args) {
     const auto text = args.getValueForOption("--rate");
@@ -42,19 +50,23 @@ double sampleRateOf(const juce::ArgumentList& args) {
 // The frames asked for: --at=times (seconds, comma separated), or --frames=N
 // evenly over the composition (8 unless asked). A time past `last` (the last
 // frame's start) is the last frame.
-std::vector<double> timesOf(const juce::ArgumentList& args, double duration, double last) {
+std::vector<double> timesOf(const juce::ArgumentList& args, double duration, double last, double frameRate) {
     const auto at = args.getValueForOption("--at");
-    if (at.isNotEmpty()) {
+    if (args.containsOption("--at")) {
         std::vector<double> times;
-        for (const auto& time : juce::StringArray::fromTokens(at, ",", {})) { times.push_back(motion::Stretches::within(time.getDoubleValue(), last)); }
+        for (const auto& time : juce::StringArray::fromTokens(at, ",", {})) {
+            if (!isNumber(time)) { juce::ConsoleApplication::fail("--at takes times in seconds, with commas between: --at=1.5,3"); }
+            times.push_back(motion::Stretches::frameStart(motion::Stretches::within(time.getDoubleValue(), last), frameRate));
+        }
         return times;
     }
     const auto count = args.getValueForOption("--frames");
+    if (args.containsOption("--frames") && (!isNumber(count) || count.getIntValue() < 1)) { juce::ConsoleApplication::fail("--frames takes how many, from 1 up: --frames=12"); }
     return frameTimes(duration, count.isEmpty() ? 8 : std::max(1, count.getIntValue()));
 }
 
 std::vector<double> timesOf(const juce::ArgumentList& args, const Composition& composition) {
-    return timesOf(args, composition.duration(), motion::Stretches::lastFrame(composition.duration(), composition.frameRate));
+    return timesOf(args, composition.duration(), motion::Stretches::lastFrame(composition.duration(), composition.frameRate), composition.frameRate);
 }
 
 Composition open(const juce::File& file, double sampleRate) {
@@ -118,13 +130,15 @@ void writePreviews(const juce::File& video, const std::vector<double>& times, co
     say("Sheet " + file.getFullPathName());
 }
 
-// A video of the project as Export makes it, rendered by the app.
 // The kind of file a project's video goes in, as its codec has it (ProRes
-// in a .mov), with the dot.
+// in a .mov, as a transparent one always is), with the dot.
 juce::String videoExtension(const juce::File& project) {
     int codec = 0;
+    bool transparent = false;
     if (Recipe::isRecipe(project)) {
-        codec = static_cast<int>(juce::JSON::parse(project.loadFileAsString()).getProperty("export", {}).getProperty("codec", 0));
+        const auto exporting = juce::JSON::parse(project.loadFileAsString()).getProperty("export", {});
+        codec = static_cast<int>(exporting.getProperty("codec", 0));
+        transparent = static_cast<bool>(exporting.getProperty("transparent", false));
     } else {
         juce::MemoryBlock bytes;
         std::unique_ptr<juce::XmlElement> xml;
@@ -132,20 +146,24 @@ juce::String videoExtension(const juce::File& project) {
         const auto* document = xml != nullptr ? xml->getChildByName("composition") : nullptr;
         const auto* exporting = document != nullptr ? document->getChildByName("export") : nullptr;
         codec = exporting != nullptr ? exporting->getIntAttribute("codec", 0) : 0;
+        transparent = exporting != nullptr && exporting->getBoolAttribute("transparent");
     }
+    if (transparent) { return ".mov"; }
     const auto known = codec >= 0 && codec < static_cast<int>(VideoEncodingConstants::videoCodecs.size());
     return "." + juce::String(VideoEncodingConstants::getVideoCodecInfo(static_cast<VideoCodec>(known ? codec : 0)).defaultFileExtension);
 }
 
+// A video of the project as Export makes it, rendered by the app.
 juce::File renderVideo(const juce::ArgumentList& args, const juce::File& project, const juce::File& destination, const std::vector<double>& stills = {}) {
     say("Rendering " + project.getFileName() + (stills.empty() ? juce::String() : " (" + juce::String(static_cast<int>(stills.size())) + " stills)") + " with the app...");
     const auto start = juce::Time::getMillisecondCounterHiRes();
     juce::String said;
-    const auto rendered = ScopeRender::video(project, destination, ScopeRender::app(args.getValueForOption("--app")), stills, &said);
+    const auto rendered = ScopeRender::video(project, destination, stills, &said);
     if (rendered.failed()) { juce::ConsoleApplication::fail(rendered.getErrorMessage()); }
     // The rate it rendered at, as the app said.
     for (const auto& line : juce::StringArray::fromLines(said)) {
         if (line.startsWith("osci-motion rendering")) { say(line.fromFirstOccurrenceOf(" at ", false, false).upToFirstOccurrenceOf(" to ", false, false).trim() + " in the app"); }
+        if (line.startsWith("osci-motion: leaving out")) { std::cerr << line << std::endl; }
     }
     say("Video " + destination.getFullPathName() + " in " + juce::String((juce::Time::getMillisecondCounterHiRes() - start) / 1000.0, 1) + " s");
     return destination;
@@ -157,6 +175,8 @@ void video(const juce::ArgumentList& args) {
     const auto project = fileArgument(files[0]);
     if (!project.existsAsFile()) { juce::ConsoleApplication::fail("There is no project at " + project.getFullPathName() + "."); }
     const auto out = args.getValueForOption("--out");
+    const auto folder = out.isNotEmpty() ? fileArgument(out).getParentDirectory() : project.getParentDirectory();
+    if (!folder.isDirectory()) { juce::ConsoleApplication::fail("There is no folder at " + folder.getFullPathName() + "."); }
     renderVideo(args, project, out.isNotEmpty() ? fileArgument(out) : project.getSiblingFile(sceneName(project) + videoExtension(project)));
 }
 
@@ -212,6 +232,7 @@ void render(const juce::ArgumentList& args) {
     auto composition = open(project, sampleRateOf(args));
     const auto previews = args.getValueForOption("--previews");
     const auto out = args.getValueForOption("--out");
+    if (previews.isEmpty() && args.containsOption("--previews|--sheet|--frames|--at|--whole|--video")) { juce::ConsoleApplication::fail("Pictures go in a folder: name it with --previews=folder."); }
     if (out.isNotEmpty() && !fileArgument(out).hasFileExtension(".wav")) { juce::ConsoleApplication::fail("The signal is a WAV file: name --out with .wav."); }
     if (previews.isNotEmpty()) {
         // The Scope's picture, from a video the app renders: of only a short
@@ -221,7 +242,7 @@ void render(const juce::ArgumentList& args) {
         // spread over the frames' starts: half a frame on from the last is
         // still within the video.
         const auto last = motion::Stretches::lastFrame(composition.duration(), composition.frameRate);
-        const auto times = timesOf(args, last, last);
+        const auto times = timesOf(args, last, last, composition.frameRate);
         const auto given = args.getValueForOption("--video");
         const auto whole = given.isNotEmpty() || args.containsOption("--whole");
         const auto folder = fileArgument(previews);
@@ -233,7 +254,9 @@ void render(const juce::ArgumentList& args) {
         writePreviews(source, times, [&](std::size_t index) { return whole ? times[index] + halfFrame : stretches.exportTime(index, times[index]) + halfFrame; }, folder, sceneName(project), args.containsOption("--sheet"));
         if (out.isEmpty()) { return; }
     }
-    composition.bakeAll();
+    // A long one's are removed as it is drawn.
+    const auto* lines = composition.prepared->hiddenLines.get();
+    if (lines == nullptr || !motion::hidden::Baker::Ahead::inStretches(*lines)) { composition.bakeAll(); }
     say("Prepared in " + juce::String(composition.prepareMilliseconds, 1) + " ms, hidden lines in " + juce::String(composition.bakeMilliseconds, 1) + " ms");
     const auto destination = out.isNotEmpty() ? fileArgument(out) : project.getSiblingFile(sceneName(project) + ".wav");
     const std::atomic<bool> cancel {false};
@@ -267,6 +290,47 @@ void stats(const juce::ArgumentList& args) {
 
 // What a frame is made of once its hidden lines are removed: each clip's
 // drawing and what each mirror shows, with how long and in how many pieces.
+// Where each clip's corners land on screen, to compare with where another
+// program puts them.
+void points(const juce::ArgumentList& args) {
+    const auto files = positional(args);
+    if (files.size() != 1) { juce::ConsoleApplication::fail("points takes one project."); }
+    const auto file = fileArgument(files[0]);
+    if (!file.existsAsFile()) { juce::ConsoleApplication::fail("There is no project at " + file.getFullPathName() + "."); }
+    motion::ProjectFile read;
+    const auto opened = motion::cli::Recipe::isRecipe(file) ? motion::cli::Recipe::read(file, read.project) : motion::ProjectFile::read(file, read);
+    if (opened.failed()) { juce::ConsoleApplication::fail(opened.getErrorMessage()); }
+    Composition composition;
+    const auto prepared = Composition::prepare(read.project, sampleRateOf(args), composition);
+    if (prepared.failed()) { juce::ConsoleApplication::fail(prepared.getErrorMessage()); }
+    std::map<motion::Id, juce::String> names;
+    for (const auto& track : read.project.tracks) {
+        for (const auto& clip : track.clips) { names[clip.id] = juce::String(track.name); }
+    }
+    auto* all = new juce::DynamicObject();
+    const juce::var result(all);
+    for (const auto time : timesOf(args, composition)) {
+        auto* shown = new juce::DynamicObject();
+        const auto* camera = composition.prepared->activeCamera(time);
+        const auto frame = camera != nullptr ? camera->frame(time) : std::optional(motion::PreparedCamera::fixedFrame());
+        for (const auto& clip : composition.prepared->clips) {
+            if (!frame.has_value() || !clip.active(time) || !clip.visible(time) || clip.source == nullptr) { continue; }
+            const auto* drawing = clip.source->drawingAt(clip.source->frameIndex(clip.sourceTime(time)));
+            if (drawing == nullptr) { continue; }
+            juce::Array<juce::var> corners;
+            const auto add = [&](const osci::Point& point) {
+                const auto eye = composition.prepared->eyePoint(clip.processPoint(point, time), time);
+                if (eye.has_value() && eye->z > 0) { corners.add(juce::Array<juce::var> {eye->x / eye->z * frame->focalLength, eye->y / eye->z * frame->focalLength}); }
+            };
+            for (const auto& vertex : drawing->faces().vertices) { add(vertex); }
+            for (std::size_t index = 0; drawing->faces().empty() && index < drawing->shapeCount(); ++index) { add(drawing->shape(index)->nextVector(0)); }
+            shown->setProperty(names[clip.editorId()], corners);
+        }
+        all->setProperty(juce::Identifier(juce::String(time, 6)), juce::var(shown));
+    }
+    say(juce::JSON::toString(result, true, 6));
+}
+
 void frame(const juce::ArgumentList& args) {
     const auto files = positional(args);
     if (files.size() != 1) { juce::ConsoleApplication::fail("frame takes one project."); }
@@ -340,7 +404,7 @@ void diff(const juce::ArgumentList& args) {
     const auto rate = sampleRateOf(args);
     auto first = open(one, rate), second = open(other, rate);
     const auto last = std::min(motion::Stretches::lastFrame(first.duration(), first.frameRate), motion::Stretches::lastFrame(second.duration(), second.frameRate));
-    const auto times = timesOf(args, std::min(first.duration(), second.duration()), last);
+    const auto times = timesOf(args, std::min(first.duration(), second.duration()), last, first.frameRate);
     first.bakeAt(times);
     second.bakeAt(times);
     int differing = 0;
@@ -412,32 +476,97 @@ void check(const juce::ArgumentList& args) {
             ++changed;
         }
     }
+    if (same + changed + added + failed == 0) { juce::ConsoleApplication::fail("There are no projects or recipes in " + folder.getFullPathName() + "."); }
     say(juce::String(same) + " same, " + juce::String(changed) + (update ? " updated, " : " changed, ") + juce::String(added) + " new, " + juce::String(failed) + " failed");
     if (failed > 0 || (changed > 0 && !update)) { juce::ConsoleApplication::fail({}); }
 }
+
+// What a recipe can use, or all that one thing in it has to set.
+void properties(const juce::ArgumentList& args) {
+    const auto names = positional(args);
+    if (names.isEmpty()) {
+        std::cout << PropertyReference::list();
+        return;
+    }
+    const auto found = PropertyReference::of(names[0]);
+    if (found.isEmpty()) { juce::ConsoleApplication::fail("Nothing is called \"" + names[0] + "\". \"osci-motion properties\" lists what there is."); }
+    std::cout << found;
 }
 
-int main(int argc, char* argv[]) {
+bool isNamed(const juce::ConsoleApplication::Command& command, const juce::String& name) { return juce::StringArray::fromTokens(command.commandOption, "|", {}).contains(name); }
+
+// Every command, or all about the one named.
+void help(const juce::ConsoleApplication& app, const juce::String& name, const juce::ArgumentList& args) {
+    for (const auto& command : app.getCommands()) {
+        if (name.isNotEmpty() && !name.startsWith("-") && name != "help" && isNamed(command, name)) {
+            app.printCommandDetails(args, command);
+            return;
+        }
+    }
+    say("osci-motion makes and draws projects from the terminal, as Export draws them. Without a command, it opens the app.\n"
+        "Times are in seconds. --rate=Hz sets the sample rate (the project's own unless given).\n");
+    app.printCommandList(args);
+}
+}
+
+namespace motion::cli {
+bool isCommand(const juce::ArgumentList& arguments) {
+    return arguments.size() > 0 && meansCommand(arguments[0].text.toStdString());
+}
+
+int run(const juce::ArgumentList& arguments) {
+    // For the videos of the projects opened here.
+    motion::VideoSourcePreparer::usualDecoder() = appFFmpeg();
     const juce::ScopedJuceInitialiser_GUI initialiser;
     juce::ConsoleApplication app;
-    app.addHelpCommand("--help|-h", "osci-motion-cli: draws osci-motion projects offline, as Export draws them.\n"
-        "Times are in seconds; --rate=Hz sets the sample rate (the project's own).", true);
+    // "help render" and "render --help" say all there is about one command.
+    app.addCommand({"help|--help|-h", "help [command]", "Lists the commands, or says more about one.", {}, [&app](const juce::ArgumentList& args) { help(app, args.size() > 1 ? args[1].text : juce::String(), args); }});
+    app.addCommand({"--version", "--version", "Prints the version.", {}, [](const juce::ArgumentList&) { say("osci-motion " + juce::String(ProjectInfo::versionString)); }});
     app.addCommand({"make", "make <scene.recipe.json> [--out=scene.osci-motion]",
         "Makes a project from a recipe: objects from generators or files, their properties and keys, a camera.",
-        "Every command takes a recipe wherever it takes a project. See Source/motion/cli/Recipe.h for the format.", make});
-    app.addCommand({"render", "render <project> [--out=signal.wav] [--output=xy|xyz|xyz-inverted|xyrgb] [--previews=folder [--sheet] [--frames=N | --at=t1,t2] [--whole | --video=file.mp4] [--app=osci-motion.app]] [--rate=Hz]",
-        "Writes the beam's signal (XYRGB unless --output; beside the project unless --out), and pictures of frames as the Scope shows them.",
+        "A recipe is a project written as text. Every command takes one wherever it takes a project.\n"
+        "How to write one: https://osci-render.com/motion/recipes", make});
+    app.addCommand({"properties", "properties [name]",
+        "What a recipe can use: every object, effect and light preset, or all that one of them has to set.", {}, properties});
+    app.addCommand({"render", "render <project> [--out=signal.wav] [--output=xy|xyz|xyz-inverted|xyrgb] [--previews=folder [--sheet] [--frames=N | --at=t1,t2] [--whole | --video=file.mp4]] [--rate=Hz]",
+        "Writes the beam's signal (XYRGB unless --output; beside the project unless --out), and pictures of frames as the Preview shows them.",
         "With --previews and no --out, writes only the pictures, rendered by the app: a short stretch up to each frame, in seconds,\n"
         "or with --whole a video of all of it, kept in that folder (--video takes them from one rendered before). --sheet puts them on one image.", render});
-    app.addCommand({"video", "video <project> [--out=file.mp4|.mov, as its codec has it] [--app=osci-motion.app]",
+    app.addCommand({"video", "video <project> [--out=file.mp4|.mov, as its codec has it]",
         "Renders the project to video with the app, as Export does.", {}, video});
     app.addCommand({"stats", "stats <project> [--frames=N | --at=t1,t2] [--json] [--rate=Hz]",
         "Each frame's beam in numbers: drawn and travelled length, brightness, a fingerprint of its samples.", {}, stats});
-    app.addCommand({"diff", "diff <a.wav> <b.wav> [--tolerance=1e-4] | diff <a> <b> [--frames=N | --at=t1,t2]",
+    app.addCommand({"diff", "diff <a.wav> <b.wav> [--tolerance=1e-4] | diff <a> <b> [--frames=N | --at=t1,t2] [--rate=Hz]",
         "Compares two signals sample by sample, or two projects frame by frame.", {}, diff});
     app.addCommand({"frame", "frame <project> [--frames=N | --at=t1,t2] [--rate=Hz]",
         "What a baked frame is made of: each clip's drawing and what each mirror shows, with length and pieces.", {}, frame});
-    app.addCommand({"check", "check <folder> [--update] [--frames=N] [--rate=Hz]",
+    app.addCommand({"points", "points <project> [--frames=N | --at=t1,t2] [--rate=Hz]",
+        "Where the corners of each clip's shapes are on screen (-1 to 1 across the picture), as JSON.", {}, points});
+    app.addCommand({"check", "check <folder> [--update] [--frames=N | --at=t1,t2] [--rate=Hz]",
         "Draws every project and recipe under a folder and compares each with the stats kept beside it.", {}, check});
-    return app.findAndRunCommand(argc, argv);
+    const auto named = arguments[0].text;
+    const auto& commands = app.getCommands();
+    if (std::none_of(commands.begin(), commands.end(), [&named](const auto& command) { return isNamed(command, named); })) {
+        std::cerr << "There is no command \"" << named << "\". \"osci-motion help\" lists them." << std::endl;
+        return 1;
+    }
+    if (arguments.containsOption("--help|-h")) {
+        help(app, named, arguments);
+        return 0;
+    }
+    // An option it doesn't have would be passed over without a word.
+    for (const auto& command : commands) {
+        if (!isNamed(command, named)) { continue; }
+        for (int index = 1; index < arguments.size(); ++index) {
+            const auto option = arguments[index].text.upToFirstOccurrenceOf("=", false, false);
+            if (!option.startsWith("--")) { continue; }
+            const auto known = juce::StringArray::fromTokens(command.argumentDescription, " []|=", {});
+            if (!known.contains(option)) {
+                std::cerr << named << " has no " << option << ". \"osci-motion help " << named << "\" lists what it has." << std::endl;
+                return 1;
+            }
+        }
+    }
+    return app.findAndRunCommand(arguments, true);
+}
 }

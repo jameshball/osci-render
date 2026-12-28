@@ -44,6 +44,8 @@ def create_fixture(destination):
     for name in ("red", "green", "blue"):
         add_property(clip, name, 1)
     add_property(clip, "opacity", 100)
+    effect = ET.SubElement(clip, "effect", id="5", type="swirl", name="Swirl", enabled="1")
+    add_property(effect, "strength", 1, ((0, 1), (6, 0.5)))
     ET.SubElement(composition, "camera", id="4", name="Output camera")
     xml = ET.tostring(root, encoding="utf-8", xml_declaration=True)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -91,11 +93,12 @@ def property_value(name):
     return float(node.get("value", node.get("text", "nan")))
 
 
-def saved_keys(axis):
+def saved_keys(axis, owner="clip[@name='Path object']"):
     step("save path project", "press", "command + s", "--class", "MotionEditor")
     data = project.read_bytes()
     root = ET.fromstring(data[8:8 + struct.unpack("<I", data[4:8])[0]])
-    property_xml = root.find("./composition/track/clip[@name='Path object']/property[@name='position." + axis + "']")
+    name = axis if "." in axis or owner != "clip[@name='Path object']" else "position." + axis
+    property_xml = root.find("./composition/track/" + owner + "/property[@name='" + name + "']")
     assert property_xml is not None
     return [(float(key.get("time")), float(key.get("value")), key.get("interpolation"), float(key.get("in", "0")), float(key.get("out", "0")))
             for key in property_xml.findall("key")]
@@ -155,6 +158,14 @@ try:
     step("undo inspector X", "click", "--name", "Undo", "--exact")
     assert saved_keys("x") == before_x_keys
     assert saved_keys("y") == before_y_keys
+    # The clip's effects key at its selected path key too, as its own rows do.
+    step("reselect middle key for effect", "click", "--class", "MotionCompositionView", "--position", f"{middle_x - bounds['x']},{middle_y - bounds['y']}")
+    strength = next(node for node in nodes(snapshot()) if node.get("componentName") == "Effect strength")
+    step("edit effect at selected key", "set-value", strength["ref"], "0.8")
+    effect_keys = saved_keys("strength", "clip[@name='Path object']/effect[@id='5']")
+    assert [key[0] for key in effect_keys] == [0.0, 2.123456, 6.0], effect_keys
+    assert abs(effect_keys[1][1] - 0.8) < 1e-12
+    step("undo effect edit", "click", "--name", "Undo", "--exact")
     endpoint_x = round(center_x + 0.6 * output_size / 2)
     endpoint_y = round(center_y + 0.3 * output_size / 2)
     step("seek exact endpoint path key", "click", "--class", "MotionCompositionView", "--position", f"{endpoint_x - bounds['x']},{endpoint_y - bounds['y']}")

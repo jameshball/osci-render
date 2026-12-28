@@ -8,9 +8,12 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <chrono>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace motion {
@@ -28,6 +31,8 @@ struct Frame {
         // For a point source: the fraction of its path that shows, so its
         // share of the beam is measured as it always is, scaled by it.
         double shown = 1;
+        // For a blend: its share of the beam.
+        double share = 1;
     };
     std::vector<Entry> drawings;
     // What each reflecting clip shows of the scene: its drawing's points are
@@ -36,6 +41,18 @@ struct Frame {
     std::vector<Entry> reflections;
     // The camera's hatching on each surface it shades, likewise in the scene.
     std::vector<Entry> hatching;
+    // Clips part way through turning into others, likewise in the scene, each
+    // drawn as part of the first clip of it; the clips themselves are listed
+    // in `drawings` as wholly hidden.
+    std::vector<Entry> blends;
+    // How much memory it holds.
+    std::size_t bytes() const {
+        std::size_t total = sizeof(*this);
+        for (const auto* entries : {&drawings, &reflections, &hatching, &blends}) {
+            for (const auto& entry : *entries) { total += sizeof(Entry) + (entry.drawing != nullptr ? entry.drawing->bytes() : 0); }
+        }
+        return total;
+    }
 
     // Drawings are listed in clip order, so found by halving.
     const Entry* entry(std::size_t clip) const {
@@ -54,6 +71,11 @@ struct Frame {
 // locks, drawing everything for a frame not yet baked. A bake made after an
 // edit takes over the frames of the one before that the edit left as they
 // were, so only what changed bakes again.
+//
+// Frames of a long composition would fill the memory. Past `budget` of it,
+// those furthest from being played make room for those about to be, and the
+// workers stop once a stretch ahead of the playhead is baked, until it moves
+// on (see wantsMore).
 class Bake {
 public:
     Bake(std::shared_ptr<const Project> snapshot, double frameRate, double duration, Reach shown, double sampleRate = 48000)
@@ -76,8 +98,9 @@ public:
     // How it bakes: a bake takes frames over only from one baked the same way.
     struct Settings {
         // What it bakes: lines a camera hides, light from lights, reflections,
-        // surfaces drawn other than by their edges, hatching, or any of them.
-        bool hides = true, lights = false, reflects = false, restyles = false, hatches = false;
+        // surfaces drawn other than by their edges, hatching, clips turning
+        // into others, frames of particles too many to keep, or any of them.
+        bool hides = true, lights = false, reflects = false, restyles = false, hatches = false, blends = false, particles = false;
         // The beam's cycles a second, which size the hatching drawn in one.
         double beamRate = 60;
         // How the Scope draws, which shapes how lines are cut.
@@ -85,10 +108,10 @@ public:
         bool operator==(const Settings&) const = default;
     };
     Settings settings;
-    // The soundtrack's loudness as the composition that made the bake built
-    // it (null when it built none), which its workers' compositions share
-    // rather than each build again.
-    std::shared_ptr<const SoundtrackEnvelope> loudness;
+    // The soundtrack's loudness by band as the composition that made the bake
+    // built it (null where it built none), which its workers' compositions
+    // share rather than each build again.
+    SoundtrackEnvelopes loudness;
 
     double frameRate() const { return rate; }
     std::size_t frameCount() const { return count; }
@@ -99,8 +122,48 @@ public:
     }
     double timeOf(std::size_t frame) const { return static_cast<double>(frame) / rate; }
 
-    // Render thread: the frame at `time`, if baked.
+    // The frame at `time`, if baked: good for a moment (see readFrame).
     const Frame* at(double time) const { return slots[frameOf(time)].load(std::memory_order_acquire); }
+    // Render thread: the same, and it stays until the next is read, however
+    // long that is. Any other to be let go is once nothing can still be
+    // looking at it.
+    const Frame* readFrame(double time) const {
+        const auto& slot = slots[frameOf(time)];
+        for (;;) {
+            const auto* frame = slot.load(std::memory_order_acquire);
+            reading.store(frame, std::memory_order_seq_cst);
+            if (slot.load(std::memory_order_seq_cst) == frame) { return frame; }
+        }
+    }
+
+    // How much memory its frames may take before some make room; 0 for no limit.
+    std::size_t budget = 0;
+    std::size_t bytes() const {
+        const std::lock_guard<std::mutex> lock(letting);
+        return held;
+    }
+    // Whether the workers stopped with frames still to bake because there is
+    // no room for more, and whether the playhead has since come far enough
+    // that they should go on.
+    bool full() const { return reached.load(std::memory_order_relaxed) > 0; }
+    bool wantsMore() const {
+        const auto ahead = reached.load(std::memory_order_relaxed);
+        const auto from = focus.load(std::memory_order_relaxed);
+        for (std::size_t step = 0; step < ahead - ahead / 4; ++step) {
+            if (states[(from + step) % count].load(std::memory_order_relaxed) == waiting) { return true; }
+        }
+        return false;
+    }
+    // Workers starting again.
+    void goOn() { reached.store(0, std::memory_order_relaxed); }
+    // Frames from `first` to `last` let go, when only this thread uses it.
+    void forget(std::size_t first, std::size_t last) {
+        const std::lock_guard<std::mutex> lock(letting);
+        for (auto frame = first; frame < std::min(last, count); ++frame) {
+            slots[frame].store(nullptr, std::memory_order_relaxed);
+            letGo(frame);
+        }
+    }
 
     // Where a frame is: still to bake, being baked, or done (a frame that
     // couldn't be baked is done too, and drawn whole).
@@ -122,7 +185,13 @@ public:
         for (; step < count; ++step) {
             const auto frame = (from + step) % count;
             auto expected = waiting;
-            if (states[frame].load(std::memory_order_relaxed) == waiting && states[frame].compare_exchange_strong(expected, baking, std::memory_order_relaxed)) {
+            if (states[frame].load(std::memory_order_relaxed) == waiting && states[frame].compare_exchange_strong(expected, baking, std::memory_order_acquire, std::memory_order_relaxed)) {
+                // The one being looked at always has room.
+                if (budget > 0 && step > 0 && !makeRoom(step)) {
+                    states[frame].store(waiting, std::memory_order_release);
+                    reached.store(std::max<std::size_t>(1, step), std::memory_order_relaxed);
+                    return std::nullopt;
+                }
                 hint.store(hintAt(from, step), std::memory_order_relaxed);
                 return frame;
             }
@@ -130,11 +199,20 @@ public:
         hint.store(hintAt(from, count), std::memory_order_relaxed);
         return std::nullopt;
     }
+    // Workers: whether a frame was still to bake, and is now this worker's.
+    bool claim(std::size_t frame) {
+        auto expected = waiting;
+        return frame < count && states[frame].compare_exchange_strong(expected, baking, std::memory_order_acquire, std::memory_order_relaxed);
+    }
     // A frame baked, and the fingerprint (its hash) of what it depends on.
     void publish(std::size_t frame, std::shared_ptr<const Frame> result, std::uint64_t print) {
         if (states[frame].load(std::memory_order_relaxed) == done) { return; }
         prints[frame] = print;
-        kept[frame] = std::move(result);
+        {
+            const std::lock_guard<std::mutex> lock(letting);
+            if (result != nullptr && ++holders[result.get()] == 1) { held += result->bytes(); }
+            kept[frame] = std::move(result);
+        }
         slots[frame].store(kept[frame].get(), std::memory_order_release);
         states[frame].store(done, std::memory_order_release);
         finished.fetch_add(1, std::memory_order_relaxed);
@@ -143,7 +221,7 @@ public:
     // next claim to find again.
     void release(std::size_t frame) {
         auto expected = baking;
-        if (states[frame].compare_exchange_strong(expected, waiting, std::memory_order_relaxed)) { hint.store(~std::uint64_t {0}, std::memory_order_relaxed); }
+        if (states[frame].compare_exchange_strong(expected, waiting, std::memory_order_release, std::memory_order_relaxed)) { hint.store(~std::uint64_t {0}, std::memory_order_relaxed); }
     }
     // A frame that could not be baked: it is drawn whole, as before it was.
     void skip(std::size_t frame) {
@@ -160,6 +238,7 @@ public:
         if (previous.rate != rate || previous.samples != samples || !(previous.reach == reach) || !(previous.settings == settings)) {
             return;
         }
+        const std::lock_guard<std::mutex> lock(previous.letting);
         for (std::size_t index = 0; index < previous.count; ++index) {
             // A frame's print and drawing are written before it is published.
             if (previous.slots[index].load(std::memory_order_acquire) != nullptr) { reusable.emplace(previous.prints[index], previous.kept[index]); }
@@ -167,6 +246,7 @@ public:
     }
     // Workers: an inherited frame with this fingerprint, if any.
     std::shared_ptr<const Frame> inherited(std::uint64_t print) const {
+        const std::lock_guard<std::mutex> lock(letting);
         const auto found = reusable.find(print);
         return found != reusable.end() ? found->second : nullptr;
     }
@@ -175,6 +255,60 @@ private:
     static constexpr std::uint8_t waiting = static_cast<std::uint8_t>(State::waiting), baking = static_cast<std::uint8_t>(State::baking), done = static_cast<std::uint8_t>(State::done);
     // The focus and how far from it the last claim was, in one word.
     static std::uint64_t hintAt(std::size_t from, std::size_t step) { return (static_cast<std::uint64_t>(from) << 32) | static_cast<std::uint64_t>(step); }
+    // Whether there is memory for one more frame, `step` from the playhead:
+    // made, if need be, by letting go of frames that are further from it.
+    bool makeRoom(std::size_t step) {
+        const std::lock_guard<std::mutex> lock(letting);
+        if (held <= budget) { return true; }
+        const auto now = std::chrono::steady_clock::now();
+        // Anything but the render thread looks at a frame for a moment only.
+        std::erase_if(retired, [&](const Retired& frame) { return now - frame.since >= std::chrono::seconds(2) && frame.frame.get() != reading.load(std::memory_order_seq_cst); });
+        // Full of its own: what was taken over and hasn't been wanted goes.
+        reusable.clear();
+        // A frame just played may be played again, but less likely than one to come.
+        const auto from = focus.load(std::memory_order_relaxed);
+        const auto distance = [&](std::size_t frame) {
+            const auto ahead = (frame + count - from) % count;
+            return std::min(ahead, 4 * (count - ahead));
+        };
+        std::vector<std::pair<std::size_t, std::size_t>> further;
+        for (std::size_t frame = 0; frame < count; ++frame) {
+            if (states[frame].load(std::memory_order_acquire) == done && kept[frame] != nullptr && distance(frame) > step) { further.push_back({distance(frame), frame}); }
+        }
+        std::sort(further.rbegin(), further.rend());
+        // A good few at once, so this is seldom done.
+        for (const auto& [away, frame] : further) {
+            if (held <= budget - budget / 10) { break; }
+            slots[frame].store(nullptr, std::memory_order_seq_cst);
+            retired.push_back({kept[frame], now});
+            letGo(frame);
+            finished.fetch_sub(1, std::memory_order_relaxed);
+            states[frame].store(waiting, std::memory_order_release);
+        }
+        hint.store(~std::uint64_t {0}, std::memory_order_relaxed);
+        return held <= budget;
+    }
+    // With `letting` locked.
+    void letGo(std::size_t frame) {
+        const auto found = holders.find(kept[frame].get());
+        if (found != holders.end() && --found->second == 0) {
+            held -= kept[frame]->bytes();
+            holders.erase(found);
+        }
+        kept[frame].reset();
+    }
+    struct Retired {
+        std::shared_ptr<const Frame> frame;
+        std::chrono::steady_clock::time_point since;
+    };
+    // Guards which frames are kept and let go, and what was taken over.
+    mutable std::mutex letting;
+    std::vector<Retired> retired;
+    // How many places each frame it keeps is at, and what they all hold.
+    std::unordered_map<const Frame*, std::size_t> holders;
+    std::size_t held = 0;
+    mutable std::atomic<const Frame*> reading {nullptr};
+    std::atomic<std::size_t> reached {0};
     const double samples, rate;
     const std::size_t count;
     std::unique_ptr<std::atomic<const Frame*>[]> slots;

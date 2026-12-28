@@ -7,11 +7,15 @@
 #include "LuaClipBake.h"
 #include "ModulationGraph.h"
 #include "PropertySchema.h"
+#include "StartingRoute.h"
 #include "../import/SourceDecoding.h"
+#include <map>
 #include <numbers>
 #include <set>
 
 namespace motion {
+// A saw over ±180° turns an angle once round with no jump at the wrap.
+static constexpr double halfTurn = 180.0;
 
 static bool hasCamera(const Project& project, Id id) {
     return std::any_of(project.cameras.begin(), project.cameras.end(), [id](const auto& camera) { return camera.id == id; });
@@ -168,6 +172,50 @@ juce::Result Document::setCameraRig(Id camera, Id target, Id parent) {
     return juce::Result::ok();
 }
 
+bool Document::orbits(const Project& project, Id camera) {
+    return std::any_of(project.routes.begin(), project.routes.end(), [camera](const auto& route) { return route.target == camera && route.property == "orbit"; });
+}
+
+juce::Result Document::orbitCamera(Id camera, double beats, double phase, Id& modulator) {
+    const auto& current = project();
+    const auto found = std::find_if(current.cameras.begin(), current.cameras.end(), [camera](const auto& item) { return item.id == camera; });
+    if (found == current.cameras.end()) { return juce::Result::fail("The camera no longer exists."); }
+    if (found->target == 0) { return juce::Result::fail("Choose what the camera looks at, then orbit it."); }
+    if (orbits(current, camera)) { return juce::Result::fail("This camera already orbits."); }
+    Modulator turn;
+    turn.id = newId();
+    turn.shape.waveform = ModulationWaveform::saw;
+    turn.shape.tempoSync = true;
+    turn.shape.beatsPerCycle = beats;
+    turn.shape.phase = phase - std::floor(phase);
+    turn.name = numberedName(current, "Orbit", false);
+    const ModulationRoute route {newId(), turn.id, camera, "orbit", halfTurn, ModulationMode::add};
+    if (!turn.valid() || !route.valid()) { return juce::Result::fail("Couldn't set up the orbit."); }
+    edit("Orbit camera", [turn, route](Project& updated) {
+        updated.modulators.push_back(turn);
+        updated.routes.push_back(route);
+    });
+    modulator = turn.id;
+    return juce::Result::ok();
+}
+
+juce::Result Document::stopOrbit(Id camera) {
+    const auto stopped = tryEdit("Stop orbit", [camera](Project& updated) {
+        std::vector<Id> drivers;
+        for (const auto& route : updated.routes) {
+            if (route.target == camera && route.property == "orbit") { drivers.push_back(route.modulator); }
+        }
+        std::erase_if(updated.routes, [camera](const auto& route) { return route.target == camera && route.property == "orbit"; });
+        // A modulator that only turned it goes with it.
+        std::erase_if(updated.modulators, [&](const auto& item) {
+            const auto drove = std::find(drivers.begin(), drivers.end(), item.id) != drivers.end();
+            return drove && std::none_of(updated.routes.begin(), updated.routes.end(), [&item](const auto& route) { return route.modulator == item.id; });
+        });
+        return !drivers.empty();
+    });
+    return stopped ? juce::Result::ok() : juce::Result::fail("This camera doesn't orbit.");
+}
+
 juce::Result Document::addModulator(Modulator modulator, Id& id) {
     modulator.id = newId();
     if (!modulator.valid()) { return juce::Result::fail("Invalid modulator settings."); }
@@ -176,15 +224,36 @@ juce::Result Document::addModulator(Modulator modulator, Id& id) {
     return juce::Result::ok();
 }
 
+double Document::routeAmount(const Project& project, Id target, const std::string& property, const Modulation& shape) {
+    const auto spec = specFor(project, target, property);
+    if (!spec.has_value()) { return .25; }
+    const auto* curve = findPropertyCurve(project, target, property);
+    return startingAmount(*spec, shape, curve != nullptr ? curve->most() : spec->defaultValue);
+}
+
 juce::Result Document::setModulator(Modulator modulator) {
     const auto& list = project().modulators;
     const auto found = std::find_if(list.begin(), list.end(), [&](const auto& item) { return item.id == modulator.id; });
     if (found == list.end()) { return juce::Result::fail("The modulator no longer exists."); }
     if (!modulator.valid()) { return juce::Result::fail("Invalid modulator settings."); }
     if (*found == modulator) { return juce::Result::ok(); }
-    editCoalesced("Change modulator", "modulator:" + juce::String(modulator.id), [modulator](Project& project) {
+    // Moving another way, it drives what it drives by as much as it would
+    // have been joined to it with, where that hasn't been changed: a saw
+    // turns an angle all the way round.
+    std::map<Id, double> amounts;
+    if (movementOf(found->shape) != movementOf(modulator.shape)) {
+        for (const auto& route : project().routes) {
+            if (route.modulator != modulator.id || route.mode != ModulationMode::add || route.amount != routeAmount(project(), route.target, route.property, found->shape)) { continue; }
+            amounts[route.id] = routeAmount(project(), route.target, route.property, modulator.shape);
+        }
+    }
+    editCoalesced("Change modulator", "modulator:" + juce::String(modulator.id), [modulator, amounts](Project& project) {
         for (auto& item : project.modulators) {
             if (item.id == modulator.id) { item = modulator; }
+        }
+        for (auto& route : project.routes) {
+            const auto amount = amounts.find(route.id);
+            if (amount != amounts.end()) { route.amount = amount->second; }
         }
     });
     return juce::Result::ok();
@@ -214,27 +283,6 @@ juce::Result Document::addRoute(ModulationRoute route, Id& id) {
     return juce::Result::ok();
 }
 
-static double defaultRouteAmount(const std::string& property) {
-    // A quarter unit keeps a moved or scaled object on the canvas; rotations
-    // swing 45 degrees; colours move halfway.
-    if (property.starts_with("rotation.")) { return 45.0; }
-    if (property == "red" || property == "green" || property == "blue") { return 0.5; }
-    return 0.25;
-}
-
-// A quarter of a property's range when it has one (a percentage moves by 25),
-// rotations and colours as defaultRouteAmount says, and a quarter unit for
-// the unbounded (a position or a scale).
-double Document::routeAmount(const Project& project, Id target, const std::string& property) {
-    const auto found = findPropertyTarget(project, target);
-    const auto* beam = found.has_value() && found->beam ? findPropertySpec(beamPropertySpecs, property) : nullptr;
-    if (beam != nullptr) { return 0.25 * (beam->maximum - beam->minimum); }
-    const auto spec = specFor(project, target, property);
-    const auto bounded = spec.has_value() && spec->minimum > -unbounded && spec->maximum < unbounded && spec->maximum > spec->minimum;
-    if (bounded && !property.starts_with("rotation.") && property != "red" && property != "green" && property != "blue") { return 0.25 * (spec->maximum - spec->minimum); }
-    return defaultRouteAmount(property);
-}
-
 // Routes from `modulator` to each of `properties` of `target` that it does
 // not drive yet and that can be driven, each once, numbered by `nextId`.
 template <typename NextId>
@@ -245,7 +293,9 @@ static std::vector<ModulationRoute> newRoutes(const Project& project, Id modulat
     };
     for (const auto& property : properties) {
         if (drives(project.routes, property) || drives(added, property) || !drivableProperty(project, target, property)) { continue; }
-        added.push_back({nextId(), modulator, target, property, Document::routeAmount(project, target, property), ModulationMode::add});
+        const auto source = std::find_if(project.modulators.begin(), project.modulators.end(), [&](const auto& item) { return item.id == modulator; });
+        if (source == project.modulators.end()) { continue; }
+        added.push_back({nextId(), modulator, target, property, Document::routeAmount(project, target, property, source->shape), ModulationMode::add});
     }
     return added;
 }

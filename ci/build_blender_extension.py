@@ -27,14 +27,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix="osci-blender-build-") as temporary:
         stage = Path(temporary) / "source"
         stage.mkdir()
-        for name in ("__init__.py", "blender_manifest.toml"):
+        for name in ("__init__.py", "scene.py", "blender_manifest.toml"):
             shutil.copyfile(source / name, stage / name)
         shutil.copyfile(root / "LICENSE", stage / "LICENSE")
         subprocess.run([args.blender, "--command", "extension", "validate", str(stage)], check=True)
         subprocess.run([args.blender, "--command", "extension", "build", "--source-dir", str(stage),
                         "--output-filepath", str(archive)], check=True)
         with zipfile.ZipFile(archive) as package:
-            assert set(package.namelist()) == {"__init__.py", "blender_manifest.toml", "LICENSE"}
+            assert set(package.namelist()) == {"__init__.py", "scene.py", "blender_manifest.toml", "LICENSE"}
             contents = {name: package.read(name) for name in package.namelist()}
         # Blender's builder uses source mtimes. Normalize the generated archive so
         # retrying publication of the same sources produces exactly the same hash.

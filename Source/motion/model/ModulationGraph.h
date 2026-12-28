@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PropertyTarget.h"
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <set>
@@ -28,12 +29,21 @@ bool hasPropertyCurve(const CompositionType& composition, Id target, const std::
     return findPropertyCurve(composition, target, property) != nullptr;
 }
 
+// Whether something besides its own keys moves a property: a modulator's
+// route, or a link to another property.
+template <typename CompositionType>
+bool isDriven(const CompositionType& composition, Id target, std::string_view property) {
+    const auto* curve = findPropertyCurve(composition, target, property);
+    if (curve != nullptr && curve->link.has_value()) { return true; }
+    return std::any_of(composition.routes.begin(), composition.routes.end(), [&](const auto& route) { return route.target == target && route.property == property; });
+}
+
 // Visual properties (Lua sliders included: their bakes follow them) can be
 // driven by routes and links; audio clip gain and pan use their curves only.
 template <typename CompositionType>
 bool drivableProperty(const CompositionType& composition, Id target, const std::string& property) {
     const auto found = findPropertyTarget(composition, target);
-    return found.has_value() && !found->isAudio && found->curve(property) != nullptr;
+    return found.has_value() && found->kind != TargetKind::audio && found->curve(property) != nullptr;
 }
 
 // The same rule for many references at once: every owner's properties by
@@ -109,6 +119,58 @@ void cloneDrivers(CompositionType& composition, const std::map<Id, Id>& owners, 
     });
 }
 
+// The audio tracks a Music modulator can listen to by themselves, by name, in
+// the timeline's order: the project's, then those inside its compositions.
+template <typename ProjectType>
+std::vector<std::pair<Id, std::string>> audioTracks(const ProjectType& project) {
+    std::vector<std::pair<Id, std::string>> found;
+    const auto collect = [&found](const auto& composition, const std::string& inside) {
+        for (const auto& track : composition.tracks) {
+            if (track.kind == TrackKind::audio && !track.clips.empty()) { found.emplace_back(track.id, inside + track.name); }
+        }
+    };
+    collect(project, "");
+    for (const auto& definition : project.definitions) {
+        if (definition != nullptr) { collect(*definition, definition->name.toStdString() + ": "); }
+    }
+    return found;
+}
+
+// Whether there's any sound to hear, inside its compositions too.
+template <typename ProjectType>
+bool hasSound(const ProjectType& project) { return !audioTracks(project).empty(); }
+
+// What a new modulator is called: `base`, with a number after it when others
+// have the name ("Orbit 2"), or from the first of them ("LFO 1") when `counted`.
+// `itself` is one already here that doesn't count.
+inline std::string numberedName(const Composition& composition, const std::string& base, bool counted, Id itself = 0) {
+    for (int number = 1;; ++number) {
+        const auto name = number == 1 && !counted ? base : base + " " + std::to_string(number);
+        if (std::none_of(composition.modulators.begin(), composition.modulators.end(), [&](const auto& item) { return item.id != itself && item.name == name; })) { return name; }
+    }
+}
+
+// A Music modulator whose track has gone listens to everything again. Over the
+// whole project: one inside a composition may listen to a track outside it.
+template <typename ProjectType>
+bool pruneListening(ProjectType& project) {
+    std::set<Id> tracks;
+    forEachComposition(project, [&tracks](const auto& composition) {
+        for (const auto& track : composition.tracks) {
+            if (track.kind == TrackKind::audio) { tracks.insert(track.id); }
+        }
+    });
+    const auto lost = [&tracks](const auto& modulator) { return modulator.shape.track != 0 && !tracks.contains(modulator.shape.track); };
+    bool any = false;
+    changeEachComposition(project, [&lost](const auto& composition) { return std::any_of(composition.modulators.begin(), composition.modulators.end(), lost); }, [&](auto& composition) {
+        any = true;
+        for (auto& modulator : composition.modulators) {
+            if (lost(modulator)) { modulator.shape.track = 0; }
+        }
+    });
+    return any;
+}
+
 // Hears of nothing pruneReferences drops.
 struct NoDrop {
     void operator()(const char*, const std::string&) const {}
@@ -143,6 +205,11 @@ void pruneReferences(CompositionType& composition, Dropped&& dropped = {}) {
         if (curve != nullptr) { curve->link.reset(); }
     }
     for (auto& camera : composition.cameras) {
+        // Of a scene whose group has gone, it is a camera like any other.
+        if (camera.scene != 0 && findGroup(composition, camera.scene) == nullptr) {
+            camera.scene = 0;
+            camera.sceneObject = {};
+        }
         if (camera.parent != 0 && findGroup(composition, camera.parent) == nullptr) {
             dropped("Camera carried by a group that's missing", camera.name);
             camera.parent = 0;
@@ -152,5 +219,42 @@ void pruneReferences(CompositionType& composition, Dropped&& dropped = {}) {
             camera.target = 0;
         }
     }
+    // Particles that came out of a clip that's gone come out by themselves, and
+    // those drawn as one are dots.
+    const auto gone = [&composition](Id id) { return id != 0 && !hasVisualClip(composition, id); };
+    const auto orphaned = [&gone](const auto& clip) { return gone(clip.particles.from) || gone(clip.particles.drawnAs); };
+    std::set<Id> orphans;
+    for (const auto& track : composition.tracks) {
+        for (const auto& clip : track.clips) {
+            if (orphaned(clip)) { orphans.insert(clip.id); }
+        }
+    }
+    if (orphans.empty()) { return; }
+    composition.tracks.changeEach([&](const auto& track) { return std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip) { return orphans.contains(clip.id); }); }, [&](auto& track) {
+        for (auto& clip : track.clips) {
+            if (gone(clip.particles.from)) {
+                dropped("Particles that came out of something that's missing", clip.name);
+                clip.particles.from = 0;
+            }
+            if (gone(clip.particles.drawnAs)) {
+                dropped("Particles drawn as something that's missing, made dots", clip.name);
+                clip.particles.drawnAs = 0;
+                clip.particles.look = particles::Look::dot;
+            }
+        }
+    });
+}
+
+// The Music modulators whose hits set off a clip's bursts of particles: those
+// on hits, or stepping at them, that drive how many there are.
+inline std::vector<const Modulator*> burstsSetOffBy(const Composition& composition, const Clip& clip) {
+    std::vector<const Modulator*> found;
+    if (clip.particles.way != particles::Way::burst) { return found; }
+    for (const auto& route : composition.routes) {
+        if (route.target != clip.id || route.property != "particles.many") { continue; }
+        const auto modulator = std::find_if(composition.modulators.begin(), composition.modulators.end(), [&route](const auto& item) { return item.id == route.modulator; });
+        if (modulator != composition.modulators.end() && modulator->shape.waveform == ModulationWaveform::soundtrack && modulator->shape.follows != MusicFollows::loudness) { found.push_back(&*modulator); }
+    }
+    return found;
 }
 }

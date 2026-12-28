@@ -1,11 +1,13 @@
 #include "Document.h"
 #include "Cancellation.h"
 #include "CompositionGraph.h"
+#include "EnumNames.h"
 #include "LuaClipBake.h"
 #include "ModulationGraph.h"
-#include "PropertySchema.h"
+#include "PropertyList.h"
 #include "../import/BakedSourceArchive.h"
 #include "../import/SourceDecoding.h"
+#include "../import/TimedTextFiles.h"
 #include "../live/TextureSource.h"
 #include <charconv>
 #include <iomanip>
@@ -68,6 +70,10 @@ void saveProperty(juce::XmlElement& item, const std::string& name, const Curve& 
         if (key.outgoingSlope != 0) { point->setAttribute("out", exactNumber(key.outgoingSlope)); }
         if (key.incomingInfluence != Keyframe::defaultInfluence) { point->setAttribute("inInfluence", exactNumber(key.incomingInfluence)); }
         if (key.outgoingInfluence != Keyframe::defaultInfluence) { point->setAttribute("outInfluence", exactNumber(key.outgoingInfluence)); }
+        const Keyframe usual;
+        if (key.wobble != usual.wobble) { point->setAttribute("wobble", exactNumber(key.wobble)); }
+        if (key.settle != usual.settle) { point->setAttribute("settle", exactNumber(key.settle)); }
+        if (key.height != usual.height) { point->setAttribute("height", exactNumber(key.height)); }
     }
 }
 
@@ -94,16 +100,18 @@ bool loadProperty(const juce::XmlElement& property, Curve& curve, LoadNotes& not
         }
         curve.link = std::move(link);
     }
+    const Keyframe usual;
     for (auto* point : property.getChildWithTagNameIterator("key")) {
         auto interpolation = point->getIntAttribute("interpolation");
-        if (interpolation < 0 || interpolation > 3) {
+        if (interpolation < 0 || interpolation >= static_cast<int>(interpolationCount)) {
             notes.note("Key easing this version doesn't have, made smooth", name);
             interpolation = static_cast<int>(Interpolation::smooth);
         }
         try {
             curve.setKey({ point->getDoubleAttribute("time"), point->getDoubleAttribute("value"),
                 static_cast<Interpolation>(interpolation), point->getDoubleAttribute("in"), point->getDoubleAttribute("out"),
-                point->getDoubleAttribute("inInfluence", Keyframe::defaultInfluence), point->getDoubleAttribute("outInfluence", Keyframe::defaultInfluence) });
+                point->getDoubleAttribute("inInfluence", Keyframe::defaultInfluence), point->getDoubleAttribute("outInfluence", Keyframe::defaultInfluence),
+                point->getDoubleAttribute("wobble", usual.wobble), point->getDoubleAttribute("settle", usual.settle), point->getDoubleAttribute("height", usual.height) });
         } catch (const std::invalid_argument&) {
             notes.note("Key that isn't valid", name);
         }
@@ -229,6 +237,18 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
         item->setAttribute("solo", group.solo);
         if (group.spatialPath) { item->setAttribute("spatialPath", true); }
         if (group.quaternionRotation) { item->setAttribute("quaternionRotation", true); }
+        if (group.scene) {
+            auto* scene = item->createNewChildElement("scene");
+            scene->setAttribute("file", juce::String(group.scene.file));
+            scene->setAttribute("start", exactNumber(group.scene.start));
+            scene->setAttribute("modified", juce::String(group.scene.modified));
+            scene->setAttribute("x", exactNumber(group.scene.frame.x));
+            scene->setAttribute("y", exactNumber(group.scene.frame.y));
+            scene->setAttribute("z", exactNumber(group.scene.frame.z));
+            scene->setAttribute("unit", exactNumber(group.scene.frame.unit));
+            scene->setAttribute("cuts", juce::String(group.scene.cuts));
+            for (const auto& name : group.scene.brought) { scene->createNewChildElement("brought")->setAttribute("name", juce::String(name)); }
+        }
         saveEffects(*item, group.effects);
         saveProperties(*item, group.properties);
     }
@@ -261,6 +281,23 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
             item->setAttribute("rate", exactNumber(clip.rate));
             if (clip.spatialPath) { item->setAttribute("spatialPath", true); }
             if (clip.quaternionRotation) { item->setAttribute("quaternionRotation", true); }
+            if (clip.blend.kind != ClipBlend {}.kind) { item->setAttribute("blend", blendKindNames[static_cast<std::size_t>(clip.blend.kind)]); }
+            if (clip.blend.pieces != ClipBlend {}.pieces) { item->setAttribute("blendPieces", clip.blend.pieces); }
+            for (const auto& [name, fade] : {std::pair("fadeIn", &clip.fadeIn), std::pair("fadeOut", &clip.fadeOut)}) {
+                if (!(fade->length > 0)) { continue; }
+                const juce::String of(name);
+                item->setAttribute(of, exactNumber(fade->length));
+                if (fade->how.kind != ClipFade {}.how.kind) { item->setAttribute(of + "Kind", blendKindNames[static_cast<std::size_t>(fade->how.kind)]); }
+                if (fade->how.pieces != ClipBlend {}.pieces) { item->setAttribute(of + "Pieces", fade->how.pieces); }
+            }
+            if (clip.particles != ParticleChoice {}) {
+                item->setAttribute("particles", particles::wayNames[static_cast<std::size_t>(clip.particles.way)]);
+                item->setAttribute("particleLook", particles::lookNames[static_cast<std::size_t>(clip.particles.look)]);
+                if (clip.particles.from != 0) { item->setAttribute("particlesFrom", juce::String(clip.particles.from)); }
+                if (clip.particles.drawnAs != 0) { item->setAttribute("particlesDrawnAs", juce::String(clip.particles.drawnAs)); }
+                item->setAttribute("particleSeed", clip.particles.seed);
+            }
+            if (clip.lines != LineChange::cut) { item->setAttribute("lines", lineChangeNames[static_cast<std::size_t>(clip.lines)]); }
             saveEffects(*item, clip.effects);
             saveProperties(*item, clip.properties);
             if (clip.luaBake != nullptr && clip.luaBake->archive.getSize() > 0) {
@@ -276,6 +313,11 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
         item->setAttribute("name", juce::String(camera.name));
         if (camera.target != 0) { item->setAttribute("target", juce::String(camera.target)); }
         if (camera.parent != 0) { item->setAttribute("parent", juce::String(camera.parent)); }
+        if (camera.scene != 0) {
+            item->setAttribute("scene", juce::String(camera.scene));
+            item->setAttribute("sceneObject", juce::String(camera.sceneObject.name));
+            item->setAttribute("sceneMotion", juce::String(camera.sceneObject.motion));
+        }
         saveProperties(*item, camera.properties);
     }
     for (const auto& marker : state.markers) {
@@ -301,6 +343,17 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
         item->setAttribute("tempoSync", modulator.shape.tempoSync);
         item->setAttribute("beatsPerCycle", exactNumber(modulator.shape.beatsPerCycle));
         item->setAttribute("seed", juce::String(static_cast<juce::int64>(modulator.shape.seed)));
+        if (modulator.shape.band != ModulationBand::all) { item->setAttribute("band", static_cast<int>(modulator.shape.band)); }
+        if (modulator.shape.follows != MusicFollows::loudness) { item->setAttribute("hits", true); }
+        if (modulator.shape.follows == MusicFollows::steps) { item->setAttribute("steps", true); }
+        if (modulator.shape.sensitivity != Modulation {}.sensitivity) { item->setAttribute("sensitivity", exactNumber(modulator.shape.sensitivity)); }
+        if (modulator.shape.fall != Modulation {}.fall) { item->setAttribute("fall", exactNumber(modulator.shape.fall)); }
+        if (modulator.shape.rise != Modulation {}.rise) { item->setAttribute("rise", exactNumber(modulator.shape.rise)); }
+        if (modulator.shape.hold != Modulation {}.hold) { item->setAttribute("hold", exactNumber(modulator.shape.hold)); }
+        if (modulator.shape.even) { item->setAttribute("even", true); }
+        if (modulator.shape.settle != Modulation {}.settle) { item->setAttribute("settle", exactNumber(modulator.shape.settle)); }
+        if (modulator.shape.asBefore) { item->setAttribute("asBefore", true); }
+        if (modulator.shape.track != 0) { item->setAttribute("track", juce::String(modulator.shape.track)); }
     }
     for (const auto& route : state.routes) {
         auto* item = xml.createNewChildElement("route");
@@ -310,6 +363,7 @@ juce::XmlElement saveCompositionContent(const Composition& state) {
         item->setAttribute("property", juce::String(route.property));
         item->setAttribute("amount", exactNumber(route.amount));
         item->setAttribute("mode", static_cast<int>(route.mode));
+        if (route.stops) { item->setAttribute("stops", true); }
     }
     return xml;
 }
@@ -368,8 +422,8 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         field = allowed ? value : otherwise;
         if (!allowed) { notes.note("Composition setting that isn't valid, reset", name); }
     };
-    const auto duration = xml.getDoubleAttribute("duration", 180);
-    setting(project.duration, duration, std::isfinite(duration) && duration > 0 && duration <= ClipTiming::longest, "duration", 180.0);
+    const auto duration = xml.getDoubleAttribute("duration", defaults.duration);
+    setting(project.duration, duration, std::isfinite(duration) && duration > 0 && duration <= ClipTiming::longest, "duration", defaults.duration);
     const auto fps = xml.getDoubleAttribute("fps", defaults.frameRate);
     setting(project.frameRate, fps, std::isfinite(fps) && fps >= 0.001 && fps <= 1000, "frame rate", defaults.frameRate);
     const auto bpm = xml.getDoubleAttribute("bpm", 120);
@@ -415,6 +469,11 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         group.height = Track::rowHeight(item->getIntAttribute("height", 0));
         group.spatialPath = item->getBoolAttribute("spatialPath", false);
         group.quaternionRotation = item->getBoolAttribute("quaternionRotation", false);
+        if (const auto* scene = item->getChildByName("scene")) {
+            SceneLink link {scene->getStringAttribute("file").toStdString(), {scene->getDoubleAttribute("x"), scene->getDoubleAttribute("y"), scene->getDoubleAttribute("z"), scene->getDoubleAttribute("unit")}, scene->getDoubleAttribute("start"), scene->getStringAttribute("modified").getLargeIntValue(), {}, scene->getStringAttribute("cuts").toStdString()};
+            for (const auto* brought : scene->getChildWithTagNameIterator("brought")) { link.brought.push_back(brought->getStringAttribute("name").toStdString()); }
+            if (link.frame.valid() && std::isfinite(link.start) && link.start >= 0) { group.scene = link; }
+        }
         loadEffects(*item, group.effects, identities, notes);
         loadKnownProperties(*item, group.properties, "Group", notes);
         if (group.parent == group.id) { group.parent = 0; }
@@ -473,6 +532,45 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
             clip.rate = item->getDoubleAttribute("rate", 1);
             clip.spatialPath = item->getBoolAttribute("spatialPath", false);
             clip.quaternionRotation = item->getBoolAttribute("quaternionRotation", false);
+            const auto readKind = [&](const juce::String& attribute, BlendKind& kind, const char* unknown) {
+                if (!item->hasAttribute(attribute)) { return; }
+                const auto named = enumNamed<BlendKind>(blendKindNames, item->getStringAttribute(attribute).toStdString());
+                if (!named.has_value()) { notes.note(unknown, clipName); }
+                kind = named.value_or(kind);
+            };
+            readKind("blend", clip.blend.kind, "Blend this version doesn't have, made a morph");
+            if (item->hasAttribute("particles")) {
+                const auto way = enumNamed<particles::Way>(particles::wayNames, item->getStringAttribute("particles").toStdString());
+                const auto look = enumNamed<particles::Look>(particles::lookNames, item->getStringAttribute("particleLook").toStdString());
+                if (!way.has_value()) { notes.note("Kind of particles this version doesn't have", clipName); }
+                if (!look.has_value()) { notes.note("Kind of particles this version doesn't have", clipName); }
+                clip.particles.way = way.value_or(particles::Way::burst);
+                clip.particles.look = look.value_or(particles::Look::dot);
+                clip.particles.from = static_cast<Id>(std::max<juce::int64>(0, item->getStringAttribute("particlesFrom").getLargeIntValue()));
+                clip.particles.drawnAs = static_cast<Id>(std::max<juce::int64>(0, item->getStringAttribute("particlesDrawnAs").getLargeIntValue()));
+                if ((clip.particles.look == particles::Look::clip) != (clip.particles.drawnAs != 0)) {
+                    clip.particles.look = particles::Look::dot;
+                    clip.particles.drawnAs = 0;
+                }
+                clip.particles.seed = item->getIntAttribute("particleSeed", 1);
+            }
+            if (item->hasAttribute("lines")) {
+                const auto change = enumNamed<LineChange>(lineChangeNames, item->getStringAttribute("lines").toStdString());
+                if (change.has_value()) {
+                    clip.lines = *change;
+                } else {
+                    notes.note("Way for lines to change this version doesn't have, made a cut", clipName);
+                }
+            }
+            for (const auto& [name, fade] : {std::pair("fadeIn", &clip.fadeIn), std::pair("fadeOut", &clip.fadeOut)}) {
+                const juce::String of(name);
+                if (!item->hasAttribute(of)) { continue; }
+                const auto length = item->getDoubleAttribute(of);
+                fade->length = std::isfinite(length) ? std::max(0.0, length) : 0.0;
+                fade->how.pieces = std::clamp(item->getIntAttribute(of + "Pieces", ClipBlend {}.pieces), 1, ClipBlend::mostPieces);
+                readKind(of + "Kind", fade->how.kind, "Way to come in or go out this version doesn't have, made a fade");
+            }
+            clip.blend.pieces = std::clamp(item->getIntAttribute("blendPieces", ClipBlend {}.pieces), 1, ClipBlend::mostPieces);
             const auto found = findAsset(assets, clip.asset);
             if (clip.composition != 0) {
                 if (clip.asset != 0 || !compositionIds.contains(clip.composition) || track.kind != TrackKind::visual) {
@@ -491,16 +589,10 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
             }
             // Every clip property is one its owner knows, once, inside its
             // declared range; the rest are left out or brought inside.
-            const auto specs = track.kind == TrackKind::audio ? std::span<const PropertySpec>(audioPropertySpecs) : objectPropertySpecs;
-            const bool luaClip = clip.composition == 0 && found != nullptr && found->extension.equalsIgnoreCase(".lua");
-            const bool fractalClip = clip.composition == 0 && found != nullptr && isFractal(found->extension);
-            const auto* generator = clip.composition == 0 && found != nullptr ? generatorOf(*found) : nullptr;
+            const auto* source = clip.composition == 0 ? found.get() : nullptr;
             for (auto* property : item->getChildWithTagNameIterator("property")) {
                 const auto name = property->getStringAttribute("name").toStdString();
-                auto* spec = findPropertySpec(specs, name);
-                if (spec == nullptr && luaClip) { spec = findPropertySpec(luaSliderSpecs, name); }
-                if (spec == nullptr && fractalClip) { spec = findPropertySpec(fractalPropertySpecs, name); }
-                if (spec == nullptr && generator != nullptr) { spec = findPropertySpec(generator->parameters, name); }
+                const auto* spec = clipPropertySpec(track.kind, source, name);
                 if (spec == nullptr) {
                     notes.note("Clip property this version doesn't have", name.empty() ? juce::String("(unnamed)") : juce::String(name));
                     continue;
@@ -527,7 +619,7 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
                 auto bake = std::make_shared<LuaClipBake>();
                 bake->key = luaBake->getStringAttribute("key").toStdString();
                 const auto encoded = luaBake->getAllSubText();
-                if (luaClip && !bake->key.empty() && readBase64(encoded, bake->archive, BakedSourceArchive::maximumCompressedBytes) && bake->archive.getSize() > 0) {
+                if (source != nullptr && source->extension.equalsIgnoreCase(".lua") && !bake->key.empty() && readBase64(encoded, bake->archive, BakedSourceArchive::maximumCompressedBytes) && bake->archive.getSize() > 0) {
                     const auto frames = BakedSourceArchive::decode(bake->archive);
                     // Checked against the clip's sliders once routes and links load.
                     if (frames) {
@@ -552,7 +644,7 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
                 notes.note("Clip timed past 24 hours or over 1000 times as fast", clipName);
                 continue;
             }
-            if (!track.insert(std::move(clip), project.tempo())) {
+            if (!track.insertBlending(std::move(clip), project.tempo())) {
                 notes.note("Clip that overlaps another on its track, or has no length", clipName);
             }
         }
@@ -569,6 +661,8 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         camera.id = *identity;
         camera.target = readId(*item, "target").value_or(0);
         camera.parent = readId(*item, "parent").value_or(0);
+        camera.scene = readId(*item, "scene").value_or(0);
+        if (camera.scene != 0) { camera.sceneObject = {item->getStringAttribute("sceneObject").toStdString(), item->getStringAttribute("sceneMotion").toStdString()}; }
         loadKnownProperties(*item, camera.properties, "Camera", notes);
         if (!camera.valid()) {
             notes.note("Camera transform or field of view that isn't valid, reset", juce::String(camera.name));
@@ -579,7 +673,8 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
     for (auto* item : xml.getChildWithTagNameIterator("marker")) {
         const auto id = claimId(*item, identities);
         Marker marker {id.value_or(0), item->getDoubleAttribute("time", -1), item->getStringAttribute("name")};
-        if (!id.has_value() || !marker.valid(project.duration)) {
+        // One past the end stays: the composition was made shorter after it.
+        if (!id.has_value() || !marker.valid(ClipTiming::longest)) {
             notes.note("Marker that isn't valid", marker.name);
             continue;
         }
@@ -631,6 +726,16 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         modulator.shape.tempoSync = tempoSync == 1;
         modulator.shape.beatsPerCycle = item->getDoubleAttribute("beatsPerCycle", 1);
         modulator.shape.seed = static_cast<std::uint32_t>(std::clamp<juce::int64>(seed, 0, std::numeric_limits<std::uint32_t>::max()));
+        modulator.shape.band = static_cast<ModulationBand>(item->getIntAttribute("band", 0));
+        modulator.shape.follows = item->getBoolAttribute("steps", false) ? MusicFollows::steps : item->getBoolAttribute("hits", false) ? MusicFollows::hits : MusicFollows::loudness;
+        modulator.shape.sensitivity = std::clamp(item->getDoubleAttribute("sensitivity", Modulation {}.sensitivity), 0.0, 100.0);
+        modulator.shape.fall = std::clamp(item->getDoubleAttribute("fall", Modulation {}.fall), .02, 10.0);
+        modulator.shape.rise = std::clamp(item->getDoubleAttribute("rise", Modulation {}.rise), 0.0, 5.0);
+        modulator.shape.hold = std::clamp(item->getDoubleAttribute("hold", Modulation {}.hold), 0.0, 5.0);
+        modulator.shape.even = item->getBoolAttribute("even");
+        modulator.shape.settle = std::clamp(item->getDoubleAttribute("settle", Modulation {}.settle), 0.0, 5.0);
+        modulator.shape.track = readId(*item, "track").value_or(0);
+        modulator.shape.asBefore = item->getBoolAttribute("asBefore");
         if (!identity.has_value() || tempoSync < 0 || tempoSync > 1 || !modulator.valid()) {
             notes.note("Modulator that isn't valid", juce::String(modulator.name));
             continue;
@@ -647,6 +752,7 @@ juce::Result loadCompositionContent(const juce::XmlElement& xml, CompositionType
         route.amount = item->getDoubleAttribute("amount", 1);
         const auto mode = item->getIntAttribute("mode", -1);
         route.mode = static_cast<ModulationMode>(mode);
+        route.stops = item->getBoolAttribute("stops");
         if (!identity.has_value() || mode < 0 || mode > 1 || !route.valid()) {
             notes.note("Modulation that isn't valid", juce::String(route.property));
             continue;
@@ -680,6 +786,7 @@ juce::XmlElement Document::save(const Project& project) {
     xml.setAttribute("scopeTravel", exactNumber(project.scope.travelMicrosPerUnit));
     xml.setAttribute("scopeSettle", exactNumber(project.scope.settleMicros));
     if (project.scope.xyOnly) { xml.setAttribute("scopeXYOnly", true); }
+    if (project.scope.freshOrder) { xml.setAttribute("freshOrder", true); }
     xml.setAttribute("sampleRate", exactNumber(project.sampleRate));
     if (project.description.isNotEmpty()) { xml.setAttribute("description", project.description); }
     auto* exporting = xml.createNewChildElement("export");
@@ -688,6 +795,7 @@ juce::XmlElement Document::save(const Project& project) {
     exporting->setAttribute("codec", project.exportSettings.codec);
     exporting->setAttribute("crf", project.exportSettings.crf);
     exporting->setAttribute("soundtrack", project.exportSettings.soundtrack);
+    if (project.exportSettings.transparent) { exporting->setAttribute("transparent", true); }
     auto* beam = xml.createNewChildElement("scopeBeam");
     saveProperties(*beam, project.beam.properties);
     for (const auto& asset : project.assets) {
@@ -703,6 +811,12 @@ juce::XmlElement Document::save(const Project& project) {
         }
         if (asset->extension.equalsIgnoreCase(".lsystem")) { item->setAttribute("fractalDepth", asset->fractalDepth); }
         if (asset->originalSize) { item->setAttribute("originalSize", true); }
+        if (!asset->sceneObject.name.empty()) {
+            item->setAttribute("sceneObject", juce::String(asset->sceneObject.name));
+            item->setAttribute("sceneMotion", juce::String(asset->sceneObject.motion));
+            item->setAttribute("sceneStart", exactNumber(asset->sceneObject.start));
+            item->setAttribute("sceneDuration", exactNumber(asset->sceneObject.duration));
+        }
         if (asset->extension.equalsIgnoreCase(".lua")) {
             item->createNewChildElement("source")->addTextElement(asset->data.toBase64Encoding());
             auto* bake = item->createNewChildElement("bake");
@@ -717,27 +831,38 @@ juce::XmlElement Document::save(const Project& project) {
             if (osci::files::isImage(asset->extension) || texture::isSource(asset->extension)) {
                 auto* raster = item->createNewChildElement("raster");
                 const auto mode = asset->rasterSettings.mode;
-                raster->setAttribute("mode", mode == RasterSettings::Mode::contours ? "contours" : mode == RasterSettings::Mode::scanlines ? "scanlines" : "hilbert");
+                raster->setAttribute("mode", RasterSettings::modeNames[static_cast<std::size_t>(mode)]);
+                if (mode == RasterSettings::Mode::sketch) { raster->setAttribute("lines", exactNumber(asset->rasterSettings.lines)); }
                 raster->setAttribute("shading", asset->rasterSettings.shading == RasterSettings::Shading::colour ? "colour" : "density");
                 raster->setAttribute("threshold", exactNumber(asset->rasterSettings.threshold));
                 raster->setAttribute("invert", asset->rasterSettings.invert);
+                if (asset->rasterSettings.smooth) { raster->setAttribute("smooth", true); }
                 raster->setAttribute("resolution", asset->rasterSettings.resolution);
                 if (osci::files::isVideo(asset->extension)) { raster->setAttribute("frameRate", exactNumber(asset->rasterSettings.videoFrameRate)); }
                 raster->setAttribute("pointsPerFrame", static_cast<int>(asset->rasterSettings.pointsPerFrame));
             }
-            if (asset->extension.equalsIgnoreCase(".txt")) {
+            if (asset->extension.equalsIgnoreCase(".txt") || asset->extension.equalsIgnoreCase(timedtext::extension)) {
                 auto* text = item->createNewChildElement("typography");
                 text->setAttribute("family", asset->textSettings.family);
                 text->setAttribute("style", asset->textSettings.style);
                 text->setAttribute("alignment", asset->textSettings.alignment);
                 text->setAttribute("lineSpacing", exactNumber(asset->textSettings.lineSpacing));
                 text->setAttribute("tracking", exactNumber(asset->textSettings.tracking));
+                if (asset->textSettings.wrap > 0) { text->setAttribute("wrap", asset->textSettings.wrap); }
                 if (asset->textSettings.animated()) {
                     text->setAttribute("animation", static_cast<int>(asset->textSettings.animation));
                     text->setAttribute("characterDelay", exactNumber(asset->textSettings.characterDelay));
                     text->setAttribute("characterDuration", exactNumber(asset->textSettings.characterDuration));
                     text->setAttribute("hold", exactNumber(asset->textSettings.hold));
                     text->setAttribute("amount", exactNumber(asset->textSettings.amount));
+                }
+                for (const auto& part : asset->textSettings.parts) {
+                    auto* words = text->createNewChildElement("words");
+                    words->setAttribute("start", part.start);
+                    words->setAttribute("length", part.length);
+                    if (part.look.family.has_value()) { words->setAttribute("family", *part.look.family); }
+                    if (part.look.style.has_value()) { words->setAttribute("style", *part.look.style); }
+                    if (part.look.size != 1) { words->setAttribute("size", exactNumber(part.look.size)); }
                 }
             }
             // Keep mixed-content payloads last. JUCE's single-line binary XML
@@ -749,7 +874,7 @@ juce::XmlElement Document::save(const Project& project) {
                 if (!asset->isLinked()) { item->createNewChildElement("source")->addTextElement(asset->data.toBase64Encoding()); }
                 auto* cache = item->createNewChildElement("video-cache");
                 cache->setAttribute("key", asset->bakeKey);
-                cache->addTextElement(asset->bakedData.toBase64Encoding());
+                if (asset->bakedData.getSize() > 0) { cache->addTextElement(asset->bakedData.toBase64Encoding()); }
             } else if (!asset->isLinked()) {
                 item->addTextElement(asset->data.toBase64Encoding());
             }
@@ -783,6 +908,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
     project.scope.travelMicrosPerUnit = xml.getDoubleAttribute("scopeTravel", defaults.travelMicrosPerUnit);
     project.scope.settleMicros = xml.getDoubleAttribute("scopeSettle", defaults.settleMicros);
     project.scope.xyOnly = xml.getBoolAttribute("scopeXYOnly", defaults.xyOnly);
+    project.scope.freshOrder = xml.getBoolAttribute("freshOrder");
     if (!project.scope.valid()) {
         notes.note("Scope timing that isn't valid, reset");
         project.scope = defaults;
@@ -801,6 +927,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
         settings.codec = exporting->getIntAttribute("codec", settings.codec);
         settings.crf = exporting->getIntAttribute("crf", settings.crf);
         settings.soundtrack = exporting->getBoolAttribute("soundtrack", settings.soundtrack);
+        settings.transparent = exporting->getBoolAttribute("transparent", settings.transparent);
         // A size the renderer can't draw is moved to the nearest it can.
         const auto drawn = VisualiserGeometry::sanitiseRenderSize(settings.width, settings.height);
         if (drawn.width != settings.width || drawn.height != settings.height) {
@@ -864,7 +991,8 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
         if (asset->name.isEmpty()) { asset->name = "Untitled" + asset->extension; }
         if (asset->extension.equalsIgnoreCase(".lsystem")) { asset->fractalDepth = item->getIntAttribute("fractalDepth", -1); }
         asset->originalSize = asset->extension.equalsIgnoreCase(".obj") && item->getBoolAttribute("originalSize", false);
-        if (asset->extension.equalsIgnoreCase(".txt")) {
+        asset->sceneObject = {item->getStringAttribute("sceneObject").toStdString(), item->getStringAttribute("sceneMotion").toStdString(), item->getDoubleAttribute("sceneStart"), item->getDoubleAttribute("sceneDuration")};
+        if (asset->extension.equalsIgnoreCase(".txt") || asset->extension.equalsIgnoreCase(timedtext::extension)) {
             const auto* text = item->getChildByName("typography");
             if (text != nullptr) {
                 asset->textSettings.family = text->getStringAttribute("family");
@@ -872,12 +1000,28 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
                 asset->textSettings.alignment = text->getIntAttribute("alignment", -1);
                 asset->textSettings.lineSpacing = text->getDoubleAttribute("lineSpacing", -1);
                 asset->textSettings.tracking = text->getDoubleAttribute("tracking", -1);
+                asset->textSettings.wrap = text->getIntAttribute("wrap", 0);
                 const TextSettings defaults;
                 asset->textSettings.animation = static_cast<TextSettings::Animation>(text->getIntAttribute("animation", 0));
                 asset->textSettings.characterDelay = text->getDoubleAttribute("characterDelay", defaults.characterDelay);
                 asset->textSettings.characterDuration = text->getDoubleAttribute("characterDuration", defaults.characterDuration);
                 asset->textSettings.hold = text->getDoubleAttribute("hold", defaults.hold);
                 asset->textSettings.amount = text->getDoubleAttribute("amount", defaults.amount);
+                StyledParts parts;
+                for (const auto* words : text->getChildWithTagNameIterator("words")) {
+                    StyledPart part {words->getIntAttribute("start", -1), words->getIntAttribute("length"), {}};
+                    if (words->hasAttribute("family")) { part.look.family = words->getStringAttribute("family"); }
+                    if (words->hasAttribute("style")) { part.look.style = words->getIntAttribute("style", -1); }
+                    part.look.size = words->getDoubleAttribute("size", 1);
+                    // One that can't be used is left plain.
+                    if (styled::valid({part})) { parts.push_back(std::move(part)); }
+                }
+                parts = styled::tidied(std::move(parts));
+                if (styled::valid(parts)) { asset->textSettings.parts = std::move(parts); }
+                if (asset->textSettings.validate().isNotEmpty()) {
+                    notes.note("Text whose settings aren't valid, given the usual ones", asset->name);
+                    asset->textSettings = {};
+                }
             }
         }
         const bool luaSource = asset->extension.equalsIgnoreCase(".lua");
@@ -898,13 +1042,16 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
             const RasterSettings rasterDefaults;
             if (raster == nullptr) { notes.note("Image whose settings are missing, given the defaults", asset->name); }
             const auto mode = raster != nullptr ? raster->getStringAttribute("mode") : juce::String("contours");
-            if (mode != "contours" && mode != "scanlines" && mode != "hilbert") { notes.note("Image trace this version doesn't have, made outlines", asset->name); }
-            asset->rasterSettings.mode = mode == "scanlines" ? RasterSettings::Mode::scanlines : mode == "hilbert" ? RasterSettings::Mode::hilbert : RasterSettings::Mode::contours;
+            const auto known = enumNamed<RasterSettings::Mode>(RasterSettings::modeNames, mode.toStdString());
+            if (!known.has_value()) { notes.note("Image trace this version doesn't have, made outlines", asset->name); }
+            asset->rasterSettings.mode = known.value_or(RasterSettings::Mode::contours);
             const auto shading = raster != nullptr ? raster->getStringAttribute("shading", "density") : juce::String("density");
             asset->rasterSettings.shading = shading == "colour" ? RasterSettings::Shading::colour : RasterSettings::Shading::density;
             if (raster != nullptr) {
                 asset->rasterSettings.threshold = raster->getDoubleAttribute("threshold", rasterDefaults.threshold);
+                asset->rasterSettings.lines = raster->getDoubleAttribute("lines", rasterDefaults.lines);
                 asset->rasterSettings.invert = raster->getBoolAttribute("invert");
+                asset->rasterSettings.smooth = raster->getBoolAttribute("smooth");
                 asset->rasterSettings.resolution = raster->getIntAttribute("resolution", rasterDefaults.resolution);
                 if (videoSource) { asset->rasterSettings.videoFrameRate = raster->getDoubleAttribute("frameRate", 0); }
                 const auto points = raster->getIntAttribute("pointsPerFrame", 0);
@@ -913,11 +1060,12 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
         }
         if (videoSource) {
             const auto* cache = item->getChildByName("video-cache");
-            if (cache == nullptr || !readBase64(cache->getAllSubText(), asset->bakedData, BakedSourceArchive::maximumCompressedBytes) || asset->bakedData.getSize() == 0) {
-                leaveOut("Video whose prepared frames are missing (import it again)");
-                continue;
-            }
-            asset->bakeKey = cache->getStringAttribute("key");
+            // None for one played from disk: made again from the video.
+            const auto streamed = cache != nullptr && cache->getStringAttribute("key").isNotEmpty() && cache->getAllSubText().isEmpty();
+            const auto held = streamed || (cache != nullptr && readBase64(cache->getAllSubText(), asset->bakedData, BakedSourceArchive::maximumCompressedBytes) && asset->bakedData.getSize() > 0);
+            // Without them (damaged, or never made as its file had gone), it
+            // is made again from the video once that's there.
+            if (held) { asset->bakeKey = cache->getStringAttribute("key"); } else { asset->bakedData.reset(); }
         }
         if (luaSource) {
             auto* bake = item->getChildByName("bake");
@@ -937,9 +1085,10 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
         }
         const auto result = decodeAsset(*asset, cancel);
         if (cancelled(cancel)) { return juce::Result::fail("Project loading cancelled."); }
+        // Another computer may be able to: it lacks FFmpeg, or a font.
         if (result.failed()) {
-            notes.note("Source that couldn't be prepared", asset->name + " (" + result.getErrorMessage().trimCharactersAtEnd(".") + ")");
-            continue;
+            keepUnprepared(*asset, result.getErrorMessage());
+            notes.note("Kept, but can't be drawn on this computer yet", asset->name + " (" + result.getErrorMessage().trimCharactersAtEnd(".") + ")");
         }
         if (asset->missing) {
             const auto what = asset->audio != nullptr ? "silent" : asset->bakedData.getSize() > 0 && asset->source != nullptr && asset->source->pointFrames() != nullptr ? "drawn from the frames the project keeps" : "drawing nothing";
@@ -970,6 +1119,7 @@ juce::Result Document::prepareLoad(const juce::XmlElement& xml, Project& output,
     const auto graph = validateCompositionGraph(project);
     if (!graph) { return juce::Result::fail(graph.error); }
     if (cancelled(cancel)) { return juce::Result::fail("Project loading cancelled."); }
+    if (pruneListening(project)) { notes.note("Music modulator listening to a track that's missing, made all the music"); }
     // New identities count up from the highest, so they never reach the Scope's.
     if (highestProjectIdentity(project) > Document::highestLoadedId) { return juce::Result::fail("A project identity is out of range."); }
     output = std::move(project);

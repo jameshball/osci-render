@@ -3,6 +3,7 @@
 #include "PropertyTarget.h"
 #include "PropertySpecs.h"
 #include "Generators.h"
+#include "KeyEdit.h"
 #include <optional>
 #include <span>
 #include <string_view>
@@ -10,9 +11,12 @@
 namespace motion {
 template <typename Map>
 std::span<const PropertySpec> propertySpecs(const BasicPropertyTarget<Map>& target) {
-    if (target.beam) { return beamPropertySpecs; }
-    if (target.camera) { return cameraPropertySpecs; }
-    if (target.isAudio) { return audioPropertySpecs; }
+    switch (target.kind) {
+        case TargetKind::scope: return beamPropertySpecs;
+        case TargetKind::camera: return cameraPropertySpecs;
+        case TargetKind::audio: return audioPropertySpecs;
+        case TargetKind::clip: case TargetKind::group: case TargetKind::effect: return objectInspectorSpecs;
+    }
     return objectInspectorSpecs;
 }
 
@@ -27,6 +31,8 @@ inline bool hasProperty(const GeneratorDefinition* generator, std::string_view i
     const auto onSurface = id == "reflects" || id == "solid" || isLinesProperty(id);
     if (onSurface && !surface) { return false; }
     if (category == GeneratorCategory::curve) { return !onSurface; }
+    // Each is thrown from the clip's place, turned its way: it has no other middle.
+    if (category == GeneratorCategory::particles) { return !onSurface && !id.starts_with("anchor."); }
     if (category != GeneratorCategory::light) { return true; }
     if (onSurface || id == "beam" || id == "lit" || id.starts_with("scale.") || id.starts_with("anchor.")) { return false; }
     const auto kind = generator->kind;
@@ -42,10 +48,16 @@ inline const PropertySpec* findPropertySpec(std::span<const PropertySpec> specs,
     return nullptr;
 }
 
+// Whether a clip stores a property only once it is edited, rather than from
+// the start: a script's slider, an L-system's depth, lyrics' times.
+inline bool storedOnceEdited(std::string_view id) {
+    return findPropertySpec(luaSliderSpecs, id) != nullptr || findPropertySpec(fractalPropertySpecs, id) != nullptr || findPropertySpec(lyricPropertySpecs, id) != nullptr;
+}
+
 // Effects declare their own parameter ranges in the catalogue.
 inline PropertySpec effectPropertySpec(const EffectParameterDefinition& parameter) {
     const auto span = parameter.max - parameter.min;
-    return {parameter.id, parameter.name, "Effect", "", parameter.min, parameter.max, parameter.defaultValue, span / 200.0, parameter.decimals >= 0 ? parameter.decimals : span >= 10 ? 1 : 2, parameter.unit};
+    return {parameter.id, parameter.name, "Effect", "", parameter.min, parameter.max, parameter.defaultValue, span / 200.0, parameter.decimals >= 0 ? parameter.decimals : span >= 10 ? 1 : 2, parameter.unit, parameter.turn};
 }
 
 // The asset a clip draws: null when the clip, or its asset, is missing, or
@@ -115,9 +127,17 @@ std::optional<PropertySpec> specFor(const ProjectType& project, Id target, std::
     const auto found = findPropertyTarget(project, target);
     const auto* spec = found.has_value() ? findPropertySpec(propertySpecs(*found), property) : nullptr;
     if (spec == nullptr) { spec = findPropertySpec(luaSliderSpecs, property); }
-    if (spec == nullptr) { spec = findPropertySpec(fractalPropertySpecs, property); }
     if (spec == nullptr) { spec = generatorSpec(project, target, property); }
-    return spec != nullptr ? std::optional<PropertySpec>(*spec) : std::nullopt;
+    if (spec != nullptr) { return *spec; }
+    spec = findPropertySpec(lyricPropertySpecs, property);
+    if (spec != nullptr) { return *spec; }
+    // An L-system's depth defaults to the one its source was imported at.
+    spec = findPropertySpec(fractalPropertySpecs, property);
+    if (spec == nullptr) { return std::nullopt; }
+    auto depth = *spec;
+    const auto asset = clipAsset(project, target);
+    if (asset != nullptr) { depth.defaultValue = asset->fractalDepth; }
+    return depth;
 }
 
 // A property's curve, made at its default when the project never stored it
@@ -127,11 +147,34 @@ Curve* ensurePropertyCurve(ProjectType& project, Id id, std::string_view propert
     auto target = findPropertyTarget(project, id);
     if (!target.has_value() || target->properties == nullptr) { return nullptr; }
     auto* curve = target->curve(property);
-    if (curve != nullptr || target->isEffect) { return curve; }
+    if (curve != nullptr || target->kind == TargetKind::effect) { return curve; }
     auto* spec = findPropertySpec(propertySpecs(*target), property);
     if (spec == nullptr) { spec = generatorSpec(project, id, property); }
     if (spec == nullptr) { return nullptr; }
     return &target->properties->emplace(std::string(property), Curve(spec->defaultValue)).first->second;
+}
+
+// A property's curve to edit, made at its default when the project never
+// stored it: those a clip only stores once edited too.
+template <typename ProjectType>
+Curve* editableCurve(ProjectType& project, Id id, std::string_view property) {
+    auto* curve = ensurePropertyCurve(project, id, property);
+    if (curve != nullptr || !storedOnceEdited(property)) { return curve; }
+    auto target = findPropertyTarget(project, id);
+    const auto spec = specFor(project, id, property);
+    if (!target.has_value() || target->properties == nullptr || !spec.has_value()) { return nullptr; }
+    return &target->properties->emplace(std::string(property), Curve(spec->defaultValue)).first->second;
+}
+
+// Gives a property's key the interpolation chosen, as far as it is for that
+// property (see keyedit::interpolationFor); false when nothing changed.
+template <typename ProjectType>
+bool setKeyInterpolation(ProjectType& project, Id id, std::string_view property, double time, Interpolation choice) {
+    const auto next = keyedit::interpolationFor(property, choice);
+    auto* curve = next.has_value() ? findPropertyCurve(project, id, property) : nullptr;
+    if (curve == nullptr) { return false; }
+    const auto spec = specFor(project, id, property);
+    return keyedit::setInterpolation(*curve, time, *next, spec.has_value() && spec->decimals == 0 && spec->unit.empty());
 }
 
 // A property's name as shown.
@@ -145,7 +188,7 @@ juce::String propertyLabel(const ProjectType& project, Id target, std::string_vi
 template <typename ProjectType>
 juce::String describeProperty(const ProjectType& project, Id target, std::string_view property) {
     const auto found = findPropertyTarget(project, target);
-    const auto owner = found.has_value() ? juce::String(found->name.data(), found->name.size()) : juce::String("Missing");
+    const auto owner = found.has_value() ? juce::String::fromUTF8(found->name.data(), static_cast<int>(found->name.size())) : juce::String("Missing");
     return owner + juce::String::fromUTF8(separator.data(), static_cast<int>(separator.size())) + propertyLabel(project, target, property);
 }
 

@@ -1,0 +1,114 @@
+{
+ "name": "Music ring",
+ "description": "Bars stand as tall as each part of the song is loud, bent into a ring round a gem that jumps and turns at each kick. Drop in your own song and it plays that. Song: Overcome, by James H Ball.",
+ "picture": 11.25,
+ "duration": 25.6,
+ "fps": 60,
+ "bpm": 150,
+ "timeDisplay": "beats",
+ "beam": {
+  "intensity": 14,
+  "persistence": 0.3,
+  "afterglow": 0.4,
+  "glow": 0.3,
+  "lineSaturation": 1.5
+ },
+ "objects": [
+  {
+   "name": "Overcome",
+   "file": "Overcome.ogg"
+  },
+  {
+   "name": "Bars",
+   "generator": "bars",
+   "properties": {
+    "generator.bars": 24,
+    "generator.rows": 1,
+    "generator.bend": 360,
+    "generator.width": 7,
+    "generator.height": 1.5,
+    "generator.depth": 0.14,
+    "generator.gap": 30,
+    "position.y": 0.27,
+    "slices": 0,
+    "colour.hue": 190,
+    "colour.saturation": 60,
+    "rotation.x": 0,
+    "rotation.y": 0
+   },
+   "group": "Ring"
+  },
+  {
+   "name": "Gem",
+   "generator": "sphere",
+   "properties": {
+    "position.y": 0.37,
+    "rotation.x": 0,
+    "rotation.y": 0,
+    "generator.radius": 0.4,
+    "generator.segments": 4,
+    "generator.rings": 2,
+    "colour.hue": 45,
+    "colour.saturation": 70,
+    "beam": 4
+   },
+   "group": "Ring"
+  }
+ ],
+ "camera": {
+  "lookAt": "Ring",
+  "properties": {
+   "position.y": 2.6,
+   "position.z": 5.4
+  }
+ },
+ "modulators": [
+  {
+   "name": "Kick",
+   "waveform": "soundtrack",
+   "band": "bass",
+   "hits": true,
+   "fall": 0.4,
+   "routes": [
+    {
+     "to": "Gem",
+     "property": "position.y",
+     "amount": 0.6
+    }
+   ]
+  },
+  {
+   "name": "Turn at each kick",
+   "waveform": "soundtrack",
+   "band": "bass",
+   "steps": true,
+   "routes": [
+    {
+     "to": "Gem",
+     "property": "rotation.y",
+     "amount": 45
+    }
+   ]
+  },
+  {
+   "name": "Round we go",
+   "waveform": "saw",
+   "beats": 64,
+   "routes": [
+    {
+     "to": "camera",
+     "property": "orbit",
+     "amount": 180
+    }
+   ]
+  }
+ ],
+ "groups": [
+  {
+   "name": "Ring",
+   "properties": {
+    "position.y": -0.27
+   }
+  }
+ ]
+}

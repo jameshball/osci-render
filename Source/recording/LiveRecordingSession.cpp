@@ -16,8 +16,10 @@ public:
         return process.write(frame.data(), frame.size(), VideoEncodingConstants::frameWriteTimeoutMs) != 0;
     }
 
-    bool finish() override {
-        return process.close();
+    bool finish(const std::function<bool()>& shouldAbort) override {
+        // FFmpeg still has to drain its encoder and write the file's index after the
+        // pipe closes. Slow presets can take minutes, and killing it loses the take.
+        return process.close(-1, shouldAbort);
     }
 
 private:
@@ -115,11 +117,12 @@ LiveRecordingSession::LiveRecordingSession(std::unique_ptr<VideoRecordingBackend
       writerThread(std::make_unique<WriterThread>(*this)) {}
 
 LiveRecordingSession::~LiveRecordingSession() {
-    finish();
+    // Nothing can save a take once its session is gone, so don't wait for FFmpeg.
+    finish([] { return true; });
 }
 
 LiveRecordingResult LiveRecordingSession::start(const LiveRecordingConfiguration& configuration) {
-    finish();
+    finish([] { return true; });
     reset();
 
     if (!configuration.captureVideo && !configuration.captureAudio) {
@@ -154,7 +157,7 @@ LiveRecordingResult LiveRecordingSession::start(const LiveRecordingConfiguration
     if (configuration.captureAudio) {
         artifacts.audio = std::make_unique<juce::TemporaryFile>(".wav");
         if (!audioBackend->start(artifacts.audio->getFile(), configuration.sampleRate)) {
-            finish();
+            finish([] { return true; });
             return { false, "Failed to start the audio recorder." };
         }
         recordingAudio = true;
@@ -203,19 +206,23 @@ void LiveRecordingSession::writeAudioBlock(const juce::AudioBuffer<float>& buffe
     }
 }
 
-LiveRecordingArtifacts LiveRecordingSession::finish() {
+void LiveRecordingSession::stopCapture() {
     recordingVideo.store(false, std::memory_order_release);
     recordingAudio.store(false, std::memory_order_release);
     videoFrameConsumed.signal();
     while (videoFrameAcquired.load(std::memory_order_acquire)) {
         videoCaptureFinished.wait(100);
     }
+}
+
+LiveRecordingArtifacts LiveRecordingSession::finish(const std::function<bool()>& shouldAbort) {
+    stopCapture();
     if (writerThread->isThreadRunning()) {
         writerThread->signalThreadShouldExit();
         videoFrameReady.signal();
         writerThread->waitForThreadToExit(-1);
     }
-    if (!videoBackend->finish()) {
+    if (!videoBackend->finish(shouldAbort)) {
         fail("FFmpeg could not finish writing the video file.");
     }
     audioBackend->finish();

@@ -78,7 +78,10 @@ public:
         // The same fill focused or not: the edge says which.
         g.setColour(osci::Colours::surfaceRaised());
         g.fillRoundedRectangle(bounds, style::radiusControl);
-        auto edge = focused ? style::accent().withAlpha(.8f) : (isMouseOver(true) ? osci::Colours::textMuted().withAlpha(.35f) : style::hairline());
+        // The edge eases between rest, hover and focus.
+        const auto hover = osci::HoverFade::amount(*this, isMouseOver(true), 0);
+        const auto focus = osci::HoverFade::amount(*this, focused, 1);
+        auto edge = style::hairline().interpolatedWith(osci::Colours::textMuted().withAlpha(.35f), hover).interpolatedWith(style::accent().withAlpha(.8f), focus);
         if (pulseStart > 0) {
             const auto t = (juce::Time::getMillisecondCounterHiRes() - pulseStart) / 1200.0;
             edge = edge.interpolatedWith(style::accent(), static_cast<float>(std::sin(juce::MathConstants<double>::pi * std::fmod(t * 2.0, 1.0))));
@@ -211,6 +214,7 @@ public:
         listNote = note;
         rowNote = {};
         lines.clear();
+        titleLayouts.clear();
         for (std::size_t group = 0; group < groups.size(); ++group) {
             if (groups[group].results.empty()) { continue; }
             if (groups[group].heading.isNotEmpty()) { lines.push_back({static_cast<int>(group), -1}); }
@@ -219,6 +223,7 @@ public:
         selected = firstRow();
         list.setSize(getWidth(), contentHeight());
         viewport.setViewPosition(0, 0);
+        list.snap();
         repaint();
         list.repaint();
         // Read out: how many there are and the first.
@@ -242,7 +247,9 @@ public:
             next = (next + delta + static_cast<int>(lines.size())) % static_cast<int>(lines.size());
             if (lines[static_cast<size_t>(next)].row >= 0) { break; }
         }
+        // A key moves the choice at once; only the pointer's choice glides.
         select(next);
+        list.chosen.snap(list.boundsOf(selected));
         if (!rowNote.isEmpty()) {
             rowNote = {};
             repaint();
@@ -322,6 +329,9 @@ private:
         const auto state = entry->state != nullptr ? entry->state() : search::State::none;
         if (state == search::State::on || state == search::State::off) { parts.add(state == search::State::on ? "on" : "off"); }
         if (state == search::State::chosen) { parts.add("chosen"); }
+        const auto value = valueOf(*result);
+        if (value.isNotEmpty()) { parts.add(value); }
+        if (result->typedValue.isNotEmpty()) { parts.add("set to " + result->typedValue); }
         if (entry->path.isNotEmpty()) { parts.add(entry->path.replace(search::pathSeparator, ", ")); }
         if (result->unavailable.isNotEmpty()) { parts.add(result->unavailable); }
         return parts.joinIntoString(". ");
@@ -333,6 +343,9 @@ private:
         }
         if (result->unavailable.isNotEmpty()) {
             return "say why";
+        }
+        if (result->typedValue.isNotEmpty()) {
+            return "set";
         }
         const auto* entry = result->entry;
         const auto state = entry->state != nullptr ? entry->state() : search::State::none;
@@ -356,6 +369,8 @@ private:
         }
         return "run";
     }
+    // What it holds now, as its field shows it, when it has one.
+    static juce::String valueOf(const search::Result& result) { return result.entry->value != nullptr ? result.entry->value().trim() : juce::String(); }
     static void announce(const juce::String& text) {
         if (text.isNotEmpty()) { juce::AccessibilityHandler::postAnnouncement(text, juce::AccessibilityHandler::AnnouncementPriority::medium); }
     }
@@ -402,11 +417,11 @@ private:
                 viewport.setViewPosition(0, top + rowHeight - view.getHeight());
             }
         }
-        list.repaint();
+        list.aim();
     }
 
     // The title with the typed letters marked, in at most `width`.
-    static void drawTitle(juce::Graphics& g, const search::Result& result, juce::Rectangle<int> area, bool dimmed) {
+    void drawTitle(juce::Graphics& g, const search::Result& result, juce::Rectangle<int> area, bool dimmed) const {
         const auto& title = result.entry->title;
         const auto plain = osci::Colours::text().withAlpha(dimmed ? .45f : 1.0f);
         // The typed letters bold and bright; green is kept for the selection.
@@ -417,17 +432,21 @@ private:
             g.drawText(title, area, juce::Justification::centredLeft, true);
             return;
         }
-        juce::AttributedString text;
-        std::size_t next = 0;
-        for (int index = 0; index < title.length(); ++index) {
-            const auto mark = next < result.highlights.size() && result.highlights[next] == index;
-            if (mark) { ++next; }
-            text.append(juce::String::charToString(title[index]), mark ? style::title() : style::body(), mark ? osci::Colours::text() : rest);
+        // Laid out once for these results, not on every frame of a glide.
+        auto [found, made] = titleLayouts.try_emplace(&result);
+        auto& layout = found->second;
+        if (made) {
+            juce::AttributedString text;
+            std::size_t next = 0;
+            for (int index = 0; index < title.length(); ++index) {
+                const auto mark = next < result.highlights.size() && result.highlights[next] == index;
+                if (mark) { ++next; }
+                text.append(juce::String::charToString(title[index]), mark ? style::title() : style::body(), mark ? osci::Colours::text() : rest);
+            }
+            text.setJustification(juce::Justification::centredLeft);
+            text.setWordWrap(juce::AttributedString::none);
+            layout.createLayout(text, 4000.0f);
         }
-        text.setJustification(juce::Justification::centredLeft);
-        text.setWordWrap(juce::AttributedString::none);
-        juce::TextLayout layout;
-        layout.createLayout(text, 4000.0f);
         if (layout.getWidth() > static_cast<float>(area.getWidth())) {
             // Too long: the plain title, cut with an ellipsis.
             g.setFont(style::body());
@@ -481,6 +500,29 @@ private:
         if (entry->shortcut.isNotEmpty()) {
             const auto width = search_style::drawKeycap(g, entry->shortcut, area, dimmed ? .5f : 1.0f);
             taken += width + 6;
+            area.removeFromRight(width + 6);
+        }
+        // What it holds now, quiet; with a value typed, what it becomes.
+        const auto value = valueOf(result);
+        if (value.isNotEmpty() || result.typedValue.isNotEmpty()) {
+            juce::AttributedString text;
+            const auto quiet = osci::Colours::textMuted().withMultipliedAlpha(dimmed ? .6f : 1.0f);
+            if (value.isNotEmpty()) {
+                text.append(value, style::caption(), quiet);
+            }
+            if (result.typedValue.isNotEmpty()) {
+                text.append(juce::String::fromUTF8(value.isNotEmpty() ? "  \xe2\x86\x92  " : "\xe2\x86\x92  "), style::caption(), quiet);
+                const auto reading = entry->reading != nullptr ? entry->reading(result.typedValue) : juce::String();
+                text.append(reading.isNotEmpty() ? reading : result.typedValue, style::title(), osci::Colours::text().withMultipliedAlpha(dimmed ? .5f : 1.0f));
+            }
+            text.setJustification(juce::Justification::centredRight);
+            text.setWordWrap(juce::AttributedString::none);
+            juce::TextLayout layout;
+            layout.createLayout(text, 4000.0f);
+            // At most half the row, so the title stays readable.
+            const auto width = std::min(juce::roundToInt(layout.getWidth()) + 2, area.getWidth() / 2);
+            text.draw(g, area.removeFromRight(width).toFloat().translated(0, 1));
+            taken += width + 8;
         }
         return taken;
     }
@@ -514,9 +556,26 @@ private:
     }
 
     struct List final : juce::Component {
+        // A glide repaints only the rows it crosses.
+        List() {
+            chosen.repaintOnlyItsArea();
+            pointer.repaintOnlyItsArea();
+        }
         SearchResults* owner = nullptr;
         int hovered = -1;
         void paint(juce::Graphics& g) override {
+            // The pointer's wash, then the chosen row's fill and bar: each
+            // one thing that glides from row to row.
+            if (pointer.alpha() > 0.0f) {
+                g.setColour(style::hoverFill().withMultipliedAlpha(pointer.alpha()));
+                g.fillRoundedRectangle(pointer.bounds(), style::radiusControl);
+            }
+            if (chosen.alpha() > 0.0f) {
+                g.setColour(style::accentFill().withMultipliedAlpha(chosen.alpha()));
+                g.fillRoundedRectangle(chosen.bounds(), style::radiusControl);
+                g.setColour(style::accent().withMultipliedAlpha(chosen.alpha()));
+                g.fillRoundedRectangle(juce::Rectangle<float>(5.0f, chosen.bounds().getCentreY() - 9.0f, 2.0f, 18.0f), 1.0f);
+            }
             const auto clip = g.getClipBounds();
             int y = 0;
             bool first = true;
@@ -542,16 +601,7 @@ private:
                 first = false;
                 if (!area.intersects(clip)) { continue; }
                 const auto& result = *owner->resultOf(line);
-                const auto chosen = static_cast<int>(index) == owner->selected;
                 const auto dimmed = result.unavailable.isNotEmpty();
-                if (chosen || static_cast<int>(index) == hovered) {
-                    g.setColour(chosen ? style::accentFill() : style::hoverFill());
-                    g.fillRoundedRectangle(area.reduced(4, 1).toFloat(), style::radiusControl);
-                    if (chosen) {
-                        g.setColour(style::accent());
-                        g.fillRoundedRectangle(juce::Rectangle<float>(5.0f, static_cast<float>(area.getCentreY() - 9), 2.0f, 18.0f), 1.0f);
-                    }
-                }
                 drawMark(g, *result.entry, {static_cast<float>(search_style::markCentre), static_cast<float>(area.getCentreY())}, osci::Colours::textMuted().withMultipliedAlpha(dimmed ? .5f : 1.0f));
                 auto row = area.withTrimmedLeft(search_style::textStart).withTrimmedRight(10);
                 const auto rightWidth = drawRight(g, result, row, dimmed);
@@ -559,7 +609,7 @@ private:
                 // The title first; then, as room allows, why it can't run,
                 // the word that found it, and where it lives.
                 const auto titleSpace = std::min(row.getWidth(), titleWidth(result));
-                drawTitle(g, result, row.removeFromLeft(titleSpace), dimmed);
+                owner->drawTitle(g, result, row.removeFromLeft(titleSpace), dimmed);
                 row.removeFromLeft(10);
                 auto detail = result.entry->path;
                 if (result.via.isNotEmpty()) {
@@ -580,19 +630,49 @@ private:
             const auto line = owner->lineAt(event.y);
             if (line < 0 || owner->lines[static_cast<size_t>(line)].row < 0 || !event.mouseWasClicked()) { return; }
             owner->selected = line;
-            repaint();
+            aim();
             if (owner->onRun != nullptr) { owner->onRun(*owner->resultOf(owner->lines[static_cast<size_t>(line)]), true); }
         }
         void setHovered(int line) {
             if (line >= 0 && owner->lines[static_cast<size_t>(line)].row < 0) { line = -1; }
             if (line == hovered) { return; }
             hovered = line;
-            repaint();
+            // A row runs when clicked, so it shows the hand; headings don't.
+            setMouseCursor(line >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+            aim();
         }
+        // Where a line's highlight goes, or nothing for none.
+        std::optional<juce::Rectangle<float>> boundsOf(int line) const {
+            if (line < 0 || line >= static_cast<int>(owner->lines.size())) { return std::nullopt; }
+            return juce::Rectangle<int>(0, owner->lineTop(line), getWidth(), rowHeight).reduced(4, 1).toFloat();
+        }
+        // The pointer's wash shows on any row but the chosen one.
+        std::optional<juce::Rectangle<float>> pointed() const { return hovered == owner->selected ? std::nullopt : boundsOf(hovered); }
+        void aim() {
+            chosen.aim(boundsOf(owner->selected));
+            pointer.aim(pointed());
+        }
+        // New results are there at once: so are their highlights.
+        void snap() {
+            if (hovered >= static_cast<int>(owner->lines.size()) || (hovered >= 0 && owner->lines[static_cast<size_t>(hovered)].row < 0)) { hovered = -1; }
+            chosen.snap(boundsOf(owner->selected));
+            pointer.snap(pointed());
+        }
+        void resized() override {
+            if (getWidth() != width) {
+                width = getWidth();
+                snap();
+            }
+        }
+        // Quick, as arrows are pressed and held through a list.
+        osci::Glide chosen {*this, 120.0}, pointer {*this, 120.0};
+        int width = 0;
     };
 
     std::vector<Group> groups;
     std::vector<Line> lines;
+    // Each result's marked title, laid out (see drawTitle); cleared with the results.
+    mutable std::unordered_map<const search::Result*, juce::TextLayout> titleLayouts;
     juce::String query, listNote, rowNote;
     int selected = -1;
     osci::ScrollFadeViewport viewport;
@@ -615,6 +695,7 @@ public:
         juce::Desktop::getInstance().addGlobalMouseListener(&clicks);
         setLookAndFeel(&field.getLookAndFeel());
         watch.startTimerHz(5);
+        entrance.onFrame = [this] { layout(); };
     }
     ~SearchWindow() override {
         juce::Desktop::getInstance().removeGlobalMouseListener(&clicks);
@@ -622,13 +703,29 @@ public:
         setLookAndFeel(nullptr);
     }
 
+    // Comes in from the field, dropping the last few pixels into place
+    // (osci::WindowEntrance). Shown again while going, it turns back from
+    // where it is.
     void show() {
         if (!isOnDesktop()) {
             addToDesktop(juce::ComponentPeer::windowIsTemporary | juce::ComponentPeer::windowIgnoresKeyPresses | juce::ComponentPeer::windowHasDropShadow);
         }
+        if (!isVisible()) { setAlpha(0.0f); }
+        setInterceptsMouseClicks(true, true);
         place();
         setVisible(true);
         toFront(false);
+        entrance.enter({0.0f, -6.0f});
+    }
+    // Fades out, drawing back towards the field, then `hidden` is called
+    // (later, once it is out of sight). Going, it lets clicks through to
+    // nothing rather than running a row.
+    void hide(std::function<void()> hidden = {}) {
+        setInterceptsMouseClicks(false, false);
+        entrance.leave([safe = juce::Component::SafePointer<SearchWindow>(this), hidden = std::move(hidden)] {
+            if (safe != nullptr) { safe->setVisible(false); }
+            if (hidden) { hidden(); }
+        });
     }
     // Under the field, at least as wide as a readable row (at most 640):
     // when wider than the field, lined up with its right edge; kept within
@@ -645,7 +742,10 @@ public:
         if (display != nullptr) {
             bounds = bounds.constrainedWithin(display->userArea.reduced(8));
         }
-        setBounds(bounds);
+        // Its height follows the results at once, as they change with each
+        // key typed.
+        placed = bounds;
+        layout();
     }
     void paint(juce::Graphics& g) override { style::fillFloatingPanel(g, getLocalBounds().toFloat(), style::popoverSurface()); }
 
@@ -656,6 +756,10 @@ protected:
     juce::Component& field;
 
 private:
+    void layout() {
+        setBounds(placed + entrance.offset());
+        setAlpha(entrance.alpha());
+    }
     void componentMovedOrResized(juce::Component&, bool, bool) override { place(); }
     void away() {
         if (onClickedAway) { onClickedAway(); }
@@ -682,6 +786,8 @@ private:
     juce::Component::SafePointer<juce::Component> top;
     Clicks clicks {*this};
     Watch watch {*this};
+    juce::Rectangle<int> placed;
+    osci::WindowEntrance entrance {*this};
 };
 
 // The results, under the field.
@@ -721,7 +827,7 @@ public:
         addChildComponent(action);
         onClickedAway = [this] {
             stopTimer();
-            setVisible(false);
+            hide();
         };
     }
     // Says `text` for a few seconds, with `actionLabel` doing `act` if given.
@@ -730,7 +836,7 @@ public:
         action.setButtonText(actionLabel);
         action.setVisible(actionLabel.isNotEmpty());
         action.onClick = [this, act] {
-            setVisible(false);
+            hide();
             if (act) { act(); }
         };
         // Long enough to read: a second for every few words, and more with
@@ -766,7 +872,7 @@ private:
         remaining -= getTimerInterval();
         if (remaining <= 0) {
             stopTimer();
-            setVisible(false);
+            hide();
         }
     }
     int remaining = 0;

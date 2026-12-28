@@ -9,6 +9,7 @@
 #include "HiddenLineReflections.h"
 #include "HiddenLineScene.h"
 #include "HiddenLineShapes.h"
+#include "HiddenLineStrokes.h"
 #include "HiddenLineStyles.h"
 #include "HiddenLineDicing.h"
 #include "HiddenLineTour.h"
@@ -28,9 +29,14 @@ inline bool bends(const PreparedEffect& effect) {
     switch (effect.kind) {
         case EffectKind::colour:
         case EffectKind::skew:
-        // Each copy is the shape made smaller and moved.
+        // Each copy is the shape made smaller and moved, or for Delay, drawn
+        // as it was a moment before.
         case EffectKind::duplicator:
+        case EffectKind::delay:
             return false;
+        // Only what moves.
+        case EffectKind::jelly:
+            return effect.body != nullptr;
         default:
             return true;
     }
@@ -86,7 +92,17 @@ inline std::vector<std::array<std::int32_t, 2>> facesAlong(const PreparedDrawing
         return Key {rounded(point.x), rounded(point.y), rounded(point.z)};
     };
     const auto edgeKey = [](Key a, Key b) { return a < b ? std::pair {a, b} : std::pair {b, a}; };
-    std::map<std::pair<Key, Key>, std::array<std::int32_t, 2>> edges;
+    struct Hash {
+        std::size_t operator()(const std::pair<Key, Key>& edge) const {
+            std::uint64_t hash = 0;
+            for (const auto& end : {edge.first, edge.second}) {
+                for (const auto value : end) { hash = (hash ^ static_cast<std::uint64_t>(value)) * 0x9e3779b97f4a7c15ull; hash ^= hash >> 32; }
+            }
+            return static_cast<std::size_t>(hash);
+        }
+    };
+    std::unordered_map<std::pair<Key, Key>, std::array<std::int32_t, 2>, Hash> edges;
+    edges.reserve(mesh.triangles.size() * 2);
     for (std::size_t triangle = 0; triangle < mesh.triangles.size(); ++triangle) {
         const auto index = static_cast<std::int32_t>(triangle);
         for (std::size_t corner = 0; corner < 3; ++corner) {
@@ -132,9 +148,10 @@ struct BentMesh {
 
 // Dices every bent surface's faces once, for `views`: `world` holds each
 // item's mesh corners in the scene, and `place(item, point)` puts any point
-// of an item there. False when cancelled partway.
+// of an item there. `solidOnly`: as drawSurfaces has it, for views that look
+// at nothing else. False when cancelled partway.
 template <typename Place, typename Cancelled>
-bool diceBent(const std::vector<SceneItem>& items, const std::vector<std::vector<std::optional<Vec3>>>& world, Place&& place, std::span<const DiceView> views, Dicer& dicer, BentMesh& bent, Cancelled&& cancelled) {
+bool diceBent(const std::vector<SceneItem>& items, const std::vector<std::vector<std::optional<Vec3>>>& world, Place&& place, std::span<const DiceView> views, bool solidOnly, Dicer& dicer, BentMesh& bent, Cancelled&& cancelled) {
     bent.surfaces.resize(std::max(bent.surfaces.size(), items.size()));
     for (auto& surface : bent.surfaces) {
         surface.pieces.clear();
@@ -143,7 +160,7 @@ bool diceBent(const std::vector<SceneItem>& items, const std::vector<std::vector
     dicer.begin(views);
     for (std::size_t surface = 0; surface < items.size(); ++surface) {
         const auto& item = items[surface];
-        if (!item.bent || item.drawing == nullptr || item.drawing->faces().empty() || views.empty()) { continue; }
+        if (!item.bent || item.drawing == nullptr || item.drawing->faces().empty() || views.empty() || (solidOnly && !(item.solid > 0))) { continue; }
         const auto& mesh = item.drawing->faces();
         const auto& corners = world[surface];
         auto& into = bent.surfaces[surface];
@@ -336,6 +353,10 @@ struct OtherEye {
 // blocks from a light is in its shadow. What is kept is then lit, a couple of
 // pixels at a time: each part draws its own colour times the light reaching
 // it, and parts no light reaches are dropped as hidden ones are.
+//
+// While clips blend (see PreparedBlend), each side is worked out as if the
+// other weren't there, and what is part way between them drawn in place of
+// both (see BlendDrawer).
 //
 // Seen from `other`, when given, rather than the camera. None when `cancel`
 // is set partway.

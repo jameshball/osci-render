@@ -22,37 +22,53 @@ void MotionTimelineView::createGroup(motion::Id trackId, motion::Id parent) {
 }
 
 void MotionTimelineView::showGroupMenu(motion::Id id) {
-    const auto* group = motion::findGroup(processor.document.project(), id);
-    if (group == nullptr) { return; }
+    if (motion::findGroup(processor.document.project(), id) == nullptr) { return; }
+    motion::ui::showDocumentMenu(groupMenu(id), *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) { groupMenuChosen(id, result); });
+}
+
+juce::PopupMenu MotionTimelineView::groupMenu(motion::Id id) const {
     juce::PopupMenu menu;
+    const auto* group = motion::findGroup(processor.document.project(), id);
+    if (group != nullptr && group->scene) {
+        menu.addItem(6, "Update from " + juce::File::createFileWithoutCheckingPath(group->scene.file).getFileName());
+        menu.addItem(7, "Replace 3D scene file...");
+        menu.addSeparator();
+    }
     menu.addItem(1, "Edit group");
     menu.addItem(2, "Add track to group");
     menu.addItem(3, "Add nested group");
     menu.addSeparator();
     menu.addItem(motion::style::menuItem("Ungroup", 5, "Cmd+Shift+G"));
     menu.addItem(4, "Delete group and its tracks");
-    motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) {
-        if (motion::findGroup(processor.document.project(), id) == nullptr) { return; }
-        cancelClipGesture();
-        if (result == 1) { selectClip(id); return; }
-        if (result == 3) { createGroup(0, id); return; }
-        if (result == 2) {
-            motion::Track track;
-            track.id = processor.document.newId();
-            track.group = id;
-            track.name = "New track";
-            processor.document.edit("Add track", [track](motion::Project& project) { project.tracks.push_back(track); });
-        } else if (result == 4) {
-            deleteTracks({id});
-            return;
-        } else if (result == 5) {
-            juce::String lost;
-            if (!report(processor.document.ungroup({id}, lost))) { return; }
-            collapsedGroups.erase(id);
-            if (lost.isNotEmpty() && onNotice) { onNotice(lost + " Undo to keep them."); }
-        }
-        refreshTracks();
-    });
+    return menu;
+}
+
+void MotionTimelineView::groupMenuChosen(motion::Id id, int result) {
+    if (motion::findGroup(processor.document.project(), id) == nullptr) { return; }
+    cancelClipGesture();
+    if (result == 1) { selectClip(id); return; }
+    if (result == 3) { createGroup(0, id); return; }
+    if (result == 6 || result == 7) {
+        const auto& act = result == 6 ? onUpdateScene : onReplaceSceneFile;
+        if (act) { act(id); }
+        return;
+    }
+    if (result == 2) {
+        motion::Track track;
+        track.id = processor.document.newId();
+        track.group = id;
+        track.name = "New track";
+        processor.document.edit("Add track", [track](motion::Project& project) { project.tracks.push_back(track); });
+    } else if (result == 4) {
+        deleteTracks({id});
+        return;
+    } else if (result == 5) {
+        juce::String lost;
+        if (!report(processor.document.ungroup({id}, lost))) { return; }
+        collapsedGroups.erase(id);
+        if (lost.isNotEmpty() && onNotice) { onNotice(lost + " Undo to keep them."); }
+    }
+    refreshTracks();
 }
 
 void MotionTimelineView::showTrackMenu(motion::Id id) {
@@ -71,18 +87,24 @@ void MotionTimelineView::showTrackMenu(motion::Id id) {
     }
     if (motion::findGroup(processor.document.project(), id) != nullptr) { showGroupMenu(id); return; }
     const auto& tracks = processor.document.project().tracks;
+    if (std::none_of(tracks.begin(), tracks.end(), [id](const auto& track) { return track.id == id; })) { return; }
+    motion::ui::showDocumentMenu(trackMenu(id), *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) { trackMenuChosen(id, result); });
+}
+
+juce::PopupMenu MotionTimelineView::trackMenu(motion::Id id) const {
+    const auto& tracks = processor.document.project().tracks;
     const auto found = std::find_if(tracks.begin(), tracks.end(), [id](const auto& track) { return track.id == id; });
-    if (found == tracks.end()) { return; }
     juce::PopupMenu menu;
+    if (found == tracks.end()) { return menu; }
     menu.addItem(1, "Move track up", std::any_of(tracks.begin(), found, [&](const auto& track) { return track.group == found->group; }));
     menu.addItem(2, "Move track down", std::any_of(found + 1, tracks.end(), [&](const auto& track) { return track.group == found->group; }));
     menu.addItem(motion::style::menuItem("Group track", 4, "Cmd+G"));
-    std::vector<motion::Id> groups { 0 };
     juce::PopupMenu destinations;
     destinations.addItem(100, "Root", true, found->group == 0);
+    // Each group after Root, in the project's order (trackMenuChosen reads them so).
+    int destination = 101;
     for (const auto& group : processor.document.project().groups) {
-        groups.push_back(group.id);
-        destinations.addItem(100 + static_cast<int>(groups.size()) - 1, juce::String(group.name), true, found->group == group.id);
+        destinations.addItem(destination++, juce::String(group.name), true, found->group == group.id);
     }
     menu.addSubMenu("Move to group", destinations);
     juce::PopupMenu labels;
@@ -98,41 +120,45 @@ void MotionTimelineView::showTrackMenu(motion::Id id) {
     menu.addSubMenu("Label colour", labels);
     menu.addSeparator();
     menu.addItem(motion::style::menuItem("Delete track", 3, "Delete"));
-    motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id, groups](int result) {
-        cancelClipGesture();
-        const auto& current = processor.document.project().tracks;
-        const auto track = std::find_if(current.begin(), current.end(), [id](const auto& item) { return item.id == id; });
-        if (track == current.end()) { return; }
-        const auto index = static_cast<int>(track - current.begin());
-        if (result == 4) {
-            selectedTracks.clear();
-            groupTracks({id});
-            return;
-        }
-        if (result >= 300 && result < 300 + static_cast<int>(motion::style::trackLabels().size())) {
-            const auto label = result - 300;
-            processor.document.tryEdit("Change label colour", [id, label](motion::Project& project) {
-                auto* track = project.tracks.changeById(id);
-                if (track == nullptr || track->label == label) { return false; }
-                track->label = label;
-                return true;
-            });
-            return;
-        }
-        if (result >= 100 && result - 100 < static_cast<int>(groups.size())) {
-            placeTrack(id, index, groups[result - 100]);
-        } else if (result == 3) {
-            deleteTracks({id});
-        } else {
-            const auto direction = result == 1 ? -1 : 1;
-            for (int candidate = index + direction; candidate >= 0 && candidate < static_cast<int>(current.size()); candidate += direction) {
-                if (current[candidate].group == track->group) {
-                    placeTrack(id, candidate + (direction > 0 ? 1 : 0), track->group);
-                    break;
-                }
+    return menu;
+}
+
+void MotionTimelineView::trackMenuChosen(motion::Id id, int result) {
+    std::vector<motion::Id> groups { 0 };
+    for (const auto& group : processor.document.project().groups) { groups.push_back(group.id); }
+    cancelClipGesture();
+    const auto& current = processor.document.project().tracks;
+    const auto track = std::find_if(current.begin(), current.end(), [id](const auto& item) { return item.id == id; });
+    if (track == current.end()) { return; }
+    const auto index = static_cast<int>(track - current.begin());
+    if (result == 4) {
+        selectedTracks.clear();
+        groupTracks({id});
+        return;
+    }
+    if (result >= 300 && result < 300 + static_cast<int>(motion::style::trackLabels().size())) {
+        const auto label = result - 300;
+        processor.document.tryEdit("Change label colour", [id, label](motion::Project& project) {
+            auto* track = project.tracks.changeById(id);
+            if (track == nullptr || track->label == label) { return false; }
+            track->label = label;
+            return true;
+        });
+        return;
+    }
+    if (result >= 100 && result - 100 < static_cast<int>(groups.size())) {
+        placeTrack(id, index, groups[result - 100]);
+    } else if (result == 3) {
+        deleteTracks({id});
+    } else {
+        const auto direction = result == 1 ? -1 : 1;
+        for (int candidate = index + direction; candidate >= 0 && candidate < static_cast<int>(current.size()); candidate += direction) {
+            if (current[candidate].group == track->group) {
+                placeTrack(id, candidate + (direction > 0 ? 1 : 0), track->group);
+                break;
             }
         }
-    });
+    }
 }
 
 void MotionTimelineView::toggleLock(motion::Id id) {
@@ -237,6 +263,69 @@ void MotionTimelineView::validateTrackDrag() {
     }
 }
 
+std::map<std::pair<motion::Id, std::string>, int> MotionTimelineView::rowPlaces(bool folding) {
+    ensureTrackRows();
+    std::map<std::pair<motion::Id, std::string>, int> places;
+    for (std::size_t row = 0; row < rows.size(); ++row) { places[{rows[row].id, rows[row].lane}] = rowY(static_cast<int>(row)) + shiftOf(static_cast<int>(row)); }
+    // The end of the rows, under a key no row has.
+    places[{0, "\n"}] = rowY(static_cast<int>(rows.size())) + (rowShift.empty() ? 0 : juce::roundToInt(endShift));
+    // A fold may close: what it hides is drawn from this as the rows below
+    // slide up over it.
+    rowPicture = folding && !osci::reduceMotion() ? motion::style::Snapshot::of(*this) : motion::style::Snapshot();
+    return places;
+}
+
+void MotionTimelineView::slideRowsFrom(const std::map<std::pair<motion::Id, std::string>, int>& places) {
+    // With Reduce motion on, the rows are simply in their new places.
+    foldGhost.reset();
+    auto picture = std::move(rowPicture);
+    rowPicture = {};
+    if (active<TrackDrag>() != nullptr || osci::reduceMotion()) { return; }
+    ensureTrackRows();
+    // Rows going away (a group or lanes closing) stay drawn as they were
+    // until the rows below slide up over them.
+    std::set<std::pair<motion::Id, std::string>> kept;
+    for (const auto& row : rows) { kept.insert({row.id, row.lane}); }
+    std::optional<juce::Range<int>> gone;
+    for (const auto& [key, y] : places) {
+        if (key.second == "\n" || kept.contains(key)) { continue; }
+        gone = gone.has_value() ? gone->getUnionWith({y, y + 1}) : juce::Range<int>(y, y + 1);
+    }
+    if (gone.has_value()) {
+        auto below = std::numeric_limits<int>::max();
+        for (const auto& [key, y] : places) {
+            if ((key.second == "\n" || kept.contains(key)) && y > gone->getEnd() - 1) { below = std::min(below, y); }
+        }
+        const auto top = std::max(gone->getStart(), rulerHeight);
+        if (below != std::numeric_limits<int>::max() && below > top && picture.image.isValid()) {
+            // The first row below what went slides up over it.
+            foldGhost = std::make_unique<motion::style::FoldGhost>(*this, std::move(picture), juce::Rectangle<int>(0, top, getWidth(), below - top), [this, start = gone->getStart()] {
+                for (std::size_t row = 0; row < rows.size(); ++row) {
+                    if (rowY(static_cast<int>(row)) >= start) { return rowY(static_cast<int>(row)) + shiftOf(static_cast<int>(row)); }
+                }
+                return rowY(static_cast<int>(rows.size())) + juce::roundToInt(endShift);
+            });
+        }
+    }
+    rowShift.assign(rows.size(), 0.0f);
+    const auto end = places.find({0, "\n"});
+    endShift = end != places.end() ? static_cast<float>(end->second - rowY(static_cast<int>(rows.size()))) : 0.0f;
+    bool moved = endShift != 0.0f;
+    for (std::size_t row = 0; row < rows.size(); ++row) {
+        const auto found = places.find({rows[row].id, rows[row].lane});
+        if (found == places.end()) { continue; }
+        rowShift[row] = static_cast<float>(found->second - rowY(static_cast<int>(row)));
+        moved |= rowShift[row] != 0.0f;
+    }
+    if (!moved) {
+        rowShift.clear();
+        foldGhost.reset();
+        return;
+    }
+    rowAnimation.startTimerHz(60);
+    stepRows();
+}
+
 void MotionTimelineView::dragTrack(motion::Id id, int y, bool finished) {
     ensureTrackRows();
     if (active<TrackDrag>() == nullptr) {
@@ -248,6 +337,7 @@ void MotionTimelineView::dragTrack(motion::Id id, int y, bool finished) {
         // A track lifts with its lanes; a group with everything under it.
         auto last = first + 1;
         while (last < static_cast<int>(rows.size()) && (head.group() ? rows[static_cast<std::size_t>(last)].depth > head.depth : rows[static_cast<std::size_t>(last)].isLane())) { ++last; }
+        foldGhost.reset();
         gesture = TrackDrag {id, first, last, rowY(last) - rowY(first), y - rowY(first), y, processor.document.revision(), first};
         rowShift.assign(rows.size(), 0.0f);
         rowAnimation.startTimerHz(60);
@@ -371,9 +461,13 @@ void MotionTimelineView::stepRows() {
             if (scrollY != before) { trackDrag->boundary = dropBoundary(trackDrag->group); }
         }
     }
+    endShift += (0.0f - endShift) * .3f;
+    if (std::abs(endShift) < .5f) { endShift = 0.0f; } else { moving = true; }
     if (trackDrag == nullptr && !moving) {
         rowShift.clear();
+        foldGhost.reset();
         rowAnimation.stopTimer();
+        for (auto& header : headers) { header->setAlpha(1.0f); }
     }
     resized();
     repaint();

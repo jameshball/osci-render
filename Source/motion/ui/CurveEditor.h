@@ -83,9 +83,10 @@ public:
     void zoomTime(float x, double factor);
 
 private:
+    osci::SmoothWheel smoothWheel {*this};
     using KeyRef = motion::CurveKey;
     bool userView = false;
-    enum class DragMode { key, incoming, outgoing, scaleLeft, scaleRight };
+    enum class DragMode { key, incoming, outgoing, shape, scaleLeft, scaleRight };
 
     struct Drag {
         motion::PropertyMap originals; // Every curve of the group when the drag began.
@@ -109,6 +110,7 @@ private:
     std::vector<KeyRef> dragSelection() const;
     void restoreDragSelection();
     void adoptSelection(std::vector<KeyRef> keys, bool hasPrimary);
+    std::pair<std::vector<KeyRef>, std::optional<double>> remembered;
     std::optional<KeyRef> primaryKey() const {
         return selectedTime.has_value() ? std::optional<KeyRef>(KeyRef { propertyName, *selectedTime }) : std::nullopt;
     }
@@ -128,7 +130,7 @@ private:
     // The edited property's routed modulators and link, prepared once per
     // document revision (null when nothing drives it).
     std::shared_ptr<const motion::CurveDrivers> resultDrivers(const motion::Curve& curve);
-    std::tuple<std::uint64_t, std::uint64_t, motion::Id, std::string> driversKey;
+    std::tuple<std::uint64_t, std::uint64_t, std::uint64_t, motion::Id, std::string> driversKey;
     std::shared_ptr<const motion::CurveDrivers> cachedDrivers;
     // Round value ticks: steps of 1, 2 or 5 times a power of ten.
     static double valueStep(double span, int wanted);
@@ -175,10 +177,15 @@ private:
     juce::Rectangle<float> plot() const {
         return { static_cast<float>(gutter), bandHeight + 6.0f, std::max(1.0f, getWidth() - gutter - 10.0f), std::max(1.0f, getHeight() - bandHeight - 14.0f) };
     }
+    // Where the plot is drawn: past the gutter, from the ruler to the edges.
+    // The values keep plot()'s margin, so a key at either end isn't cut.
+    juce::Rectangle<float> field() const {
+        return { static_cast<float>(gutter), static_cast<float>(bandHeight), std::max(1.0f, static_cast<float>(getWidth() - gutter)), std::max(1.0f, static_cast<float>(getHeight() - bandHeight)) };
+    }
     // `minorStep`: the snap grid, when it is drawn (see TimeGrid::snapStep).
     void paintRuler(juce::Graphics& g, double step, std::optional<double> minorStep);
     void paintGrid(juce::Graphics& g, double step, std::optional<double> minorStep);
-    void paintReadout(juce::Graphics& g, juce::Point<float> anchor, const juce::String& text);
+    void paintReadout(juce::Graphics& g, juce::Point<float> anchor, const juce::String& text, std::optional<juce::Point<float>> clearOf = {});
     // The curve between project times `from` and `to`, sampled `perPixel` times
     // a pixel and exactly at each of `keys` (and just before), so holds jump
     // and corners turn on their keys.
@@ -195,7 +202,7 @@ private:
     // A value as the readouts show it, to a tenth of the value ticks.
     juce::String valueText(double value) const;
     // Where a readout beside `anchor` goes.
-    juce::Rectangle<float> readoutBounds(juce::Point<float> anchor, const juce::String& text) const;
+    juce::Rectangle<float> readoutBounds(juce::Point<float> anchor, const juce::String& text, std::optional<juce::Point<float>> clearOf = {}) const;
     // The ghost key on a hovered curve, where a double-click would add one,
     // and its readout; none unless the pointer is on the curve.
     std::optional<std::pair<juce::Point<float>, juce::String>> ghostKey() const;
@@ -232,6 +239,13 @@ private:
     static double segmentSpan(const motion::Curve& curve, const motion::Keyframe& key, DragMode mode);
     // Handles sit on the true Bezier control points of cubic segments.
     std::optional<juce::Point<float>> tangentPoint(const motion::PropertyTarget& clip, const motion::Curve& curve, const motion::Keyframe& key, DragMode mode) const;
+    // The dot that shapes a spring (its first peak: up is Wobble, along is
+    // Settles in) or a hop (its top: Height), and where its line comes from.
+    // None where there is nothing to shape: a spring from the same value.
+    struct ShapePoint { juce::Point<float> dot, from; };
+    std::optional<ShapePoint> shapePoint(const motion::PropertyTarget& clip, const motion::Curve& curve, const motion::Keyframe& key) const;
+    // The key as the dot dragged to `point` makes it.
+    motion::Keyframe shapedBy(const motion::PropertyTarget& clip, const motion::Curve& curve, motion::Keyframe key, juce::Point<float> point) const;
     // The range a property's values keep to, as specified; none when it has no spec.
     std::optional<std::pair<double, double>> valueRange(const motion::PropertyTarget& target, const std::string& property) const;
     double constrainedValue(const motion::PropertyTarget& target, double value, const std::string& property) const;
@@ -249,6 +263,12 @@ private:
     // Frames the clip, every key time and the values of the group's curves, or
     // of the primary curve alone.
     void fit(bool primaryOnly = false);
+    // Frame, asked for (F, the button, the menu): the view glides there
+    // (170 ms) rather than jumping; panning or zooming meanwhile takes over.
+    void frame(bool primaryOnly = false);
+    std::array<double, 4> glideFrom {}, glideTo {}, glideLast {};
+    double glideStart = 0;
+    std::optional<juce::VBlankAttachment> viewGlide;
 
 public:
     // Every key on the group's curves; the primary curve's first key leads.
@@ -262,11 +282,17 @@ public:
     // they use, and whether they can be edited.
     struct KeySelection {
         std::size_t count = 0;
-        std::array<bool, 4> present {};
+        std::array<bool, motion::interpolationCount> present {};
+        bool hops = false; // Whether any goes up and down, and so can hop.
+        // The last selected of those that spring, and of those that hop.
+        std::optional<motion::Keyframe> spring, hop;
         bool editable = false;
     };
     KeySelection keySelection() const;
     void setSelectedInterpolation(motion::Interpolation interpolation);
+    // Changes a setting of every selected key of `shape` (spring or hop);
+    // steps of the same `setting` within a second are one undo step.
+    void shapeSelected(motion::Interpolation shape, const char* setting, const std::function<void(motion::Keyframe&)>& change);
     // The one selected key, for typing its time and value: its property,
     // project time and value.
     struct ActiveKey {
@@ -275,6 +301,14 @@ public:
         bool editable = false;
     };
     std::optional<ActiveKey> activeKey() const;
+    // The selection as it is, and back to it: a key moved and put back is
+    // still the one chosen.
+    void rememberSelection() { remembered = {companions, selectedTime}; }
+    void recallSelection() {
+        std::tie(companions, selectedTime) = remembered;
+        refresh();
+        selectionChanged();
+    }
     // Moves the active key or sets its value; a field's edits within a
     // second merge into one undo step. A move onto another key is refused.
     void setActiveKeyTime(double projectTime);

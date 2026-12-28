@@ -6,6 +6,7 @@ This is a usability stress pass, not the finished music-video benchmark.
 import json
 import struct
 import subprocess
+import time
 import xml.etree.ElementTree as ET
 from jucewright_osci_browser.cli import parse_args
 from jucewright_osci_browser.session import BrowserSession
@@ -50,6 +51,11 @@ try:
         source.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M10 10 L90 10 L50 90 Z"/></svg>')
         step("import selection source", "drop-files", "--file", source, "--class", "MotionEditor", "--exact")
         command("wait-for-locator", "--name", source.name, "--class", "juce::Label", "--exact")
+        # Its clip lands a moment after its name shows.
+        for _ in range(30):
+            if len(saved_clips()) > index:
+                break
+            time.sleep(.2)
     step("select first clip", "click", "--class", "MotionTimelineView", "--position", "244,68")
     step("extend selection", "click", "--class", "MotionTimelineView", "--position", "244,108", "--modifiers", "shift")
     step("move selected clips", "drag", "--class", "MotionTimelineView", "--position", "244,68", "--dx", "140", "--dy", "0", "--steps", "12")
@@ -66,12 +72,15 @@ try:
     assert len(saved_clips()) == 2
     step("select originals for duplication", "click", "--class", "MotionTimelineView", "--position", "244,68")
     step("extend duplicate selection", "click", "--class", "MotionTimelineView", "--position", "244,108", "--modifiers", "shift")
-    original_ids = {c.get("id") for c in saved_clips()}
+    originals = saved_clips()
+    original_ids = {c.get("id") for c in originals}
+    # Copies follow the selection: they start where the originals end.
+    original_end = max(float(c.get("start")) + float(c.get("duration")) for c in originals)
     step("duplicate selection", "press", "command + d", "--class", "MotionTimelineView")
     duplicated = saved_clips()
     assert len(duplicated) == 4
     copies = [c for c in duplicated if c.get("id") not in original_ids]
-    assert len(copies) == 2 and all(float(c.get("start")) == 5 for c in copies)
+    assert len(copies) == 2 and all(float(c.get("start")) == original_end for c in copies), ([c.attrib for c in copies], original_end)
     step("duplicated selection", "screenshot", "--file", session.artifact_dir / "selection-duplicated.png")
     step("delete just the copies", "press", "Backspace", "--class", "MotionTimelineView")
     assert {c.get("id") for c in saved_clips()} == original_ids

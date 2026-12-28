@@ -2,6 +2,7 @@
 #include "../search/SearchIndex.h"
 #include "../../parser/FileFormatRegistry.h"
 #include "SourcePreview.h"
+#include "../import/TimedTextFiles.h"
 #include "GeneratorIcons.h"
 #include "SourceKind.h"
 #include "MenuIcons.h"
@@ -19,9 +20,6 @@ MotionAssetLibrary::MotionAssetLibrary(motion::Document& document) : document(do
     status.setJustificationType(juce::Justification::topLeft);
     status.setFont(motion::style::body());
     addAndMakeVisible(status);
-    cancelImport.setButtonText("Cancel import");
-    cancelImport.onClick = [this] { if (onCancelImport) { onCancelImport(); } };
-    addChildComponent(cancelImport);
     edit.iconSize = motion::style::iconLarge;
     edit.onClick = [this] {
         const auto row = hoveredRow;
@@ -62,12 +60,6 @@ void MotionAssetLibrary::updateLiveStatus() {
     if (validAssetRow(row) && assets[static_cast<std::size_t>(row)]->liveIdentity != nullptr) { updateStatus(); list.repaint(); }
 }
 
-void MotionAssetLibrary::setImportStatus(const juce::String& message) {
-    if (importStatus == message) { return; }
-    importStatus = message;
-    updateStatus();
-}
-
 void MotionAssetLibrary::refresh() {
     builtFrom = shownInputs();
     const auto selectedId = assetId(list.getSelectedRow());
@@ -106,6 +98,8 @@ void MotionAssetLibrary::selectAsset(motion::Id id) {
             return;
         }
     }
+    // Not listed (or nothing): no row stays lit as though it were.
+    list.deselectAllRows();
 }
 
 void MotionAssetLibrary::revealAsset(motion::Id id) {
@@ -121,14 +115,13 @@ void MotionAssetLibrary::revealAsset(motion::Id id) {
 }
 
 void MotionAssetLibrary::updateStatus() {
-    cancelImport.setVisible(importStatus.isNotEmpty());
     status.setColour(juce::Label::textColourId, osci::Colours::text().withAlpha(0.6f));
     const auto row = list.getSelectedRow();
     // Only say something the row does not already show.
     juce::String help;
     if (validAssetRow(row) && assets[static_cast<std::size_t>(row)]->liveIdentity != nullptr && liveStatus) { help = liveStatus(assetId(row)); }
     if (definitionRow(row) && !document.canReferenceComposition(assetId(row))) { help = "It contains the composition you're editing, so it can't go inside it."; }
-    status.setText(importStatus.isNotEmpty() ? importStatus : help, juce::dontSendNotification);
+    status.setText(help, juce::dontSendNotification);
     // Laid out once the event that changed it is over: resizing the list
     // rebuilds its rows, and a click on one is still being handled.
     triggerAsyncUpdate();
@@ -140,10 +133,12 @@ void MotionAssetLibrary::handleAsyncUpdate() {
 
 juce::String MotionAssetLibrary::getTooltipForRow(int row) {
     if (definitionRow(row) && !document.canReferenceComposition(assetId(row))) { return "Open it to edit it; it can't go inside the composition you're editing"; }
+    const auto position = list.getRowPosition(row, true);
+    const auto at = list.getMouseXYRelative() - position.getPosition();
+    if (addable(row) && addArea(position.getWidth(), position.getHeight()).contains(at)) { return "Add to the timeline at the playhead"; }
+    if (validAssetRow(row) && assets[static_cast<std::size_t>(row)]->unprepared.isNotEmpty()) { return assets[static_cast<std::size_t>(row)]->unprepared; }
     // Over a linked source's badge: where its file is.
     if (validAssetRow(row) && assets[static_cast<std::size_t>(row)]->isLinked()) {
-        const auto position = list.getRowPosition(row, true);
-        const auto at = list.getMouseXYRelative() - position.getPosition();
         if (linkBadge(position.getWidth(), position.getHeight()).expanded(2).contains(at.toFloat())) {
             return "Linked from disk, not kept in the project: " + assets[static_cast<std::size_t>(row)]->linked.getFullPathName();
         }
@@ -156,7 +151,7 @@ bool MotionAssetLibrary::wantsSearch() const {
     if (search.getText().isNotEmpty() || search.hasKeyboardFocus(false)) { return true; }
     const auto rows = static_cast<int>(document.project().assets.size() + document.mainProject().definitions.size());
     // The list's room without the field: the panel less what sits at its foot.
-    const auto room = getHeight() - (cancelImport.isVisible() ? 30 : 0) - status.getHeight();
+    const auto room = getHeight() - status.getHeight();
     return rows * list.getRowHeight() > room;
 }
 
@@ -168,13 +163,10 @@ void MotionAssetLibrary::resized() {
         search.setBounds(area.removeFromTop(motion::style::controlHeight).reduced(4, 0));
         area.removeFromTop(motion::style::gap);
     }
-    if (cancelImport.isVisible()) {
-        cancelImport.setBounds(area.removeFromBottom(30).reduced(6, 2));
-    }
     const auto row = list.getSelectedRow();
     const bool live = validAssetRow(row) && assets[static_cast<std::size_t>(row)]->liveIdentity != nullptr;
     // The status line takes room only when it has something to say.
-    const auto statusHeight = status.getText().isEmpty() && importStatus.isEmpty() ? 0 : live ? 48 : 52;
+    const auto statusHeight = status.getText().isEmpty() ? 0 : live ? 48 : 52;
     status.setBounds(area.removeFromBottom(statusHeight).reduced(6, statusHeight > 0 ? 4 : 0));
     list.setBounds(area);
     // Under the words saying nothing matches.
@@ -183,19 +175,19 @@ void MotionAssetLibrary::resized() {
     placeEdit();
 }
 
+// Words and code mend where they're edited, not by another file.
+static bool written(const motion::Asset& asset) { return asset.extension.equalsIgnoreCase(".txt") || asset.extension.equalsIgnoreCase(".lua") || asset.extension == motion::timedtext::extension; }
+
 juce::String MotionAssetLibrary::editLabel(int row) const {
     if (definitionRow(row)) { return "Open composition"; }
     if (!validAssetRow(row)) { return {}; }
     const auto& asset = *assets[static_cast<std::size_t>(row)];
     const auto extension = asset.extension.toLowerCase();
     if (asset.missing) { return "Find its file..."; }
-    if (motion::texture::isSource(extension)) { return motion::texture::technology() + " settings..."; }
-    if (asset.liveIdentity != nullptr) { return "Blender settings..."; }
+    if (asset.unprepared.isNotEmpty() && !written(asset)) { return osci::files::isVideo(asset.extension) ? "Prepare it..." : "Find its file..."; }
     if (extension == ".txt") { return "Edit text..."; }
+    if (extension == motion::timedtext::extension) { return "Edit lyrics..."; }
     if (extension == ".lua") { return "Edit Lua..."; }
-    if (extension == ".lsystem") { return "Fractal settings..."; }
-    if (osci::files::isVideo(extension)) { return "Video settings..."; }
-    if (osci::files::isImage(extension)) { return "Image settings..."; }
     if (motion::ui::isDrawing(asset)) { return "Edit drawing..."; }
     return {};
 }
@@ -207,8 +199,11 @@ void MotionAssetLibrary::editRow(int row) {
     }
     if (!validAssetRow(row)) { return; }
     const auto& asset = *assets[static_cast<std::size_t>(row)];
-    if (asset.missing) {
+    const auto stuck = asset.unprepared.isNotEmpty() && !written(asset), video = osci::files::isVideo(asset.extension);
+    if (asset.missing || (stuck && !video)) {
         if (onReplace) { onReplace(assetId(row)); }
+    } else if (stuck) {
+        if (onPrepare) { onPrepare(assetId(row)); }
     } else if (motion::ui::isDrawing(asset)) {
         if (onEditDrawing) { onEditDrawing(assetId(row)); }
     } else if (onBake) {
@@ -234,7 +229,7 @@ void MotionAssetLibrary::placeEdit() {
 // An empty list says where sources come from (the search field hides
 // then); a search that finds nothing says so.
 void MotionAssetLibrary::paint(juce::Graphics& graphics) {
-    if (!assets.empty() || !definitions.empty()) { return; }
+    if (!assets.empty() || !definitions.empty() || expecting) { return; }
     const auto filter = search.getText().trim();
     if (filter.isEmpty()) {
         graphics.setColour(osci::Colours::textMuted());
@@ -343,17 +338,27 @@ std::pair<juce::String, juce::Colour> MotionAssetLibrary::captionFor(int row) co
         // A generator's picture shows what it is.
         const auto kind = motion::generatorOf(asset) != nullptr ? juce::String() : motion::ui::sourceKind(asset);
         if (kind.isNotEmpty() && !kind.equalsIgnoreCase(asset.name)) { detail.add(kind); }
+        // Which camera a webcam draws.
+        const auto sender = motion::texture::isWebcam(asset.extension) ? motion::texture::decode(asset.data) : std::nullopt;
+        if (sender.has_value()) { detail.add(sender->name); }
         // A model kept at its file's size says so (its settings say how
         // much fitting it would scale it).
         if (asset.originalSize && modelRow(row)) { detail.add("unscaled"); }
         // Animated sources say how long they run.
-        if (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".blender-capture"))) {
+        if (asset.lyrics != nullptr) {
+            const auto lines = static_cast<juce::int64>(asset.lyrics->lines.size());
+            detail.add(juce::String(lines) + (lines == 1 ? " line" : " lines"));
+        } else if (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".blender-capture"))) {
             detail.add(juce::String(asset.source->duration(), 1) + " s");
         }
         // Its linked file wasn't found, or changed: its edit button finds it again.
         if (asset.missing) {
             detail.clearQuick();
             detail.add(asset.linked.existsAsFile() ? "File changed" : "File missing");
+            colour = motion::style::error();
+        } else if (asset.unprepared.isNotEmpty()) {
+            detail.clearQuick();
+            detail.add("Not prepared");
             colour = motion::style::error();
         }
     }
@@ -365,7 +370,26 @@ juce::Path MotionAssetLibrary::traceThumbnail(const motion::Asset& asset) {
     if (const auto* generator = motion::generatorOf(asset)) { return motion::ui::generatorPicture(*generator, 1, 0); }
     // Enough samples for text's many small outlines; traced once per source.
     if (asset.source == nullptr || asset.source->frameCount() == 0) { return {}; }
-    return motion::ui::traceSource(*asset.source, asset.source->frameCount() / 2, 2000);
+    // Partway through, or the frame nearest that with something to show.
+    const auto count = asset.source->frameCount();
+    // Of lyrics, their first line.
+    if (asset.lyrics != nullptr) { return motion::ui::traceSource(*asset.source, asset.source->frameIndex(asset.lyrics->lines.front().start + 1.0e-4), 2000); }
+    auto frame = count / 2;
+    const auto* points = asset.source->pointFrames();
+    if (points != nullptr && points->isStreamed()) {
+        // A long video is traced as it's needed, from the start: a second in.
+        frame = std::min(frame, static_cast<std::size_t>(points->frameRate()));
+        return motion::ui::traceSource(*asset.source, frame, 2000);
+    }
+    for (std::size_t away = 0; away <= count / 2; ++away) {
+        const auto shows = [&](std::size_t at) {
+            const auto* drawing = at < count ? asset.source->drawingAt(at) : nullptr;
+            return drawing != nullptr && !drawing->empty();
+        };
+        if (shows(count / 2 + away)) { frame = count / 2 + away; break; }
+        if (shows(count / 2 - away)) { frame = count / 2 - away; break; }
+    }
+    return motion::ui::traceSource(*asset.source, frame, 2000);
 }
 
 void MotionAssetLibrary::paintThumbnail(juce::Graphics& graphics, int row, juce::Rectangle<float> well) const {
@@ -394,7 +418,7 @@ void MotionAssetLibrary::paintThumbnail(juce::Graphics& graphics, int row, juce:
     // A live source has no frames of its own to picture: what kind it is.
     if (asset.liveIdentity != nullptr) {
         namespace icons = motion::ui::menu_icons;
-        const auto glyph = motion::texture::isSource(asset.extension) ? icons::glyph::screen() : icons::glyph::live();
+        const auto glyph = motion::texture::isWebcam(asset.extension) ? icons::glyph::webcam() : motion::texture::isSource(asset.extension) ? icons::glyph::screen() : icons::glyph::live();
         graphics.setColour(motion::style::key().withAlpha(.85f));
         graphics.strokePath(glyph, juce::PathStrokeType(1.4f), glyph.getTransformToScaleToFit(area.reduced(5), true));
         return;
@@ -402,7 +426,16 @@ void MotionAssetLibrary::paintThumbnail(juce::Graphics& graphics, int row, juce:
     // Traced once per source (a unit-square path), then scaled to the row.
     auto found = std::find_if(thumbnails.begin(), thumbnails.end(), [&](const Thumbnail& thumbnail) { return thumbnail.source == asset.source; });
     if (found == thumbnails.end()) {
-        thumbnails.push_back({asset.source, traceThumbnail(asset)});
+        const auto lateBefore = motion::PreparedPointFrames::late();
+        auto traced = traceThumbnail(asset);
+        // A video's frame still being traced: tried again until it's here.
+        if (motion::PreparedPointFrames::late() != lateBefore) {
+            juce::Timer::callAfterDelay(200, [library = juce::Component::SafePointer<juce::Component>(const_cast<juce::ListBox*>(&list))] {
+                if (library != nullptr) { library->repaint(); }
+            });
+            return;
+        }
+        thumbnails.push_back({asset.source, std::move(traced)});
         found = std::prev(thumbnails.end());
     }
     auto path = found->path;
@@ -439,6 +472,11 @@ void MotionAssetLibrary::listBoxItemClicked(int row, const juce::MouseEvent& eve
         return;
     }
     if (event.mods.isPopupMenu() && validAssetRow(row)) { showSourceMenu(row); return; }
+    // A source clicked selects its clips, so Properties shows them.
+    if (!event.mods.isPopupMenu() && validAssetRow(row) && onSelectUses) {
+        onSelectUses(assetId(row));
+        return;
+    }
     if (!event.mods.isPopupMenu() || !definitionRow(row)) { return; }
     const auto id = assetId(row);
     const auto references = document.compositionReferenceCount(id);
@@ -458,36 +496,58 @@ void MotionAssetLibrary::listBoxItemClicked(int row, const juce::MouseEvent& eve
 void MotionAssetLibrary::showSourceMenu(int row) {
     list.selectRow(row);
     const auto id = assetId(row);
+    motion::ui::showDocumentMenu(sourceMenu(id), *this, document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) { sourceMenuChosen(id, result); });
+}
+
+juce::PopupMenu MotionAssetLibrary::sourceMenu(motion::Id id) const {
     const auto uses = document.assetUses(id);
     juce::PopupMenu menu;
     menu.addItem(1, "Insert at playhead");
     // What its edit button does, as the first thing to change.
-    const auto label = editLabel(row);
+    int row = -1;
+    for (int candidate = 0; candidate < static_cast<int>(assets.size()); ++candidate) {
+        if (assetId(candidate) == id) { row = candidate; }
+    }
+    const auto label = row >= 0 ? editLabel(row) : juce::String();
     if (label.isNotEmpty()) { menu.addItem(8, label); }
     menu.addItem(2, "Rename...");
     menu.addItem(6, "Replace with file...");
-    menu.addItem(3, uses == 0 ? "Not used by any clip" : "Select " + juce::String(static_cast<int>(uses)) + (uses == 1 ? " clip using it" : " clips using it"), uses != 0);
     menu.addSeparator();
-    menu.addItem(4, uses == 0 ? "Remove source" : "Remove source (in use)", uses == 0);
+    menu.addItem(4, uses == 0 ? "Remove source" : "Remove source and its " + (uses == 1 ? juce::String("clip") : juce::String(static_cast<int>(uses)) + " clips"));
     menu.addItem(5, "Remove all unused sources");
-    motion::ui::showDocumentMenu(menu, *this, document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) {
-        if (result == 1 && onInsert) { onInsert(id); }
-        if (result == 2) { beginRename(id); }
-        if (result == 6 && onReplace) { onReplace(id); }
-        if (result == 8) {
-            for (int candidate = 0; candidate < static_cast<int>(assets.size()); ++candidate) {
-                if (assetId(candidate) == id) { editRow(candidate); }
-            }
+    return menu;
+}
+
+void MotionAssetLibrary::sourceMenuChosen(motion::Id id, int result) {
+    if (result == 1 && onInsert) { onInsert(id); }
+    if (result == 2) { beginRename(id); }
+    if (result == 6 && onReplace) { onReplace(id); }
+    if (result == 8) {
+        for (int candidate = 0; candidate < static_cast<int>(assets.size()); ++candidate) {
+            if (assetId(candidate) == id) { editRow(candidate); }
         }
-        if (result == 3 && onSelectUses) { onSelectUses(id); }
-        if (result == 4 || result == 5) {
-            int removed = 0;
-            const auto outcome = document.removeUnusedAssets(result == 4 ? std::vector<motion::Id>{id} : std::vector<motion::Id>{}, removed);
-            if (onMessage) {
-                onMessage(outcome.failed() ? outcome.getErrorMessage() : "Removed " + juce::String(removed) + (removed == 1 ? " unused source." : " unused sources."), outcome.failed());
-            }
+    }
+    if (result == 4 && onRemoveSource) { onRemoveSource(id); }
+    if (result == 5) {
+        int removed = 0;
+        const auto outcome = document.removeUnusedAssets({}, removed);
+        if (onMessage) {
+            onMessage(outcome.failed() ? outcome.getErrorMessage() : "Removed " + juce::String(removed) + (removed == 1 ? " unused source." : " unused sources."), outcome.failed());
         }
-    });
+    }
+}
+
+void MotionAssetLibrary::deleteKeyPressed(int row) {
+    if (definitionRow(row)) {
+        if (onRemoveComposition) { onRemoveComposition(assetId(row)); }
+        return;
+    }
+    if (validAssetRow(row) && onRemoveSource) { onRemoveSource(assetId(row)); }
+}
+
+motion::Id MotionAssetLibrary::selectedSource() const {
+    const auto row = list.getSelectedRow();
+    return validAssetRow(row) ? assetId(row) : 0;
 }
 
 void MotionAssetLibrary::beginRename(motion::Id id) {

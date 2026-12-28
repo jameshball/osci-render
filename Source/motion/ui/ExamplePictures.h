@@ -1,18 +1,31 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <span>
 #include "MenuIcons.h"
 #include "SourcePreview.h"
 #include "../import/SourceDecoding.h"
 
 namespace motion::ui {
 // The examples that ship with osci-motion, by kind, as the Add source menu
-// lists them.
+// lists them. Each kind names its files: other embedded files share these
+// extensions (the third-party licences are .txt).
+inline constexpr std::array<const char*, 10> modelExamples {"cube.obj", "diamond.obj", "dodecahedron.obj", "humanoid_quad.obj", "icosahedron.obj", "lamp.obj", "shuttle.obj", "suzanne.obj", "teapot.obj", "tetrahedron.obj"};
+inline constexpr std::array<const char*, 11> luaExamples {"donut.lua", "graph.lua", "gravity.lua", "helix.lua", "human.lua", "hypercube.lua", "mushroom.lua", "planet.lua", "shape_generator.lua", "spiral.lua", "squiggles.lua"};
+inline constexpr std::array<const char*, 12> lottieExamples {"android_wave.lottie", "blinking_eye.lottie", "cat.lottie", "dice.lottie", "heart.lottie", "hello.lottie", "lottie_logo_1.lottie", "lottie_logo_2.lottie", "pin_jump.lottie", "spinning_squares.lottie", "switch.lottie", "wave.lottie"};
+inline constexpr std::array<const char*, 5> fractalExamples {"binary_tree.lsystem", "dragon_curve.lsystem", "hilbert_curve.lsystem", "koch_snowflake.lsystem", "sierpinski_triangle.lsystem"};
+inline constexpr std::array<const char*, 5> textExamples {"greek.txt", "helloworld.txt", "osci-render.txt", "paperclip.txt", "sosci.txt"};
+
 struct ExampleKind {
     const char* title;
     const char* extension;
+    std::span<const char* const> files;
+
+    bool contains(const juce::String& file) const {
+        return std::any_of(files.begin(), files.end(), [&](const char* name) { return file == name; });
+    }
 };
-inline constexpr std::array<ExampleKind, 5> exampleKinds {{{"3D models", ".obj"}, {"Lua scripts", ".lua"}, {"Lottie animations", ".lottie"}, {"Fractals", ".lsystem"}, {"Text", ".txt"}}};
+inline constexpr std::array<ExampleKind, 5> exampleKinds {{{"3D models", ".obj", modelExamples}, {"Lua scripts", ".lua", luaExamples}, {"Lottie animations", ".lottie", lottieExamples}, {"Fractals", ".lsystem", fractalExamples}, {"Text", ".txt", textExamples}}};
 
 namespace examples {
 // An example's file name as it shipped: "Spinning_cube.lua".
@@ -20,11 +33,21 @@ inline juce::String fileName(const juce::String& resource) { return BinaryData::
 // As menus and the start screen name it: "Spinning cube".
 inline juce::String displayName(const juce::String& resource) { return fileName(resource).upToLastOccurrenceOf(".", false, false).replaceCharacter('_', ' '); }
 // The resources whose file name ends with this extension, in resource order.
+// Only for kinds no other embedded file shares, as example projects.
 inline std::vector<juce::String> resources(const char* extension) {
     std::vector<juce::String> found;
     for (int index = 0; index < BinaryData::namedResourceListSize; ++index) {
         if (fileName(BinaryData::namedResourceList[index]).endsWithIgnoreCase(extension)) { found.push_back(BinaryData::namedResourceList[index]); }
     }
+    return found;
+}
+// A kind's examples, in resource order.
+inline std::vector<juce::String> resources(const ExampleKind& kind) {
+    std::vector<juce::String> found;
+    for (int index = 0; index < BinaryData::namedResourceListSize; ++index) {
+        if (kind.contains(fileName(BinaryData::namedResourceList[index]))) { found.push_back(BinaryData::namedResourceList[index]); }
+    }
+    jassert(found.size() == kind.files.size()); // every named example is embedded
     return found;
 }
 }
@@ -63,7 +86,7 @@ private:
         for (int index = 0; index < BinaryData::namedResourceListSize && !threadShouldExit(); ++index) {
             const juce::String resource = BinaryData::namedResourceList[index];
             const juce::String file = BinaryData::getNamedResourceOriginalFilename(resource.toRawUTF8());
-            const auto kind = std::find_if(exampleKinds.begin(), exampleKinds.end(), [&](const ExampleKind& item) { return file.endsWithIgnoreCase(item.extension); });
+            const auto kind = std::find_if(exampleKinds.begin(), exampleKinds.end(), [&](const ExampleKind& item) { return item.contains(file); });
             if (kind == exampleKinds.end()) { continue; }
             int size = 0;
             const auto* data = BinaryData::getNamedResource(resource.toRawUTF8(), size);

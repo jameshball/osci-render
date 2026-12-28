@@ -1,0 +1,290 @@
+{
+ "name": "Jelly hop",
+ "description": "A pudding with the Jelly effect: flat as it lands, long as it flies. Select Pudding and change its Wobble, or one of its Position Y keys to hop higher.",
+ "picture": 7.28,
+ "duration": 8,
+ "fps": 60,
+ "bpm": 120,
+ "timeDisplay": "beats",
+ "beam": {
+  "intensity": 11,
+  "persistence": 0.15,
+  "afterglow": 0.5,
+  "glow": 0.3,
+  "lineSaturation": 1.5
+ },
+ "groups": [
+  {
+   "name": "Pudding",
+   "properties": {
+    "position.y": 0
+   },
+   "keys": {
+    "position.x": [
+     [
+      0,
+      -0.6,
+      "linear"
+     ],
+     [
+      1,
+      0.6,
+      "linear"
+     ],
+     [
+      2,
+      0.6,
+      "linear"
+     ],
+     [
+      3,
+      -0.6,
+      "linear"
+     ],
+     [
+      4,
+      -0.6,
+      "linear"
+     ],
+     [
+      5,
+      0.6,
+      "linear"
+     ],
+     [
+      6,
+      0.6,
+      "linear"
+     ],
+     [
+      7,
+      -0.6
+     ]
+    ],
+    "position.z": [
+     [
+      0,
+      0.6,
+      "linear"
+     ],
+     [
+      1,
+      0.6,
+      "linear"
+     ],
+     [
+      2,
+      -0.6,
+      "linear"
+     ],
+     [
+      3,
+      -0.6,
+      "linear"
+     ],
+     [
+      4,
+      0.6,
+      "linear"
+     ],
+     [
+      5,
+      0.6,
+      "linear"
+     ],
+     [
+      6,
+      -0.6,
+      "linear"
+     ],
+     [
+      7,
+      0.6
+     ]
+    ],
+    "position.y": [
+     [
+      0,
+      0,
+      "hop",
+      60
+     ],
+     [
+      1,
+      0,
+      "hop",
+      60
+     ],
+     [
+      2,
+      0,
+      "hop",
+      60
+     ],
+     [
+      3,
+      0,
+      "hop",
+      60
+     ],
+     [
+      4,
+      0,
+      "hop",
+      60
+     ],
+     [
+      5,
+      0,
+      "hop",
+      60
+     ],
+     [
+      6,
+      0,
+      "hop",
+      85
+     ],
+     [
+      7,
+      0
+     ]
+    ],
+    "rotation.y": [
+     [
+      6,
+      0
+     ],
+     [
+      7,
+      360
+     ]
+    ]
+   },
+   "effects": [
+    {
+     "type": "jelly",
+     "properties": {
+      "settle": 1.8
+     }
+    }
+   ]
+  },
+  {
+   "name": "Plates"
+  }
+ ],
+ "objects": [
+  {
+   "name": "Mould",
+   "file": "Pudding.obj",
+   "group": "Pudding",
+   "properties": {
+    "position.y": 0.33,
+    "scale.x": 0.7,
+    "scale.y": 0.7,
+    "scale.z": 0.7,
+    "colour.hue": 340,
+    "colour.saturation": 80,
+    "edges": 0,
+    "outline": 100,
+    "slices": 100,
+    "fillDetail": 14,
+    "beam": 2
+   }
+  },
+  {
+   "name": "Cherry",
+   "generator": "sphere",
+   "group": "Pudding",
+   "properties": {
+    "position.y": 0.76,
+    "rotation.x": 0,
+    "rotation.y": 0,
+    "generator.radius": 0.1,
+    "colour.hue": 0,
+    "colour.saturation": 100,
+    "edges": 0,
+    "outline": 100,
+    "slices": 100,
+    "fillDetail": 6,
+    "beam": 2
+   }
+  },
+  {
+   "name": "Plate 1",
+   "generator": "cylinder",
+   "group": "Plates",
+   "properties": {
+    "position.x": -0.6,
+    "position.y": -0.03,
+    "position.z": 0.6,
+    "rotation.x": 0,
+    "rotation.y": 0,
+    "generator.radius": 0.5,
+    "generator.height": 0.04,
+    "generator.segments": 48,
+    "edges": 0,
+    "outline": 100
+   }
+  },
+  {
+   "name": "Plate 2",
+   "generator": "cylinder",
+   "group": "Plates",
+   "properties": {
+    "position.x": 0.6,
+    "position.y": -0.03,
+    "position.z": 0.6,
+    "rotation.x": 0,
+    "rotation.y": 0,
+    "generator.radius": 0.5,
+    "generator.height": 0.04,
+    "generator.segments": 48,
+    "edges": 0,
+    "outline": 100
+   }
+  },
+  {
+   "name": "Plate 3",
+   "generator": "cylinder",
+   "group": "Plates",
+   "properties": {
+    "position.x": 0.6,
+    "position.y": -0.03,
+    "position.z": -0.6,
+    "rotation.x": 0,
+    "rotation.y": 0,
+    "generator.radius": 0.5,
+    "generator.height": 0.04,
+    "generator.segments": 48,
+    "edges": 0,
+    "outline": 100
+   }
+  },
+  {
+   "name": "Plate 4",
+   "generator": "cylinder",
+   "group": "Plates",
+   "properties": {
+    "position.x": -0.6,
+    "position.y": -0.03,
+    "position.z": -0.6,
+    "rotation.x": 0,
+    "rotation.y": 0,
+    "generator.radius": 0.5,
+    "generator.height": 0.04,
+    "generator.segments": 48,
+    "edges": 0,
+    "outline": 100
+   }
+  }
+ ],
+ "camera": {
+  "properties": {
+   "position.y": 2.9,
+   "position.z": 5.4,
+   "rotation.x": -24
+  }
+ }
+}

@@ -14,6 +14,8 @@ const motion::Clip* MotionTimelineView::clipAt(juce::Point<int> position, int& r
     if (row < 0 || row >= static_cast<int>(tracks.size())) {
         return nullptr;
     }
+    const auto blend = overlapAt(position);
+    if (blend.has_value()) { return motion::findClip(processor.document.project(), underCurve(*blend, position) ? blend->overlap.to : blend->overlap.from); }
     for (const auto& clip : tracks[row].clips) {
         if (clipBounds(clip, row).contains(position)) {
             return &clip;
@@ -52,7 +54,7 @@ void MotionTimelineView::paintDropPreview(juce::Graphics& g) {
         const auto asset = motion::findAsset(processor.document.project().assets, dropAssetId);
         const auto definition = motion::findDefinition(processor.document.project(), dropAssetId);
         if (asset != nullptr) {
-            candidate = motion::Document::makeClip(candidate.id, *asset, candidate.start);
+            candidate = motion::Document::makeClip(candidate.id, *asset, candidate.start, processor.document.project().openUntil(candidate.start, row >= 0 && row < static_cast<int>(tracks.size()) ? tracks[row].id : 0));
         } else if (definition != nullptr) {
             candidate = motion::Document::makeCompositionClip(candidate.id, *definition, candidate.start);
         }
@@ -83,7 +85,7 @@ void MotionTimelineView::paintDropPreview(juce::Graphics& g) {
         g.fillRoundedRectangle(bounds, motion::style::radiusControl);
         g.setColour(allowed ? motion::style::accent() : motion::style::error());
         g.drawRoundedRectangle(bounds, motion::style::radiusControl, 1);
-        g.drawText(allowed ? (audio ? "Add audio" : definition != nullptr ? "Add composition" : "Add object") : (recursive ? "Can't contain itself" : correctKind ? "Clips can't overlap" : "Use a matching or empty lane"), bounds.reduced(8, 0), juce::Justification::centredLeft);
+        g.drawText(allowed ? (audio ? "Add audio" : definition != nullptr ? "Add composition" : "Add object") : (recursive ? "Can't contain itself" : correctKind ? "Another clip is there" : "Use a matching or empty lane"), bounds.reduced(8, 0), juce::Justification::centredLeft);
     }
 }
 
@@ -160,7 +162,8 @@ double MotionTimelineView::dropStart(int x, motion::Id id, juce::ModifierKeys mo
     const auto asset = motion::findAsset(project.assets, id);
     const auto definition = motion::findDefinition(project, id);
     const auto clip = asset != nullptr ? std::optional(motion::Document::makeClip(0, *asset, 0)) : definition != nullptr ? std::optional(motion::Document::makeCompositionClip(0, *definition, 0)) : std::nullopt;
-    const auto length = clip.has_value() ? clip->timing(project.tempo()).end() : 0.0;
+    // One that runs to what follows has no end of its own to snap.
+    const auto length = clip.has_value() && (asset == nullptr || motion::Document::hasOwnLength(*asset)) ? clip->timing(project.tempo()).end() : 0.0;
     const auto startTarget = magnet(time, project, {});
     const auto endTarget = length > 0 ? magnet(time + length, project, {}) : std::nullopt;
     const auto startDistance = startTarget.has_value() ? std::abs(*startTarget - time) : 1.0e300;
@@ -192,7 +195,8 @@ bool MotionTimelineView::insertAsset(motion::Id assetId, int x, int y) {
         return true;
     }
     const auto kind = asset->audio != nullptr ? motion::TrackKind::audio : motion::TrackKind::visual;
-    auto clip = motion::Document::makeClip(processor.document.newId(), *asset, snapped);
+    const auto onTrack = row >= 0 && row < static_cast<int>(project.tracks.size()) ? project.tracks[row].id : 0;
+    auto clip = motion::Document::makeClip(processor.document.newId(), *asset, snapped, project.openUntil(snapped, onTrack));
     const auto id = clip.id;
     if (row >= 0 && row < static_cast<int>(project.tracks.size()) && (project.tracks[row].locked || project.tracks[row].kind != kind || !project.tracks[row].canPlace(clip, 0, project.tempo()))) {
         return false;
@@ -360,7 +364,7 @@ void MotionTimelineView::dragClips(const juce::MouseEvent& event) {
             std::erase_if(updated.tracks.change(index).clips, [id = clip.id](const auto& item) { return item.id == id; });
         }
         for (const auto& [index, clip] : edits) {
-            if (!updated.tracks.change(index).insert(clip, updated.tempo())) {
+            if (!updated.tracks.change(index).insertBlending(clip, updated.tempo())) {
                 // Where one would overlap another shows in red; all stay put.
                 blocked = clipBounds(clip, index);
                 repaint();
@@ -388,7 +392,7 @@ void MotionTimelineView::dragClips(const juce::MouseEvent& event) {
     }
     auto updated = before;
     std::erase_if(updated.tracks.change(drag.originalRow).clips, [&](const auto& clip) { return clip.id == drag.original.id; });
-    if (updated.tracks.change(target).insert(candidate, updated.tempo())) {
+    if (updated.tracks.change(target).insertBlending(candidate, updated.tempo())) {
         updated.duration = std::max(updated.duration, candidate.timing(updated.tempo()).end());
         blocked.reset();
         show(std::move(updated), true);
@@ -432,7 +436,39 @@ std::vector<double> MotionTimelineView::clipKeyTimes(const motion::Clip& clip) c
     return times;
 }
 
-void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int index, float opacity) const {
+std::vector<MotionTimelineView::KeyRef> MotionTimelineView::clipKeysAt(const motion::Clip& clip, int row, juce::Point<int> point) const {
+    std::vector<KeyRef> keys;
+    const auto bounds = clipBounds(clip, row).toFloat().reduced(1, 3);
+    // The ticks sit along the bottom edge.
+    if (point.y < bounds.getBottom() - 10.0f || point.y > bounds.getBottom() + 3.0f) { return keys; }
+    const auto timing = clip.timing(processor.document.project().tempo());
+    if (!(timing.rate != 0)) { return keys; }
+    const auto inset = juce::Range<float>(bounds.getX() + 6.0f, std::max(bounds.getX() + 6.0f, bounds.getRight() - 6.0f));
+    // As drawn: a key on a clip edge is inset.
+    const auto tickX = [&](double time) { return inset.clipValue(static_cast<float>(timeX(time))); };
+    std::optional<double> nearest;
+    auto best = 6.0f;
+    for (const auto time : clipKeyTimes(clip)) {
+        const auto distance = std::abs(tickX(time) - static_cast<float>(point.x));
+        if (distance < best) {
+            best = distance;
+            nearest = time;
+        }
+    }
+    if (!nearest.has_value()) { return keys; }
+    const auto add = [&](motion::Id owner, const motion::PropertyMap& properties) {
+        for (const auto& [name, curve] : properties) {
+            for (const auto& key : curve.keyframes()) {
+                if (std::abs(timing.projectTime(key.time) - *nearest) < 1.0e-9) { keys.push_back({owner, name, key.time}); }
+            }
+        }
+    };
+    add(clip.id, clip.properties);
+    for (const auto& effect : clip.effects) { add(effect.id, effect.properties); }
+    return keys;
+}
+
+void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int index, float opacity, const BlendEnds& ends) const {
     const auto& project = processor.document.project();
     const auto bounds = clipBounds(clip, index).toFloat().reduced(1, 3);
     const auto active = selectedClips.contains(clip.id);
@@ -443,21 +479,43 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
     const auto hovered = clip.id == hoveredClip && !active;
     g.setColour((hovered ? base.brighter(.1f) : base).withAlpha(opacity));
     g.fillRoundedRectangle(bounds, motion::style::radiusControl);
-    if (active) {
+    // Where the clip is by itself: names and badges keep clear of blends.
+    const auto clearFrom = ends.in.has_value() ? std::min(bounds.getRight(), ends.in->getRight() + 1) : bounds.getX();
+    const auto clear = bounds.withLeft(clearFrom).withRight(std::max(clearFrom, ends.out.has_value() ? ends.out->getX() - 1 : bounds.getRight()));
+    const auto effects = !clip.effects.empty() && clear.getWidth() > 90;
+    // A Beam other than the even 1x shows beside the name, as its effects do.
+    juce::String beamBadge;
+    if (!audio) {
+        const auto found = clip.properties.find("beam");
+        if (found != clip.properties.end() && !found->second.animated() && std::abs(found->second.base - 1) > .005) {
+            const auto value = found->second.base;
+            const auto places = std::abs(value - std::round(value)) < .005 ? 0 : std::abs(value * 10 - std::round(value * 10)) < .05 ? 1 : 2;
+            beamBadge = juce::String(value, places) + juce::String(juce::CharPointer_UTF8("\xc3\x97"));
+        }
+    }
+    const auto badges = clear.getWidth() > 90 ? beamBadge : juce::String();
+    const auto badgeWidth = badges.isEmpty() ? 0.0f : juce::TextLayout::getStringWidth(motion::style::caption(), badges) + 10.0f;
+    const auto badgesWidth = (effects ? 32.0f : 0.0f) + badgeWidth;
+    // Slipped or stretched, one of lyrics shows its name and by how much.
+    const auto measured = active && (tool == Tool::slip || tool == Tool::stretch);
+    const auto worded = paintClipLines(g, clip, track, bounds, hovered ? base.brighter(.1f) : base, opacity, !measured);
+    paintBlendShade(g, bounds, ends, base, opacity);
+    if (active && !ends.any()) {
         g.setColour(motion::style::accent().withAlpha(opacity));
         g.drawRoundedRectangle(bounds.reduced(.75f), motion::style::radiusControl, 1.5f);
     } else {
-        g.setColour(base.brighter(.6f).withAlpha(opacity * (hovered ? .75f : .35f)));
+        g.setColour(base.brighter(.6f).withAlpha(opacity * (hovered && !ends.any() ? .75f : .35f)));
         g.drawRoundedRectangle(bounds.reduced(.5f), motion::style::radiusControl, 1.0f);
     }
     // Too narrow for anything but its colour.
     if (bounds.getWidth() < 14) { return; }
     if ((hovered || (active && tool == Tool::ripple)) && bounds.getWidth() > 24) {
         g.setColour(active ? motion::style::accent().withAlpha(opacity) : juce::Colours::white.withAlpha(.35f * opacity));
-        g.fillRoundedRectangle(bounds.getX() + 3, bounds.getY() + 6, 2, bounds.getHeight() - 12, 1);
-        g.fillRoundedRectangle(bounds.getRight() - 5, bounds.getY() + 6, 2, bounds.getHeight() - 12, 1);
+        if (!ends.in.has_value()) { g.fillRoundedRectangle(bounds.getX() + 3, bounds.getY() + 6, 2, bounds.getHeight() - 12, 1); }
+        if (!ends.out.has_value()) { g.fillRoundedRectangle(bounds.getRight() - 5, bounds.getY() + 6, 2, bounds.getHeight() - 12, 1); }
     }
     const auto shareShown = !audio && paintBeamShare(g, clip.id, beamArea(clip, index), bounds, opacity);
+    if (worded) { paintClipWords(g, clip, bounds, hovered ? base.brighter(.1f) : base, opacity, shareShown, clear.getRight() - badgesWidth); }
     // Every clip's name sits in the same band at its top, clear of the key
     // ticks along its foot and the waveform below, so names line up along a
     // row.
@@ -494,34 +552,21 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
     } else if (active && tool == Tool::stretch) {
         label += "  " + juce::String(clip.timing(project.tempo()).rate, 2) + "x";
     }
-    const auto effects = !clip.effects.empty() && bounds.getWidth() > 90;
-    // A Beam other than the even 1x shows beside the name, as its effects do.
-    juce::String beamBadge;
-    if (!audio) {
-        const auto found = clip.properties.find("beam");
-        if (found != clip.properties.end() && !found->second.animated() && std::abs(found->second.base - 1) > .005) {
-            const auto value = found->second.base;
-            const auto places = std::abs(value - std::round(value)) < .005 ? 0 : std::abs(value * 10 - std::round(value * 10)) < .05 ? 1 : 2;
-            beamBadge = juce::String(value, places) + juce::String(juce::CharPointer_UTF8("\xc3\x97"));
-        }
-    }
-    const auto badges = bounds.getWidth() > 90 ? beamBadge : juce::String();
-    const auto badgeWidth = badges.isEmpty() ? 0.0f : juce::TextLayout::getStringWidth(motion::style::caption(), badges) + 10.0f;
-    auto labelBounds = bounds.reduced(8, 0).withTrimmedRight((effects ? 32.0f : 0.0f) + badgeWidth).withHeight(nameBand);
+    auto labelBounds = clear.reduced(8, 0).withTrimmedRight(badgesWidth).withHeight(nameBand);
     // A clip starting off to the left keeps its name in view.
     labelBounds.setLeft(std::min(labelBounds.getRight(), std::max(labelBounds.getX(), static_cast<float>(namesWidth) + 8.0f)));
     g.setFont(motion::style::caption());
     if (effects) {
         g.setColour(juce::Colours::white.withAlpha(0.55f * opacity));
-        g.drawText(juce::String(static_cast<int>(clip.effects.size())) + " fx", bounds.withLeft(bounds.getRight() - 38).withHeight(labelBounds.getHeight()).withY(labelBounds.getY()), juce::Justification::centred);
+        g.drawText(juce::String(static_cast<int>(clip.effects.size())) + " fx", clear.withLeft(clear.getRight() - 38).withHeight(labelBounds.getHeight()).withY(labelBounds.getY()), juce::Justification::centred);
     }
     if (badges.isNotEmpty()) {
         g.setColour(juce::Colours::white.withAlpha(0.55f * opacity));
-        const auto right = bounds.getRight() - (effects ? 38.0f : 6.0f);
+        const auto right = clear.getRight() - (effects ? 38.0f : 6.0f);
         g.drawText(badges, juce::Rectangle<float>(right - badgeWidth, labelBounds.getY(), badgeWidth, labelBounds.getHeight()), juce::Justification::centred);
     }
     // A name longer than the clip fades out at its edge instead of an ellipsis.
-    {
+    if (!worded) {
         juce::Graphics::ScopedSaveState clipLabel(g);
         // Cut at the clip's sides only: a band shorter than the font would cut its descenders.
         g.reduceClipRegion(labelBounds.withY(bounds.getY()).withHeight(bounds.getHeight()).toNearestInt());
@@ -531,7 +576,7 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
         const auto fill = (hovered ? base.brighter(.1f) : base).withAlpha(opacity);
         // Over a beam share the name sits on the clip's own colour, so the
         // share's fill, edge and keys never run through it.
-        if (shareShown) {
+        if (shareShown && linesOf(project, clip) == nullptr) {
             const auto chipWidth = std::min(textWidth + 6, labelBounds.getWidth() + 3);
             g.setColour(fill);
             g.fillRoundedRectangle(labelBounds.withX(labelBounds.getX() - 3).withWidth(chipWidth).withSizeKeepingCentre(chipWidth, font.getHeight() + 2), 3);
@@ -575,6 +620,10 @@ void MotionTimelineView::duplicateClip(motion::Id id) {
 }
 
 void MotionTimelineView::showClipMenu(motion::Id id) {
+    motion::ui::showDocumentMenu(clipMenu(id), *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) { clipMenuChosen(id, result); });
+}
+
+juce::PopupMenu MotionTimelineView::clipMenu(motion::Id id) {
     juce::PopupMenu menu;
     const auto many = selectedClips.size() > 1;
     motion::Id asset = 0, definition = 0;
@@ -593,6 +642,7 @@ void MotionTimelineView::showClipMenu(motion::Id id) {
         menu.addItem(motion::style::menuItem(edits[static_cast<std::size_t>(index)].first, 20 + index, edits[static_cast<std::size_t>(index)].second).setEnabled(enabled));
     }
     menu.addItem(motion::style::menuItem(many ? "Duplicate clips" : "Duplicate clip", 1, "Cmd+D").setEnabled(!locked));
+    if (canBlendSelection()) { menu.addItem(11, "Blend clips", !locked); }
     menu.addSeparator();
     menu.addItem(2, "Edit clip timing");
     menu.addItem(motion::style::menuItem(many ? "Loop selected clips" : "Loop this clip", 9, "Shift+L"));
@@ -619,35 +669,39 @@ void MotionTimelineView::showClipMenu(motion::Id id) {
     menu.addSeparator();
     menu.addItem(motion::style::menuItem("Make composition", 4, "Cmd+Shift+C").setEnabled(!locked && !selectedClips.empty()));
     if (definition != 0) { menu.addItem(5, "Open composition"); menu.addItem(6, "Make composition unique", !locked); }
-    motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this, id](int result) {
-        if (result >= 39 && result < 40 + static_cast<int>(motion::lightPresets.size())) {
-            applyLightPreset(id, result == 39 ? std::nullopt : std::optional(motion::lightPresets[static_cast<std::size_t>(result - 40)]));
-        } else if (result >= 20 && result < 24 && onCommand) {
-            const std::array<const char*, 4> names {"Cut", "Copy", "Paste", "Split at playhead"};
-            onCommand(names[static_cast<std::size_t>(result - 20)]);
-        } else if (result == 1) {
-            duplicateClip(id);
-        } else if (result == 2 && onTimingRequested) {
-            onTimingRequested(id);
-        } else if (result == 3 && onMakeUnique) {
-            onMakeUnique(id);
-        } else if (result == 4) {
-            createCompositionFromSelection();
-        } else if (result == 5 && onEnterComposition) {
-            onEnterComposition(id);
-        } else if (result == 7 || result == 8) {
-            deleteSelectedClips(result == 8);
-        } else if (result == 9 && onLoopSelection) {
-            onLoopSelection();
-        } else if (result == 10 && onRevealSource) {
-            const auto* shown = motion::findClip(processor.document.project(), id);
-            if (shown != nullptr) { onRevealSource(shown->asset); }
-        } else if (result == 6) {
-            motion::Id definitionId = 0;
-            report(processor.document.makeCompositionUnique(id, definitionId));
-            refreshTracks();
-        }
-    });
+    return menu;
+}
+
+void MotionTimelineView::clipMenuChosen(motion::Id id, int result) {
+    if (result >= 39 && result < 40 + static_cast<int>(motion::lightPresets.size())) {
+        applyLightPreset(id, result == 39 ? std::nullopt : std::optional(motion::lightPresets[static_cast<std::size_t>(result - 40)]));
+    } else if (result >= 20 && result < 24 && onCommand) {
+        const std::array<const char*, 4> names {"Cut", "Copy", "Paste", "Split at playhead"};
+        onCommand(names[static_cast<std::size_t>(result - 20)]);
+    } else if (result == 1) {
+        duplicateClip(id);
+    } else if (result == 2 && onTimingRequested) {
+        onTimingRequested(id);
+    } else if (result == 3 && onMakeUnique) {
+        onMakeUnique(id);
+    } else if (result == 4) {
+        createCompositionFromSelection();
+    } else if (result == 5 && onEnterComposition) {
+        onEnterComposition(id);
+    } else if (result == 7 || result == 8) {
+        deleteSelectedClips(result == 8);
+    } else if (result == 11) {
+        blendSelection();
+    } else if (result == 9 && onLoopSelection) {
+        onLoopSelection();
+    } else if (result == 10 && onRevealSource) {
+        const auto* shown = motion::findClip(processor.document.project(), id);
+        if (shown != nullptr) { onRevealSource(shown->asset); }
+    } else if (result == 6) {
+        motion::Id definitionId = 0;
+        report(processor.document.makeCompositionUnique(id, definitionId));
+        refreshTracks();
+    }
 }
 
 void MotionTimelineView::applyLightPreset(motion::Id id, std::optional<motion::LightPreset> preset) {
@@ -663,8 +717,19 @@ void MotionTimelineView::createCompositionFromSelection() {
     motion::Id instance = 0;
     auto& document = processor.document;
     const auto name = "Composition " + juce::String(document.mainProject().definitions.size() + 1);
+    // Particles that use a clip left outside come out by themselves, or as dots.
+    juce::String without;
+    for (const auto& track : document.project().tracks) {
+        for (const auto& clip : track.clips) {
+            for (const auto used : {clip.particles.from, clip.particles.drawnAs}) {
+                const auto* other = used != 0 && selectedClips.contains(clip.id) != selectedClips.contains(used) ? motion::findClip(document.project(), used) : nullptr;
+                if (other != nullptr) { without = juce::String(clip.name) + " can't use " + juce::String(other->name) + " with only one of them in the composition. To keep them together, undo and select both."; }
+            }
+        }
+    }
     const auto created = document.createComposition({selectedClips.begin(), selectedClips.end()}, name, instance);
     if (!report(created)) { return; }
     selectClip(instance);
     refreshTracks();
+    if (without.isNotEmpty() && onNotice) { onNotice(without); }
 }

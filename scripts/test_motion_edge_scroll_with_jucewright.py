@@ -83,6 +83,8 @@ try:
     step("resize workspace", "resize-window", "--w", 1440, "--h", 900)
     step("import the cat", "drop-files", "--file", session.root_dir / "Resources/svg/cat.svg", "--class", "MotionEditor", "--exact")
     session.wait_for_undo("Import source")
+    # The clip runs to the composition's end: 5 s, so its end is on screen to trim.
+    session.set_clip_duration("5s")
     timeline = next(n["bounds"] for n in nodes(snapshot()) if n.get("class") == "MotionTimelineView")
     row = header("cat.svg")[1]
     right = timeline["x"] + timeline["w"] - 4
@@ -92,7 +94,7 @@ try:
     step("let it scroll", "wait", "--ms", 1500)
     step("held screenshot", "screenshot", "--file", session.artifact_dir / "held.png", "--scale", "2")
     step("let go", "mouse-up", right, row)
-    session.wait_for_undo("Move clip")
+    session.wait_for_undo("Move cat.svg")
     start = seconds(named_value("Clip start"))
     # Without scrolling the clip could move at most about 15 s.
     if start < 20:
@@ -110,7 +112,7 @@ try:
     step("hold the trim at the edge", "mouse-move", right, row)
     step("let the trim scroll", "wait", "--ms", 1500)
     step("let the trim go", "mouse-up", right, row)
-    session.wait_for_undo("Trim clip")
+    session.wait_for_undo("Trim cat.svg")
     duration = seconds(named_value("Clip duration"))
     if duration < 20:
         raise RuntimeError("Holding a trimmed edge at the edge should keep lengthening the clip: " + str(duration))

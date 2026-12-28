@@ -7,7 +7,7 @@ juce::Point<int> AboutComponent::preferredSize(const Info& info) {
         h += kCardPad + 20.0f + (float)info.credits.size() * kRowH + 18.0f + kCardPad;
         h += kGap;
     }
-    h += kCardPad + 16.0f + (info.blenderPort > 0 ? 16.0f : 0.0f) + kCardPad;
+    h += kCardPad + 16.0f + (info.blenderPort > 0 ? 16.0f : 0.0f) + (info.onThirdPartyLicenses ? kLinkH : 0.0f) + kCardPad;
     h += kGap + kBtnH + kPad;
     return { 520, (int)std::ceil(h) };
 }
@@ -40,6 +40,14 @@ AboutComponent::AboutComponent(const Info& info) : info(info) {
     setupBtn(websiteBtn, "Website", [url = info.websiteUrl] { juce::URL(url).launchInDefaultBrowser(); }, osci::Colours::accentColor());
     setupBtn(discordBtn, "Join Discord", [] { juce::URL("https://discord.gg/ekjpQvT68C").launchInDefaultBrowser(); }, discordColour);
     setupBtn(privacyBtn, "Privacy & Terms", info.onPrivacyAndTerms, juce::Colours::white);
+
+    if (info.onThirdPartyLicenses) {
+        licensesLink.setButtonText("Third-party licenses");
+        licensesLink.setFont(juce::FontOptions(12.0f), false, juce::Justification::centred);
+        licensesLink.setColour(juce::HyperlinkButton::textColourId, juce::Colours::white.withAlpha(0.65f));
+        licensesLink.onClick = info.onThirdPartyLicenses;
+        addAndMakeVisible(licensesLink);
+    }
 
     auto sz = preferredSize(info);
     setSize(sz.x, sz.y);
@@ -116,7 +124,7 @@ void AboutComponent::paint(juce::Graphics& g) {
 
     // --- System info card ---
     {
-        float cardH = kCardPad + 16.0f + (info.blenderPort > 0 ? 16.0f : 0.0f) + kCardPad;
+        float cardH = kCardPad + 16.0f + (info.blenderPort > 0 ? 16.0f : 0.0f) + (info.onThirdPartyLicenses ? kLinkH : 0.0f) + kCardPad;
         auto card = area.removeFromTop(cardH);
         paintCard(g, card);
         auto inner = card.reduced(kCardPad + 4.0f, kCardPad);
@@ -146,6 +154,15 @@ void AboutComponent::resized() {
     discordBtn.setBounds(btnRow.removeFromLeft(btnW));
     btnRow.removeFromLeft((int)kBtnGap);
     privacyBtn.setBounds(btnRow);
+
+    // The system card sits just above the buttons; the link is its last row.
+    if (info.onThirdPartyLicenses) {
+        const auto cardBottom = (float)getHeight() - kPad - kBtnH - kGap;
+        const auto linkArea = juce::Rectangle<float>(0.0f, cardBottom - kCardPad - kLinkH, (float)getWidth(), kLinkH).toNearestInt();
+        licensesLink.setBounds(linkArea);
+        licensesLink.changeWidthToFitText();
+        licensesLink.setCentrePosition(linkArea.getCentre());
+    }
 }
 
 void AboutComponent::mouseUp(const juce::MouseEvent& event) {

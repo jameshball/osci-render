@@ -2,6 +2,7 @@
 
 #include "Timeline.h"
 #include "PropertySpecs.h"
+#include "SceneLink.h"
 
 namespace motion {
 struct Camera {
@@ -16,6 +17,9 @@ struct Camera {
     // Z rotation as roll. Parent: a group whose transform carries the camera.
     Id target = 0;
     Id parent = 0;
+    // The group of the 3D scene it came from, and what it is in its file.
+    Id scene = 0;
+    SceneObjectLink sceneObject;
 
     bool valid() const { return id != 0 && validProperties(properties, cameraPropertySpecs); }
 };

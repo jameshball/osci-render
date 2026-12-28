@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import struct
+import time
 import subprocess
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -55,6 +56,15 @@ def wait_undo(label):
     session.wait_for_undo(label, 30.0)
 
 
+def wait_saved(done, timeout=120.0):
+    """Saves until the project shows a change prepared in the background."""
+    deadline = time.monotonic() + timeout
+    while not done(save()):
+        if time.monotonic() > deadline:
+            raise RuntimeError("Timed out waiting for the saved project")
+        time.sleep(.5)
+
+
 def save():
     step("save video study", "press", "command + s", "--class", "MotionEditor")
     data = project.read_bytes()
@@ -71,18 +81,20 @@ try:
     session.open_project(project)
     command("wait-for-value", "--component-name", "Composition name", "--hidden", "--value", "Video study", "--timeout-ms", "10000")
     step("size workspace", "resize-window", "--w", "1440", "--h", "900")
-    step("drop MP4", "drop-files", "--file", fixtures / "motion.mp4", "--class", "MotionEditor", "--exact")
-    step("cancel initial settings", "click", "--name", "Cancel", "--exact")
-    assert not save().findall("asset")
+    # Each is added at once, traced as often as the composition draws; how
+    # it's traced is changed in Properties, with its clip selected.
     for name in ("motion.mp4", "motion.mov"):
         step("drop " + name, "drop-files", "--file", fixtures / name, "--class", "MotionEditor", "--exact")
-        step("set video bake rate", "set-value", "--name", "Video bake frame rate", "--exact", "24")
-        step("choose tracing detail", "select-option", "--name", "Image detail", "--class", "juce::ComboBox", "--exact", "--text", "64 px")
-        step("choose sample count", "select-option", "--name", "Image samples per frame", "--class", "juce::ComboBox", "--exact", "--text", "1024")
-        step("video settings", "screenshot", "--file", session.artifact_dir / (name + "-settings.png"))
-        step("add " + name, "click", "--name", "Add video", "--class", "juce::TextButton", "--exact")
         # Generous: a Debug build preparing video in a VM takes far longer than on a Mac.
         command("wait-for-locator", "--name", name, "--role", "label", "--exact", "--timeout-ms", "120000")
+        wait_undo("Import source")
+        step("set video bake rate", "set-value", "--name", "Video frame rate", "--exact", "24")
+        wait_undo("Change video frame rate")
+        step("choose tracing detail", "select-option", "--name", "Image detail", "--class", "juce::ComboBox", "--exact", "--text", "64 px")
+        wait_undo("Change video detail")
+        step("choose sample count", "select-option", "--name", "Image points per frame", "--class", "juce::ComboBox", "--exact", "--text", "1024")
+        wait_undo("Change points per frame")
+        step("video settings", "screenshot", "--file", session.artifact_dir / (name + "-settings.png"))
     state = save()
     assert len(state.findall("asset")) == 2
     assert all(float(clip.get("duration")) == 2 for clip in state.findall("track/clip"))
@@ -93,13 +105,9 @@ try:
     step("late video frame", "click", "--class", "MotionTimelineView", "--position", "304,12")
     command("wait", "--ms", "500")
     step("late frame screenshot", "screenshot", "--file", session.artifact_dir / "late-video.png")
-    session.hover_selected_source()
-    step("edit video source", "click", "--name", "Video settings...", "--exact")
-    step("change bake rate", "set-value", "--name", "Video bake frame rate", "--exact", "12")
-    step("rebuild video source", "click", "--name", "Apply video settings", "--exact")
-    wait_undo("Change source settings")
-    state = save()
-    assert float(state.findall("asset")[-1].find("raster").get("frameRate")) == 12
+    # The .mov's clip, added last, is still selected.
+    step("change bake rate", "set-value", "--name", "Video frame rate", "--exact", "12")
+    wait_saved(lambda state: float(state.findall("asset")[-1].find("raster").get("frameRate")) == 12)
     step("undo video preparation", "click", "--name", "Undo", "--exact")
     assert float(save().findall("asset")[-1].find("raster").get("frameRate")) == 24
     step("redo video preparation", "click", "--name", "Redo", "--exact")
@@ -113,19 +121,14 @@ try:
     assert ET.tostring(save()) == saved
     step("reopened video project", "screenshot", "--file", session.artifact_dir / "video-reopened.png")
     step("import corrupt video", "drop-files", "--file", fixtures / "corrupt.mp4", "--class", "MotionEditor", "--exact")
-    step("add corrupt video", "click", "--name", "Add video", "--exact")
     command("wait-for-locator", "--name", "Couldn't decode this video. Check that it contains a supported, undamaged video stream.", "--role", "label", "--exact", "--timeout-ms", "30000")
     assert ET.tostring(save()) == saved
     step("video failure message", "screenshot", "--file", session.artifact_dir / "video-failure.png")
     step("import single frame", "drop-files", "--file", fixtures / "single-frame.mp4", "--class", "MotionEditor", "--exact")
-    step("match single frame rate", "set-value", "--name", "Video bake frame rate", "--exact", "24")
-    step("add single frame", "click", "--name", "Add video", "--exact")
     command("wait-for-locator", "--name", "single-frame.mp4", "--role", "label", "--exact", "--timeout-ms", "30000")
-    assert abs(float(save().findall("track/clip")[-1].get("duration")) - 1 / 24) < 1e-12
+    # One frame, as long as one of the composition's.
+    assert abs(float(save().findall("track/clip")[-1].get("duration")) - 1 / 30) < 1e-12
     step("compact video workspace", "resize-window", "--w", "1100", "--h", "740")
-    session.hover_selected_source()
-    step("compact video settings", "click", "--name", "Video settings...", "--exact")
-    command("wait-for-locator", "--name", "Apply video settings", "--class", "juce::TextButton", "--exact")
     command("wait", "--ms", "500")
     step("compact settings screenshot", "screenshot", "--file", session.artifact_dir / "compact-video-settings.png")
     print("MP4/MOV preparation, source edit, undo/redo and archived reopen passed", flush=True)

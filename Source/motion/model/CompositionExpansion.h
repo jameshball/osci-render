@@ -28,8 +28,9 @@ struct CompositionExpansionResult {
 // Calls visitor(scope, stages) for audible media leaves. All graph validation
 // happens before visiting, including dormant definitions. Callers must discard
 // any prepared partial result if cancellation or invalid timing returns an error.
+// `heardAnyway`: a track visited even when muted, or another is soloed.
 template <typename ProjectType, typename Visitor>
-CompositionExpansionResult expandComposition(const ProjectType& project, Visitor&& visitor, const std::atomic<bool>* cancel = nullptr) {
+CompositionExpansionResult expandComposition(const ProjectType& project, Visitor&& visitor, const std::atomic<bool>* cancel = nullptr, Id heardAnyway = 0) {
     const auto graph = validateCompositionGraph(project);
     if (!graph) { return {graph.error}; }
     CompositionExpansionResult result;
@@ -53,7 +54,7 @@ CompositionExpansionResult expandComposition(const ProjectType& project, Visitor
         const auto visible = ClipTiming(0, scope.duration).nestedIn(clock);
         if (!visible.has_value()) { return true; }
         for (const auto& track : scope.tracks) {
-            if (!trackIsAudible(scope, track)) { continue; }
+            if (!trackIsAudible(scope, track) && (heardAnyway == 0 || track.id != heardAnyway)) { continue; }
             for (const auto& clip : track.clips) {
                 if (cancelled(cancel)) { result.error = "Composition preparation cancelled."; return false; }
                 const auto timing = clip.timing(scope.tempo());

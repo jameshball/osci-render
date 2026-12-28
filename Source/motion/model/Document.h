@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "PlainText.h"
 #include "Timeline.h"
 #include "TimeGrid.h"
 #include "Camera.h"
@@ -16,12 +17,17 @@
 #include "BakeSettings.h"
 #include "RasterSettings.h"
 #include "TextSettings.h"
+#include "TimedText.h"
+#include "ParticleChoice.h"
 #include "ScopeProfile.h"
 #include "PreparedAudio.h"
 #include <atomic>
 #include "PreparedDrawing.h"
+#include "Vec3.h"
 
 namespace motion {
+namespace particles { struct Dials; }
+struct LyricSheet;
 struct Asset {
     Id id = 0;
     std::shared_ptr<const LiveSourceIdentity> liveIdentity;
@@ -36,14 +42,29 @@ struct Asset {
     // Its linked file wasn't found: kept as it was, silent and drawing
     // nothing (or a video's frames the project holds), until it is.
     bool missing = false;
+    // Why it couldn't be prepared as its project opened (no FFmpeg yet, say).
+    // It is kept as `missing` ones are, until it can be.
+    juce::String unprepared;
     BakeSettings bakeSettings;
     RasterSettings rasterSettings;
     TextSettings textSettings;
+    // Letters of its text no font here can draw as lines, found when decoded.
+    juce::String missingLetters;
+    // Lyrics' or subtitles' lines, read from its data when decoded.
+    std::shared_ptr<const TimedText> lyrics;
+    // One of lyrics or subtitles, whether or not it could be prepared here.
+    bool hasLines() const { return lyrics != nullptr || extension.equalsIgnoreCase(timedtext::extension); }
+    // As they are drawn, in order; none where nothing shows.
+    std::vector<LyricPicture> lyricPictures;
+    // Those lines as set in its font, for arrangeLyrics().
+    std::shared_ptr<const LyricSheet> lyricSheet;
     int fractalDepth = 3;
     // A 3D object at its file's own size and place, rather than fitted to
     // the screen; and how much fitting scaled it (found when decoded).
     bool originalSize = false;
     double fittedScale = 1;
+    // What it is in the 3D scene it came from.
+    SceneObjectLink sceneObject;
     juce::MemoryBlock bakedData;
     juce::String bakeKey;
     std::shared_ptr<const PreparedSource> source;
@@ -70,8 +91,11 @@ inline void sortMarkers(std::vector<Marker>& markers) {
 
 struct Composition {
     juce::String name = "Untitled";
-    double duration = 180.0;
+    double duration = 30.0;
     double frameRate = 60.0;
+    // The last frame's start: where End goes, as in After Effects. A clip
+    // ends at the duration, so the duration itself shows nothing.
+    double lastFrame() const { return std::max(0.0, duration - 1 / (frameRate > 0 ? frameRate : 60.0)); }
     double bpm = 120.0; // initial tempo, from beat 0
     // Tempo changes after the initial tempo, stepped or ramped, by beat (immutable, shared).
     std::shared_ptr<const std::vector<TempoChange>> tempoChanges;
@@ -115,6 +139,21 @@ struct Composition {
     std::vector<Group> groups;
     std::vector<Modulator> modulators;
     std::vector<ModulationRoute> routes;
+    // Where a clip placed at `time` on `track` (0: a track of its own) can
+    // run to without its own length: the composition's end, or the next clip
+    // on the track. Nothing (0) when less than a frame is left.
+    double openUntil(double time, Id track) const {
+        auto until = duration;
+        const auto found = std::find_if(tracks.begin(), tracks.end(), [track](const auto& item) { return item.id == track; });
+        if (track != 0 && found != tracks.end()) {
+            for (const auto& clip : found->clips) {
+                const auto start = clip.timing(tempo()).start;
+                if (start > time + 1.0e-9) { until = std::min(until, start); }
+            }
+        }
+        const auto frame = std::isfinite(frameRate) && frameRate > 0 ? 1 / frameRate : 1.0e-3;
+        return until - time >= frame - 1.0e-9 ? until : 0.0;
+    }
 };
 
 struct CompositionDefinition : Composition {
@@ -133,6 +172,21 @@ inline const Clip* findClip(const Composition& composition, Id id) {
     const auto* track = findClipTrack(composition, id);
     if (track == nullptr) { return nullptr; }
     return &*std::find_if(track->clips.begin(), track->clips.end(), [id](const auto& clip) { return clip.id == id; });
+}
+// An undo step's words for clips: the verb and the one clip's name ("Paste
+// Pillar 1"), or how many ("Paste 3 clips"), so the history says what each
+// step was done to.
+inline juce::String clipStep(const juce::String& verb, const std::vector<std::string>& names) {
+    if (names.size() == 1) { return verb + " " + (names.front().empty() ? juce::String("clip") : juce::String(names.front())); }
+    return verb + " " + juce::String(static_cast<int>(names.size())) + " clips";
+}
+inline juce::String clipStep(const juce::String& verb, const Composition& composition, const std::vector<Id>& clips) {
+    std::vector<std::string> names;
+    for (const auto id : clips) {
+        const auto* clip = findClip(composition, id);
+        names.push_back(clip != nullptr ? clip->name : std::string());
+    }
+    return clipStep(verb, names);
 }
 // The same lookups, ready to write: the track is copied first if shared.
 inline Track* changeClipTrack(Composition& composition, Id clip) {
@@ -157,7 +211,36 @@ inline bool isFractal(const juce::String& extension) { return extension.equalsIg
 // generator's id.
 inline const GeneratorDefinition* generatorOf(const Asset& asset) {
     if (!asset.extension.equalsIgnoreCase(juce::String(generatorExtension.data(), generatorExtension.size()))) { return nullptr; }
-    return findGenerator(asset.data.toString().trim().toStdString());
+    return findGenerator(plainText(asset.data).trim().toStdString());
+}
+
+// Whether a clip is a drawing with lines of its own, for particles to come off
+// or be drawn as: not a composition, a light, what plays the music, a camera's
+// picture or other particles.
+template <typename Assets>
+bool hasOwnLines(const Assets& assets, const Clip& clip) {
+    const auto asset = clip.composition == 0 ? findAsset(assets, clip.asset) : nullptr;
+    if (asset == nullptr || asset->source == nullptr || asset->liveIdentity != nullptr) { return false; }
+    const auto* generator = generatorOf(*asset);
+    return generator == nullptr || (generator->category != GeneratorCategory::particles && generator->category != GeneratorCategory::music && generator->category != GeneratorCategory::light);
+}
+// Whether a clip of particles comes out of others, rather than off a drawing or
+// from its own area.
+template <typename Assets>
+bool comesOutOfParticles(const Assets& assets, const Composition& scope, const Clip& clip) {
+    const auto* source = clip.particles.from != 0 ? findClip(scope, clip.particles.from) : nullptr;
+    const auto asset = source != nullptr && source->composition == 0 ? findAsset(assets, source->asset) : nullptr;
+    const auto* generator = asset != nullptr ? generatorOf(*asset) : nullptr;
+    return generator != nullptr && generator->category == GeneratorCategory::particles;
+}
+// Whether `clip`'s particles come out of `source`, straight or through others.
+inline bool comesOutOf(const Composition& scope, Id clip, Id source) {
+    for (int deep = 0; clip != 0 && deep <= particles::deepest; ++deep) {
+        const auto* found = findClip(scope, clip);
+        clip = found != nullptr ? found->particles.from : 0;
+        if (clip != 0 && clip == source) { return true; }
+    }
+    return false;
 }
 
 // How a project is exported: its frame (the Scope's canvas too, so what is
@@ -170,6 +253,9 @@ struct ExportSettings {
     int codec = 0;
     int crf = 16;
     bool soundtrack = true;
+    // Nothing behind the picture, to lay over other video: always ProRes 4444,
+    // whatever the codec, which is kept for when it is black again.
+    bool transparent = false;
     static constexpr int codecs = 5;
     bool operator==(const ExportSettings&) const = default;
     static bool drawable(int size) { return VisualiserGeometry::sanitiseCanvasDimension(size) == size; }
@@ -249,9 +335,12 @@ public:
     void editCoalesced(juce::String label, const juce::String& control, std::function<void(Project&)> operation);
     // As editCoalesced, recording nothing when the operation declines.
     bool tryEditCoalesced(juce::String label, const juce::String& control, std::function<bool(Project&)> operation);
+    // Every edit `edits` makes is one undo step, named by the first.
+    void asOneStep(const std::function<void()>& edits);
     // A control dragged through edits of its own (a modulator's rate): its
     // changes join one undo step however long the drag, and cancelling
-    // takes that step back.
+    // takes that step back. `control` is what those edits call it, or
+    // nothing for the first they do.
     void beginHeld(const juce::String& control);
     void endHeld();
     void cancelHeld();
@@ -268,6 +357,8 @@ public:
     juce::Result addBlenderSource(juce::String name, BlenderSourceSettings settings, Id& id);
     // A picture another app shares, by its app and name (see live/TextureSource.h).
     juce::Result addTextureSource(const juce::MemoryBlock& sender, const juce::String& name, RasterSettings settings, Id& id);
+    // The same source drawing another app's picture, or another camera's.
+    juce::Result setTextureSender(Id id, const juce::MemoryBlock& sender);
     // How it's traced, as one undo step for a run of changes to it.
     juce::Result setTextureSettings(Id id, RasterSettings settings);
     juce::Result setBlenderSource(Id id, juce::String name, BlenderSourceSettings settings);
@@ -278,6 +369,23 @@ public:
     // on a locked track, none before the start); nudges in a row are one
     // undo step.
     juce::Result nudgeClips(const std::vector<Id>& clips, double seconds);
+    // Blends clips where they meet end to end, both of each pair listed,
+    // about `seconds` long with half either side of the join. `blended` are
+    // the clips blended into.
+    juce::Result blendClips(const std::vector<Id>& clips, double seconds, std::vector<Id>& blended);
+    // How long the blend into `clip` is, about its middle: as near `seconds` as
+    // the two clips, and their other blends, leave room for.
+    juce::Result setBlendLength(Id clip, double seconds);
+    // Clips that blend made to meet halfway through it; `clip` is the second.
+    juce::Result removeBlend(Id clip);
+    // How `clip` comes in where it overlaps the one before it.
+    juce::Result setClipBlend(Id clip, ClipBlend blend);
+    // How a clip comes in out of nothing (`in`), or goes to nothing, over
+    // `seconds`: as much of them as it has; 0 for not at all.
+    juce::Result setClipFade(Id clip, bool in, double seconds, ClipBlend how);
+    static juce::Result fadeClip(Project& project, Id clip, bool in, double seconds, ClipBlend how);
+    // How a clip of lyrics changes from line to line.
+    juce::Result setLineChange(Id clip, LineChange change);
     juce::Result duplicateClip(Id sourceId, Id& duplicateId);
     juce::Result makeSourceUnique(Id clipId, const std::shared_ptr<const Asset>& expected, Asset copy, Id& madeId);
     std::size_t compositionReferenceCount(Id definition) const;
@@ -294,6 +402,9 @@ public:
     // their modulation). Its transform and look can't move onto tracks:
     // `lost` says so when they were in use.
     juce::Result ungroup(const std::vector<Id>& groups, juce::String& lost);
+    // Two clips where there was one, showing just what it did. Particles that
+    // come out of it are split with it.
+    juce::Result splitClip(Id clip, double time);
     juce::Result duplicateClips(const std::vector<Id>& sourceIds, std::vector<Id>& duplicateIds);
     // Clipboard contents are value copies, so pasting survives source deletion.
     struct CopiedClip { Id track = 0; TrackKind kind = TrackKind::visual; std::string trackName; Clip clip; };
@@ -341,6 +452,9 @@ public:
     // Removes the listed sources (or every unused source when empty) that no
     // clip or composition references; one undo step.
     juce::Result removeUnusedAssets(std::vector<Id> assetIds, int& removed);
+    // A source and every clip that uses it, in every composition, as one
+    // step; `clips` says how many clips went.
+    juce::Result removeSource(Id assetId, int& clips);
     std::size_t assetUses(Id assetId) const;
     // The live sources clips draw, anywhere in the project: Export draws
     // offline, so it needs them captured first.
@@ -350,6 +464,19 @@ public:
     juce::Result drawSourceInstead(Id from, Id to);
     // `project` without the clips of its live sources, to export the rest.
     static Project withoutLiveSources(Project project);
+    // The composition `length` long, every clip cut at its end and those
+    // starting after it removed: one step, named `label`. A locked track
+    // with a clip past the end refuses it.
+    juce::Result trimTo(double length, const juce::String& label);
+    // As trimTo, on a project of the caller's own.
+    static juce::Result endAt(Project& project, double length);
+    // The soonest the composition's end can be dragged to: the end of its last
+    // clip, but clips that fill it are trimmed with it, to a frame at least.
+    static double soonestEnd(const Project& project);
+    // Whether every clip past `length` ran to the composition's end, starts
+    // before `length` and can be trimmed: clips that filled it, which a
+    // shorter composition trims with it.
+    bool onlyFillingClipsPast(double length) const;
     // Camera cuts form the camera track: each shows one camera over a range.
     // A cut at `time` ends the cut it falls in and lasts until the next cut.
     juce::Result cutToCamera(Id camera, double time, Id& cutId);
@@ -371,6 +498,15 @@ public:
     // Aims a camera at a clip or group origin (0: free) and/or places it in a
     // group's space (0: world).
     juce::Result setCameraRig(Id camera, Id target, Id parent);
+    // Sends `camera` round what it looks at: a new saw modulator, `phase`
+    // of a cycle in, turns its Orbit once round every `beats`. `modulator`
+    // is the new modulator's id.
+    juce::Result orbitCamera(Id camera, double beats, double phase, Id& modulator);
+    // Stops it: the routes on its Orbit go, with any modulator that then
+    // drives nothing. Orbit's own value stays.
+    juce::Result stopOrbit(Id camera);
+    // Whether anything drives `camera`'s Orbit.
+    static bool orbits(const Project& project, Id camera);
     // Shared modulators and their routes live in the scope being edited.
     juce::Result addModulator(Modulator modulator, Id& id);
     juce::Result setModulator(Modulator modulator);
@@ -386,7 +522,9 @@ public:
     // preview while a modulator is dragged over a property. None when no new
     // route would be made.
     std::optional<Project> previewRoute(Id modulator, Id target, const std::vector<std::string>& properties) const;
-    static double routeAmount(const Project& project, Id target, const std::string& property);
+    // How far a modulator of this shape moves a property when they are joined
+    // (see StartingRoute.h).
+    static double routeAmount(const Project& project, Id target, const std::string& property, const Modulation& shape);
     // Creates a modulator already driving one property, as one undo step.
     juce::Result addRoutedModulator(Modulator modulator, ModulationRoute route, Id& modulatorId);
     juce::Result setRoute(const ModulationRoute& route);
@@ -419,9 +557,32 @@ public:
     // After an edit is recorded (not an undo, redo or preview), with the
     // composition edited as it was before it, for a look at what changed.
     std::function<void(const Project& before)> onEdited;
+    // After an undo or a redo.
+    std::function<void()> onHistoryStep;
 
     static Clip makeCompositionClip(Id id, const CompositionDefinition& definition, double time);
-    static Clip makeClip(Id id, const Asset& asset, double time);
+    // A clip of the source at `time`. One without its own length (a still
+    // picture, a generator, text) runs to `until` when given, else 5 s.
+    static Clip makeClip(Id id, const Asset& asset, double time, double until = 0);
+    // Whether a source's clips take their length from it (audio, video, an
+    // animation, Lua, a capture).
+    static bool hasOwnLength(const Asset& asset);
+    // Gives a clip of particles these dials, and the colours that go with them.
+    static void startParticles(Clip& clip, const particles::Dials& dials);
+    // Draws each of a clip's particles as another clip: big enough to tell what
+    // it is, and few enough for the beam to draw.
+    static void drawParticlesAs(Clip& clip, Id drawing);
+    // Another way for them to come out, from a good start for it; or what each
+    // is drawn as, or comes out of. A step each.
+    juce::Result setParticleWay(Id clip, particles::Way way);
+    // Bursts of particles at each of the music's hits: `modulator`, a Music
+    // modulator on hits, sets how many there are. Or once, as the clip starts:
+    // what set them off is taken away, unless it moves something else too.
+    juce::Result burstWithMusic(Id clip, Modulator modulator);
+    juce::Result burstOnce(Id clip);
+    juce::Result setParticleLook(Id clip, particles::Look look);
+    juce::Result setParticleSource(Id clip, Id from);
+    juce::Result setParticlesDrawnAs(Id clip, Id drawing);
     // "Fern.lsystem" becomes "Fern 2.lsystem" when another source has the name.
     static juce::String uniqueAssetName(const Project& project, const juce::String& name) {
         const auto taken = [&project](const juce::String& candidate) {
@@ -454,6 +615,8 @@ private:
     juce::String coalescingControl;
     std::uint64_t coalescingRevision = 0;
     double coalescingTime = 0;
+    // Inside asOneStep, and whether it has recorded its first.
+    bool oneStep = false, stepStarted = false;
     // The control held (see beginHeld), and whether it recorded a step yet.
     std::optional<juce::String> held;
     bool heldRecorded = false;

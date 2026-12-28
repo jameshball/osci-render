@@ -1,4 +1,5 @@
 #include "HiddenLines.h"
+#include "BlendDrawing.h"
 
 namespace motion::hidden {
 namespace {
@@ -7,18 +8,21 @@ namespace {
 // their shadows, the surfaces drawn other than by their edges, what hides
 // and where surfaces cut through each other, the camera's hatching, each
 // clip's lines and the crossings kept where they show, the light on what is
-// kept, the frame made of it, and what mirrors show. One per frame.
+// kept, the frame made of it, and what mirrors show. One per frame, or while
+// clips blend one for each side of the blend.
 class Culler {
 public:
-    Culler(const PreparedComposition& composition, double time, Workspace& workspace, const std::atomic<bool>* cancel, const OtherEye* other)
-        : composition(composition), time(time), workspace(workspace), cancel(cancel), other(other), depth(workspace.depth), world(workspace.world), lights(workspace.lights), runs(workspace.runs), hiddenRuns(workspace.hiddenRuns), reach(composition.hiddenLineReach) {}
+    // `without`: clips left out as if they were not there, by index.
+    Culler(const PreparedComposition& composition, double time, Workspace& workspace, const std::atomic<bool>* cancel, const OtherEye* other, const std::vector<char>* without = nullptr)
+        : composition(composition), time(time), workspace(workspace), cancel(cancel), other(other), without(without), depth(workspace.depth), world(workspace.world), lights(workspace.lights), runs(workspace.runs), hiddenRuns(workspace.hiddenRuns), reach(composition.hiddenLineReach) {}
 
     // The frame, or none when `cancel` is set partway.
     std::unique_ptr<Frame> run() {
         workspace.laid.nextFrame();
         auto frame = std::make_unique<Frame>();
         look();
-        if (!hides && !lit && !reflecting && !restyling && !(frameHatching > 0)) { return frame; }
+        findExact();
+        if (!hides && !lit && !reflecting && !restyling && !(frameHatching > 0)) { return withExact(std::move(frame)); }
         gather();
         placeCorners();
         keepShadows = lit && sameShadows();
@@ -32,16 +36,16 @@ public:
         }
         // Hiding lines, a view of no solid surface hides nothing.
         hiding = hides && !depth.isEmpty();
-        if (!hiding && !lit && !reflecting && !restyling) { return frame; }
+        if (!hiding && !lit && !reflecting && !restyling) { return withExact(std::move(frame)); }
         findFaceNormals();
-        if (!keepOwnLines() || !keepCrossings() || !lightKept()) { return nullptr; }
+        if (!keepOwnLines() || !keepCrossings() || !simplifyKept() || !lightKept()) { return nullptr; }
         frame->drawings = assemble();
         if (reflecting && viewpoint.has_value()) {
             auto shown = reflections();
             if (!shown.has_value()) { return nullptr; }
             frame->reflections = std::move(*shown);
         }
-        return frame;
+        return withExact(std::move(frame));
     }
 
 private:
@@ -55,6 +59,8 @@ private:
         bool cut;
         LineNormals normals;
         double brightness = 1;
+        // Part of its surface's outline, or of a pattern laid on it.
+        bool outline = false, laid = false;
     };
 
     bool cancelled() const { return cancel != nullptr && cancel->load(std::memory_order_relaxed); }
@@ -78,18 +84,46 @@ private:
         frameHatching = other == nullptr && camera != nullptr && view.has_value() ? camera->hatching(time) : 0.0;
     }
 
+    // The drawings made for this frame alone, of clips whose sources only have
+    // some near it, in the clips' order.
+    void findExact() {
+        for (std::size_t index = 0; index < composition.clips.size(); ++index) {
+            if (without != nullptr && (*without)[index] != 0) { continue; }
+            const auto& clip = composition.clips[index];
+            if (!clip.active(time) || !clip.visible(time)) { continue; }
+            auto drawing = clip.exactDrawing(time);
+            if (drawing != nullptr) { exact.push_back({index, std::move(drawing)}); }
+        }
+    }
+    std::shared_ptr<const PreparedDrawing> exactOf(std::size_t clip) const {
+        const auto found = std::find_if(exact.begin(), exact.end(), [clip](const auto& entry) { return entry.clip == clip; });
+        return found != exact.end() ? found->drawing : nullptr;
+    }
+    // Those that lost no lines are whole in the frame.
+    std::unique_ptr<Frame> withExact(std::unique_ptr<Frame> frame) {
+        for (auto& entry : exact) {
+            if (frame->entry(entry.clip) != nullptr) { continue; }
+            const auto after = std::lower_bound(frame->drawings.begin(), frame->drawings.end(), entry.clip, [](const auto& item, std::size_t clip) { return item.clip < clip; });
+            frame->drawings.insert(after, std::move(entry));
+        }
+        return frame;
+    }
+
     // Every clip shown with a drawing or points at this time, and the eyes it
     // is seen through.
     void gather() {
         for (std::size_t index = 0; index < composition.clips.size(); ++index) {
+            if (without != nullptr && (*without)[index] != 0) { continue; }
             const auto& clip = composition.clips[index];
             if (!clip.active(time) || !clip.visible(time) || clip.liveIdentity != nullptr || clip.source == nullptr) { continue; }
-            const auto sourceFrame = clip.source->frameIndex(clip.localTime(time));
-            const auto* drawing = clip.source->drawingAt(sourceFrame);
+            const auto sourceFrame = clip.source->frameIndex(clip.sourceTime(time));
+            auto own = exactOf(index);
+            const auto* drawing = own != nullptr ? own.get() : clip.source->drawingAt(sourceFrame);
             const auto* points = clip.source->pointFrames();
             if (drawing == nullptr && points == nullptr) { continue; }
             const auto bent = bends(clip) || std::any_of(clip.ancestors.begin(), clip.ancestors.end(), [](const auto& stage) { return bends(stage); }) || bends(clip.rootEffects);
             items.push_back({index, &clip, clip.source, drawing, points, sourceFrame, bent, clip.reflects(time)});
+            items.back().own = std::move(own);
             items.back().solid = clip.solid(time);
             items.back().response = clip.lit(time);
             items.back().tint = tintOf(composition, clip, time);
@@ -242,14 +276,17 @@ private:
     bool diceBentSurfaces() {
         if (!anyBent()) { return true; }
         std::vector<DiceView> views;
-        if (view.has_value() && other == nullptr && (hides || frameHatching > 0)) { views.push_back({cameraEye, cameraProjection, reach, DepthBuffer::pixel}); }
+        const auto camera = view.has_value() && other == nullptr && (hides || frameHatching > 0);
+        if (camera) { views.push_back({cameraEye, cameraProjection, reach, DepthBuffer::pixel}); }
         for (const auto& light : composition.lights) {
             const auto state = composition.lightAt(light, time);
             if (!state.has_value() || !drawsShadows(*state)) { continue; }
             const auto cubePixel = 2 * DepthBuffer::overscan / ShadowBuffers::cubeAcross, singlePixel = 2 * DepthBuffer::overscan / ShadowBuffers::singleAcross;
             for (const auto& seen : lightEyes(*state)) { views.push_back({seen.eye, seen.projection, Reach {}, seen.cube ? cubePixel : singlePixel}); }
         }
-        return diceBent(items, world, placing(), views, workspace.dicer, workspace.bent, [this] { return cancelled(); });
+        // The faces of a wireframe hide nothing: only lights and hatching see them.
+        const auto solidOnly = views.size() == (camera ? 1u : 0u) && !(frameHatching > 0);
+        return diceBent(items, world, placing(), views, solidOnly, workspace.dicer, workspace.bent, [this] { return cancelled(); });
     }
     // Whether something bends any surface of the frame.
     bool anyBent() const {
@@ -607,12 +644,11 @@ private:
         const auto& item = items[surface];
         auto& kept = keptBy[surface];
         bool lost = false;
-        const auto& data = item.points->data();
+        const auto* data = item.points->frame(item.frame);
         const auto count = item.points->pointsPerFrame();
-        const auto offset = item.frame * count;
-        if (offset + count > data.size()) { return; }
+        if (data == nullptr) { return; }
         const auto pointAt = [&](std::size_t index) {
-            const auto& sample = data[offset + index % count];
+            const auto& sample = data[index % count];
             return osci::Point(sample.x, sample.y, sample.z, sample.r, sample.g, sample.b);
         };
         const auto dark = [](const osci::Point& point) { return point.r == 0 && point.g == 0 && point.b == 0; };
@@ -663,14 +699,18 @@ private:
         // Edges, Outline or pattern), and as little as its surface mirrors.
         const auto itself = 1 - item.mirrors;
         const auto brightnessOf = [&](osci::Shape* shape) { return static_cast<double>(gainOf(*shape)) * itself; };
+        const auto quick = item.styled != nullptr && item.solid == 1 && item.clip->lines(time).simplify > 0
+            && std::all_of(items.begin(), items.end(), [](const SceneItem& other) { return other.solid == 1 || other.solid == 0; });
         // A line usually starts where the last ended: its end is reused.
         osci::Point lastEnd;
         std::optional<Vec3> lastEye;
         for (std::size_t index = 0; index < item.drawing->shapeCount(); ++index) {
             auto* shape = item.drawing->shape(index);
             if (shape == nullptr || !(shape->length() > 0)) { continue; }
+            const auto outline = item.styled != nullptr && index >= item.styled->eyeOnlyFrom;
+            const auto laid = item.styled != nullptr && !outline && index >= item.styled->laidFrom;
             if (!hiding) {
-                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape)});
+                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape), outline, laid});
                 continue;
             }
             const auto line = dynamic_cast<osci::Line*>(shape) != nullptr;
@@ -680,13 +720,20 @@ private:
             const auto to = eye(*item.clip, end);
             lastEnd = end;
             lastEye = to;
-            if (item.styled != nullptr && index >= item.styled->eyeOnlyFrom && rayed && eyeAt.has_value() && item.solid > 0) {
+            if (outline && rayed && eyeAt.has_value() && item.solid > 0) {
                 // A solid surface's outline: hidden by what the line to the eye
                 // meets, drawn as bright as its own faces let show.
                 const GrazedSurface grazed {surface, item.styled->grazing(static_cast<std::uint32_t>(item.drawing->shapeFaces()[index][0]))};
                 const auto sa = screen(from), sb = screen(to);
                 const auto length = sa.has_value() && sb.has_value() ? std::hypot(sb->x - sa->x, sb->y - sa->y) : 2 * (reach.x + reach.y);
-                runsSeen([&](double t) { return from.has_value() && to.has_value() ? screen(*from + (*to - *from) * t) : std::optional<Screen>(); }, length, [&](double t, const Screen&) {
+                runsSeen([&](double t) { return from.has_value() && to.has_value() ? screen(*from + (*to - *from) * t) : std::optional<Screen>(); }, length, [&](double t, const Screen& seen) {
+                    // Of a dense model's thousands, what is drawn about it
+                    // settles most: all of it well in front, or none of it.
+                    if (quick) {
+                        const auto drawnAbout = depth.around(seen.x, seen.y);
+                        if (drawnAbout.has_value() && drawnAbout->least > seen.w * 1.004) { return 0.0; }
+                        if (drawnAbout.has_value() && drawnAbout->most < seen.w * 1.002) { return 1.0; }
+                    }
                     const auto at = place(item, shape->nextVector(static_cast<float>(t)));
                     return at.has_value() && !workspace.rays.blocked(*at, *eyeAt, 1.0e-6, 0, SceneRays::none, grazed) ? 1.0 : 1 - item.solid;
                 });
@@ -702,15 +749,15 @@ private:
                 visibleRuns([&](double t) { return screen(eye(*item.clip, shape->nextVector(static_cast<float>(t)))); }, length);
             }
             if (runs.size() == 1 && runs.front().first <= 0 && runs.front().second >= 1) {
-                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape)});
+                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape), outline, laid});
                 continue;
             }
             lost = true;
             const auto keep = [&](double a, double b, double brightness) {
                 if (line) {
-                    kept.push_back({std::make_unique<osci::Line>(shape->nextVector(static_cast<float>(a)), shape->nextVector(static_cast<float>(b))), true, normalsOf(surface, index).part(a, b), brightness});
+                    kept.push_back({std::make_unique<osci::Line>(shape->nextVector(static_cast<float>(a)), shape->nextVector(static_cast<float>(b))), true, normalsOf(surface, index).part(a, b), brightness, outline, laid});
                 } else {
-                    kept.push_back({std::make_unique<ShapePart>(*shape, item.styled != nullptr ? std::shared_ptr<const void>(item.styled->drawing) : std::shared_ptr<const void>(item.source), static_cast<float>(a), static_cast<float>(b)), true, normalsOf(surface, index).part(a, b), brightness});
+                    kept.push_back({std::make_unique<ShapePart>(*shape, keeperOf(item), static_cast<float>(a), static_cast<float>(b)), true, normalsOf(surface, index).part(a, b), brightness, outline, laid});
                 }
             };
             eachRun([&](double a, double b, double brightness) { keep(a, b, brightnessOf(shape) * brightness); });
@@ -761,6 +808,94 @@ private:
         }
         return true;
     }
+
+    // Surfaces that are simplified: the pieces of them that show as strokes,
+    // the short ones left out, and more of them where there are more than the
+    // beam can draw. Before they are lit, so light falls along whole strokes.
+    // False when cancelled.
+    bool simplifyKept() {
+        struct Simplified {
+            std::uint32_t surface;
+            double shortest;
+            std::vector<std::size_t> from;
+            std::vector<strokes::Stroke> strokes;
+        };
+        std::vector<Simplified> simplified;
+        // What else is drawn has its samples first, though never all of them.
+        const auto cycle = composition.sampleRate / std::max(1.0, composition.beamRate);
+        auto samples = cycle * beamShare;
+        for (std::uint32_t surface = 0; surface < items.size(); ++surface) {
+            const auto& item = items[surface];
+            const auto amount = item.styled != nullptr && !item.bent ? item.clip->lines(time).simplify : 0.0;
+            if (!(amount > 0)) {
+                samples -= static_cast<double>(lostBy[surface] == 0 && item.drawing != nullptr ? item.drawing->minimumTraversalSamples() : static_cast<std::int64_t>(keptBy[surface].size()) * 2);
+                continue;
+            }
+            if (cancelled()) { return false; }
+            const auto& kept = keptBy[surface];
+            const auto limits = strokes::Limits::of(amount);
+            Simplified found {surface, limits.shortest, {}, {}};
+            std::vector<strokes::Piece> pieces;
+            for (std::size_t index = 0; index < kept.size(); ++index) {
+                auto& shape = *kept[index].shape;
+                const auto a = shape.nextVector(0), b = shape.nextVector(1);
+                const auto start = onFrame(*item.clip, a), end = onFrame(*item.clip, b);
+                if (!start.has_value() || !end.has_value()) { continue; }
+                pieces.push_back({a, b, *start, *end, kept[index].outline, kept[index].outline ? standsBefore(*start, *end) : 1.0, kept[index].laid});
+                found.from.push_back(index);
+            }
+            strokes::dropDoubled(pieces, found.from);
+            found.strokes = strokes::join(pieces, limits);
+            simplified.push_back(std::move(found));
+        }
+        std::vector<strokes::Stroke*> all;
+        for (auto& found : simplified) {
+            for (auto& stroke : found.strokes) { all.push_back(&stroke); }
+        }
+        strokes::shareOut(all, std::max(cycle * leastShare, samples));
+        for (auto& found : simplified) {
+            const auto& item = items[found.surface];
+            auto& kept = keptBy[found.surface];
+            std::vector<Kept> made;
+            for (const auto& stretch : strokes::drawn(std::move(found.strokes), found.shortest)) {
+                const auto& first = kept[found.from[stretch.first]];
+                const auto& last = kept[found.from[stretch.last]];
+                // Lit as the pieces at its ends are.
+                auto normals = first.normals;
+                if (first.normals.turns && last.normals.turns) {
+                    normals = LineNormals::turning(first.normals.values[stretch.firstReversed ? 1 : 0], last.normals.values[stretch.lastReversed ? 0 : 1]);
+                }
+                const auto brightness = std::min(first.brightness, last.brightness) * stretch.brightness;
+                osci::Point a = stretch.from, b = stretch.to;
+                a.r = a.g = a.b = b.r = b.g = b.b = -1;
+                std::unique_ptr<osci::Shape> line = std::make_unique<osci::Line>(a, b);
+                // What it mirrors dims it once more when it is assembled.
+                const auto gain = brightness / std::max(1 - item.mirrors, 1.0e-6);
+                if (gain < 1) { line = std::make_unique<DimmedShape>(std::move(line), static_cast<float>(gain)); }
+                made.push_back({std::move(line), true, normals, brightness});
+            }
+            kept = std::move(made);
+            lostBy[found.surface] = 1;
+        }
+        return true;
+    }
+    // How far behind an outline what it stands before is: 0 for a crease in
+    // one surface, 1 where there is nothing behind it, or something a twelfth as
+    // far again.
+    double standsBefore(const Screen& start, const Screen& end) const {
+        if (depth.isEmpty()) { return 1; }
+        const auto length = std::hypot(end.x - start.x, end.y - start.y);
+        if (!(length > 0)) { return 0; }
+        const auto aside = 3 * DepthBuffer::pixel / length;
+        const auto x = (start.x + end.x) * .5, y = (start.y + end.y) * .5;
+        const auto acrossX = -(end.y - start.y) * aside, acrossY = (end.x - start.x) * aside;
+        const auto one = depth.nearest(x + acrossX, y + acrossY), other = depth.nearest(x - acrossX, y - acrossY);
+        const auto front = std::max(one, other), behind = std::min(one, other);
+        return front > 0 ? std::min(1.0, (front - behind) / front * 12) : 0.0;
+    }
+    // How much of a cycle strokes' ends and corners may take, so the rest of
+    // it goes on their length.
+    static constexpr double beamShare = .8, leastShare = .35;
 
     // Lit: each piece kept, a couple of pixels at a time, the light reaching
     // it found; pieces of it no light reaches dropped, and each run of the
@@ -1125,6 +1260,7 @@ private:
     Workspace& workspace;
     const std::atomic<bool>* const cancel;
     const OtherEye* const other;
+    const std::vector<char>* const without;
     DepthBuffer& depth;
     std::vector<std::vector<std::optional<Vec3>>>& world;
     std::vector<LightView>& lights;
@@ -1143,6 +1279,7 @@ private:
     double frameHatching = 0;
     // What the camera's hatching finds surfaces in: every one it sees.
     const DepthBuffer* hatchSees = nullptr;
+    std::vector<Frame::Entry> exact;
     // The clips seen, and the eyes that see them.
     std::vector<SceneItem> items;
     Eye cameraEye, otherEye;
@@ -1179,7 +1316,107 @@ private:
 };
 }
 
+// A drawing, as bright as `gain` of it.
+static std::shared_ptr<const PreparedDrawing> dimmed(const PreparedDrawing& drawing, float gain) {
+    std::vector<std::unique_ptr<osci::Shape>> shapes;
+    std::vector<double> weights;
+    for (std::size_t index = 0; index < drawing.shapeCount(); ++index) {
+        auto* shape = drawing.shape(index);
+        if (shape == nullptr) { continue; }
+        shapes.push_back(std::make_unique<DimmedShape>(shape->clone(), gain));
+        weights.push_back(litWeight(gain));
+    }
+    return std::make_shared<const PreparedDrawing>(std::move(shapes), true, weights);
+}
+
 std::unique_ptr<Frame> cull(const PreparedComposition& composition, double time, Workspace& workspace, const std::atomic<bool>* cancel, const OtherEye* other) {
-    return Culler(composition, time, workspace, cancel, other).run();
+    std::vector<const PreparedBlend*> blending;
+    for (const auto& blend : composition.blends) {
+        if (blend.active(time)) { blending.push_back(&blend); }
+    }
+    if (blending.empty()) { return Culler(composition, time, workspace, cancel, other).run(); }
+    // Each side of a blend as it is without the other, so neither hides what
+    // the other is made of. Everything else is as the nearer side has it.
+    std::vector<char> leaving(composition.clips.size(), 0), coming(composition.clips.size(), 0);
+    for (const auto* blend : blending) {
+        for (const auto index : blend->from) { leaving[index] = 1; }
+        for (const auto index : blend->to) { coming[index] = 1; }
+    }
+    // One both leaving and coming (in blends one inside the other) stays.
+    for (std::size_t index = 0; index < leaving.size(); ++index) {
+        if (leaving[index] != 0 && coming[index] != 0) { leaving[index] = coming[index] = 0; }
+    }
+    // The side of each that is the farther off, which hides nothing of the rest.
+    std::vector<char> farther(composition.clips.size(), 0);
+    bool early = false, late = false;
+    for (const auto* blend : blending) {
+        const auto over = blend->share(time) > .5;
+        (over ? late : early) = true;
+        for (const auto index : over ? blend->from : blend->to) { farther[index] = static_cast<char>(leaving[index] != 0 || coming[index] != 0); }
+    }
+    const auto any = [](const std::vector<char>& side) { return std::find(side.begin(), side.end(), 1) != side.end(); };
+    // Only a side something is taken from is worked out: a line that comes
+    // from nothing, or goes to it, has one.
+    const auto culled = [&](const std::vector<char>& without, bool wanted) { return wanted ? Culler(composition, time, workspace, cancel, other, &without).run() : std::make_unique<Frame>(); };
+    auto first = culled(coming, any(leaving) || !late);
+    if (first == nullptr) { return nullptr; }
+    auto second = culled(leaving, any(coming) || !early);
+    if (second == nullptr) { return nullptr; }
+    // Blends on different sides of half way leave what neither pass has.
+    auto third = culled(farther, early && late);
+    if (third == nullptr) { return nullptr; }
+    const auto* rest = !late ? first.get() : !early ? second.get() : third.get();
+    auto frame = std::make_unique<Frame>();
+    const auto merge = [&](std::vector<Frame::Entry> Frame::* list) {
+        auto& into = (*frame).*list;
+        for (auto* pass : {first.get(), second.get(), third.get()}) {
+            const auto& own = pass == first.get() ? leaving : coming;
+            for (auto& entry : (*pass).*list) {
+                const auto blends = leaving[entry.clip] != 0 || coming[entry.clip] != 0;
+                if (blends ? pass != third.get() && own[entry.clip] != 0 : pass == rest) { into.push_back(std::move(entry)); }
+            }
+        }
+        std::stable_sort(into.begin(), into.end(), [](const auto& a, const auto& b) { return a.clip < b.clip; });
+    };
+    merge(&Frame::drawings);
+    merge(&Frame::reflections);
+    merge(&Frame::hatching);
+    const auto nothing = std::make_shared<const PreparedDrawing>(std::vector<std::unique_ptr<osci::Shape>> {});
+    for (const auto* blend : blending) {
+        if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) { return nullptr; }
+        const auto share = blend->share(time);
+        auto drawing = BlendDrawer(composition).draw(*blend, *frame, time);
+        // As much of the beam as each side takes, turning from one to the other.
+        const auto beamOf = [&](const std::vector<std::size_t>& clips) {
+            double most = 0;
+            for (const auto index : clips) {
+                const auto& clip = composition.clips[index];
+                if (clip.active(time) && clip.visible(time)) { most = std::max(most, clip.beam(time) * (composition.scope.xyOnly ? clip.opacity(time) : 1.0)); }
+            }
+            return most;
+        };
+        const auto even = blend->alone() && !composition.scope.xyOnly;
+        const auto beam = even ? beamOf(blend->from) + beamOf(blend->to) : beamOf(blend->from) * (1 - share) + beamOf(blend->to) * share;
+        const auto within = [blend](std::size_t clip) {
+            return std::find(blend->from.begin(), blend->from.end(), clip) != blend->from.end() || std::find(blend->to.begin(), blend->to.end(), clip) != blend->to.end();
+        };
+        // The blend draws in place of all it is made of: what blended inside
+        // it, and each clip's own lines. What its mirrors show, and the
+        // camera's hatching on it, fade with the side they are on.
+        std::erase_if(frame->blends, [&](const auto& entry) { return within(entry.clip); });
+        std::erase_if(frame->drawings, [&](const auto& entry) { return within(entry.clip); });
+        for (const auto* side : {&blend->from, &blend->to}) {
+            for (const auto index : *side) { frame->drawings.push_back({index, nothing, 0}); }
+            const auto gain = static_cast<float>(side == &blend->from ? 1 - share : share);
+            for (auto* list : {&frame->reflections, &frame->hatching}) {
+                for (auto& entry : *list) {
+                    if (std::find(side->begin(), side->end(), entry.clip) != side->end() && entry.drawing != nullptr) { entry.drawing = dimmed(*entry.drawing, gain); }
+                }
+            }
+        }
+        std::sort(frame->drawings.begin(), frame->drawings.end(), [](const auto& a, const auto& b) { return a.clip < b.clip; });
+        if (!drawing->empty()) { frame->blends.push_back({blend->any(), std::move(drawing), 1, beam}); }
+    }
+    return frame;
 }
 }

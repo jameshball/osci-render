@@ -9,17 +9,25 @@ namespace motion {
 // Every animatable property's name, range, default and presentation: the one
 // source for what targets hold, what loads as valid, and how the inspector,
 // Graph and timeline show and edit values.
+inline constexpr double unbounded = 1.0e6;
 struct PropertySpec {
     std::string_view id, label, group, axis;
     double minimum, maximum, defaultValue, step;
     int decimals;
     std::string_view unit;
+    // How much brings it back round to where it was: 360 for an angle or a
+    // hue. 0 for what doesn't go round.
+    double turn = 0;
 
+    // Whether it counts things, so stands only on whole numbers.
+    bool counts() const { return decimals == 0 && unit.empty(); }
+    // Whether it is how much of something, from none to all.
+    bool share() const { return unit == "%" || (minimum == 0 && maximum == 1); }
+    bool bounded() const { return minimum > -unbounded && maximum < unbounded; }
     double clamp(double value) const { return std::clamp(value, minimum, maximum); }
     bool contains(double value) const { return std::isfinite(value) && value >= minimum && value <= maximum; }
 };
 
-inline constexpr double unbounded = 1.0e6;
 // The most one object's beam time can be scaled by.
 inline constexpr double maximumBeam = 16;
 // 2 atan(1/4), in degrees: a 0.5-wide frame fills the view at the default
@@ -46,15 +54,17 @@ inline constexpr auto objectPropertySpecs = std::to_array<PropertySpec>({
     {"position.x", "Position X", "Position", "X", -unbounded, unbounded, 0, .01, 3, ""},
     {"position.y", "Position Y", "Position", "Y", -unbounded, unbounded, 0, .01, 3, ""},
     {"position.z", "Position Z", "Position", "Z", -unbounded, unbounded, 0, .01, 3, ""},
-    {"rotation.x", "Rotation X", "Rotation", "X", -unbounded, unbounded, 0, 1, 1, "°"},
-    {"rotation.y", "Rotation Y", "Rotation", "Y", -unbounded, unbounded, 0, 1, 1, "°"},
-    {"rotation.z", "Rotation Z", "Rotation", "Z", -unbounded, unbounded, 0, 1, 1, "°"},
+    {"rotation.x", "Rotation X", "Rotation", "X", -unbounded, unbounded, 0, 1, 1, "°", 360},
+    {"rotation.y", "Rotation Y", "Rotation", "Y", -unbounded, unbounded, 0, 1, 1, "°", 360},
+    {"rotation.z", "Rotation Z", "Rotation", "Z", -unbounded, unbounded, 0, 1, 1, "°", 360},
     {"scale.x", "Scale X", "Scale", "X", -unbounded, unbounded, 1, .01, 3, ""},
     {"scale.y", "Scale Y", "Scale", "Y", -unbounded, unbounded, 1, .01, 3, ""},
     {"scale.z", "Scale Z", "Scale", "Z", -unbounded, unbounded, 1, .01, 3, ""},
-    {"red", "Red", "Colour", "R", 0, 1, 1, .01, 2, ""},
-    {"green", "Green", "Colour", "G", 0, 1, 1, .01, 2, ""},
-    {"blue", "Blue", "Colour", "B", 0, 1, 1, .01, 2, ""},
+    // Colour as hue (any number of turns, so keys can go round the wheel),
+    // saturation and brightness; white by default.
+    {"colour.hue", "Hue", "Colour", "H", -unbounded, unbounded, 0, 1, 0, "°", 360},
+    {"colour.saturation", "Saturation", "Colour", "S", 0, 100, 0, 1, 0, "%"},
+    {"colour.brightness", "Brightness", "Colour", "B", 0, 100, 100, 1, 0, "%"},
     {"opacity", "Opacity", "Opacity", "", 0, 100, 100, 1, 0, "%"},
     {"anchor.x", "Anchor X", "Anchor", "X", -unbounded, unbounded, 0, .01, 3, ""},
     {"anchor.y", "Anchor Y", "Anchor", "Y", -unbounded, unbounded, 0, .01, 3, ""},
@@ -70,8 +80,11 @@ inline constexpr auto objectPropertySpecs = std::to_array<PropertySpec>({
     {"slices", "Slices", "Slices", "", 0, 100, 0, 1, 0, "%"},
     {"rings", "Rings", "Rings", "", 0, 100, 0, 1, 0, "%"},
     {"fillDetail", "Fill detail", "Fill detail", "", 2, 64, 8, 1, 0, ""},
-    {"noisePhase", "Noise phase", "Noise phase", "", -unbounded, unbounded, 0, 1, 0, "°"},
+    {"noisePhase", "Noise phase", "Noise phase", "", -unbounded, unbounded, 0, 1, 0, "°", 360},
     {"noiseFlow", "Noise flow", "Noise flow", "", -10, 10, 0, .01, 2, "/s"},
+    // How far its lines are joined up and its short ones left out, for the
+    // beam to draw the rest brighter.
+    {"simplify", "Simplify", "Simplify", "", 0, 100, 0, 1, 0, "%"},
 });
 // Where a property is in a list of them, found at compile time: a property
 // renamed or gone fails the build rather than reading another.
@@ -82,16 +95,16 @@ consteval std::size_t specIndex(const std::array<PropertySpec, size>& specs, std
     }
     throw "No such property";
 }
-inline constexpr auto opacityIndex = specIndex(objectPropertySpecs, "opacity"), anchorIndex = specIndex(objectPropertySpecs, "anchor.x"), beamIndex = specIndex(objectPropertySpecs, "beam"),
+inline constexpr auto scaleIndex = specIndex(objectPropertySpecs, "scale.x"), colourIndex = specIndex(objectPropertySpecs, "colour.hue"), opacityIndex = specIndex(objectPropertySpecs, "opacity"), anchorIndex = specIndex(objectPropertySpecs, "anchor.x"), beamIndex = specIndex(objectPropertySpecs, "beam"),
                       litIndex = specIndex(objectPropertySpecs, "lit"), reflectsIndex = specIndex(objectPropertySpecs, "reflects"), solidIndex = specIndex(objectPropertySpecs, "solid");
 // The Lines properties: edges, outline, the four patterns (in Pattern order:
 // spiral, noise, slices, rings), the fill's detail, and how
 // the noise morphs: where it is in its loop, and how fast it goes round.
 inline constexpr auto edgesIndex = specIndex(objectPropertySpecs, "edges"), outlineIndex = specIndex(objectPropertySpecs, "outline"), patternsIndex = specIndex(objectPropertySpecs, "spiral"),
-                      fillDetailIndex = specIndex(objectPropertySpecs, "fillDetail"), noisePhaseIndex = specIndex(objectPropertySpecs, "noisePhase"), noiseFlowIndex = specIndex(objectPropertySpecs, "noiseFlow");
+                      fillDetailIndex = specIndex(objectPropertySpecs, "fillDetail"), noisePhaseIndex = specIndex(objectPropertySpecs, "noisePhase"), noiseFlowIndex = specIndex(objectPropertySpecs, "noiseFlow"), simplifyIndex = specIndex(objectPropertySpecs, "simplify");
 inline constexpr std::size_t patternCount = fillDetailIndex - patternsIndex;
 inline bool isLinesProperty(std::string_view id) {
-    for (auto index = edgesIndex; index <= noiseFlowIndex; ++index) {
+    for (auto index = edgesIndex; index <= simplifyIndex; ++index) {
         if (objectPropertySpecs[index].id == id) { return true; }
     }
     return false;
@@ -102,8 +115,8 @@ inline bool isLinesProperty(std::string_view id) {
 // itself.
 inline constexpr auto objectInspectorSpecs = [] {
     constexpr std::array<std::string_view, objectPropertySpecs.size()> order {"position.x", "position.y", "position.z", "rotation.x", "rotation.y", "rotation.z",
-        "scale.x", "scale.y", "scale.z", "anchor.x", "anchor.y", "anchor.z", "red", "green", "blue", "opacity", "lit", "beam",
-        "solid", "edges", "outline", "spiral", "noise", "slices", "rings", "fillDetail", "noisePhase", "noiseFlow", "reflects"};
+        "scale.x", "scale.y", "scale.z", "anchor.x", "anchor.y", "anchor.z", "colour.hue", "colour.saturation", "colour.brightness", "opacity", "lit", "beam",
+        "solid", "edges", "outline", "spiral", "noise", "slices", "rings", "fillDetail", "noisePhase", "noiseFlow", "simplify", "reflects"};
     std::array<PropertySpec, order.size()> result {};
     for (std::size_t index = 0; index < order.size(); ++index) {
         for (const auto& spec : objectPropertySpecs) {
@@ -125,8 +138,10 @@ consteval bool samePropertiesOnce(const std::array<PropertySpec, size>& a, const
 }
 static_assert(samePropertiesOnce(objectPropertySpecs, objectInspectorSpecs), "Properties shows every object property, once");
 
+// A sound clip's gain is in dB (-60, its floor, is silent); pan is -1 (left)
+// to 1 (right).
 inline constexpr auto audioPropertySpecs = std::to_array<PropertySpec>({
-    {"gain", "Gain", "Gain", "", 0, 4, 1, .01, 2, ""},
+    {"gain", "Gain", "Gain", "", -60, 12, 0, .1, 1, " dB"},
     {"pan", "Pan", "Pan", "", -1, 1, 0, .01, 2, ""},
 });
 
@@ -154,6 +169,16 @@ inline constexpr auto fractalPropertySpecs = std::to_array<PropertySpec>({
     {"fractal.depth", "Depth", "Depth", "", 0, 15, 3, .05, 2, ""},
 });
 
+// How long a line of lyrics takes to come and to go, in its clip's own time,
+// and how its words wait to be sung: each line as set where it starts.
+inline constexpr auto lyricPropertySpecs = std::to_array<PropertySpec>({
+    {"lyrics.in", "In time", "In", "", 0, 10, .4, .01, 2, "s"},
+    {"lyrics.out", "Out time", "Out", "", 0, 10, .2, .01, 2, "s"},
+    // How bright words are before they are sung.
+    {"lyrics.unsung", "Unsung words", "Unsung words", "", 0, 100, 100, 1, 0, "%"},
+});
+inline constexpr auto lyricInIndex = specIndex(lyricPropertySpecs, "lyrics.in"), lyricOutIndex = specIndex(lyricPropertySpecs, "lyrics.out"), lyricUnsungIndex = specIndex(lyricPropertySpecs, "lyrics.unsung");
+
 // Hatching: the scene shaded by a Hilbert curve over the frame, denser where
 // more light falls, rather than by brightness. Hatch detail is how many of
 // its cells span the frame where the light is full.
@@ -161,14 +186,18 @@ inline constexpr auto cameraPropertySpecs = std::to_array<PropertySpec>({
     {"position.x", "Position X", "Position", "X", -unbounded, unbounded, 0, .01, 3, ""},
     {"position.y", "Position Y", "Position", "Y", -unbounded, unbounded, 0, .01, 3, ""},
     {"position.z", "Position Z", "Position", "Z", -unbounded, unbounded, 4, .01, 3, ""},
-    {"rotation.x", "Rotation X", "Rotation", "X", -unbounded, unbounded, 0, 1, 1, "°"},
-    {"rotation.y", "Rotation Y", "Rotation", "Y", -unbounded, unbounded, 0, 1, 1, "°"},
-    {"rotation.z", "Rotation Z", "Rotation", "Z", -unbounded, unbounded, 0, 1, 1, "°"},
+    {"rotation.x", "Rotation X", "Rotation", "X", -unbounded, unbounded, 0, 1, 1, "°", 360},
+    {"rotation.y", "Rotation Y", "Rotation", "Y", -unbounded, unbounded, 0, 1, 1, "°", 360},
+    {"rotation.z", "Rotation Z", "Rotation", "Z", -unbounded, unbounded, 0, 1, 1, "°", 360},
+    // How far round what it looks at it has turned, about the vertical: a
+    // saw on it circles the target.
+    {"orbit", "Orbit", "Orbit", "", -unbounded, unbounded, 0, 1, 1, "°", 360},
     {"fov", "Field of view", "Field of view", "", 1, 179, defaultCameraFieldOfView, .5, 1, "°"},
     {"hatching", "Hatching", "Hatching", "", 0, 100, 0, 1, 0, "%"},
     {"hatchDetail", "Hatch detail", "Hatch detail", "", 8, 256, 64, 1, 0, ""},
 });
 inline constexpr auto cameraHatchingIndex = specIndex(cameraPropertySpecs, "hatching"), cameraHatchDetailIndex = specIndex(cameraPropertySpecs, "hatchDetail");
+inline constexpr auto cameraOrbitIndex = specIndex(cameraPropertySpecs, "orbit"), cameraFovIndex = specIndex(cameraPropertySpecs, "fov");
 
 // The Scope's picture: one row each, in the visualiser's own ranges.
 inline constexpr auto beamPropertySpecs = std::to_array<PropertySpec>({
@@ -177,16 +206,43 @@ inline constexpr auto beamPropertySpecs = std::to_array<PropertySpec>({
     {"frequency", "Frequency", "Frequency", "", 10, 1000, 60, .1, 1, " Hz"},
     {"intensity", "Intensity", "Intensity", "", 0, 50, 5, .02, 2, ""},
     {"focus", "Focus", "Focus", "", .3, 10, 1, .02, 2, ""},
-    {"persistence", "Persistence", "Persistence", "", 0, 6, .5, .01, 2, ""},
+    // Persistence and Ambient by plainer names; their ids stay.
+    {"persistence", "Trails", "Trails", "", 0, 6, .5, .01, 2, ""},
     {"afterglow", "Afterglow", "Afterglow", "", 0, 10, 1, .02, 2, ""},
     {"glow", "Glow", "Glow", "", 0, 1, .3, .005, 2, ""},
-    {"hue", "Hue", "Hue", "", 0, 359, 125, 1, 0, "°"},
+    {"hue", "Hue", "Hue", "", 0, 359, 125, 1, 0, "°", 360},
     {"lineSaturation", "Saturation", "Saturation", "", 0, 5, 1, .01, 2, ""},
-    {"ambient", "Ambient", "Ambient", "", 0, 5, 0, .01, 2, ""},
+    {"ambient", "Background", "Background", "", 0, 5, 0, .01, 2, ""},
     {"visualiserSmoothing", "Smoothing", "Smoothing", "", 0, 1, 0, .005, 2, ""},
 });
 
 inline constexpr auto beamFrequencyIndex = specIndex(beamPropertySpecs, "frequency");
+
+// The heading each group of properties sits under in Properties. A
+// generator's own numbers, a Lua script's sliders and an L-system's depth sit
+// under what makes the clip; the Scope's under Picture.
+inline constexpr auto propertySections = std::to_array<std::pair<std::string_view, std::string_view>>({
+    {"Position", "Transform"}, {"Rotation", "Transform"}, {"Scale", "Transform"}, {"Anchor", "Transform"}, {"Orbit", "Transform"}, {"Field of view", "Lens"},
+    {"Colour", "Appearance"}, {"Opacity", "Appearance"}, {"Lit by lights", "Appearance"}, {"Beam share", "Appearance"},
+    {"Solid", "Surface"}, {"Edges", "Surface"}, {"Outline", "Surface"}, {"Spiral", "Surface"}, {"Noise", "Surface"}, {"Slices", "Surface"}, {"Rings", "Surface"},
+    {"Fill detail", "Surface"}, {"Noise phase", "Surface"}, {"Noise flow", "Surface"}, {"Simplify", "Surface"}, {"Mirror", "Surface"},
+    {"Hatching", "Shading"}, {"Hatch detail", "Shading"},
+    {"Gain", "Audio"}, {"Pan", "Audio"},
+});
+inline constexpr std::string_view sectionOfGroup(std::string_view group) {
+    for (const auto& [named, section] : propertySections) {
+        if (named == group) { return section; }
+    }
+    return {};
+}
+template <std::size_t size>
+consteval bool everyGroupHasSection(const std::array<PropertySpec, size>& specs) {
+    for (const auto& spec : specs) {
+        if (sectionOfGroup(spec.group).empty()) { return false; }
+    }
+    return true;
+}
+static_assert(everyGroupHasSection(objectPropertySpecs) && everyGroupHasSection(cameraPropertySpecs) && everyGroupHasSection(audioPropertySpecs), "every property sits under a heading");
 
 // Every list's properties are named, each differently.
 template <std::size_t size>
@@ -199,7 +255,7 @@ consteval bool namedOnce(const std::array<PropertySpec, size>& specs) {
     }
     return true;
 }
-static_assert(namedOnce(objectPropertySpecs) && namedOnce(audioPropertySpecs) && namedOnce(luaSliderSpecs) && namedOnce(fractalPropertySpecs) && namedOnce(cameraPropertySpecs) && namedOnce(beamPropertySpecs), "every property has a name of its own");
+static_assert(namedOnce(objectPropertySpecs) && namedOnce(audioPropertySpecs) && namedOnce(luaSliderSpecs) && namedOnce(fractalPropertySpecs) && namedOnce(lyricPropertySpecs) && namedOnce(cameraPropertySpecs) && namedOnce(beamPropertySpecs), "every property has a name of its own");
 
 // A new target's properties: each spec's default, unanimated.
 template <std::size_t size>

@@ -383,9 +383,9 @@ private:
     // Uses fixed attack/release so free-version effects respond to input level.
     static constexpr float kDefaultEnvelopeAttack  = 0.1f;
     static constexpr float kDefaultEnvelopeRelease = 0.1f;
-    // Linear identity curve: input [0,1] → output [0,1] unchanged.
-    // Used by the default envelope follower for free-version sidechain.
-    const std::vector<GraphNode> kIdentityCurve = { { 0.0, 0.0, 0.0f }, { 1.0, 1.0, 0.0f } };
+    // The follower looks its level up in decibels (-60 to 0 dB), so the curve maps that range to
+    // 0..1, the same default the premium Sidechain modulator uses.
+    const std::vector<GraphNode> kDefaultVolumeCurve = sidechain::defaultTransferCurve();
     SidechainAudioState defaultEnvelopeState;
     juce::AudioBuffer<float> currentVolumeBuffer;
 

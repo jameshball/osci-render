@@ -1,7 +1,6 @@
 #include "PropertyInspector.h"
 #include "SourceKind.h"
 #include "../model/KeyEdit.h"
-#include "DocumentMenu.h"
 #include "../model/LightPresets.h"
 #include "../../parser/FileFormatRegistry.h"
 
@@ -21,21 +20,19 @@ constexpr std::array<SurfaceStyle, 6> surfaceStyles {{
     {"rings", "Rings", "Rings centred on its front", Look::rings},
 }};
 
-// The heading each property group sits under (a generator's own numbers, a
-// script's sliders and an L-system's depth open the page with none; anything
-// else is the Scope's Picture).
-constexpr std::array<std::pair<std::string_view, std::string_view>, 23> sectionOfGroup {{
-    {"Position", "Transform"}, {"Rotation", "Transform"}, {"Scale", "Transform"}, {"Anchor", "Transform"},
-    {"Colour", "Appearance"}, {"Opacity", "Appearance"}, {"Lit by lights", "Appearance"}, {"Beam share", "Appearance"},
-    {"Edges", "Surface"}, {"Outline", "Surface"}, {"Spiral", "Surface"}, {"Noise", "Surface"}, {"Slices", "Surface"}, {"Rings", "Surface"},
-    {"Fill detail", "Surface"}, {"Noise phase", "Surface"}, {"Noise flow", "Surface"}, {"Mirror", "Surface"},
-    {"Solid", "Surface"}, {"Hatching", "Shading"}, {"Hatch detail", "Shading"},
-    {"Gain", "Audio"}, {"Pan", "Audio"},
-}};
 }
 
-MotionPropertyInspector::MotionPropertyInspector(MotionProcessor& owner) : processor(owner) {
+MotionPropertyInspector::MotionPropertyInspector(MotionProcessor& owner)
+    : editing(owner.document, [this] { return processor.position.load(); }, [this](double time) { processor.seek(time); }), processor(owner) {
     setName("Property inspector");
+    // A typed value keys its whole row (Rotation's X, Y and Z) together.
+    editing.rowOf = [this](const std::string& property) {
+        for (const auto& row : rows) {
+            const auto properties = propertiesOf(*row);
+            if (std::find(properties.begin(), properties.end(), property) != properties.end()) { return properties; }
+        }
+        return std::vector<std::string> {property};
+    };
     viewport.setViewedComponent(&content, false);
     motion::style::fadeScrolling(viewport);
     addAndMakeVisible(viewport);
@@ -44,6 +41,7 @@ MotionPropertyInspector::MotionPropertyInspector(MotionProcessor& owner) : proce
     title.setFont(motion::style::title());
     title.setName("Inspector title");
     title.setBorderSize({});
+    title.setMinimumHorizontalScale(1.0f);
     kind.setBorderSize({});
     title.onTextChange = [this] {
         const auto text = title.getText().trim();
@@ -96,7 +94,7 @@ void MotionPropertyInspector::setTarget(motion::Id id) {
     if (id != target) {
         title.hideEditor(true);
         target = id;
-        cancelGesture();
+        editing.cancel();
     }
     refresh();
 }
@@ -109,30 +107,21 @@ void MotionPropertyInspector::setSelectionCount(std::size_t count) {
 
 void MotionPropertyInspector::refresh() {
     const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    const bool editable = found.has_value() && !found->isEffect;
-    if (gesture.stale()) { cancelGesture(); }
-    specList.clear();
+    const bool editable = found.has_value() && found->kind != motion::TargetKind::effect;
+
+    listed.clear();
     if (editable) {
-        const auto* generator = targetGenerator();
-        if (generator != nullptr) { specList.assign(generator->parameters.begin(), generator->parameters.end()); }
-        const auto base = motion::propertySpecs(*found);
-        const auto surface = motion::hasSurface(processor.document.project(), target);
-        const auto live = motion::drawsLive(processor.document.project(), target);
-        const auto light = generator != nullptr && generator->category == motion::GeneratorCategory::light;
-        const auto routed = routedProperties();
         // In use: away from its default, keyed, or driven.
         const auto inUse = [&](const motion::PropertySpec& spec) {
             const std::string id(spec.id);
-            if (isDriven(*found, routed, id)) { return true; }
+            if (isDriven(id)) { return true; }
             const auto* curve = found->curve(id);
             return curve != nullptr && (curve->animated() || std::abs(curve->evaluateBase(0) - spec.defaultValue) > 1.0e-9);
         };
-        // Lit by lights does nothing without a light, and a light's opacity
-        // only dims it as its intensity does: each shows only when there is
-        // a light, or when it is already in use. The Graph still lists them.
+        // A property that does nothing here (Lit by lights with no light, a
+        // light's opacity) shows only while in use. The Graph still lists it.
         // Once shown, such a row stays while the same thing is selected: a
         // drag back to the default must not take the field from under it.
-        std::optional<bool> lights;
         if (keptFor != target) {
             keptRows.clear();
             keptFor = target;
@@ -145,29 +134,17 @@ void MotionPropertyInspector::refresh() {
             }
             return false;
         };
-        const auto shown = [&](const motion::PropertySpec& spec) {
-            if (!motion::hasProperty(generator, spec.id, surface)) { return false; }
-            if (spec.id == "lit") {
-                if (live) { return false; }
-                if (!lights.has_value()) { lights = projectHasLight(); }
-                return *lights || used(spec);
-            }
-            return !(light && spec.id == "opacity") || used(spec);
-        };
-        std::copy_if(base.begin(), base.end(), std::back_inserter(specList), shown);
-        for (const auto& slider : luaSliders()) { specList.push_back(slider); }
-        const auto depth = fractalDepthSpec();
-        if (depth.has_value()) { specList.insert(specList.begin(), *depth); }
-        // What makes it opens the page, whatever kind of source it is.
-        std::stable_partition(specList.begin(), specList.end(), [this](const auto& spec) { return isMakingSpec(spec); });
+        const auto& document = processor.document;
+        for (const auto& property : motion::propertiesOf(document.project(), target, motion::projectHasLight(document.mainProject()))) {
+            if (property.relevant || used(property.spec)) { listed.push_back(property); }
+        }
     }
-    const auto specs = std::span<const motion::PropertySpec>(specList);
     const auto modes = currentModes();
     motionModes = modes.has_value();
-    auto signature = editable ? juce::String(static_cast<int>(found->camera)) + juce::String(static_cast<int>(found->beam)) + juce::String(static_cast<int>(found->isAudio)) + juce::String(static_cast<int>(motionModes)) : juce::String();
+    auto signature = editable ? juce::String(static_cast<int>(found->kind)) + juce::String(static_cast<int>(motionModes)) : juce::String();
     // Every spec, not only how many: two Lua clips can read different sliders,
     // and each fractal has its own default depth.
-    for (const auto& spec : specList) {
+    for (const auto& [spec, section, makes, relevant] : listed) {
         signature << ":" << juce::String(spec.id.data(), spec.id.size()) << "=" << spec.minimum << "," << spec.maximum << "," << spec.defaultValue << "," << spec.step;
     }
     // Two generators with as many parameters still differ.
@@ -177,7 +154,7 @@ void MotionPropertyInspector::refresh() {
     }
     if (signature != layoutSignature) {
         layoutSignature = signature;
-        build(specs);
+        build();
     }
     for (auto& row : rows) {
         if (row->mode == nullptr || !modes.has_value() || (row->group != "Position" && row->group != "Rotation")) { continue; }
@@ -199,15 +176,16 @@ void MotionPropertyInspector::refresh() {
         const juce::String base = path ? "One smooth path through the keyed positions, at constant speed." : "Rotate along the shortest arc, free of gimbal lock.";
         row->mode->setTooltip(row->misaligned ? "Paused: X, Y and Z no longer share key times. Click to key every axis at each key time." : base + " Keys all three axes together.");
     }
-    title.setEditable(false, editable && found->camera);
-    title.setTooltip(editable && found->camera ? "Double-click to rename" : juce::String());
+    title.setEditable(false, editable && found->kind == motion::TargetKind::camera);
+    title.setTooltip(editable && found->kind == motion::TargetKind::camera ? "Double-click to rename" : juce::String());
     // With nothing to name, the panel's own name, quietly.
     const auto unnamed = !editable && !heading.has_value();
     title.setColour(juce::Label::textColourId, unnamed ? osci::Colours::textMuted() : osci::Colours::text());
-    if (!title.isBeingEdited()) { title.setText(editable ? juce::String(found->name.data(), found->name.size()) : heading.has_value() ? heading->first : juce::String("Properties"), juce::dontSendNotification); }
+    if (!title.isBeingEdited()) { title.setText(editable ? juce::String::fromUTF8(found->name.data(), static_cast<int>(found->name.size())) : heading.has_value() ? heading->first : juce::String("Properties"), juce::dontSendNotification); }
     // With several clips selected the header says so; edits apply to the
     // one named.
-    auto kindText = !editable ? (heading.has_value() ? heading->second : juce::String()) : found->beam ? juce::String() : found->camera ? "Camera" : found->isGroup ? "Group" : found->isAudio ? "Audio" : sourceKind(target);
+    auto kindText = !editable ? (heading.has_value() ? heading->second : juce::String()) : found->kind == motion::TargetKind::scope ? juce::String() : found->kind == motion::TargetKind::clip ? sourceKind(target)
+        : found->kind == motion::TargetKind::group && holdsModels() ? juce::String("3D scene") : juce::String(motion::kindName(found->kind));
     // Never the same word twice: a camera named Camera is just Camera.
     if (kindText.equalsIgnoreCase(title.getText().trim())) { kindText.clear(); }
     const auto shownKind = editable && selectionCount > 1 ? "Editing 1 of " + juce::String(selectionCount) : kindText;
@@ -223,43 +201,42 @@ void MotionPropertyInspector::refresh() {
 
 void MotionPropertyInspector::refreshValues() {
     const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    if (!found.has_value() || found->isEffect) { return; }
-    const auto time = keyTime(*found);
-    const auto routed = routedProperties();
+    if (!found.has_value() || found->kind == motion::TargetKind::effect) { return; }
+    const auto time = editing.editTime(*found);
+    // A camera aimed by Look at turns to face its target, so only Z (roll)
+    // of its rotation does anything.
+    const auto& cameras = processor.document.project().cameras;
+    const auto camera = std::find_if(cameras.begin(), cameras.end(), [this](const auto& item) { return item.id == target; });
+    const auto aimed = found->kind == motion::TargetKind::camera && camera != cameras.end() && camera->target != 0;
+    const auto camerasRow = found->kind == motion::TargetKind::camera;
     for (auto& row : rows) {
-        bool allKeyed = true, anyAnimated = false, modulated = false, earlier = false, later = false;
+        const auto shown = editing.state(target, propertiesOf(*row));
         for (auto& field : row->fields) {
             const auto property = std::string(field->spec.id);
-            const auto* curve = found->curve(property);
-            const auto driven = isDriven(*found, routed, property);
-            modulated = modulated || driven;
+            // Orbit turns it round what it looks at, so it needs Look at.
+            const auto unaimedOrbit = camerasRow && !aimed && property == "orbit";
+            const auto overridden = (aimed && (property == "rotation.x" || property == "rotation.y")) || unaimedOrbit;
             // A driven value says so down its left edge, in the Graph's lilac.
-            field->editor.setAccent(driven ? std::optional<juce::Colour>(motion::style::result()) : std::nullopt);
-            // A property the project never stored shows its default.
-            if (curve == nullptr) { field->editor.setValue(field->spec.defaultValue); continue; }
-            field->editor.setValue(curve->evaluateBase(time));
-            anyAnimated = anyAnimated || curve->animated();
-            allKeyed = allKeyed && curve->hasKeyAt(time);
-            // Keys are in time order: the first and last say whether any is before or after.
-            const auto& keys = curve->keyframes();
-            if (!keys.empty()) {
-                earlier = earlier || keys.front().time < time - 1.0e-9;
-                later = later || keys.back().time > time + 1.0e-9;
-            }
+            field->editor.setAccent(isDriven(property) ? std::optional<juce::Colour>(motion::style::result()) : std::nullopt);
+            // A property the project never stored shows its default; the colour
+            // particles end in, the one they start in.
+            const auto starts = property.starts_with("particles.ends.") ? editing.value(target, "colour." + property.substr(15), field->spec.defaultValue) : field->spec.defaultValue;
+            field->editor.setValue(editing.value(target, property, starts));
+            // A locked track's values show but do not edit.
+            field->editor.setEnabled(!shown.locked && !overridden);
+            if (property == "rotation.x" || property == "rotation.y") { field->editor.setTooltip(overridden ? "Look at aims this camera, so it ignores this. Z still rolls it." : juce::String()); }
+            if (property == "orbit") { field->editor.setTooltip(unaimedOrbit ? "Orbit turns this camera round what it looks at. Choose Look at first." : "How far round what it looks at this camera has turned"); }
         }
-        // A locked track's values show but do not edit.
-        for (auto& field : row->fields) { field->editor.setEnabled(!found->locked); }
-        row->key.setEnabled(!found->locked);
-        if (row->swatch != nullptr) { row->swatch->setEnabled(!found->locked); }
-        if (row->mode != nullptr) { row->mode->setEnabled(!found->locked); }
-        row->showState(allKeyed && anyAnimated ? motion::ui::KeyframeButton::State::keyed
-            : (anyAnimated ? motion::ui::KeyframeButton::State::animated : motion::ui::KeyframeButton::State::unanimated), target);
+        row->key.setEnabled(!shown.locked);
+        if (row->swatch != nullptr) { row->swatch->setEnabled(!shown.locked); }
+        if (row->mode != nullptr) { row->mode->setEnabled(!shown.locked); }
+        row->showState(shown.key, target);
         // Key navigation shows only once there are keys, lit towards them.
-        row->previous.setVisible(anyAnimated);
-        row->next.setVisible(anyAnimated);
-        row->previous.setEnabled(earlier);
-        row->next.setEnabled(later);
-        row->modulate.setToggleState(modulated, juce::dontSendNotification);
+        row->previous.setVisible(shown.animated);
+        row->next.setVisible(shown.animated);
+        row->previous.setEnabled(shown.earlier);
+        row->next.setEnabled(shown.later);
+        row->modulate.setToggleState(shown.driven, juce::dontSendNotification);
         if (row->group == "Beam share") {
             const auto share = beamShare ? beamShare(target) : std::nullopt;
             const auto note = !share.has_value() ? juce::String() : *share > .999 ? juce::String("all of the beam")
@@ -267,7 +244,7 @@ void MotionPropertyInspector::refreshValues() {
             if (note != row->note) { row->note = note; row->repaint(); }
         }
         if (row->swatch != nullptr) {
-            const auto rgb = colourOf(*row);
+            const auto rgb = motion::hsbToRgb(colourOf(*row));
             row->swatch->setColour(juce::Colour::fromFloatRGBA(static_cast<float>(rgb[0]), static_cast<float>(rgb[1]), static_cast<float>(rgb[2]), 1.0f));
         }
     }
@@ -307,6 +284,10 @@ std::optional<MotionPropertyInspector::RouteRequest> MotionPropertyInspector::ro
 }
 
 void MotionPropertyInspector::itemDragMove(const SourceDetails& details) {
+    if (isEffect(details)) {
+        if (onEffectHover) { onEffectHover(true); }
+        return;
+    }
     auto* found = routeTargetAt(details.localPosition);
     if (found != dropTarget.getComponent()) {
         dropTarget = found;
@@ -318,7 +299,11 @@ void MotionPropertyInspector::itemDragMove(const SourceDetails& details) {
     }
 }
 
-void MotionPropertyInspector::itemDragExit(const SourceDetails&) {
+void MotionPropertyInspector::itemDragExit(const SourceDetails& details) {
+    if (isEffect(details)) {
+        if (onEffectHover) { onEffectHover(false); }
+        return;
+    }
     dropTarget = nullptr;
     if (previewingRoute && onRoutePreview) { onRoutePreview(std::nullopt); }
     previewingRoute = false;
@@ -326,6 +311,11 @@ void MotionPropertyInspector::itemDragExit(const SourceDetails&) {
 }
 
 void MotionPropertyInspector::itemDropped(const SourceDetails& details) {
+    if (isEffect(details)) {
+        if (onEffectHover) { onEffectHover(false); }
+        if (onEffectDropped) { onEffectDropped(details.description.toString().fromFirstOccurrenceOf(":", false, false).toStdString()); }
+        return;
+    }
     const auto request = routeRequest(details, routeTargetAt(details.localPosition));
     dropTarget = nullptr;
     if (previewingRoute && onRoutePreview) { onRoutePreview(std::nullopt); }
@@ -429,7 +419,8 @@ void MotionPropertyInspector::Row::resized() {
     auto line = area.removeFromTop(motion::style::controlHeight);
     layoutGutter(line, grid);
     if (compact()) {
-        fields.front()->editor.setBounds(line.withX(grid.value).withWidth(grid.column));
+        fields.back()->editor.setBounds(line.withX(grid.value).withWidth(grid.column));
+        if (pair()) { fields.front()->editor.setBounds(line.withX(grid.column + motion::style::gap).withWidth(grid.column)); }
         return;
     }
     for (std::size_t index = 0; index < fields.size(); ++index) {
@@ -439,9 +430,14 @@ void MotionPropertyInspector::Row::resized() {
 
 void MotionPropertyInspector::Content::paint(juce::Graphics& g) {
     for (const auto& section : sections) {
-        g.setColour(motion::style::hairline());
-        g.fillRect(0, section.y, getWidth(), 1);
-        auto line = juce::Rectangle<int>(motion::style::padding, section.y + sectionGap, getWidth() - motion::style::padding * 2, sectionHeading - sectionGap);
+        // With the rows below it while a fold opens above.
+        const auto y = section.y + unfold.offsetAt(section.y);
+        // The first opens the page, under its rounded top: no rule there.
+        if (y > 0) {
+            g.setColour(motion::style::hairline());
+            g.fillRect(0, y, getWidth(), 1);
+        }
+        auto line = juce::Rectangle<int>(motion::style::padding, y + sectionGap, getWidth() - motion::style::padding * 2, sectionHeading - sectionGap);
         g.setFont(motion::style::heading());
         g.setColour(osci::Colours::text());
         const auto titleWidth = juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(motion::style::heading(), section.title)));
@@ -453,85 +449,47 @@ void MotionPropertyInspector::Content::paint(juce::Graphics& g) {
     }
 }
 
-bool MotionPropertyInspector::isGeneratorSpec(const motion::PropertySpec& spec) const {
-    const auto* generator = targetGenerator();
-    if (generator == nullptr) { return false; }
-    return std::any_of(generator->parameters.begin(), generator->parameters.end(), [&](const auto& own) { return own.id == spec.id; });
+// Whether the target is a model made of many faces, or a 3D scene's group.
+bool MotionPropertyInspector::holdsModels() const {
+    const auto& project = processor.document.project();
+    const auto* group = motion::findGroup(project, target);
+    if (group != nullptr) { return static_cast<bool>(group->scene); }
+    const auto* clip = motion::findClip(project, target);
+    const auto asset = clip != nullptr ? motion::findAsset(project.assets, clip->asset) : nullptr;
+    return asset != nullptr && (asset->extension.equalsIgnoreCase(".oscimesh") || asset->extension.equalsIgnoreCase(".obj"));
 }
 
-bool MotionPropertyInspector::isMakingSpec(const motion::PropertySpec& spec) const {
-    if (spec.id.starts_with("slider.") || spec.id.starts_with("fractal.") || isGeneratorSpec(spec)) { return true; }
-    // A light's colour is half of what it is.
-    const auto* generator = targetGenerator();
-    return spec.group == "Colour" && generator != nullptr && generator->category == motion::GeneratorCategory::light;
-}
-
-bool MotionPropertyInspector::projectHasLight() const {
-    // Anywhere in the project: a light outside a composition being edited
-    // still lights what it holds.
-    const auto& project = processor.document.mainProject();
-    const auto holdsLight = [&](const motion::Composition& composition) {
-        return std::any_of(composition.tracks.begin(), composition.tracks.end(), [&](const auto& track) {
-            return std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip) {
-                const auto asset = clip.asset != 0 ? motion::findAsset(project.assets, clip.asset) : nullptr;
-                const auto* generator = asset != nullptr ? motion::generatorOf(*asset) : nullptr;
-                return generator != nullptr && generator->category == motion::GeneratorCategory::light;
-            });
-        });
-    };
-    return holdsLight(project) || std::any_of(project.definitions.begin(), project.definitions.end(), [&](const auto& definition) { return definition != nullptr && holdsLight(*definition); });
-}
-
-bool MotionPropertyInspector::isAdvanced(const Row& row) {
+bool MotionPropertyInspector::isAdvanced(const Row& row) const {
     if (row.section == "Shading") { return true; }
-    return row.section == "Surface" && !(row.fields.size() == 1 && row.fields.front()->spec.id == "reflects");
-}
-
-juce::String MotionPropertyInspector::sectionOf(const motion::PropertySpec& spec) const {
-    // A light's colour sits with the rest of what makes it.
-    if (isGeneratorSpec(spec) || (spec.group == "Colour" && isMakingSpec(spec))) {
-        const auto* generator = targetGenerator();
-        return juce::String(generator->name.data(), generator->name.size());
+    if (row.section == "Particles") { return row.group == "End colour" || row.group == "Hollow" || row.group == "Swirl" || row.group == "Floor" || row.group == "Bounce"; }
+    // The Scope's rarely used rows.
+    if (row.section == "Picture") {
+        if (row.fields.empty()) { return false; }
+        const auto& id = row.fields.front()->spec.id;
+        return id == "afterglow" || id == "ambient" || id == "visualiserSmoothing";
     }
-    const auto found = std::find_if(sectionOfGroup.begin(), sectionOfGroup.end(), [&](const auto& entry) { return entry.first == spec.group; });
-    if (found != sectionOfGroup.end()) { return juce::String(found->second.data(), found->second.size()); }
-    if (spec.group == "Field of view") { return "Lens"; }
-    if (spec.group.starts_with("Slider")) { return "Script sliders"; }
-    if (spec.id.starts_with("fractal.")) { return "Fractal"; }
-    // The Scope's own rows: its picture.
-    return "Picture";
+    if (row.section != "Surface" || row.fields.size() != 1) { return row.section == "Surface"; }
+    // Mirror always shows; Simplify where there is a model to simplify.
+    const auto& id = row.fields.front()->spec.id;
+    return !(id == "reflects" || (id == "simplify" && holdsModels()));
 }
 
-bool MotionPropertyInspector::isModulated(const std::string& property) const {
-    const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    return found.has_value() && isDriven(*found, routedProperties(), property);
+bool MotionPropertyInspector::isDriven(std::string_view property) const {
+    return motion::isDriven(processor.document.project(), target, property);
 }
 
-std::vector<std::string> MotionPropertyInspector::routedProperties() const {
-    std::vector<std::string> routed;
-    for (const auto& route : processor.document.project().routes) {
-        if (route.target == target) { routed.push_back(route.property); }
-    }
-    return routed;
-}
-
-bool MotionPropertyInspector::isDriven(const motion::PropertyTarget& found, const std::vector<std::string>& routed, const std::string& property) {
-    const auto* curve = found.curve(property);
-    return (curve != nullptr && curve->link.has_value()) || std::find(routed.begin(), routed.end(), property) != routed.end();
-}
-
-void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs) {
+void MotionPropertyInspector::build() {
     rows.clear();
     content.removeAllChildren();
     if (lead != nullptr) { content.addChildComponent(lead); }
     if (trail != nullptr) { content.addChildComponent(trail); }
-    for (const auto& spec : specs) {
+    for (const auto& [spec, section, makes, relevant] : listed) {
         // A generator's own Rings is not the Rings pattern.
-        if (rows.empty() || rows.back()->group != juce::String(spec.group.data(), spec.group.size()) || rows.back()->first != isMakingSpec(spec)) {
+        if (rows.empty() || rows.back()->group != juce::String(spec.group.data(), spec.group.size()) || rows.back()->first != makes) {
             auto row = std::make_unique<Row>();
             row->group = juce::String(spec.group.data(), spec.group.size());
-            row->section = sectionOf(spec);
-            row->first = isMakingSpec(spec);
+            row->section = juce::String(section.data(), section.size());
+            row->first = makes;
             row->key.setName("Key " + row->group.toLowerCase());
             row->key.setTitle(row->key.getName());
             row->previous.setName("Previous " + row->group.toLowerCase() + " key");
@@ -546,13 +504,13 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
                 auto property = std::string(raw->fields.front()->spec.id);
                 for (const auto& field : raw->fields) {
                     const auto id = std::string(field->spec.id);
-                    if (isModulated(id)) { property = id; break; }
+                    if (isDriven(id)) { property = id; break; }
                 }
                 onModulate(target, property);
             };
-            row->key.onClick = [this, raw] { toggleKeys(*raw); };
-            row->key.onPopupMenu = [this, raw] { showKeyMenu(*raw); };
-            row->onContextMenu = [this, raw] { showKeyMenu(*raw, true); };
+            row->key.onClick = [this, raw] { editing.toggleKeys(target, propertiesOf(*raw), raw->group.toLowerCase()); };
+            row->key.onPopupMenu = [this, raw] { editing.showMenu(raw->key, false, target, defaultsOf(*raw), raw->group.toLowerCase()); };
+            row->onContextMenu = [this, raw] { editing.showMenu(raw->key, true, target, defaultsOf(*raw), raw->group.toLowerCase()); };
             if (motionModes && (row->group == "Position" || row->group == "Rotation")) {
                 const bool path = row->group == "Position";
                 row->mode = std::make_unique<motion::ui::Chip>(path ? "Spatial path" : "Quaternion rotation", path ? motion::icons::Icon::path : motion::icons::Icon::rotate);
@@ -572,6 +530,7 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
                 row->mode->setName("Link scale");
                 row->mode->setTitle("Link scale");
                 row->mode->setTooltip("Link X, Y and Z: changing one scales the others in proportion");
+                row->mode->offIcon = motion::icons::Icon::linkOff;
                 row->mode->quiet = true;
                 row->mode->setToggleState(scaleLinked(), juce::dontSendNotification);
                 row->mode->onClick = [this, raw] {
@@ -591,13 +550,13 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
                 row->mode->onClick = [this] { onCentreAnchor(target); };
                 row->addAndMakeVisible(*row->mode);
             }
-            if (row->group == "Colour") {
+            if (row->group == "Colour" || row->group == "End colour") {
                 row->swatch = std::make_unique<Swatch>();
                 row->swatch->onClick = [this, raw] { openColourPicker(*raw); };
                 row->addAndMakeVisible(*row->swatch);
             }
-            row->previous.onClick = [this, raw] { jumpToKey(*raw, false); };
-            row->next.onClick = [this, raw] { jumpToKey(*raw, true); };
+            row->previous.onClick = [this, raw] { editing.jump(target, propertiesOf(*raw), false); };
+            row->next.onClick = [this, raw] { editing.jump(target, propertiesOf(*raw), true); };
             content.addAndMakeVisible(*row);
             rows.push_back(std::move(row));
         }
@@ -607,21 +566,29 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
         editor.setName(juce::String(spec.id.data(), spec.id.size()));
         editor.setTitle(juce::String(spec.label.data(), spec.label.size()));
         editor.setComponentID("motion." + juce::String(spec.id.data(), spec.id.size()));
+        editor.setTooltip(motion::ui::propertyHelp(spec.id));
         if (spec.id == "beam") {
             editor.setTooltip("This object's share of the beam's time, as a multiple of its even share: more draws it slower and brighter; 0 leaves it out");
         }
-        if (spec.axis.size() == 1) {
-            editor.setPrefix(juce::String(spec.axis.data(), spec.axis.size()));
-            editor.setAxisColour(motion::style::axisColour(spec.axis, motion::style::axisZ()));
+        if (spec.id == "simplify") {
+            const auto scene = motion::findGroup(processor.document.project(), target) != nullptr;
+            editor.setTooltip(scene ? "Joins lines and leaves out small ones, so the rest are brighter: at least this much for every object in the group" : "Joins lines and leaves out small ones, so the rest are brighter");
         }
+        if (spec.id == "particles.floor") { editor.setNotation({[](double value) { return value <= motion::generator_specs::noFloor ? juce::String("None") : juce::String(value, 2); }, [](const juce::String& text) -> std::optional<double> {
+            if (text.trim().equalsIgnoreCase("none") || text.trim().isEmpty()) { return motion::generator_specs::noFloor; }
+            return text.getDoubleValue();
+        }}); }
+        if (!spec.axis.empty()) { editor.setPrefix(juce::String(spec.axis.data(), spec.axis.size())); }
+        // Only one letter is an axis; more is a name.
+        if (spec.axis.size() == 1) { editor.setAxisColour(motion::style::axisColour(spec.axis, osci::Colours::textMuted())); }
         const std::string property(spec.id);
         // Undo names the property: "Undo Change Position X".
         const auto change = "Change " + juce::String(spec.label.data(), spec.label.size());
-        editor.onBegin = [this, property] { beginGesture(property); };
-        editor.onChange = [this, property](double value) { previewValue(property, value); };
-        editor.onEnd = [this, change] { endGesture(change); };
-        editor.onCancel = [this] { cancelGesture(); refresh(); };
-        editor.onCommit = [this, property, change](double value) { commitValue(property, value, change); };
+        editor.onBegin = [this, property] { editing.begin(target, property); };
+        editor.onChange = [this, property](double value) { editing.preview(edited(property, value)); };
+        editor.onEnd = [this, change] { editing.end(change); refresh(); };
+        editor.onCancel = [this] { editing.cancel(); refresh(); };
+        editor.onCommit = [this, property, change](double value) { editing.commit(target, edited(property, value), change); };
         // A modulator dropped here drives this axis; on the row, all of them.
         editor.getProperties().set("routeProperties", juce::String(property));
         auto& routes = rows.back()->getProperties();
@@ -632,37 +599,61 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
     // One order for every target: what makes it, then how it draws
     // (Surface, its pictures a reference to play with, in view without
     // scrolling), then (after the lead's timing) the specs' order:
-    // Transform, Lens or Audio, Appearance, and Shading last. Mirror leads
-    // Surface's rows, above its advanced ones.
+    // Transform, Lens or Audio, Appearance, and Shading last. Mirror (and a
+    // model's Simplify) lead Surface's rows, above its advanced ones.
     const auto surfaceBegin = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row->section == "Surface"; });
     const auto surfaceEnd = std::find_if(surfaceBegin, rows.end(), [](const auto& row) { return row->section != "Surface"; });
-    std::stable_partition(surfaceBegin, surfaceEnd, [](const auto& row) { return !isAdvanced(*row); });
+    std::stable_partition(surfaceBegin, surfaceEnd, [this](const auto& row) { return !isAdvanced(*row); });
+    // The Scope's folded rows after the rest, under a fold that names them.
+    const auto pictureBegin = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row->section == "Picture"; });
+    const auto pictureEnd = std::find_if(pictureBegin, rows.end(), [](const auto& row) { return row->section != "Picture"; });
+    std::stable_partition(pictureBegin, pictureEnd, [this](const auto& row) { return !isAdvanced(*row); });
+    if (pictureBegin != pictureEnd) {
+        advanced.setText("Afterglow, background, smoothing");
+    } else {
+        advanced.setText("More");
+    }
     const auto making = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return !row->first; });
     if (making <= surfaceBegin) { std::rotate(making, surfaceBegin, surfaceEnd); }
     advanced.onClick = [this] {
+        content.unfold.before();
         refreshValues();
         layoutContent();
+        content.unfold.after();
     };
     content.addChildComponent(advanced);
+    noSong.setText("It lies flat until there's a song to follow. Import one, and it stands up.", juce::dontSendNotification);
+    noSong.setFont(motion::style::caption());
+    noSong.setColour(juce::Label::textColourId, osci::Colours::textMuted());
+    noSong.setBorderSize({});
+    noSong.setMinimumHorizontalScale(1);
+    content.addChildComponent(noSong);
     surfaceTiles.reset();
     solidTiles.reset();
     presetTiles.reset();
+    lineTiles.reset();
+    wayTiles.reset();
+    whenTiles.reset();
+    outTiles.reset();
+    lookList.reset();
+    sourceList.reset();
     shadingTiles.reset();
-    if (std::any_of(specs.begin(), specs.end(), [](const auto& spec) { return spec.id == "hatching"; })) {
+    const auto lists = [this](std::string_view property) { return std::any_of(listed.begin(), listed.end(), [&](const auto& shown) { return shown.spec.id == property; }); };
+    if (lists("hatching")) {
         using motion::ui::pictures::Shading;
         addChoiceTiles(shadingTiles, "Shading", "hatching", {
             {"Brightness", "Light shows as how bright each line is drawn", motion::ui::pictures::shadingPicture(Shading::brightness)},
             {"Hatching", "Light shows as how densely a curve over the frame covers what it falls on", motion::ui::pictures::shadingPicture(Shading::hatching)}},
             {"Shade by brightness", "Shade by hatching"});
     }
-    if (std::any_of(specs.begin(), specs.end(), [](const auto& spec) { return spec.id == "solid"; })) {
+    if (lists("solid")) {
         using motion::ui::pictures::solidityPicture;
         addChoiceTiles(solidTiles, "Solidity", "solid", {
             {"Wireframe", "Seen through: everything behind it shows", solidityPicture(false)},
             {"Solid", "Its faces hide what's behind them, its own far side too", solidityPicture(true)}},
             {"Make wireframe", "Make solid"});
     }
-    if (std::any_of(specs.begin(), specs.end(), [](const auto& spec) { return motion::isLinesProperty(spec.id); })) {
+    if (std::any_of(listed.begin(), listed.end(), [](const auto& shown) { return motion::isLinesProperty(shown.spec.id); })) {
         std::vector<motion::ui::TileGrid::Choice> choices;
         for (const auto& style : surfaceStyles) {
             choices.push_back({juce::String(style.name.data(), style.name.size()), juce::String(style.tooltip.data(), style.tooltip.size()) + ". Shift-click to combine styles", motion::ui::pictures::surfacePicture(style.look)});
@@ -680,7 +671,7 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
             // reads; Shift-click (or Advanced's rows) combines them.
             const std::string property(surfaceStyles[index].property);
             const auto on = surfaceTiles->tile(index).getToggleState();
-            const auto time = keyTime(*found);
+            const auto time = editing.editTime(*found);
             const auto name = surfaceTiles->nameOf(index);
             const auto combining = juce::ModifierKeys::currentModifiers.isShiftDown();
             std::vector<std::string> others;
@@ -695,20 +686,31 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
                 label = keyed ? "Key " + name + (on ? " off" : " on") : (on ? "Turn off " : "Turn on ") + name;
             } else if (on && others.empty()) {
                 // Already its only style: the click just shows its curve.
-                if (onPropertySelected) { onPropertySelected(target, property); }
+                if (editing.onPropertySelected) { editing.onPropertySelected(target, property); }
                 return;
             } else {
                 label = "Draw as " + name;
             }
-            const auto value = combining && on ? 0.0 : 100.0;
-            processor.document.edit(label, [&](motion::Project& project) {
-                apply(project, property, value, time);
-                for (const auto& other : others) { apply(project, other, 0.0, time); }
-            });
-            if (onPropertySelected) { onPropertySelected(target, property); }
-            if (onKeyTimeEdited) { onKeyTimeEdited(); }
+            motion::ui::PropertyEditing::Values values {{property, combining && on ? 0.0 : 100.0}};
+            for (const auto& other : others) { values.push_back({other, 0.0}); }
+            editing.set(target, values, label);
+            if (editing.onPropertySelected) { editing.onPropertySelected(target, property); }
         };
         content.addAndMakeVisible(*surfaceTiles);
+    }
+    if (lists("particles.many")) { addParticleChoices(); }
+    if (lists("lyrics.unsung")) {
+        using motion::LineChange;
+        using motion::ui::pictures::linePicture;
+        lineTiles = std::make_unique<motion::ui::TileGrid>("Lines", std::vector<motion::ui::TileGrid::Choice> {
+            {"Cut", "Each line shows at once", linePicture(LineChange::cut)},
+            {"Type", "A letter at a time", linePicture(LineChange::type)},
+            {"Draw", "Each is drawn on, as the one before is rubbed out", linePicture(LineChange::draw)},
+            {"Morph", "Each line's strokes move to become the next's", linePicture(LineChange::morph)},
+            {"Fade", "One dims as the next brightens", linePicture(LineChange::fade)}}, 5, motion::ui::TileGrid::Look::pictures, true);
+        lineTiles->setCompact(46, 0, 0);
+        lineTiles->onClick = [this](std::size_t index) { processor.document.setLineChange(target, static_cast<LineChange>(index)); };
+        content.addAndMakeVisible(*lineTiles);
     }
     const auto* generator = targetGenerator();
     if (generator != nullptr && generator->category == motion::GeneratorCategory::light) {
@@ -733,23 +735,21 @@ void MotionPropertyInspector::build(std::span<const motion::PropertySpec> specs)
 double MotionPropertyInspector::baseValue(const motion::PropertyTarget& found, std::string_view property, double time) const {
     const auto* curve = found.curve(std::string(property));
     if (curve != nullptr) { return curve->evaluateBase(time); }
-    const auto spec = std::find_if(specList.begin(), specList.end(), [&](const auto& candidate) { return candidate.id == property; });
-    return spec != specList.end() ? spec->defaultValue : 0.0;
+    const auto shown = std::find_if(listed.begin(), listed.end(), [&](const auto& candidate) { return candidate.spec.id == property; });
+    return shown != listed.end() ? shown->spec.defaultValue : 0.0;
 }
 
 bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, double time) {
     bool changed = false;
-    outOfPlay.clear();
     const auto wasAvailable = advancedAvailable;
     advancedAvailable = false;
     const auto& project = processor.document.project();
-    const auto routed = routedProperties();
     const auto valueOf = [&](std::string_view property) { return baseValue(found, property, time); };
     // How a property's value moves: driven by a modulator or a link, keyed, or neither.
     const auto movesOf = [&](std::string_view property) {
         using Moves = motion::ui::TileGrid::Moves;
         const std::string id(property);
-        if (isDriven(found, routed, id)) { return Moves::driven; }
+        if (isDriven(id)) { return Moves::driven; }
         const auto* curve = found.curve(id);
         return curve != nullptr && curve->animated() ? Moves::keyed : Moves::no;
     };
@@ -767,9 +767,6 @@ bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, 
         // Hatching's rows only while it hatches, or is keyed or driven to.
         const auto hatched = amount > 0 || moves != motion::ui::TileGrid::Moves::no;
         advancedAvailable = hatched;
-        for (const auto& row : rows) {
-            if (!hatched && row->section == "Shading" && !row->fields.empty()) { outOfPlay[std::string(row->fields.front()->spec.id)] = "Choose Hatching in Shading first"; }
-        }
         const auto shown = hatched && advanced.getToggleState();
         for (auto& row : rows) {
             if (row->section != "Shading" || row->isVisible() == shown) { continue; }
@@ -789,27 +786,51 @@ bool MotionPropertyInspector::refreshTiles(const motion::PropertyTarget& found, 
         for (std::size_t index = 0; index < motion::lightPresets.size(); ++index) { presetTiles->setState(index + 1, current == motion::lightPresets[index]); }
         presetTiles->setLocked(found.locked);
     }
+    {
+        const auto* generator = targetGenerator();
+        const auto silent = generator != nullptr && generator->category == motion::GeneratorCategory::music && !motion::hasSound(processor.document.project());
+        if (noSong.isVisible() != silent) {
+            noSong.setVisible(silent);
+            changed = true;
+        }
+    }
+    if (lineTiles != nullptr) {
+        const auto* clip = motion::findClip(project, target);
+        const auto change = clip != nullptr ? clip->lines : motion::LineChange::cut;
+        for (std::size_t index = 0; index < motion::lineChangeNames.size(); ++index) { lineTiles->setState(index, index == static_cast<std::size_t>(change)); }
+        lineTiles->setLocked(found.locked);
+        for (auto& row : rows) {
+            const auto shown = change != motion::LineChange::cut;
+            if (row->section != "Lyrics" || row->fields.front()->spec.id == "lyrics.unsung" || row->isVisible() == shown) { continue; }
+            row->setVisible(shown);
+            changed = true;
+        }
+    }
+    if (wayTiles != nullptr) { changed = refreshParticles(found, time) || changed; }
+    // The Scope's folded rows; one keyed or driven stays out.
+    for (auto& row : rows) {
+        if (row->section != "Picture" || !isAdvanced(*row)) { continue; }
+        advancedAvailable = true;
+        const auto shown = advanced.getToggleState() || movesOf(row->fields.front()->spec.id) != motion::ui::TileGrid::Moves::no;
+        if (row->isVisible() != shown) {
+            row->setVisible(shown);
+            changed = true;
+        }
+    }
     if (surfaceTiles == nullptr) { return changed || wasAvailable != advancedAvailable; }
-    // Whether a property is in play: on, or keyed or driven to be.
-    const auto live = [&](std::string_view property) { return valueOf(property) > 0 || movesOf(property) != motion::ui::TileGrid::Moves::no; };
     for (std::size_t index = 0; index < surfaceStyles.size(); ++index) {
         const auto value = valueOf(surfaceStyles[index].property);
         surfaceTiles->setState(index, value > 0, partly(value), movesOf(surfaceStyles[index].property));
     }
     surfaceTiles->setLocked(found.locked);
-    bool patterned = false;
-    for (auto index = motion::patternsIndex; index < motion::patternsIndex + motion::patternCount; ++index) { patterned = patterned || live(motion::objectPropertySpecs[index].id); }
     for (auto& row : rows) {
         if (row->section != "Surface" || row->fields.empty()) { continue; }
         // Mirror always shows: it is no style, but how much it reflects.
-        const auto property = row->fields.front()->spec.id;
-        const auto noiseMotion = property == "noisePhase" || property == "noiseFlow";
         // Every style's amount is there to mix styles, the tiles picking one,
-        // and how solid it is, to fade between wireframe and solid.
-        const auto style = property == "solid" || std::any_of(surfaceStyles.begin(), surfaceStyles.end(), [&](const auto& candidate) { return candidate.property == property; });
-        const auto inPlay = style || (property == "fillDetail" ? patterned : noiseMotion ? live("noise") || valueOf(property) != 0 : live(property));
+        // and how solid it is, to fade between wireframe and solid; the
+        // pattern's detail and the noise's motion wait on what they shape.
+        const auto inPlay = !motion::waitsOn(project, found, row->fields.front()->spec.id, time).has_value();
         if (isAdvanced(*row)) { advancedAvailable = advancedAvailable || inPlay; }
-        if (isAdvanced(*row) && !inPlay) { outOfPlay[std::string(property)] = noiseMotion ? "Turn on Noise first" : "Turn on a pattern first"; }
         const auto shown = !isAdvanced(*row) || (inPlay && advanced.getToggleState());
         if (row->isVisible() != shown) {
             row->setVisible(shown);
@@ -850,13 +871,25 @@ void MotionPropertyInspector::layoutContent() {
                     openWith(shadingTiles.get());
                 }
             }
+            // What particles are drawn as, then its size and colour, under a rule.
+            const auto listed = [&](ListRow* list) {
+                if (list == nullptr || !list->isVisible()) { return; }
+                list->setBounds(motion::style::padding, y, inner, motion::style::controlHeight);
+                y += motion::style::controlHeight + motion::style::gap;
+            };
+            if (lookList != nullptr && row->group == "Size" && row->section == "Particles") {
+                content.sections.push_back({y, {}, {}});
+                y += sectionGap;
+                listed(lookList.get());
+            }
             // Before a tiled section's first advanced row, the fold that shows them.
             if (isAdvanced(*row) && (index == from || !isAdvanced(*rows[index - 1]) || row->section != rows[index - 1]->section)) {
                 advanced.setVisible(advancedAvailable);
                 if (advancedAvailable) {
-                    advanced.setBounds(motion::style::padding, y, 120, 20);
+                    advanced.setBounds(motion::style::padding, y, advanced.idealWidth(), 20);
                     y += 20 + motion::style::gap;
                 }
+                if (row->section == "Particles") { listed(sourceList.get()); }
             }
             if (!row->isVisible()) { continue; }
             row->setBounds(motion::style::padding, y, inner, row->preferredHeight());
@@ -873,6 +906,21 @@ void MotionPropertyInspector::layoutContent() {
     // What makes it opens the page under the panel's header, which already
     // names it (Sphere, Point light), so with no heading of its own.
     if (first > 0) { y = motion::style::padding; }
+    if (noSong.isVisible()) {
+        noSong.setBounds(motion::style::padding, y, inner, 32);
+        y += 32 + motion::style::padding;
+    }
+    for (auto* tiles : {wayTiles.get(), whenTiles.get(), outTiles.get()}) {
+        if (tiles == nullptr || !tiles->isVisible()) { continue; }
+        const auto height = tiles->heightFor(inner);
+        tiles->setBounds(motion::style::padding, y, inner, height);
+        y += height + motion::style::padding;
+    }
+    if (lineTiles != nullptr) {
+        const auto height = lineTiles->heightFor(inner);
+        lineTiles->setBounds(motion::style::padding, y, inner, height);
+        y += height + motion::style::padding;
+    }
     place(0, first, false, false);
     // A light's presets, under what it is.
     if (presetTiles != nullptr) {
@@ -922,141 +970,110 @@ void MotionPropertyInspector::layoutContent() {
         y += trailing > 0 ? trailing + motion::style::padding : 0;
     }
     content.setSize(std::max(0, width), y + motion::style::padding);
+    std::vector<int> headings;
+    for (const auto& section : content.sections) { headings.push_back(section.y); }
+    content.unfold.setPainted(std::move(headings));
     content.repaint();
-}
-
-double MotionPropertyInspector::keyTime(const motion::PropertyTarget& found) const {
-    if (selectedKeyTime) {
-        const auto selected = selectedKeyTime(found.id);
-        if (selected.has_value()) { return *selected; }
-    }
-    return found.localTime(processor.document.project().frameTime(processor.position.load()));
-}
-
-void MotionPropertyInspector::apply(motion::Project& project, const std::string& property, double value, double time) const {
-    auto* curve = motion::ensurePropertyCurve(project, target, property);
-    if (curve == nullptr) { curve = createSlider(project, property); }
-    if (curve == nullptr) { return; }
-    motion::keyedit::setValue(*curve, time, value);
 }
 
 bool MotionPropertyInspector::scaleLinked() const {
     return processor.globalSettings.getBool("linkScale", false);
 }
 
-void MotionPropertyInspector::applyEdit(motion::Project& project, const std::string& property, double value, double time) const {
-    const auto found = scaleLinked() && property.starts_with("scale.") ? motion::findPropertyTarget(std::as_const(project), target) : std::nullopt;
-    if (!found.has_value()) {
-        apply(project, property, value, time);
-        return;
+motion::ui::PropertyEditing::Values MotionPropertyInspector::edited(const std::string& property, double value) const {
+    // The first change to the colour particles end in takes the rest of it
+    // from the one they start in.
+    if (property.starts_with("particles.ends.")) {
+        const auto own = motion::findPropertyTarget(editing.basis(), target);
+        motion::ui::PropertyEditing::Values values {{property, value}};
+        for (const auto* channel : {"hue", "saturation", "brightness"}) {
+            const auto other = std::string("particles.ends.") + channel;
+            if (own.has_value() && other != property && own->curve(other) == nullptr) { values.emplace_back(other, baseValue(*own, std::string("colour.") + channel, editing.editTime(*own))); }
+        }
+        return values;
     }
+    const auto found = scaleLinked() && property.starts_with("scale.") ? motion::findPropertyTarget(editing.basis(), target) : std::nullopt;
+    if (!found.has_value()) { return {{property, value}}; }
     // From the values before the edit, so a drag keeps the proportions it started with.
+    const auto time = editing.editTime(*found);
     const auto from = baseValue(*found, property, time);
-    std::vector<std::pair<std::string, double>> values;
+    motion::ui::PropertyEditing::Values values;
     for (const auto* axis : {"scale.x", "scale.y", "scale.z"}) {
-        if (std::none_of(specList.begin(), specList.end(), [&](const auto& spec) { return spec.id == axis; })) { continue; }
+        if (std::none_of(listed.begin(), listed.end(), [&](const auto& shown) { return shown.spec.id == axis; })) { continue; }
         const auto other = baseValue(*found, axis, time);
         values.emplace_back(axis, axis == property ? value : std::abs(from) > 1.0e-12 ? other * value / from : value);
     }
-    for (const auto& [axis, next] : values) { apply(project, axis, next, time); }
+    return values;
 }
 
-void MotionPropertyInspector::beginGesture(const std::string& property) {
-    const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    if (!found.has_value() || found->locked) { return; }
-    gesture.begin();
-    gestureTarget = target;
-    gestureTime = keyTime(*found);
-    if (onPropertySelected) { onPropertySelected(target, property); }
+std::vector<std::string> MotionPropertyInspector::propertiesOf(const Row& row) {
+    std::vector<std::string> properties;
+    for (const auto& field : row.fields) { properties.emplace_back(field->spec.id); }
+    return properties;
 }
 
-void MotionPropertyInspector::previewValue(const std::string& property, double value) {
-    if (!gesture.active() || gestureTarget != target) { return; }
-    // The project changed under the drag (an undo, a finished import): the
-    // drag ends rather than rebuild from what it started on.
-    if (gesture.stale()) {
-        gesture.reset();
-        return;
-    }
-    gesture.preview([&](motion::Project& project) { applyEdit(project, property, value, gestureTime); });
-}
-
-void MotionPropertyInspector::endGesture(const juce::String& name) {
-    if (gesture.commit(name) && onKeyTimeEdited) { onKeyTimeEdited(); }
-    refresh();
-}
-
-void MotionPropertyInspector::cancelGesture() {
-    gesture.cancel();
+motion::ui::PropertyEditing::Values MotionPropertyInspector::defaultsOf(const Row& row) {
+    motion::ui::PropertyEditing::Values defaults;
+    for (const auto& field : row.fields) { defaults.emplace_back(field->spec.id, field->spec.defaultValue); }
+    return defaults;
 }
 
 void MotionPropertyInspector::addChoiceTiles(std::unique_ptr<motion::ui::TileGrid>& slot, const juce::String& title, const char* property, std::vector<motion::ui::TileGrid::Choice> choices, std::array<juce::String, 2> undoLabels) {
     slot = std::make_unique<motion::ui::TileGrid>(title, std::move(choices), 2, motion::ui::TileGrid::Look::chips, true);
     slot->onClick = [this, &slot, property, undoLabels](std::size_t index) {
         if (slot->tile(index).getToggleState()) { return; }
-        const auto found = motion::findPropertyTarget(processor.document.project(), target);
-        if (!found.has_value() || found->locked) { return; }
-        const auto time = keyTime(*found);
-        processor.document.edit(undoLabels[index], [&](motion::Project& project) { apply(project, property, index == 0 ? 0.0 : 100.0, time); });
-        if (onKeyTimeEdited) { onKeyTimeEdited(); }
+        editing.set(target, {{property, index == 0 ? 0.0 : 100.0}}, undoLabels[index]);
     };
     content.addAndMakeVisible(*slot);
 }
 
-osci::ColourPicker::Rgb MotionPropertyInspector::colourOf(const Row& row) {
-    osci::ColourPicker::Rgb rgb {1.0, 1.0, 1.0};
+motion::Hsb MotionPropertyInspector::colourOf(const Row& row) {
+    motion::Hsb colour;
     for (const auto& field : row.fields) {
-        const auto id = std::string(field->spec.id);
-        const auto index = id == "red" ? 0 : id == "green" ? 1 : id == "blue" ? 2 : -1;
-        if (index >= 0) { rgb[static_cast<std::size_t>(index)] = std::clamp(field->editor.getValue(), 0.0, 1.0); }
+        const auto id = std::string_view(field->spec.id);
+        const auto value = field->editor.getValue();
+        if (id.ends_with(".hue")) { colour.hue = value; }
+        if (id.ends_with(".saturation")) { colour.saturation = value; }
+        if (id.ends_with(".brightness")) { colour.brightness = value; }
     }
-    return rgb;
+    return colour;
 }
 
 void MotionPropertyInspector::openColourPicker(Row& row) {
     if (row.swatch == nullptr || !onShowPopover) { return; }
-    auto picker = std::make_unique<osci::ColourPicker>(colourOf(row));
-    picker->onBegin = [this] { beginGesture("red"); };
-    picker->onChange = [this](osci::ColourPicker::Rgb rgb) {
-        if (!gesture.active() || gestureTarget != target) { return; }
-        if (gesture.stale()) {
-            gesture.reset();
-            return;
-        }
-        gesture.preview([&](motion::Project& project) {
-            for (const auto& [property, value] : std::initializer_list<std::pair<const char*, double>> {{"red", rgb[0]}, {"green", rgb[1]}, {"blue", rgb[2]}}) {
-                apply(project, property, value, gestureTime);
-            }
-        });
+    const auto shown = colourOf(row);
+    auto picker = std::make_unique<osci::ColourPicker>(osci::ColourPicker::Rgb {1.0, 1.0, 1.0});
+    picker->setHsb({shown.hue / 360.0, shown.saturation / 100.0, shown.brightness / 100.0});
+    const auto first = std::string(row.fields.front()->spec.id);
+    const auto owner = first.substr(0, first.rfind('.') + 1);
+    picker->onBegin = [this, owner] { editing.begin(target, owner + "hue"); };
+    // The hue stays as near the one shown as it can, whole turns kept, so
+    // a key at 370° picks up from there rather than jumping back a turn.
+    picker->onChangeHsb = [this, owner, shownHue = shown.hue](osci::ColourPicker::Hsb hsb) {
+        editing.preview({{owner + "hue", motion::nearestHue(hsb[0] * 360.0, shownHue)}, {owner + "saturation", hsb[1] * 100.0}, {owner + "brightness", hsb[2] * 100.0}});
     };
-    picker->onEnd = [this] { endGesture("Change colour"); };
-    // Beside the whole row, so its red, green and blue stay in view.
-    onShowPopover(std::move(picker), row);
-}
-
-void MotionPropertyInspector::commitValue(const std::string& property, double value, const juce::String& label) {
-    const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    if (!found.has_value() || found->locked) {
+    picker->onEnd = [this] {
+        editing.end("Change colour");
         refresh();
-        return;
-    }
-    const auto time = keyTime(*found);
-    // Arrow-key steps in a row are one undo step.
-    processor.document.editCoalesced(label, "property:" + juce::String(target) + ":" + juce::String(property), [&](motion::Project& project) { applyEdit(project, property, value, time); });
-    if (onPropertySelected) { onPropertySelected(target, property); }
-    if (onKeyTimeEdited) { onKeyTimeEdited(); }
+    };
+    // Beside the whole row, so its hue, saturation and brightness stay in view.
+    onShowPopover(std::move(picker), row);
 }
 
 std::vector<MotionPropertyInspector::SearchableRow> MotionPropertyInspector::searchableRows() const {
     std::vector<SearchableRow> found;
+    const auto& project = processor.document.project();
+    const auto shown = motion::findPropertyTarget(project, target);
     for (const auto& row : rows) {
         if (row->fields.empty()) { continue; }
-        SearchableRow made {std::string(row->fields.front()->spec.id), row->group, row->section, {}, isAdvanced(*row), {}};
-        const auto out = outOfPlay.find(made.property);
-        if (out != outOfPlay.end()) { made.unavailable = out->second; }
+        SearchableRow made {std::string(row->fields.front()->spec.id), row->group, row->section, {}, isAdvanced(*row), {}, target, {}};
+        // A colour's channels are set by its picker, not typed.
+        if (row->swatch == nullptr) { made.properties = propertiesOf(*row); }
+        const auto waits = shown.has_value() ? motion::waitsOn(project, *shown, made.property, editing.editTime(*shown)) : std::nullopt;
+        if (waits.has_value()) { made.unavailable = juce::String(waits->data(), waits->size()); }
         for (const auto& field : row->fields) { made.labels.addIfNotAlreadyThere(juce::String(field->spec.label.data(), field->spec.label.size())); }
         // Folded under Advanced, or there only while in use.
-        if (row->isVisible() || made.advanced) { found.push_back(std::move(made)); }
+        if (row->isVisible() || (made.advanced && row->applies)) { found.push_back(std::move(made)); }
     }
     return found;
 }
@@ -1086,89 +1103,11 @@ bool MotionPropertyInspector::showsGroup(const juce::String& group) const {
 bool MotionPropertyInspector::toggleGroupKeys(const juce::String& group) {
     for (auto& row : rows) {
         if (row->group == group && row->isVisible()) {
-            toggleKeys(*row);
+            editing.toggleKeys(target, propertiesOf(*row), row->group.toLowerCase());
             return true;
         }
     }
     return false;
-}
-
-void MotionPropertyInspector::toggleKeys(Row& row) {
-    const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    if (!found.has_value() || found->locked) { return; }
-    const auto time = keyTime(*found);
-    bool allKeyed = true;
-    for (auto& field : row.fields) {
-        const auto* curve = found->curve(std::string(field->spec.id));
-        allKeyed = allKeyed && curve != nullptr && curve->hasKeyAt(time);
-    }
-    // Named as its button is: "Key position", "Remove position keys".
-    const auto what = row.group.toLowerCase();
-    processor.document.edit(allKeyed ? "Remove " + what + " keys" : "Key " + what, [&](motion::Project& project) {
-        for (auto& field : row.fields) {
-            auto* curve = motion::findPropertyCurve(project, target, std::string(field->spec.id));
-            if (curve == nullptr) { curve = createSlider(project, std::string(field->spec.id)); }
-            if (curve == nullptr) { continue; }
-            motion::keyedit::setKeyed(*curve, time, !allKeyed);
-        }
-    });
-    if (!row.fields.empty() && onPropertySelected) { onPropertySelected(target, std::string(row.fields.front()->spec.id)); }
-    if (onKeyTimeEdited) { onKeyTimeEdited(); }
-}
-
-// The row's menu: Reset (to its defaults, keys gone), and removing its
-// keyframes (the value at the playhead kept).
-void MotionPropertyInspector::showKeyMenu(Row& row, bool atPointer) {
-    const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    if (!found.has_value()) { return; }
-    std::vector<std::string> properties;
-    std::vector<std::pair<std::string, double>> defaults;
-    bool animated = false, changed = false, driven = false;
-    const auto routed = routedProperties();
-    for (auto& field : row.fields) {
-        properties.emplace_back(field->spec.id);
-        // The field's own default: a fractal's depth is its source's.
-        defaults.emplace_back(field->spec.id, field->spec.defaultValue);
-        const auto* curve = found->curve(properties.back());
-        animated = animated || (curve != nullptr && curve->animated());
-        changed = changed || (curve != nullptr && (curve->animated() || std::abs(curve->base - field->spec.defaultValue) > 1.0e-9));
-        driven = driven || isDriven(*found, routed, properties.back());
-    }
-    const auto what = row.group.toLowerCase();
-    juce::PopupMenu menu;
-    menu.addItem(2, "Reset " + what, changed && !found->locked);
-    menu.addItem(1, "Remove " + what + " keyframes", animated && !found->locked);
-    // Reset keeps what drives it: said, so a value still moving isn't a surprise.
-    if (driven) {
-        menu.addSeparator();
-        menu.addItem(3, "Modulation stays (remove it in the Graph)", false);
-    }
-    const juce::Component::SafePointer<MotionPropertyInspector> owner(this);
-    auto options = juce::PopupMenu::Options().withTargetComponent(&row.key);
-    if (atPointer) { options = options.withMousePosition(); }
-    motion::ui::showDocumentMenu(menu, row.key, processor.document, options, [owner, id = target, properties, defaults, what](int result) {
-        if (owner == nullptr) { return; }
-        if (result == 1) { owner->processor.document.removeKeyframes(id, properties, owner->processor.position.load(), what); }
-        if (result == 2) { owner->processor.document.resetProperties(id, defaults, what); }
-    });
-}
-
-void MotionPropertyInspector::jumpToKey(Row& row, bool forward) {
-    const auto found = motion::findPropertyTarget(processor.document.project(), target);
-    if (!found.has_value() || found->rate == 0) { return; }
-    const auto now = keyTime(*found);
-    std::optional<double> best;
-    for (auto& field : row.fields) {
-        const auto* curve = found->curve(std::string(field->spec.id));
-        if (curve == nullptr) { continue; }
-        for (const auto& key : curve->keyframes()) {
-            const bool candidate = forward ? key.time > now + 1.0e-6 : key.time < now - 1.0e-6;
-            if (candidate && (!best.has_value() || (forward ? key.time < *best : key.time > *best))) { best = key.time; }
-        }
-    }
-    if (!best.has_value()) { return; }
-    const auto projectTime = found->projectTime(*best);
-    processor.seek(std::clamp(projectTime, 0.0, processor.document.project().duration));
 }
 
 juce::String MotionPropertyInspector::sourceKind(motion::Id clip) const {
@@ -1184,47 +1123,8 @@ juce::String MotionPropertyInspector::sourceKind(motion::Id clip) const {
     return generator != nullptr ? juce::String(generator->name.data(), generator->name.size()) : motion::ui::sourceKind(*found);
 }
 
-std::vector<motion::PropertySpec> MotionPropertyInspector::luaSliders() const {
-    std::vector<motion::PropertySpec> result;
-    const auto& project = processor.document.project();
-    const auto* clip = motion::findClip(project, target);
-    if (clip == nullptr || clip->composition != 0) { return result; }
-    const auto asset = motion::findAsset(project.assets, clip->asset);
-    if (asset == nullptr || !asset->extension.equalsIgnoreCase(".lua")) { return result; }
-    const auto script = asset->data.toString();
-    for (const auto& spec : motion::luaSliderSpecs) {
-        const auto name = juce::String("slider_") + juce::String::charToString(static_cast<juce::juce_wchar>(spec.id.back()));
-        if (script.contains(name) || clip->properties.contains(std::string(spec.id))) { result.push_back(spec); }
-    }
-    return result;
-}
-
-std::optional<motion::PropertySpec> MotionPropertyInspector::fractalDepthSpec() const {
-    const auto& project = processor.document.project();
-    const auto* clip = motion::findClip(project, target);
-    if (clip == nullptr || clip->composition != 0) { return std::nullopt; }
-    const auto asset = motion::findAsset(project.assets, clip->asset);
-    if (asset == nullptr || !motion::isFractal(asset->extension)) { return std::nullopt; }
-    auto spec = motion::fractalPropertySpecs[0];
-    spec.defaultValue = asset->fractalDepth;
-    return spec;
-}
-
 const motion::GeneratorDefinition* MotionPropertyInspector::targetGenerator() const {
     return motion::generatorFor(processor.document.project(), target);
-}
-
-motion::Curve* MotionPropertyInspector::createSlider(motion::Project& project, const std::string& property) const {
-    if (property.starts_with("generator.") || property.starts_with("light.")) { return motion::ensurePropertyCurve(project, target, property); }
-    if (!property.starts_with("slider.") && !property.starts_with("fractal.")) { return nullptr; }
-    auto found = motion::findPropertyTarget(project, target);
-    if (!found.has_value() || found->properties == nullptr) { return nullptr; }
-    // A depth not yet stored is the one the source was imported at.
-    if (property.starts_with("fractal.") && !found->properties->contains(property)) {
-        const auto depth = fractalDepthSpec();
-        return &found->properties->emplace(property, motion::Curve(depth.has_value() ? depth->defaultValue : 3)).first->second;
-    }
-    return &(*found->properties)[property];
 }
 
 std::optional<std::pair<bool, bool>> MotionPropertyInspector::currentModes() const {

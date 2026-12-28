@@ -169,7 +169,7 @@ VisualiserComponent::VisualiserComponent(
                     if (safeThis == nullptr) {
                         return;
                     }
-                    const auto message = safeThis->recordingController.getFailureMessage();
+                    const auto message = safeThis->recordingFailure(safeThis->recordingController.getFailureMessage(), safeThis->recordingController.capturesVideo());
                     safeThis->setRecording(false);
                     osci::showOverlayMessage(*safeThis.getComponent(), "Recording Error", message);
                 });
@@ -205,22 +205,21 @@ void VisualiserComponent::answerFrameCapture() {
     if (done == nullptr || texture.width <= 0 || texture.height <= 0) {
         return;
     }
-    auto pixels = std::make_shared<std::vector<std::uint8_t>>(static_cast<std::size_t>(texture.width) * static_cast<std::size_t>(texture.height) * 4);
-    getFrame(std::span<std::uint8_t>(*pixels));
-    juce::MessageManager::callAsync([pixels, width = texture.width, height = texture.height, done = std::move(done)] {
-        juce::Image image(juce::Image::RGB, width, height, false);
-        {
-            juce::Image::BitmapData bitmap(image, juce::Image::BitmapData::writeOnly);
-            // OpenGL's rows run from the bottom up.
-            for (int y = 0; y < height; ++y) {
-                const auto* row = pixels->data() + static_cast<std::size_t>(height - 1 - y) * static_cast<std::size_t>(width) * 4;
-                for (int x = 0; x < width; ++x) {
-                    bitmap.setPixelColour(x, y, juce::Colour(row[x * 4], row[x * 4 + 1], row[x * 4 + 2]));
-                }
-            }
+    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(texture.width) * static_cast<std::size_t>(texture.height) * 4);
+    getFrame(std::span<std::uint8_t>(pixels));
+    // Made here, row by row, so the message thread only hands it on: a
+    // software image, which any thread may read.
+    juce::Image image(juce::Image::RGB, texture.width, texture.height, false, juce::SoftwareImageType());
+    {
+        juce::Image::BitmapData bitmap(image, juce::Image::BitmapData::writeOnly);
+        // OpenGL's rows run from the bottom up.
+        for (int y = 0; y < texture.height; ++y) {
+            const auto* row = pixels.data() + static_cast<std::size_t>(texture.height - 1 - y) * static_cast<std::size_t>(texture.width) * 4;
+            auto* line = bitmap.getLinePointer(y);
+            for (int x = 0; x < texture.width; ++x) { reinterpret_cast<juce::PixelRGB*>(line + x * bitmap.pixelStride)->setARGB(255, row[x * 4], row[x * 4 + 1], row[x * 4 + 2]); }
         }
-        done(image);
-    });
+    }
+    juce::MessageManager::callAsync([image, done = std::move(done)] { done(image); });
 }
 
 VisualiserComponent::~VisualiserComponent() {
@@ -534,22 +533,33 @@ void VisualiserComponent::setRecording(bool recording) {
 #endif
 
         recordingFailurePending.store(false);
-        const auto result = recordingController.start(recordingSettings, recordingSampleRate);
+#if OSCI_PREMIUM
+        const auto ffmpeg = audioProcessor.getFFmpegFile();
+#else
+        const auto& ffmpeg = ffmpegFile;
+#endif
+        const auto result = recordingController.start(recordingSettings, recordingSampleRate, ffmpeg);
         if (!result) {
             record.setToggleState(false, juce::NotificationType::dontSendNotification);
-            osci::showOverlayMessage(*this, "Recording Error", result.message);
+            osci::showOverlayMessage(*this, "Recording Error", recordingFailure(result.message, recordingController.wantsVideo(recordingSettings)));
             return;
         }
 
         setPaused(false);
         stopwatch.start();
     } else if (stillRecording) {
-        recordingFailurePending.store(false);
+        // A failure mid-take already shows its own message once it stops the recording.
+        const bool failureAlreadyReported = recordingFailurePending.exchange(false);
         juce::Component::SafePointer<VisualiserComponent> safeThis(this);
         const auto result = recordingController.stopAndChooseExport(
-            audioProcessor.getLastOpenedDirectory(), editor.appName,
+            audioProcessor.getLastOpenedDirectory(), editor.appName, getTopLevelComponent(),
             [safeThis](RecordingExportResult exportResult, juce::File destination) {
                 if (safeThis == nullptr) {
+                    return;
+                }
+                if (!exportResult && exportResult.recordingFailed) {
+                    juce::Logger::writeToLog("Recording failed while finishing: " + exportResult.message);
+                    osci::showOverlayMessage(*safeThis.getComponent(), "Recording Error", exportResult.message);
                     return;
                 }
                 if (!exportResult) {
@@ -570,6 +580,10 @@ void VisualiserComponent::setRecording(bool recording) {
             settings.setTransparencyControlEnabled(true);
             setBlockOnAudioThread(false);
             resized();
+            juce::Logger::writeToLog("Recording stop failed: " + result.message);
+            if (!failureAlreadyReported) {
+                osci::showOverlayMessage(*this, "Recording Error", result.message);
+            }
             return;
         }
     }
@@ -579,6 +593,16 @@ void VisualiserComponent::setRecording(bool recording) {
     setBlockOnAudioThread(nowRecording);
     record.setToggleState(nowRecording, juce::NotificationType::dontSendNotification);
     resized();
+}
+
+// What a failed recording says. One of a video may be FFmpeg's doing.
+juce::String VisualiserComponent::recordingFailure(const juce::String& message, bool video) {
+#if OSCI_PREMIUM
+    return video ? audioProcessor.afterFFmpegFailure(message) : message;
+#else
+    juce::ignoreUnused(video);
+    return message;
+#endif
 }
 
 void VisualiserComponent::resized() {

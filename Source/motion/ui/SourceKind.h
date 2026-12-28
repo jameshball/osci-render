@@ -19,6 +19,7 @@ inline bool isModel(const Asset& asset) { return asset.extension.equalsIgnoreCas
 // What kind of source an asset is, as the library and Properties both name it.
 inline juce::String sourceKind(const Asset& asset) {
     const auto extension = asset.extension.toLowerCase();
+    if (texture::isWebcam(extension)) { return "Webcam"; }
     if (texture::isSource(extension)) { return texture::technology(); }
     if (asset.liveIdentity != nullptr) { return "Blender source"; }
     if (extension == ".blender-capture" || extension == texture::captureExtension) { return "Capture"; }
@@ -26,6 +27,7 @@ inline juce::String sourceKind(const Asset& asset) {
     if (generator != nullptr) { return juce::String(generatorCategoryLabel(generator->category).data()); }
     if (asset.audio != nullptr) { return "Audio"; }
     if (extension == ".txt") { return "Text"; }
+    if (asset.lyrics != nullptr) { return "Lyrics"; }
     if (extension == ".lua") { return "Lua"; }
     if (extension == ".lsystem") { return "Fractal"; }
     if (osci::files::isVideo(extension)) { return "Video"; }
@@ -33,8 +35,16 @@ inline juce::String sourceKind(const Asset& asset) {
     if (extension == ".svg") { return isDrawing(asset) ? "Drawing" : "Vector"; }
     if (extension == ".json" || extension == ".lottie") { return "Lottie"; }
     if (extension == ".svgs") { return "SVG sequence"; }
-    if (extension == ".obj") { return "3D object"; }
+    if (extension == ".obj" || extension == ".oscimesh") { return "3D object"; }
     // Anything else by its file type.
     return asset.extension.trimCharactersAtStart(".").toUpperCase();
+}
+// The kind within a sentence ("Change image settings"): a name (Lua, Lottie,
+// Blender, Syphon) or an acronym (SVG) keeps its capitals.
+inline juce::String sourceKindInSentence(const Asset& asset) {
+    const auto kind = sourceKind(asset);
+    const auto named = asset.extension.equalsIgnoreCase(".lua") || kind == "Lottie" || asset.liveIdentity != nullptr || texture::isSource(asset.extension.toLowerCase());
+    const auto acronym = kind.length() > 1 && juce::CharacterFunctions::isUpperCase(kind[1]);
+    return named || acronym ? kind : kind.substring(0, 1).toLowerCase() + kind.substring(1);
 }
 }

@@ -254,7 +254,7 @@ public:
         {
             auto made = project({{square(1, .2f), -.5, 0, 100, 2}, {square(2, .2f), .5}});
             made.scope = {12, 30, 5, true};
-            for (const auto& [name, value] : {std::pair {"red", 1.0}, std::pair {"green", .25}, std::pair {"blue", 0.0}}) {
+            for (const auto& [name, value] : {std::pair {"colour.hue", 15.0}, std::pair {"colour.saturation", 100.0}, std::pair {"colour.brightness", 100.0}}) {
                 made.tracks.change(0).clips[0].properties[name] = motion::Curve(value);
                 made.tracks.change(1).clips[0].properties[name] = motion::Curve(value);
             }
@@ -282,9 +282,8 @@ public:
             auto made = project({{square(1, .2f), -.5}, {square(2, .2f), .5}});
             made.scope = {12, 30, 5, true};
             for (std::size_t track = 0; track < 2; ++track) {
-                made.tracks.change(track).clips[0].properties["red"] = motion::Curve(1);
-                made.tracks.change(track).clips[0].properties["green"] = motion::Curve(.25);
-                made.tracks.change(track).clips[0].properties["blue"] = motion::Curve(0);
+                made.tracks.change(track).clips[0].properties["colour.hue"] = motion::Curve(15);
+                made.tracks.change(track).clips[0].properties["colour.saturation"] = motion::Curve(100);
             }
             auto shift = motion::makeEffect(9100, *motion::effectDefinition("colour"));
             shift.properties["hue"] = motion::Curve(120);
@@ -663,7 +662,7 @@ public:
             audio->id = 99; audio->name = "Beat"; audio->audio = motion::PreparedAudio::fromPlanar(8000, channels).audio;
             layers.assets.push_back(audio);
             motion::Clip sound; sound.id = 98; sound.asset = 99; sound.duration = 3;
-            sound.properties["gain"] = motion::Curve(1); sound.properties["pan"] = motion::Curve(0);
+            sound.properties["gain"] = motion::Curve(0); sound.properties["pan"] = motion::Curve(0);
             motion::Track track; track.id = 97; track.kind = motion::TrackKind::audio; track.clips = {sound};
             layers.tracks.push_back(track);
             const motion::PreparedComposition composition(layers, 48000);
@@ -674,6 +673,71 @@ public:
                 const auto loud = visual.processPoint({0, 0, 0, 1, 1, 1}, 1.6).x;
                 expectWithinAbsoluteError(quiet, 0.0f, .01f, "Silence leaves the keyed value");
                 expect(loud > .4f, "Loudness pushes the value by up to the amount: " + juce::String(loud));
+            }
+        }
+
+        beginTest("Soundtrack bands each follow their own part of the music");
+        {
+            // A second each of 60 Hz, 1 kHz and 9 kHz, the highs much quieter.
+            const auto music = [](double time) {
+                const auto [frequency, level] = time < 1 ? std::pair {60.0, .5} : time < 2 ? std::pair {1000.0, .5} : std::pair {9000.0, .05};
+                const auto value = time >= 0 && time < 3 ? static_cast<float>(std::sin(2 * std::numbers::pi * frequency * time) * level) : 0.0f;
+                return motion::PreparedAudio::Stereo {value, value};
+            };
+            const auto bands = motion::soundtrackBandEnvelopes(3, music);
+            expect(bands[0] == nullptr, "All is built from the mix, not here");
+            const auto level = [&](motion::ModulationBand band, double time) { return bands[static_cast<std::size_t>(band)]->at(time); };
+            for (const auto [band, loud] : {std::pair {motion::ModulationBand::bass, .5}, std::pair {motion::ModulationBand::mids, 1.5}, std::pair {motion::ModulationBand::highs, 2.5}}) {
+                const auto name = juce::String(motion::modulationBandNames[static_cast<std::size_t>(band)]);
+                expect(level(band, loud) > .8, name + " hears its own second: " + juce::String(level(band, loud)));
+                for (const auto other : {.5, 1.5, 2.5}) {
+                    if (other != loud) { expect(level(band, other) < .15, name + " ignores " + juce::String(other) + " s: " + juce::String(level(band, other))); }
+                }
+            }
+            // A steady bass note is a steady level, not its cycles.
+            double low = 1, high = 0;
+            for (double time = .3; time < .9; time += .001) {
+                low = std::min(low, level(motion::ModulationBand::bass, time));
+                high = std::max(high, level(motion::ModulationBand::bass, time));
+            }
+            expect(high - low < .1, "Bass ripple: " + juce::String(high - low));
+            std::atomic<bool> cancel {true};
+            const auto cancelled = motion::soundtrackBandEnvelopes(3, music, &cancel);
+            expect(std::all_of(cancelled.bands.begin(), cancelled.bands.end(), [](const auto& envelope) { return envelope == nullptr; }));
+        }
+
+        beginTest("A bass modulator follows the bass and not the rest");
+        {
+            auto layers = project({{square(1, .1f)}}, 2);
+            auto& clip = layers.tracks.change(0).clips[0];
+            clip.properties["position.x"].base = 0;
+            motion::Modulator kick;
+            kick.id = 96;
+            kick.shape.waveform = motion::ModulationWaveform::soundtrack;
+            kick.shape.band = motion::ModulationBand::bass;
+            layers.modulators.push_back(kick);
+            motion::ModulationRoute route;
+            route.id = 95; route.modulator = 96; route.target = clip.id; route.property = "position.x"; route.amount = .5;
+            layers.routes.push_back(route);
+            // One second of 60 Hz, then one of 6 kHz just as loud.
+            std::vector<float> pcm(48000, 0.0f);
+            for (std::size_t i = 0; i < pcm.size(); ++i) { pcm[i] = static_cast<float>(std::sin(2 * std::numbers::pi * (i < 24000 ? 60.0 : 6000.0) * i / 24000.0) * .8); }
+            const std::array<std::span<const float>, 1> channels {pcm};
+            auto audio = std::make_shared<motion::Asset>();
+            audio->id = 99; audio->name = "Beat"; audio->audio = motion::PreparedAudio::fromPlanar(24000, channels).audio;
+            layers.assets.push_back(audio);
+            motion::Clip sound; sound.id = 98; sound.asset = 99; sound.duration = 2;
+            sound.properties["gain"] = motion::Curve(0); sound.properties["pan"] = motion::Curve(0);
+            motion::Track track; track.id = 97; track.kind = motion::TrackKind::audio; track.clips = {sound};
+            layers.tracks.push_back(track);
+            const motion::PreparedComposition composition(layers, 48000);
+            expect(composition.preparationError.isEmpty(), composition.preparationError);
+            if (!composition.clips.empty()) {
+                const auto& visual = composition.clips[0];
+                const auto bass = visual.processPoint({0, 0, 0, 1, 1, 1}, .5).x;
+                const auto treble = visual.processPoint({0, 0, 0, 1, 1, 1}, 1.5).x;
+                expect(bass > .4f, "The bass pushes the value by up to the amount: " + juce::String(bass));
+                expect(treble < .05f, "The highs leave it: " + juce::String(treble));
             }
         }
 
@@ -698,6 +762,63 @@ public:
             const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
             expect(std::isfinite(checksum));
             logMessage("20 animated layers, 1 s at 192 kHz: " + juce::String(seconds * 1000, 1) + " ms (" + juce::String(seconds * 100, 2) + "% of realtime)");
+        }
+
+        beginTest("Things that move are drawn in the same order from frame to frame, so none flickers");
+        {
+            // Two dozen short lines drifting past each other.
+            std::mt19937 random(11);
+            const auto uniform = [&random] { return static_cast<double>(random() % 20001) / 10000.0 - 1.0; };
+            std::vector<Layer> layers;
+            for (int i = 0; i < 24; ++i) { layers.push_back({polygon(static_cast<motion::Id>(i + 1), {{0, 0}, {.05f, .02f}}, false), 0, 0}); }
+            auto moving = project(layers);
+            for (std::size_t track = 0; track < moving.tracks.size(); ++track) {
+                for (auto& clip : moving.tracks.change(track).clips) {
+                    for (const auto* axis : {"position.x", "position.y"}) {
+                        motion::Curve curve(0);
+                        const auto from = uniform() * .8;
+                        curve.setKey({0, from, motion::Interpolation::linear});
+                        curve.setKey({1, from + uniform() * .5, motion::Interpolation::linear});
+                        clip.properties[axis] = curve;
+                    }
+                }
+            }
+            const double rate = 192000;
+            const motion::PreparedComposition composition(moving, rate);
+            // How often one is drawn at quite another point of the frame than of the last.
+            const auto jumps = [&](bool afresh) {
+                motion::BeamRenderer beam;
+                std::vector<double> last(composition.clips.size(), -1);
+                int found = 0;
+                for (int cycle = 0; cycle < 50; ++cycle) {
+                    if (afresh) { beam.reset(); }
+                    const auto first = motion::BeamRenderer::cycleStart(cycle, rate, composition.beamRate), end = motion::BeamRenderer::cycleStart(cycle + 1, rate, composition.beamRate);
+                    std::vector<double> when(composition.clips.size(), -1);
+                    for (auto index = first; index < end; ++index) {
+                        const auto point = beam.sample(composition, static_cast<double>(index) / rate, index, rate, true, 1);
+                        if (!(point.g > .2f)) { continue; }
+                        std::size_t nearest = 0;
+                        auto least = 100.0;
+                        for (std::size_t clip = 0; clip < composition.clips.size(); ++clip) {
+                            const auto at = composition.projectPoint(composition.clips[clip].processPoint(osci::Point(.025f, .01f, 0), static_cast<double>(first) / rate), static_cast<double>(first) / rate);
+                            const auto away = std::hypot(at.x - point.x, at.y - point.y);
+                            if (away < least) {
+                                least = away;
+                                nearest = clip;
+                            }
+                        }
+                        if (when[nearest] < 0) { when[nearest] = static_cast<double>(index - first) / static_cast<double>(end - first); }
+                    }
+                    for (std::size_t clip = 0; clip < when.size(); ++clip) {
+                        if (last[clip] >= 0 && when[clip] >= 0 && std::abs(when[clip] - last[clip]) > .2) { ++found; }
+                    }
+                    last = when;
+                }
+                return found;
+            };
+            const auto afresh = jumps(true), kept = jumps(false);
+            logMessage("Drawn at another point of the frame: " + juce::String(afresh) + " times worked out afresh, " + juce::String(kept) + " kept");
+            expect(afresh > 40 && kept < afresh / 4);
         }
 
         beginTest("Planning cost at the layer limit stays a small share of a cycle");

@@ -9,8 +9,7 @@ public:
 
     // A drum loop: kick on each bar's first beat, snare on 2 and 4, hats on
     // every beat, starting `offset` seconds in.
-    static std::vector<float> groove(double bpm, double offset, double seconds, int beatsPerBar = 4) {
-        const double rate = 48000;
+    static std::vector<float> groove(double bpm, double offset, double seconds, int beatsPerBar = 4, double rate = 48000) {
         std::vector<float> audio(static_cast<std::size_t>(seconds * rate), 0.0f);
         juce::Random random(7);
         const auto beat = 60 / bpm;
@@ -23,6 +22,28 @@ public:
                 if (position == 0) { sample += 0.9 * std::sin(2 * juce::MathConstants<double>::pi * 55 * t) * std::exp(-t * 18); }
                 if (position == 1 || position == 3) { sample += 0.5 * (random.nextFloat() * 2 - 1) * std::exp(-t * 30); }
                 audio[start + i] += static_cast<float>(sample);
+            }
+        }
+        return audio;
+    }
+
+    // Sounds placed at beat positions: a kick (low sine), clap (noise) or hat
+    // (short noise), `pickup` beats before the first bar.
+    struct Hit { double beat; int kind; };
+    static std::vector<float> song(double bpm, double rate, double seconds, const std::vector<Hit>& bar, double barBeats, double pickup) {
+        std::vector<float> audio(static_cast<std::size_t>(seconds * rate), 0.0f);
+        juce::Random random(11);
+        const auto beat = 60 / bpm;
+        for (int index = 0; (pickup + index * barBeats) * beat < seconds; ++index) {
+            for (const auto& hit : bar) {
+                const auto start = static_cast<std::size_t>(((pickup + index * barBeats + hit.beat) * beat) * rate);
+                for (std::size_t i = 0; i < static_cast<std::size_t>(rate / 8) && start + i < audio.size(); ++i) {
+                    const auto t = static_cast<double>(i) / rate;
+                    const auto noise = random.nextFloat() * 2 - 1;
+                    const auto sample = hit.kind == 0 ? 0.9 * std::sin(2 * juce::MathConstants<double>::pi * 55 * t) * std::exp(-t * 18)
+                        : hit.kind == 1 ? 0.5 * noise * std::exp(-t * 30) : 0.25 * noise * std::exp(-t * 90);
+                    audio[start + i] += static_cast<float>(sample);
+                }
             }
         }
         return audio;
@@ -47,10 +68,41 @@ public:
                 expect(error < 0.02, "downbeat at " + juce::String(bpm) + " BPM: " + juce::String(estimate->firstDownbeat) + " vs " + juce::String(expectedDownbeat));
                 expect(estimate->confidence > 0.4, "a clean loop is confident");
             }
+            // At 44.1 kHz a 200th of a second isn't a whole number of samples.
+            const auto cd = motion::TempoDetection::estimate(groove(124, 0.3, 30, 4, 44100), 44100);
+            expect(cd.has_value() && std::abs(cd->bpm - 124) < 0.05, "tempo at 44.1 kHz: " + juce::String(cd.has_value() ? cd->bpm : 0.0));
             std::vector<float> silence(48000 * 10, 0.0f);
             const auto none = motion::TempoDetection::estimate(silence, 48000);
             expect(!none.has_value() || none->confidence < 0.4, "silence has no confident tempo");
             expect(!motion::TempoDetection::estimate(std::vector<float>(1000, 0.0f), 48000).has_value(), "too short");
+        }
+        beginTest("Kicks on the off-beats keep the beat and its downbeat");
+        {
+            // Two bars of a kick on 1 and off-beat kicks (1 and 3.5; 1, 2.5
+            // and 4.5), claps on 2 and 4 and hats on the eighths, after a
+            // one-beat pickup: a beat and a half correlates best.
+            std::vector<Hit> bars;
+            for (const auto beat : {0.0, 2.5, 4.0, 5.5, 7.5}) { bars.push_back({beat, 0}); }
+            for (const auto beat : {1.0, 3.0, 5.0, 7.0}) { bars.push_back({beat, 1}); }
+            for (int eighth = 0; eighth < 16; ++eighth) { bars.push_back({eighth / 2.0, 2}); }
+            const auto audio = song(124, 44100, 17, bars, 8, 1);
+            const auto estimate = motion::TempoDetection::estimate(audio, 44100);
+            expect(estimate.has_value());
+            if (estimate.has_value()) {
+                expectWithinAbsoluteError(estimate->bpm, 124.0, 0.05, "the beat, not a beat and a half");
+                const auto beat = 60.0 / 124;
+                expect(std::abs(std::remainder(estimate->firstDownbeat - beat, 4 * beat)) < 0.02, "the downbeat follows the kick: " + juce::String(estimate->firstDownbeat));
+            }
+        }
+        beginTest("A triplet shuffle keeps its beat");
+        {
+            std::vector<Hit> bar;
+            for (int beat = 0; beat < 4; ++beat) {
+                bar.push_back({static_cast<double>(beat), beat % 2 == 0 ? 0 : 1});
+                bar.push_back({beat + 2.0 / 3, 2});
+            }
+            const auto estimate = motion::TempoDetection::estimate(song(100, 48000, 30, bar, 4, 0), 48000);
+            expect(estimate.has_value() && std::abs(estimate->bpm - 100) < 0.05, "shuffle at 100: " + juce::String(estimate.has_value() ? estimate->bpm : 0.0));
         }
         beginTest("Tap tempo takes the median interval and restarts after a pause");
         {

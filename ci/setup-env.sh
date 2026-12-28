@@ -37,15 +37,26 @@ if [ -z "$JUCE_TAG" ]; then
   JUCE_TAG="8.0.12"
 fi
 echo "Latest JUCE release: $JUCE_TAG"
+# GitHub's Windows runners no longer ship unzip; 7-Zip is preinstalled there.
+extract_zip() {
+  if command -v unzip > /dev/null 2>&1; then
+    unzip -q "$1"
+  elif command -v 7z > /dev/null 2>&1; then
+    7z x -y -bso0 -bsp0 "$1"
+  else
+    powershell -NoProfile -Command "Expand-Archive -Force -Path '$1' -DestinationPath ."
+  fi
+}
+
 if [ "$OS" = "linux" ] && [ "$(uname -m)" = "aarch64" ]; then
   curl -f -s -S -L --retry 3 --retry-delay 5 "https://github.com/juce-framework/JUCE/archive/refs/tags/$JUCE_TAG.zip" -o JUCE-source.zip
-  unzip -q JUCE-source.zip
+  extract_zip JUCE-source.zip
   mv "JUCE-$JUCE_TAG" JUCE
   cmake -S JUCE -B JUCE/build -DJUCE_BUILD_EXTRAS=ON -DJUCE_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release
   cmake --build JUCE/build --target Projucer --parallel "$(nproc)"
 else
   curl -f -s -S -L --retry 3 --retry-delay 5 "https://github.com/juce-framework/JUCE/releases/download/$JUCE_TAG/juce-${JUCE_TAG}-$PROJUCER_OS.zip" -o Projucer.zip
-  unzip -q Projucer.zip
+  extract_zip Projucer.zip
 fi
 
 # Set Projucer path based on OS

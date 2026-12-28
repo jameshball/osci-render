@@ -1,10 +1,13 @@
 #include "MotionProcessor.h"
 #include "MotionEditor.h"
 #include "VisualiserState.h"
+#include "import/VideoSourcePreparer.h"
+#include "live/CameraForAutomation.h"
 
 MotionProcessor::MotionProcessor()
     : CommonAudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
     addAllParameters();
+    motion::VideoSourcePreparer::usualDecoder() = getFFmpegFile();
     rgbEnabled = true;
     // The document drives the Scope's beam and display properties: the audio
     // thread publishes their values each block and the visualiser applies
@@ -27,6 +30,10 @@ MotionProcessor::MotionProcessor()
         blenderEntries = std::move(entries);
         publishLiveSources();
     });
+    motion::LiveRecording::sweep();
+#if JUCEWRIGHT_ENABLE_AUTOMATION
+    motion::camera::AutomationCameras::useIfAsked();
+#endif
     textures = std::make_unique<motion::LiveTextureController>(document, [this](auto entries) {
         textureEntries = std::move(entries);
         publishLiveSources();
@@ -34,6 +41,9 @@ MotionProcessor::MotionProcessor()
     // A parameter dragged after a document edit is its own undo step, never
     // joined to the edit's.
     document.onUndoStep = [this] { lastUndoParamId = {}; };
+    fullBake.start = [this] {
+        if (publishedBake != nullptr) { hiddenLineBaker.start(publishedBake, preparationSampleRate, publishedBake->frameOf(position.load())); }
+    };
     document.onChanged = [this] {
         // The loop range reaches the audio thread with every edit, editor or not.
         const auto& project = document.project();
@@ -89,6 +99,7 @@ MotionProcessor::~MotionProcessor() {
     visualiserParameters.applyExternalModulation = nullptr;
     recordingParameters.canvasWidth.removeListener(this);
     recordingParameters.canvasHeight.removeListener(this);
+    fullBake.stopTimer();
     blender.reset();
     textures.reset();
     preparationWorker.reset();
@@ -130,13 +141,25 @@ void MotionProcessor::handleAsyncUpdate() {
     // that prepared completely.
     if (result->composition != nullptr && preparationError.isEmpty()) {
         result->composition->publicationRevision = result->revision;
+        if (result->composition->soundtrackLoudness() != loudness) {
+            loudness = result->composition->soundtrackLoudness();
+            ++loudnessRevision;
+        }
         // What the edit left as it was is already baked.
         const auto previous = std::exchange(publishedBake, result->composition->hiddenLines);
-        if (publishedBake != nullptr && previous != nullptr) { publishedBake->inherit(*previous); }
+        if (publishedBake != nullptr) {
+            // Enough for minutes of a busy scene, and the computer stays usable.
+            publishedBake->budget = static_cast<std::size_t>(std::clamp(juce::SystemStats::getMemorySizeInMegabytes() / 8, 512, 4096)) << 20;
+            if (previous != nullptr) { publishedBake->inherit(*previous); }
+        }
         composition.publish(std::move(result->composition));
         if (publishedBake != nullptr) {
-            hiddenLineBaker.start(publishedBake, preparationSampleRate, publishedBake->frameOf(position.load()));
+            // Only the frame being shown bakes at once; the rest waits for
+            // the edits to pause, so a drag isn't restarting bakes.
+            hiddenLineBaker.start(publishedBake, preparationSampleRate, publishedBake->frameOf(position.load()), 1, 1);
+            fullBake.startTimer(fullBakeDelayMilliseconds);
         } else {
+            fullBake.stopTimer();
             hiddenLineBaker.stop();
         }
     }
@@ -150,6 +173,8 @@ bool MotionProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
 
 void MotionProcessor::prepareToPlayInternal(double sampleRate, int samplesPerBlock) {
     signal.setSize(6, samplesPerBlock);
+    beamDelay.prepare(sampleRate);
+    beam.playLive();
     audioSample = motion::sampleIndex(audioTime, sampleRate).value_or(0);
     oscillatorSample = audioSample;
     requestedSampleRate.store(sampleRate);
@@ -251,6 +276,7 @@ void MotionProcessor::processChunk(juce::AudioBuffer<float>& buffer) {
     const auto audible = !muteParameter->getBoolValue();
     const auto* volumes = volumeEffect->getAnimatedValuesReadPointer(0, count);
     const auto fallbackVolume = volumeEffect->getValue();
+    const auto blockTime = static_cast<double>(audioSample) / sampleRate;
     for (int i = 0; i < count; ++i) {
         audioTime = static_cast<double>(audioSample) / sampleRate;
         if (running && atSpeed) { oscillatorSample = audioSample; }
@@ -280,7 +306,9 @@ void MotionProcessor::processChunk(juce::AudioBuffer<float>& buffer) {
     positionStamp.store(juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
     positionAdvance.store(running ? speed : 0.0, std::memory_order_relaxed);
     blockSeconds.store(count / sampleRate, std::memory_order_relaxed);
-    const auto picture = prepared->beam.at(audioTime);
+    // As it was when what is drawn was: read after it, a frame of video would
+    // glow with the next one's hit.
+    const auto picture = prepared->beam.at(blockTime);
     for (std::size_t index = 0; index < picture.size(); ++index) { scopeBeam[index].store(picture[index], std::memory_order_relaxed); }
     juce::AudioBuffer<float> block(signal.getArrayOfWritePointers(), 6, count);
     threadManager.write(block, "VisualiserRenderer");
@@ -290,18 +318,18 @@ void MotionProcessor::processChunk(juce::AudioBuffer<float>& buffer) {
 void MotionProcessor::routeSignalOutput(juce::AudioBuffer<float>& buffer) {
     const auto route = getRouting();
     if (!route.beamOn()) { return; }
-    const auto audible = !muteParameter->getBoolValue();
     const auto count = buffer.getNumSamples();
-    if (!audible) {
-        motion::blankBeam(route.beam, buffer, count, route.beamFirst);
-    } else if (motion::routeBeam(route.beam, signal, buffer, count, route.beamFirst, route.wiring)) {
-        applyVolumeAndThreshold(buffer.getArrayOfWritePointers() + route.beamFirst, count);
+    if (!route.beamHeard(muteParameter->getBoolValue(), playing.load())) {
+        motion::blankBeam(route, buffer, count);
+        beamDelay.clear();
+    } else if (motion::routeBeam(route, signal, buffer, count, &beamDelay)) {
+        float* const position[] = {buffer.getWritePointer(route.outputOf(motion::BeamSignal::x)), buffer.getWritePointer(route.outputOf(motion::BeamSignal::y))};
+        applyVolumeAndThreshold(position, count);
     }
 }
 
 void MotionProcessor::afterDeviceRate(juce::AudioBuffer<float>& buffer) {
-    const auto route = getRouting();
-    if (route.beamOn()) { motion::clampBrightness(route.beam, buffer, buffer.getNumSamples(), route.beamFirst); }
+    motion::clampBrightness(getRouting(), buffer, buffer.getNumSamples());
 }
 
 juce::AudioProcessorEditor* MotionProcessor::createEditor() {
@@ -329,7 +357,7 @@ void MotionProcessor::getStateInformation(juce::MemoryBlock& destination) {
         unrestoredState.reset();
     }
     juce::XmlElement project("motion-project");
-    project.setAttribute("schema", 1);
+    project.setAttribute("schema", motion::upgrade::currentSchema);
     // A session with changes its file lacks reopens with them still unsaved.
     if (document.unsaved() && !savingProjectFile) { project.setAttribute("edited", true); }
     saveStandaloneProjectFilePathToXml(project);
@@ -382,5 +410,7 @@ void MotionProcessor::applyPreparedProject(motion::Project prepared, juce::XmlEl
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
+    // Audio Settings says where its outputs are chosen.
+    juce::CustomAudioDeviceSelectorComponent::outputChannelsElsewhere = "Choose outputs from 'Output' in the top bar";
     return new MotionProcessor();
 }

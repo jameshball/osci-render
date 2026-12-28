@@ -36,6 +36,8 @@ public:
     }
 
     std::size_t frameCount() const { return points != nullptr ? points->frameCount() : frames.size(); }
+    // What its points take in memory, or 0 for one made of drawings.
+    std::size_t pointBytes() const { return points != nullptr ? points->frameCount() * points->pointsPerFrame() * sizeof(PointSample) : 0; }
     // Whether any of its drawings has faces (a mesh, or a filled shape): a
     // surface for lines to be laid on and to reflect with.
     bool hasFaces() const { return faced; }
@@ -61,7 +63,7 @@ public:
         if (seconds <= 0.0) {
             return 0;
         }
-        const auto index = std::floor(wrapTime(localSeconds, seconds) * framesPerSecond);
+        const auto index = frameNumber(localSeconds, seconds, framesPerSecond);
         if (!std::isfinite(index) || index < 0.0) {
             return 0;
         }
@@ -71,6 +73,8 @@ public:
     std::shared_ptr<const motion::PreparedDrawing> firstFrame() const { return frames.empty() ? nullptr : frames.front(); }
     // Vector frame for exact traversal; null for point-frame sources.
     const motion::PreparedDrawing* drawingAt(std::size_t frame) const { return frame < frames.size() ? frames[frame].get() : nullptr; }
+
+    std::shared_ptr<const motion::PreparedDrawing> sharedDrawingAt(std::size_t frame) const { return frame < frames.size() ? frames[frame] : nullptr; }
 
     // Samples one latched frame. phaseSpan blanks drawing discontinuities and
     // point-source travel exactly as sample() does, without frame guards.

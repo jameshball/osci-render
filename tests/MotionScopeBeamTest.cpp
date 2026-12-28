@@ -30,7 +30,7 @@ public:
             Fixture f; f.initialise();
             expect(f.beam() == motion::beamIdentity);
             const auto target = motion::findPropertyTarget(f.document.project(), f.beam());
-            expect(target.has_value() && target->beam && !target->camera);
+            expect(target.has_value() && target->kind == motion::TargetKind::scope);
             expect(motion::propertySpecs(*target).size() == motion::beamPropertySpecs.size());
             // Owns the parameters, which a processor normally does.
             OfflineVisualiserParameters offline;
@@ -94,8 +94,8 @@ public:
             }
             expect(highest - lowest > 60.0f, "The oscillator should swing the hue");
             expect(lowest >= 0.0f && highest <= 359.0f);
-            // A default route depth is a quarter of the property's range.
-            expectWithinAbsoluteError(motion::Document::routeAmount(f.document.project(), f.beam(), "hue"), 0.25 * 359, 1.0e-9);
+            // A hue goes round, like any other: an eighth of the way to begin with.
+            expectWithinAbsoluteError(motion::Document::routeAmount(f.document.project(), f.beam(), "hue", {}), 45.0, 1.0e-9);
             // Nothing links to the Scope; the Scope may follow other properties.
             expect(f.document.setLink(f.camera, "fov", motion::PropertyLink {f.beam(), "focus"}).failed());
             expect(f.document.setLink(f.beam(), "focus", motion::PropertyLink {f.camera, "fov"}).wasOk());

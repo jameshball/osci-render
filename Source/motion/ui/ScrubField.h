@@ -5,8 +5,10 @@
 #include "../model/PropertySchema.h"
 
 // A compact numeric field. Horizontal drag scrubs (Shift fine, Cmd coarse),
-// double-click or Return types a value, Escape cancels. Every gesture reports
-// begin/change/end so owners can preview live and commit one undo step.
+// double-click or Return types a value, Escape cancels. As in a spreadsheet,
+// Tab takes the value and opens the next field for typing, and a digit typed
+// into a focused field starts a value. Every gesture reports begin/change/end
+// so owners can preview live and commit one undo step.
 namespace motion::ui {
 class ScrubField final : public juce::Component, public juce::SettableTooltipClient, private juce::TextEditor::Listener {
 public:
@@ -44,6 +46,13 @@ public:
         if (value != next) { value = next; repaint(); }
     }
     double getValue() const { return value; }
+    // It is about several things that differ: it says so until it is set.
+    void setMixed(bool differ) {
+        if (mixed != differ) {
+            mixed = differ;
+            repaint();
+        }
+    }
     // Fields recess into the panel they sit on; sheets sit on a darker one.
     void setFill(juce::Colour colour) { fill = colour; editor.setColour(juce::TextEditor::backgroundColourId, colour); repaint(); }
     // A tint over the field: lilac when something drives the value.
@@ -54,27 +63,39 @@ public:
         }
     }
     bool isEditing() const { return dragging || editor.isVisible(); }
+    // The value as it reads, with its unit; and how `typed` would read once
+    // taken, empty when it isn't a value this field takes.
+    juce::String text() const { return format(value); }
+    juce::String reading(const juce::String& typed) const {
+        const auto parsed = parse(typed);
+        return parsed.has_value() ? format(spec.clamp(*parsed)) : juce::String();
+    }
+    // `typed` as if typed in and Return pressed: one complete edit; false
+    // when it isn't a value this field takes.
+    bool type(const juce::String& typed) {
+        const auto parsed = parse(typed);
+        if (!isEnabled() || !parsed.has_value()) { return false; }
+        commit(spec.clamp(*parsed));
+        return true;
+    }
 
     void paint(juce::Graphics& g) override {
         const auto bounds = getLocalBounds().toFloat();
         // A driven value is tinted in the colour of what drives it.
         g.setColour(accent.has_value() ? fill.interpolatedWith(*accent, isEnabled() ? .2f : .1f) : fill);
         g.fillRoundedRectangle(bounds, motion::style::radiusControl);
-        if (hovered || dragging || hasKeyboardFocus(false)) {
-            g.setColour((hasKeyboardFocus(false) ? motion::style::accent() : osci::Colours::outlineSubtle()).withAlpha(.8f));
-            g.drawRoundedRectangle(bounds.reduced(.5f), motion::style::radiusControl, 1.0f);
-        }
+        motion::style::paintFieldEdge(g, *this, bounds, isEnabled() && (hovered || dragging), hasKeyboardFocus(false));
         // Clear of a caption laid over it (see style::captionWidth): a value
         // too long for the rest is shortened rather than run into it.
         auto text = getLocalBounds().reduced(5, 0).withTrimmedLeft(static_cast<int>(getProperties()[motion::style::captionWidth]));
         if (axisColour.has_value() || prefix.isNotEmpty()) {
             g.setFont(motion::style::caption());
             g.setColour(axisColour.value_or(osci::Colours::textMuted()).withAlpha(isEnabled() ? 1.0f : .4f));
-            g.drawText(prefix, text.removeFromLeft(9), juce::Justification::centredLeft);
+            g.drawText(prefix, text.removeFromLeft(prefix.length() > 1 ? juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(g.getCurrentFont(), prefix))) + 2 : 9), juce::Justification::centredLeft);
         }
         g.setFont(motion::style::body());
-        g.setColour(osci::Colours::text().withAlpha(isEnabled() ? 1.0f : .4f));
-        g.drawText(format(value), text, juce::Justification::centredRight);
+        g.setColour(mixed ? osci::Colours::textMuted() : osci::Colours::text().withAlpha(isEnabled() ? 1.0f : .4f));
+        g.drawText(mixed ? juce::String("Mixed") : format(value), text, juce::Justification::centredRight);
     }
     void resized() override { editor.setBounds(getLocalBounds()); }
 
@@ -104,6 +125,7 @@ public:
         const auto next = spec.clamp(round(startValue + accumulated));
         if (next != value) {
             value = next;
+            mixed = false;
             repaint();
             if (onChange) { onChange(value); }
         }
@@ -115,8 +137,31 @@ public:
         }
     }
     void mouseDoubleClick(const juce::MouseEvent&) override { beginTyping(); }
+    // Reached by Tab: ready to type, as the field left was.
+    void focusGained(FocusChangeType cause) override {
+        if (cause == focusChangedByTabKey) { beginTyping(); }
+        repaint();
+    }
+    void focusLost(FocusChangeType) override { repaint(); }
     bool keyPressed(const juce::KeyPress& key) override {
+        if (key.getKeyCode() == juce::KeyPress::tabKey) {
+            // While typing, the editor passes Tab up: the value is taken first.
+            const juce::Component::SafePointer<ScrubField> self(this);
+            finishTyping(true);
+            if (self != nullptr) { moveKeyboardFocusToSibling(!key.getModifiers().isShiftDown()); }
+            return true;
+        }
+        if (editor.isVisible()) { return false; }
         if (key == juce::KeyPress::returnKey) { beginTyping(); return true; }
+        // Select all here is the field's text, never everything in the project.
+        if (key == juce::KeyPress('a', juce::ModifierKeys::commandModifier, 0)) { beginTyping(); return true; }
+        const auto typed = key.getTextCharacter();
+        if (!key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() && (juce::CharacterFunctions::isDigit(typed) || typed == '-' || typed == '.')) {
+            beginTyping();
+            editor.setText(juce::String::charToString(typed), juce::dontSendNotification);
+            editor.moveCaretToEnd();
+            return true;
+        }
         if (key == juce::KeyPress::escapeKey && dragging) {
             // Escape mid-drag puts the value back; the rest of the drag is ignored.
             dragging = false;
@@ -140,11 +185,8 @@ public:
         struct Value final : juce::AccessibilityTextValueInterface {
             explicit Value(ScrubField& owner) : owner(owner) {}
             bool isReadOnly() const override { return !owner.isEnabled(); }
-            juce::String getCurrentValueAsString() const override { return owner.format(owner.value, false); }
-            void setValueAsString(const juce::String& text) override {
-                const auto parsed = owner.parse(text);
-                if (parsed.has_value()) { owner.commit(owner.spec.clamp(*parsed)); }
-            }
+            juce::String getCurrentValueAsString() const override { return owner.mixed ? juce::String("Mixed") : owner.format(owner.value, false); }
+            void setValueAsString(const juce::String& text) override { owner.type(text); }
             ScrubField& owner;
         };
         return std::make_unique<juce::AccessibilityHandler>(*this, juce::AccessibilityRole::editableText, juce::AccessibilityActions(),
@@ -152,7 +194,7 @@ public:
     }
     void beginTyping() {
         if (!isEnabled()) { return; }
-        editor.setText(format(value, false), juce::dontSendNotification);
+        editor.setText(mixed ? juce::String() : format(value, false), juce::dontSendNotification);
         editor.setVisible(true);
         editor.grabKeyboardFocus();
         editor.selectAll();
@@ -174,6 +216,7 @@ private:
     }
     void commit(double next) {
         value = next;
+        mixed = false;
         repaint();
         if (onCommit) { onCommit(next); }
     }
@@ -181,13 +224,8 @@ private:
         const auto quantum = std::pow(10.0, -spec.decimals);
         return std::round(raw / quantum) * quantum;
     }
-    std::optional<double> parse(const juce::String& text) const { return notation.parse ? notation.parse(text) : parseNumber(text, "°"); }
-    juce::String format(double number, bool withUnit = true) const {
-        if (notation.format) { return notation.format(number); }
-        auto text = juce::String(number, spec.decimals);
-        if (text == "-" + juce::String(0.0, spec.decimals)) { text = text.substring(1); }
-        return withUnit ? text + juce::String(juce::CharPointer_UTF8(spec.unit.data()), spec.unit.size()) : text;
-    }
+    std::optional<double> parse(const juce::String& text) const { return notation.parse ? notation.parse(text) : parseValue(spec, text); }
+    juce::String format(double number, bool withUnit = true) const { return notation.format ? notation.format(number) : formatValue(spec, number, withUnit); }
 
     motion::PropertySpec spec {"", "", "", "", -motion::unbounded, motion::unbounded, 0, .01, 2, ""};
     juce::TextEditor editor;
@@ -198,6 +236,6 @@ private:
     std::optional<juce::Colour> accent;
     double value = 0, startValue = 0, accumulated = 0;
     float lastX = 0;
-    bool hovered = false, dragging = false, moved = false, dragCancelled = false;
+    bool hovered = false, dragging = false, moved = false, dragCancelled = false, mixed = false;
 };
 }

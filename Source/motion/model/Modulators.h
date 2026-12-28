@@ -37,6 +37,10 @@ struct ModulationRoute {
     std::string property;
     double amount = 1;
     ModulationMode mode = ModulationMode::add;
+    // Driven past the end of what goes round (an angle, a hue), it stays there
+    // rather than coming in at the other end: how projects from before they went
+    // round were made, so they are as they were.
+    bool stops = false;
 
     bool operator==(const ModulationRoute&) const = default;
     bool valid() const {

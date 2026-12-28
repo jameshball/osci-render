@@ -2,16 +2,21 @@
 
 #include "MotionStyle.h"
 #include "BakeSettingsPanel.h"
+#include "SceneEditing.h"
 #include <osci_scripting/osci_scripting.h>
 
 // Writes a Lua source inside the Scene, like the text and drawing editors:
 // the code fills the page edge to edge, a problem shows on its line and in a
 // strip under the code (a click goes to it), and the bake settings sit at
 // the foot. Applying (the header's button or Cmd+Return) bakes and closes.
-class MotionLuaSourceEditor final : public juce::Component, private juce::CodeDocument::Listener {
+class MotionLuaSourceEditor final : public juce::Component, public motion::ui::SceneEditing, private juce::CodeDocument::Listener {
 public:
+    // What couldn't be baked isn't in the project, changed since or not.
+    bool edited() const override { return failed || model.getCode() != original || !(baking.currentSettings() == originalSettings); }
+    void finish() override { baking.bakeButton().triggerClick(); }
+
     MotionLuaSourceEditor(const juce::String& code, const juce::String& title, motion::BakeSettings settings, bool editing, const juce::String& preparationError)
-        : model("motion-source-draft", "Lua source", code), editor(model, editorOptions()), baking(settings), original(code), originalSettings(settings), sourceName(title), mode(editing ? "Editing" : "New Lua source") {
+        : model("motion-source-draft", "Lua source", code), editor(model, editorOptions()), baking(settings), original(code), originalSettings(settings), sourceName(title), mode(editing ? "Editing" : "New Lua source"), failed(preparationError.isNotEmpty()) {
         setName("Lua source editor");
         setWantsKeyboardFocus(true);
         cancelButton.setButtonText("Cancel");
@@ -142,9 +147,13 @@ public:
             if (model.getCode() == original && baking.currentSettings() == originalSettings && onCancel) { onCancel(); }
             return true;
         }
-        // Other shortcuts would act on the timeline behind the editor.
+        // With a field in use rather than the code, undo is still the code's.
         const auto letter = osci::shortcutKey(key);
-        return command && letter != 'S' && letter != 'Z' && letter != 'C' && letter != 'V' && letter != 'X' && letter != 'A';
+        if (command && (letter == 'Z' || letter == 'Y')) {
+            if (letter == 'Y' || key.getModifiers().isShiftDown()) { editor.getEditor().redo(); } else { editor.getEditor().undo(); }
+            return true;
+        }
+        return motion::style::sceneEditor::keeps(key);
     }
 
 private:
@@ -208,6 +217,7 @@ private:
     const juce::String original;
     const motion::BakeSettings originalSettings;
     const juce::String sourceName, mode;
+    const bool failed;
     juce::Rectangle<int> titleArea, footer, strip;
     juce::Component codeFrame;
     juce::Label problem;

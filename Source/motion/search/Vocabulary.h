@@ -35,9 +35,11 @@ inline juce::String reasonFor(const juce::String& title, const juce::String& pat
         {{"Paste"}, "Copy something first"},
         {{"Split at playhead"}, "Select a clip under the playhead"},
         {{"Duplicate"}, "Select clips first"},
+        {{"Blend clips"}, "Select clips that meet end to end"},
+        {{"Fade in", "Fade out"}, "Select a clip that doesn't have one yet"},
         {{"Group tracks"}, "Select tracks or clips first"},
         {{"Move start to playhead", "Move end to playhead", "Trim start to playhead", "Trim end to playhead", "Show key lanes"}, "Select a clip first"},
-        {{"Detect tempo from audio"}, "Add a soundtrack first"},
+        {{"Detect tempo from audio"}, "Add a song first"},
         {{"Centre anchor", "Show in timeline"}, "Select something first"},
         {{"Clear recent projects"}, "No recent projects to clear"},
     };
@@ -54,7 +56,7 @@ inline juce::String reasonFor(const juce::String& title, const juce::String& pat
         return "Select keys first";
     }
     if (title.startsWith("Export")) {
-        return title.containsIgnoreCase("sound") ? "Add a soundtrack first" : "Wait for the export under way";
+        return title.containsIgnoreCase("sound") ? "Add a song first" : "Wait for the export under way";
     }
     if (path.contains("Beat grid") || title.startsWith("Beat grid")) {
         return "Show time in bars and beats first";
@@ -70,9 +72,6 @@ inline juce::String reasonFor(const juce::String& title, const juce::String& pat
 // Why a submenu is greyed, for what it holds, or empty when each item
 // says why for itself.
 inline juce::String reasonForSubmenu(const juce::String& name) {
-    if (name == "Export audio") {
-        return "Wait for the export under way";
-    }
     if (name == "Easy ease") {
         return "Select keys first";
     }
@@ -86,9 +85,14 @@ inline juce::String reasonForSubmenu(const juce::String& name) {
 inline juce::StringArray menuKeywords(const juce::String& title) {
     static const detail::Table words {
         {"Split at playhead", {"razor", "cut clip", "add edit"}},
+        {"Blend clips", {"crossfade", "cross fade", "transition", "dissolve", "morph", "overlap", "join"}},
+        {"Fade in", {"come in", "appear", "from nothing", "intro", "draw on", "open out", "start of a clip"}},
+        {"Fade out", {"go out", "disappear", "to nothing", "outro", "rub out", "close to a dot", "end of a clip"}},
         {"Make composition", {"precompose", "nest", "group clips"}},
         {"Show key lanes", {"keyframes", "animation lanes"}},
         {"Audio settings...", {"device", "sound card", "buffer", "latency", "midi", "preferences"}},
+        // The sound or the beam; XYRGB's five channels are what a laser's DAC plays.
+        {"Export audio...", {"wav", "render audio", "oscilloscope audio", "soundtrack", "mixdown", "beam", "xy", "xyz", "xyrgb", "laser", "ilda", "dac", "rgb laser"}},
         {"Export video...", {"render", "mp4", "mov", "movie", "save video", "codec", "prores", "quality", "transparent background", "alpha", "1080p", "4k"}},
         {"Detect tempo from audio", {"bpm", "beat detection"}},
         {"Snap to grid", {"snapping", "magnet", "quantise", "quantize", "beat sync"}},
@@ -99,7 +103,8 @@ inline juce::StringArray menuKeywords(const juce::String& title) {
         {"Keyboard shortcuts...", {"hotkeys", "keys", "cheat sheet"}},
         {"Start screen...", {"welcome", "home", "recent projects"}},
         {"New project", {"blank", "empty"}},
-        {"Import source...", {"open file", "load", "svg", "obj", "image", "video", "audio", "add file", "add music", "soundtrack"}},
+        {"Import source...", {"lyrics", "subtitles", "captions", "karaoke", "sing along", "srt", "lrc", "vtt", "open file", "load", "svg", "obj", "image", "video", "audio", "add file", "add music", "soundtrack",
+                              "3d scene", "3d animation", "blend", "fbx", "alembic", "abc", "gltf", "glb", "usd"}},
         {"Draw a shape...", {"pen", "pencil", "freehand", "sketch"}},
         {"Write a script...", {"lua", "code", "program"}},
         {"Type text...", {"add text", "text", "title", "caption", "lettering", "label", "words", "type", "font", "my name"}},
@@ -119,17 +124,6 @@ inline juce::StringArray menuKeywords(const juce::String& title) {
         {"Ungroup", {"dissolve group", "release", "flatten", "ungroup tracks"}},
         {"Duplicate", {"duplicate clip", "copy clip"}},
     };
-    if (title.startsWith("Export beam")) {
-        // The five channels (and their brightness) are what a laser's DAC plays.
-        juce::StringArray words {"wav", "oscilloscope audio", "render audio"};
-        if (title.contains("XYRGB")) {
-            words.addArray({"laser", "ilda", "dac", "rgb laser"});
-        }
-        return words;
-    }
-    if (title.startsWith("Export sound")) {
-        return {"wav", "render audio", "soundtrack", "mixdown"};
-    }
     if (title.startsWith("Keyframe ")) {
         return {"add key", "set key", "keyframe", "key it"};
     }
@@ -167,6 +161,9 @@ inline juce::StringArray generatorKeywords(const juce::String& name) {
         {"Hex grid", {"honeycomb", "hexagons"}},
         {"Box", {"cube", "block", "3d"}},
         {"Sphere", {"ball", "globe", "planet", "3d"}},
+        {"Particles", {"firework", "fireworks", "snow", "rain", "fountain", "sparks", "stars", "confetti", "dust", "embers", "smoke", "bubbles", "emitter", "explosion"}},
+        {"Bars", {"equaliser", "equalizer", "eq", "spectrum", "visualiser", "visualizer", "audio bars", "music bars", "levels", "city", "react to music"}},
+        {"Landscape", {"unknown pleasures", "ridges", "ridgeline", "terrain", "mountains", "waterfall", "visualiser", "visualizer", "spectrum", "react to music"}},
         {"Torus", {"donut", "ring", "3d"}},
         {"Cylinder", {"tube", "pipe", "can", "3d"}},
         {"Cone", {"pyramid", "3d"}},
@@ -185,11 +182,13 @@ inline juce::StringArray propertyKeywords(const juce::String& group) {
         {"Rotation", {"spin", "turn", "angle", "rotate", "tilt", "orientation"}},
         {"Scale", {"size", "resize", "bigger", "smaller", "flip", "stretch", "squash"}},
         {"Anchor", {"pivot", "origin", "centre"}},
-        {"Colour", {"color", "hue", "tint", "rgb", "red", "green", "blue"}},
+        {"Colour", {"color", "hue", "saturation", "brightness", "hsb", "tint", "rgb", "red", "green", "blue"}},
+        {"Unsung words", {"karaoke", "sing along", "sung", "word by word", "highlight words", "light up words", "one word at a time"}},
         {"Opacity", {"fade", "fade in", "fade out", "transparency", "transparent", "visible", "visibility", "alpha", "see through"}},
         {"Beam share", {"beam time", "brightness", "weight", "dwell", "flicker"}},
         {"Lit by lights", {"lighting", "shading", "shade"}},
         {"Mirror", {"reflect", "reflection", "reflective"}},
+        {"Simplify", {"declutter", "fewer lines", "too many lines", "clean up", "detail"}},
         {"Solid", {"hidden lines", "hidden line removal", "occlusion", "filled", "opaque"}},
         {"Noise", {"jitter", "random", "rough"}},
         {"Fill detail", {"density", "fill"}},
@@ -205,16 +204,17 @@ inline juce::StringArray propertyKeywords(const juce::String& group) {
 // The Scope's picture settings, by the words people use for how it looks.
 inline juce::StringArray scopeKeywords(const juce::String& label) {
     static const detail::Table words {
+        {"Frequency", {"beam frequency", "hz", "refresh rate", "flicker", "flickering", "redraw"}},
         {"Intensity", {"brightness", "brighter", "bright", "dim", "exposure"}},
         {"Focus", {"blur", "blurry", "sharp", "sharpness", "thick", "thicker", "thickness", "thin", "line width", "soft"}},
-        {"Persistence", {"trails", "trail", "phosphor", "decay", "afterimage", "longer trails", "motion blur"}},
+        {"Trails", {"persistence", "trail", "phosphor", "decay", "afterimage", "longer trails", "motion blur"}},
         {"Afterglow", {"trails", "glow tail", "decay"}},
         {"Glow", {"bloom", "halo", "brighter"}},
         {"Hue", {"colour", "color", "tint", "beam colour"}},
         {"Saturation", {"colour", "vivid", "grey", "washed out"}},
         // The screen's glow behind the beam, in the Hue's colour: the nearest
         // thing to a background colour.
-        {"Ambient", {"background", "background colour", "background color", "backdrop", "screen colour", "room light", "screen glow"}},
+        {"Background", {"ambient", "background colour", "background color", "backdrop", "screen colour", "room light", "screen glow"}},
         {"Smoothing", {"smooth", "smoother lines", "filter"}},
     };
     auto found = detail::lookUp(words, label);
@@ -231,6 +231,9 @@ inline juce::StringArray effectAliases(const juce::String& id) {
         {"spiralCrush", {"spiral bit crush"}},
         {"kaleidoscope", {"symmetry", "mandala", "radial", "segments", "mirror copies"}},
         {"duplicator", {"copies", "clone", "repeat", "array", "radial array", "duplicate shape"}},
+        {"delay", {"echo", "echoes", "echo trail", "motion trail", "ghosting", "onion skin"}},
+        {"glitch", {"tear", "vhs", "datamosh", "rgb split", "chromatic aberration", "static", "corrupt", "broken", "interference"}},
+        {"jelly", {"wobble", "jiggle", "squash", "stretch", "squash and stretch", "soft", "soft body", "bounce", "bouncy", "elastic", "rubber", "gelatine"}},
         {"colour", {"hue shift", "tint"}},
         {"ripple", {"distort", "water"}},
         {"swirl", {"distort", "twirl"}},
@@ -245,7 +248,9 @@ inline juce::StringArray effectAliases(const juce::String& id) {
 // Modulator kinds, in words people use for them.
 inline juce::StringArray modulatorKeywords(const juce::String& kind) {
     static const detail::Table words {
-        {"Audio loudness", {"audio reactive", "sidechain", "envelope follower", "react to music", "beat", "beat sync", "pulse to music"}},
+        {"Music hits", {"hit", "hits", "beat", "beat detection", "onset", "transient", "trigger", "drum", "drums", "kick", "snare", "hi-hat", "on every beat", "jump to the music", "attack", "hold", "release", "before the beat", "land on the beat"}},
+        {"Music steps", {"step", "steps", "each hit", "every hit", "advance", "notch", "turn on the beat", "next on the beat", "count", "ratchet", "repeat"}},
+        {"Music", {"loudness", "volume", "audio reactive", "sidechain", "envelope follower", "react to music", "beat", "beat sync", "pulse to music", "kick", "bass", "drums", "hi-hat", "treble", "mids", "vocals", "frequency band", "one track", "stems", "listen to a track"}},
         {"Smooth random", {"wiggle", "drift", "noise", "shake", "camera shake", "sway", "handheld"}},
         {"Random steps", {"sample and hold", "random", "jitter"}},
         {"Saw", {"ramp", "sawtooth", "spin forever", "constant rotation"}},

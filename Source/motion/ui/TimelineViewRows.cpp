@@ -41,6 +41,7 @@ void MotionTimelineView::paintLane(juce::Graphics& g, const Row& row, int y, int
     // Only the columns being repainted (during playback, the playhead's strip).
     const auto repainted = g.getClipBounds();
     if (repainted.isEmpty()) { return; }
+    if (row.lane == linesLane) { paintLinesLane(g, row, y, height); return; }
     const auto view = LaneRangeView {processor.document.generation(), processor.document.scopeGeneration(), processor.document.revision(), scrollTime, pixelsPerSecond, namesWidth, getWidth()};
     if (laneRangeView != view) {
         laneRangeView = view;
@@ -208,10 +209,34 @@ void MotionTimelineView::paintRow(juce::Graphics& g, int visible) {
     juce::Graphics::ScopedSaveState scope(g);
     g.reduceClipRegion(namesWidth, y, getWidth() - namesWidth, height);
     const auto opacity = !motion::trackIsAudible(project, tracks[static_cast<std::size_t>(index)]) ? 0.38f : 1.0f;
-    for (const auto& clip : tracks[static_cast<std::size_t>(index)].clips) {
+    const auto& track = tracks[static_cast<std::size_t>(index)];
+    const auto overlaps = track.overlaps(project.tempo());
+    const auto fades = track.fades(project.tempo());
+    for (const auto& clip : track.clips) {
         // Only clips in the repainted region: during playback, the playhead's strip.
         if (!g.clipRegionIntersects(clipBounds(clip, index))) { continue; }
-        paintClip(g, clip, tracks[static_cast<std::size_t>(index)], index, opacity);
+        const auto ends = blendEnds(clip.id, index, overlaps, fades);
+        const auto body = clipBounds(clip, index).toFloat().reduced(1, 3);
+        if (ends.comes || ends.goes) { paintFadeGhost(g, body, ends, clipColour(clip, track), opacity); }
+        juce::Graphics::ScopedSaveState seen(g);
+        if (ends.any()) { g.reduceClipRegion(seenBody(body, ends)); }
+        paintClip(g, clip, track, index, opacity, ends);
+    }
+    for (const auto& overlap : overlaps) {
+        const auto bounds = blendBounds(overlap, index);
+        if (!g.clipRegionIntersects(bounds)) { continue; }
+        paintBlend(g, {overlap, index, bounds}, overlaps, fades, opacity);
+    }
+    for (const auto& fade : fades) {
+        if (g.clipRegionIntersects(fadeBounds(fade, index).expanded(4, 0))) { paintFade(g, fade, index, opacity); }
+    }
+    // Chosen or under the pointer, all that is seen of a clip is outlined, its
+    // curves included, over what is beside it.
+    for (const auto& clip : track.clips) {
+        if (clip.id != hoveredClip && !selectedClips.contains(clip.id)) { continue; }
+        const auto ends = blendEnds(clip.id, index, overlaps, fades);
+        if (ends.any()) { paintBlendedOutline(g, clip, track, index, ends, opacity); }
+        paintFadeDots(g, clip, track, index, ends);
     }
 }
 
@@ -260,6 +285,11 @@ void MotionTimelineView::ensureTrackRows() const {
         std::erase_if(selectedTracks, [&project](auto id) {
             return motion::findGroup(project, id) == nullptr && project.tracks.findById(id) == nullptr;
         });
+        if (selectedLine.has_value()) {
+            const auto* clip = motion::findClip(project, selectedLine->clip);
+            const auto lines = clip != nullptr ? linesOf(project, *clip) : nullptr;
+            if (lines == nullptr || selectedLine->index >= lines->lines.size()) { selectedLine.reset(); }
+        }
         // A key stays selected while its owner (a clip or an effect) still
         // has it; each owner is looked up once.
         std::unordered_map<motion::Id, std::optional<motion::PropertyTarget>> owners;
@@ -298,25 +328,8 @@ void MotionTimelineView::addEffectLanes(std::vector<Row>& lanes, const std::vect
     }
 }
 
-const std::vector<motion::PropertySpec>& MotionTimelineView::laneSpecs(motion::TrackKind kind) {
-    static const auto audio = std::vector<motion::PropertySpec>(motion::audioPropertySpecs.begin(), motion::audioPropertySpecs.end());
-    static const auto visual = [] {
-        std::vector<motion::PropertySpec> specs(motion::objectPropertySpecs.begin(), motion::objectPropertySpecs.end());
-        specs.insert(specs.end(), motion::luaSliderSpecs.begin(), motion::luaSliderSpecs.end());
-        specs.insert(specs.end(), motion::fractalPropertySpecs.begin(), motion::fractalPropertySpecs.end());
-        // Every generator's parameters, each name once.
-        for (const auto& generator : motion::generatorDefinitions) {
-            for (const auto& spec : generator.parameters) {
-                if (motion::findPropertySpec(specs, spec.id) == nullptr) { specs.push_back(spec); }
-            }
-        }
-        return specs;
-    }();
-    return kind == motion::TrackKind::audio ? audio : visual;
-}
-
-bool MotionTimelineView::hasLanes(const motion::Track& track) {
-    const auto& specs = laneSpecs(track.kind);
+bool MotionTimelineView::hasLanes(const motion::Project& project, const motion::Track& track) {
+    if (std::any_of(track.clips.begin(), track.clips.end(), [&project](const auto& clip) { return linesOf(project, clip) != nullptr; })) { return true; }
     const auto keyed = [](const motion::EffectInstance& effect) {
         const auto* definition = motion::effectDefinition(effect.type);
         return definition != nullptr && std::any_of(definition->parameters.begin(), definition->parameters.end(), [&effect](const auto& parameter) {
@@ -325,9 +338,7 @@ bool MotionTimelineView::hasLanes(const motion::Track& track) {
         });
     };
     for (const auto& clip : track.clips) {
-        for (const auto& [name, curve] : clip.properties) {
-            if (curve.animated() && motion::findPropertySpec(specs, name) != nullptr) { return true; }
-        }
+        if (std::any_of(clip.properties.begin(), clip.properties.end(), [](const auto& entry) { return entry.second.animated(); })) { return true; }
         if (std::any_of(clip.effects.begin(), clip.effects.end(), keyed)) { return true; }
     }
     return std::any_of(track.effects.begin(), track.effects.end(), keyed);
@@ -335,7 +346,26 @@ bool MotionTimelineView::hasLanes(const motion::Track& track) {
 
 std::vector<MotionTimelineView::Row> MotionTimelineView::trackLanes(const motion::Project& project, const motion::Track& track) {
     std::vector<Row> lanes;
-    for (const auto& spec : laneSpecs(track.kind)) {
+    // What its clips say, first.
+    Row words;
+    for (const auto& clip : track.clips) {
+        if (linesOf(project, clip) != nullptr) { words.owners.push_back(clip.id); }
+    }
+    if (!words.owners.empty()) {
+        words.lane = linesLane;
+        words.label = "Lines";
+        words.colour = motion::style::key();
+        lanes.push_back(std::move(words));
+    }
+    // What the clips key, in the order Properties lists it.
+    std::vector<motion::PropertySpec> keyedSpecs;
+    for (const auto& clip : track.clips) {
+        if (std::none_of(clip.properties.begin(), clip.properties.end(), [](const auto& entry) { return entry.second.animated(); })) { continue; }
+        for (const auto& listed : motion::propertiesOf(project, clip.id, true)) {
+            if (std::none_of(keyedSpecs.begin(), keyedSpecs.end(), [&](const auto& spec) { return spec.id == listed.spec.id; })) { keyedSpecs.push_back(listed.spec); }
+        }
+    }
+    for (const auto& spec : keyedSpecs) {
         const std::string id(spec.id);
         // Shown while a clip keys it; every clip with it can take a key there.
         Row lane;

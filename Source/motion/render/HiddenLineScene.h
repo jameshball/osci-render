@@ -50,6 +50,9 @@ struct SceneItem {
     double response = 1;
     // Its own colour this frame (see tintOf).
     std::array<float, 3> tint {};
+    // `drawing` when it was made for this frame alone: its source doesn't keep
+    // it, so what takes part of one of its lines must.
+    std::shared_ptr<const PreparedDrawing> own;
 };
 
 // A clip's own colour, as its chain and the composition's effects colour a
@@ -228,10 +231,13 @@ void forEachPlacedFace(const std::vector<SceneItem>& items, const std::vector<st
     }
 }
 
-// What can stand between two points of the scene: every surface's faces.
+// What can stand between two points of the scene: the faces of what is solid,
+// and of mirrors. A wireframe hides nothing.
 inline void buildRays(const std::vector<SceneItem>& items, const std::vector<std::vector<std::optional<Vec3>>>& world, SceneRays& rays) {
     std::vector<SceneRays::Triangle> faces;
-    forEachPlacedFace(items, world, [&](std::uint32_t surface, std::uint32_t, Vec3 a, Vec3 b, Vec3 c) { faces.push_back({a, b, c, surface}); });
+    forEachPlacedFace(items, world, [&](std::uint32_t surface, std::uint32_t, Vec3 a, Vec3 b, Vec3 c) {
+        if (items[surface].solid > 0 || items[surface].mirrors > 0) { faces.push_back({a, b, c, surface}); }
+    });
     rays.build(std::move(faces));
 }
 }

@@ -49,6 +49,8 @@ try:
     source.write_text("RETURN")
     step("import motif", "drop-files", "--file", source, "--class", "MotionEditor", "--exact")
     command("wait-for-locator", "--name", "Motif.txt", "--class", "juce::Label", "--exact")
+    # The clip runs to the composition's end: 5 s, where the clicks below expect it.
+    session.set_clip_duration("5s")
     step("save source", "press", "command + s", "--class", "MotionEditor")
     step("open clip menu", "click", "--class", "MotionTimelineView", "--position", "264,68", "--button", "right")
     step("create composition", "click", "--name", "Make composition", "--role", "menuItem", "--exact")

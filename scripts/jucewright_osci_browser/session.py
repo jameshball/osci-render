@@ -83,12 +83,29 @@ class BrowserSession:
     def cli(self, *args: object) -> list[str]:
         # On Linux, Jucewright's OpenGL framebuffer capture deadlocks with the
         # GL render thread (a blocking OpenGLContext::execute from the message
-        # thread while renderFrame waits for the message lock). Screenshots are
-        # artifacts, not assertions, so they are skipped there.
+        # thread while renderFrame waits for the message lock). The window is
+        # taken from the screen instead, where there are the tools for it and
+        # the screen is as big as it is; a part of it isn't.
         if is_linux() and args and str(args[0]) == "screenshot":
+            taken = self.linux_screenshot([str(arg) for arg in args])
+            if taken is not None:
+                return taken
             print("[browse-osci-render] screenshot skipped on Linux (OpenGL capture deadlock)", flush=True)
             return self.jw("-s", self.session, "wait", "--ms", "1")
         return self.jw("-s", self.session, *args)
+
+    def linux_screenshot(self, args: list[str]) -> list[str] | None:
+        """What takes a picture of the app's biggest window, or None."""
+        if "--file" not in args or "--class" in args or self.app_pid is None or not (shutil.which("xdotool") and shutil.which("import")):
+            return None
+        sizes = {}
+        for window in subprocess.run(["xdotool", "search", "--onlyvisible", "--pid", str(self.app_pid)], capture_output=True, text=True).stdout.split():
+            shape = dict(line.split("=") for line in subprocess.run(["xdotool", "getwindowgeometry", "--shell", window], capture_output=True, text=True).stdout.split() if "=" in line)
+            sizes[window] = int(shape.get("WIDTH", 0)) * int(shape.get("HEIGHT", 0))
+        if not sizes:
+            return None
+        resize = ["-resize", f"{float(args[args.index('--scale') + 1]) * 100}%"] if "--scale" in args else []
+        return ["import", "-window", max(sizes, key=sizes.get), *resize, args[args.index("--file") + 1]]
 
     def call(self, command: list[str], stdin: str | None = None) -> str:
         completed = subprocess.run(command, cwd=self.root_dir, input=stdin, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -197,6 +214,16 @@ class BrowserSession:
             time.sleep(0.1)
         raise RuntimeError("Timed out waiting for " + wanted)
 
+    def set_clip_duration(self, text: str) -> None:
+        """Types the selected clip's duration in Properties. A new still clip
+        runs to the composition's end; tests that click by position shorten it."""
+        self.run_step("edit clip duration", self.cli("dblclick", "--component-name", "Clip duration"))
+        self.run_step("select clip duration", self.cli("press", "command + a"))
+        for key in text:
+            self.run_step("type " + key, self.cli("press", key))
+        self.run_step("commit clip duration", self.cli("press", "return"))
+        self.wait_for_undo("Change clip timing")
+
     def run_step(self, label: str, action) -> bool:
         return self.step_action(label, action, True)
 
@@ -272,8 +299,11 @@ class BrowserSession:
 
     def open_project(self, path, editor_class: str = "MotionEditor") -> None:
         """Opens a project in the running app: as Finder does on macOS, by dropping
-        the file on the editor elsewhere (the editor opens dropped projects)."""
-        if is_macos():
+        the file on the editor elsewhere (the editor opens dropped projects). With
+        another copy of the app already open (the user's own), macOS would hand the
+        file to that one, so it is dropped here too."""
+        others = set(self.app_pids()) - {self.app_pid} if is_macos() else set()
+        if is_macos() and not others:
             # open -a hands the file to the running instance only once macOS
             # has registered it; before then it starts a second, ordinary copy
             # of the app (which takes focus and the user's own profile).
@@ -443,7 +473,9 @@ class BrowserSession:
 
         destination = support_directory / "osci-render" / executable_name
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
+        # On a Mac the copy shares the original's space on disk.
+        if sys.platform != "darwin" or subprocess.run(["cp", "-c", str(source), str(destination)], capture_output=True).returncode != 0:
+            shutil.copy2(source, destination)
         return str(destination)
 
     @staticmethod

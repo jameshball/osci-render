@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A picture another app shares (Syphon, Spout) is added from Add source > Live, drawn live, traced as its settings say, and captured to export."""
+"""A picture another app shares (Syphon, Spout) is added from Add source > Syphon (or Spout), drawn live, traced as its settings say, and captured to export."""
 import json
 import subprocess
 from jucewright_osci_browser.cli import parse_args
@@ -53,12 +53,12 @@ try:
     command("wait-for-locator", "--class", "MotionEditor", "--exact")
     step("resize workspace", "resize-window", "--w", 1440, "--h", 900)
     step("open Add source", "click", "--name", "Add source", "--exact")
-    step("open Live", "click", "--name", "Live", "--role", "menuItem", "--exact")
+    step("open Syphon", "click", "--name", "Syphon", "--role", "menuItem", "--exact")
     time.sleep(.4)
     step("menu screenshot", "screenshot", "--file", session.artifact_dir / "menu.png", "--scale", "2")
     sender = find(lambda n: n.get("role") == "menuItem" and "Simple Server" in str(n.get("name", "")))
     if sender is None:
-        raise RuntimeError("The Live menu should list Simple Server while it shares its picture")
+        raise RuntimeError("The Syphon menu should list Simple Server while it shares its picture")
     step("add the sender", "click", "--name", sender["name"], "--role", "menuItem", "--exact")
     session.wait_for_undo("Add object clip")
     time.sleep(4)
@@ -66,9 +66,7 @@ try:
     status = find(lambda n: str(n.get("value") or n.get("name") or "").startswith("Live"))
     if status is None:
         raise RuntimeError("Sources should say the picture is live")
-    session.hover_selected_source()
-    step("open its settings", "click", "--name", "Syphon settings...", "--exact")
-    command("wait-for-locator", "--name", "Done", "--exact")
+    # Its clip is selected, its trace and capture in Properties.
     time.sleep(1.5)
     step("settings screenshot", "screenshot", "--file", session.artifact_dir / "settings.png", "--scale", "2")
     step("Scanlines", "set-value", "--name", "Image trace mode", "--exact", "Scanlines")
@@ -76,19 +74,16 @@ try:
     step("Hilbert", "set-value", "--name", "Image trace mode", "--exact", "Hilbert")
     time.sleep(2)
     step("hilbert screenshot", "screenshot", "--file", session.artifact_dir / "hilbert.png", "--scale", "2")
-    step("record", "click", "--name", "Record capture", "--exact")
+    step("record", "click", "--name", "Record live source", "--exact")
     time.sleep(3)
     step("recording screenshot", "screenshot", "--file", session.artifact_dir / "recording.png", "--scale", "2")
     step("stop and keep", "click", "--name", "Stop and keep", "--exact")
-    # Kept: its settings close by themselves, so what was kept shows.
-    session.wait_for_undo("Capture live source", 60)
+    session.wait_for_undo("Add " + sender["name"] + " recording", 60)
     time.sleep(.5)
     step("captured screenshot", "screenshot", "--file", session.artifact_dir / "captured.png", "--scale", "2")
     # The sending app quitting mid-capture ends it there, and it is kept by itself.
-    step("select live source", "click", "--class", "juce::ListBox::RowComponent", "--name", sender["name"], "--exact", "--position", "60,20")
-    session.hover_selected_source()
-    step("reopen its settings", "click", "--name", "Syphon settings...", "--exact")
-    step("record again", "click", "--name", "Record capture", "--exact")
+    step("open live source", "dblclick", "--class", "juce::ListBox::RowComponent", "--name", sender["name"], "--exact", "--position", "60,20")
+    step("record again", "click", "--name", "Record live source", "--exact")
     time.sleep(2)
     server = subprocess.run(["ps", "-axo", "comm="], capture_output=True, text=True).stdout
     server = next(line for line in server.splitlines() if line.endswith("/Simple Server"))
@@ -96,7 +91,7 @@ try:
     # only stops sending looks paused, and its capture goes on).
     subprocess.run(["osascript", "-e", 'quit app "Simple Server"'], check=True)
     try:
-        command("wait-for-text", "stopped sending, so its capture ended there.", "--timeout-ms", "20000")
+        command("wait-for-text", "stopped sending, so its recording ended there.", "--timeout-ms", "20000")
         step("sender gone screenshot", "screenshot", "--file", session.artifact_dir / "sender-gone.png", "--scale", "2")
     finally:
         subprocess.Popen(["open", "-g", "-a", server.split("/Contents/MacOS/")[0]])

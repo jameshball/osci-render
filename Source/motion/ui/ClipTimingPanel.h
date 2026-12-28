@@ -17,7 +17,7 @@ public:
         addAndMakeVisible(title);
         const std::array<const char*, 4> labels {"Start", "Duration", "Offset", "Speed"};
         const std::array<const char*, 4> names {"Clip start", "Clip duration", "Clip source offset", "Clip speed"};
-        const std::array<const char*, 4> hints {"", "Musical lengths read bars.beats (1.2 is a bar and two beats); add s for seconds", "Slips the source and its animation inside the clip",
+        const std::array<juce::String, 4> hints {"Type " + motion::style::timeHint(), "Type " + motion::style::lengthHint(), "Slips the source and its animation inside the clip",
             "Playback multiplier; the clip's duration stays the same"};
         for (std::size_t i = 0; i < values.size(); ++i) {
             motion::style::inspector::styleCaption(captions[i], labels[i]);
@@ -52,7 +52,7 @@ public:
     }
     std::function<void()> onHeightChanged;
     bool hasClip() const { return findClip() != nullptr; }
-    int preferredHeight() const { return hasClip() ? motion::style::inspector::headingHeight + motion::style::gap + 2 * motion::style::inspector::row + (status.isVisible() ? 30 : 0) + 4 : 0; }
+    int preferredHeight() const { return hasClip() ? motion::style::inspector::headingHeight + motion::style::gap + (slips() ? 2 : 1) * motion::style::inspector::row + (status.isVisible() ? 30 : 0) + 4 : 0; }
     void refresh() {
         if (editGeneration != processor.document.generation() || editRevision != processor.document.revision()) { discardEditors(); }
         const auto* clip = findClip();
@@ -63,6 +63,9 @@ public:
         const auto grid = processor.document.project().timeGrid();
         const std::array<juce::String, 4> current {juce::String(grid.positionLabel(timing.start)), juce::String(grid.durationLabel(timing.start, timing.end())), format(timing.offset) + "s", format(timing.rate)};
         for (std::size_t i = 0; i < values.size(); ++i) {
+            const auto applies = i < 2 || slips();
+            values[i].setVisible(applies);
+            captions[i].setVisible(applies);
             values[i].setEnabled(clip != nullptr && !locked);
             if (!values[i].isBeingEdited()) { values[i].setText(current[i], juce::dontSendNotification); }
         }
@@ -90,7 +93,7 @@ public:
         details.setBounds(heading.withTrimmedLeft(juce::roundToInt(juce::TextLayout::getStringWidth(title.getFont(), title.getText())) + 8));
         // Rows a gap below the heading, as Properties' sections have them.
         area.removeFromTop(motion::style::gap);
-        motion::style::inspector::layoutFields(area, captions, {&values[0], &values[1], &values[2], &values[3]});
+        motion::style::inspector::layoutFields(area, captions, {&values[0], &values[1], &values[2], &values[3]}, true);
         status.setBounds(area.removeFromTop(30));
     }
     // Three decimals, more only when the value needs them (no trailing zeros).
@@ -100,6 +103,15 @@ public:
         return text;
     }
 private:
+    // A live picture has no other moment to slip or speed to, so those stay
+    // out of the way unless they have been changed (they still move its keys).
+    bool slips() const {
+        const auto* clip = findClip();
+        if (clip == nullptr) { return true; }
+        const auto asset = motion::findAsset(processor.document.mainProject().assets, clip->asset);
+        const auto timing = clip->timing(processor.document.project().tempo());
+        return asset == nullptr || asset->liveIdentity == nullptr || !motion::texture::isSource(asset->extension) || timing.offset != 0 || timing.rate != 1;
+    }
     const motion::Clip* findClip() const { return motion::findClip(processor.document.project(), selected); }
     bool isLocked() const {
         const auto* track = motion::findClipTrack(processor.document.project(), selected);

@@ -3,9 +3,9 @@
 <JUCERPROJECT id="OsciMotion01" name="osci-motion" projectType="audioplug"
               useAppConfig="0" addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1"
               pluginManufacturer="jameshball" cppLanguageStandard="20" projectLineFeed="&#10;"
-              headerPath="./include" version="0.1.2.0" companyName="James H Ball"
+              headerPath="./include" version="1.1.1.2" companyName="James H Ball"
               companyWebsite="https://osci-render.com" companyEmail="james@ball.sh"
-              defines="NOMINMAX=1&#10;INTERNET_FLAG_NO_AUTO_REDIRECT=0&#10;OSCI_PREMIUM=1&#10;JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1&#10;JUCE_MODAL_LOOPS_PERMITTED=1&#10;MOODYCAMEL_ATOMICOPS=1&#10;OSCI_GUI_ENABLE_VISUALISER=1&#10;OSCI_GUI_ENABLE_CHOWDSP_RESAMPLING=1&#10;OSCI_LICENSING_BACKEND_PUBLIC_KEY_B64=&quot;k+h7shISLMQLpxigeGnb47E7CuO+EK0XQTFSTApC7RE=&quot;&#10;OSCI_LICENSING_RELEASE_PUBLIC_KEY_B64=&quot;RP/nTsRlcw7c19gM6Cw8QU7JjhO+RxrPiTkJtS52n9s=&quot;&#10;OSCI_MOTION=1&#10;TVG_STATIC=1&#10;THORVG_LOTTIE_LOADER_SUPPORT=1"
+              defines="NOMINMAX=1&#10;INTERNET_FLAG_NO_AUTO_REDIRECT=0&#10;OSCI_PREMIUM=1&#10;JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1&#10;JUCE_USE_CUSTOM_PLUGIN_STANDALONE_ENTRYPOINT=1&#10;JUCE_MODAL_LOOPS_PERMITTED=1&#10;MOODYCAMEL_ATOMICOPS=1&#10;OSCI_GUI_ENABLE_VISUALISER=1&#10;OSCI_GUI_MAX_LINE_INTENSITY=50&#10;OSCI_GUI_ENABLE_CHOWDSP_RESAMPLING=1&#10;OSCI_LICENSING_BACKEND_PUBLIC_KEY_B64=&quot;k+h7shISLMQLpxigeGnb47E7CuO+EK0XQTFSTApC7RE=&quot;&#10;OSCI_LICENSING_RELEASE_PUBLIC_KEY_B64=&quot;RP/nTsRlcw7c19gM6Cw8QU7JjhO+RxrPiTkJtS52n9s=&quot;&#10;OSCI_MOTION=1&#10;OSCI_STANDALONE_SHOW_MIDI_SETTINGS=0&#10;TVG_STATIC=1&#10;THORVG_LOTTIE_LOADER_SUPPORT=1"
               pluginManufacturerCode="Jhba" pluginCode="Osmo" bundleIdentifier="sh.ball.oscimotion"
               pluginFormats="buildStandalone" postExportShellCommandPosix="echo &quot;Building LuaJIT for $OSTYPE...&quot; &amp;&amp; DIR=%%1%% %%1%%/luajit_linux_macos.sh ">
   <MAINGROUP id="j5Ge2T" name="osci-motion">
@@ -21,17 +21,113 @@
         <FILE id="SBWt8K" name="FiraSans-SemiBold.ttf" compile="0" resource="1"
               file="Resources/fonts/FiraSans-SemiBold.ttf"/>
       </GROUP>
+      <FILE id="MotSceneExportPy" name="scene.py" compile="0" resource="1"
+            file="blender/osci_render/scene.py"/>
+      <GROUP id="{6B1D2C3E-4F50-4A61-8B72-9C83D4E5F603}" name="licenses">
+        <FILE id="bcc00d" name="third-party-chinese-postman.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-chinese-postman.txt"/>
+        <FILE id="432a1f" name="third-party-chowdsp-utils.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-chowdsp-utils.txt"/>
+        <FILE id="0c8a63" name="third-party-chromium-cubic-bezier.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-chromium-cubic-bezier.txt"/>
+        <FILE id="1fd870" name="third-party-fira-sans.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-fira-sans.txt"/>
+        <FILE id="5057f4" name="third-party-flac.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-flac.txt"/>
+        <FILE id="a1daa2" name="third-party-gcem.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-gcem.txt"/>
+        <FILE id="8a6713" name="third-party-gin-blur.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-gin-blur.txt"/>
+        <FILE id="46ebf3" name="third-party-harfbuzz.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-harfbuzz.txt"/>
+        <FILE id="c89144" name="third-party-ijg-jpeg.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-ijg-jpeg.txt"/>
+        <FILE id="118c61" name="third-party-juce.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-juce.txt"/>
+        <FILE id="aeb4ba" name="third-party-jux-switchbutton.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-jux-switchbutton.txt"/>
+        <FILE id="645d5f" name="third-party-libogg.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-libogg.txt"/>
+        <FILE id="fcf865" name="third-party-libopusenc.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-libopusenc.txt"/>
+        <FILE id="98e2be" name="third-party-libvorbis.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-libvorbis.txt"/>
+        <FILE id="6b0f8f" name="third-party-libwebp.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-libwebp.txt"/>
+        <FILE id="e8d7db" name="third-party-lottie-samples.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-lottie-samples.txt"/>
+        <FILE id="a40c1a" name="third-party-lottiefiles.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-lottiefiles.txt"/>
+        <FILE id="c32db3" name="third-party-luajit.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-luajit.txt"/>
+        <FILE id="b90814" name="third-party-lunasvg.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-lunasvg.txt"/>
+        <FILE id="ff1a52" name="third-party-material-design-icons.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-material-design-icons.txt"/>
+        <FILE id="15d7c1" name="third-party-material-symbols.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-material-symbols.txt"/>
+        <FILE id="c9e916" name="third-party-melatonin-blur.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-melatonin-blur.txt"/>
+        <FILE id="MotLicMeshopt" name="third-party-meshoptimizer.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-meshoptimizer.txt"/>
+        <FILE id="MotLicUfbx" name="third-party-ufbx.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-ufbx.txt"/>
+        <FILE id="fd82a6" name="third-party-moodycamel.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-moodycamel.txt"/>
+        <FILE id="50d2ec" name="third-party-opus.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-opus.txt"/>
+        <FILE id="cabdf7" name="third-party-opusfile.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-opusfile.txt"/>
+        <FILE id="93acd0" name="third-party-plutovg.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-plutovg.txt"/>
+        <FILE id="6cbd76" name="third-party-rapidjson.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-rapidjson.txt"/>
+        <FILE id="68816a" name="third-party-sheenbidi.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-sheenbidi.txt"/>
+        <FILE id="6bab39" name="third-party-short-alloc.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-short-alloc.txt"/>
+        <FILE id="e32263" name="third-party-spout2.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-spout2.txt"/>
+        <FILE id="78b987" name="third-party-syphon.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-syphon.txt"/>
+        <FILE id="9d6cb1" name="third-party-text-agpl-3.0.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-text-agpl-3.0.txt"/>
+        <FILE id="d208ac" name="third-party-text-apache-2.0.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-text-apache-2.0.txt"/>
+        <FILE id="4a887b" name="third-party-thorvg.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-thorvg.txt"/>
+        <FILE id="6216c3" name="third-party-tinyobjloader.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-tinyobjloader.txt"/>
+        <FILE id="9e7917" name="third-party-types-list.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-types-list.txt"/>
+        <FILE id="a43d02" name="third-party-xsimd.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-xsimd.txt"/>
+        <FILE id="ae6f46" name="third-party-xxy-oscilloscope.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-xxy-oscilloscope.txt"/>
+      </GROUP>
       <GROUP id="{9C3B71E2-5A04-4F6E-8D21-7B5E0A9C4D33}" name="example projects">
         <FILE id="ExPrFirstLines" name="First_lines.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/First_lines.osci-motion"/>
         <FILE id="ExPrTitleCard" name="Title_card.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/Title_card.osci-motion"/>
+        <FILE id="ExPrTextAnims" name="Text_animations.osci-motion" compile="0"
+              resource="1" file="Resources/motion/examples/Text_animations.osci-motion"/>
+        <FILE id="ExPrBlends" name="Blends.osci-motion" compile="0" resource="1"
+              file="Resources/motion/examples/Blends.osci-motion"/>
+        <FILE id="ExPrGlitchSub" name="Glitch_subtitles.osci-motion" compile="0"
+              resource="1" file="Resources/motion/examples/Glitch_subtitles.osci-motion"/>
         <FILE id="ExPrLogoSting" name="Logo_sting.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/Logo_sting.osci-motion"/>
         <FILE id="ExPrDragonCurve" name="Dragon_curve.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/Dragon_curve.osci-motion"/>
         <FILE id="ExPrHarmonograph" name="Harmonograph.osci-motion" compile="0"
               resource="1" file="Resources/motion/examples/Harmonograph.osci-motion"/>
+        <FILE id="ExPrJellyHop" name="Jelly_hop.osci-motion" compile="0" resource="1"
+              file="Resources/motion/examples/Jelly_hop.osci-motion"/>
+        <FILE id="ExPrFireworks" name="Fireworks.osci-motion" compile="0" resource="1"
+              file="Resources/motion/examples/Fireworks.osci-motion"/>
+        <FILE id="ExPrMusicRing" name="Music_ring.osci-motion" compile="0"
+              resource="1" file="Resources/motion/examples/Music_ring.osci-motion"/>
         <FILE id="ExPrBeatCuts" name="Beat_cuts.osci-motion" compile="0" resource="1"
               file="Resources/motion/examples/Beat_cuts.osci-motion"/>
         <FILE id="ExPrSynthwave" name="Synthwave_drive.osci-motion" compile="0"
@@ -439,8 +535,34 @@
             resource="0" file="Source/motion/MotionEditorSearch.cpp"/>
       <FILE id="MotMotionEditorPanelscpp" name="MotionEditorPanels.cpp" compile="1"
             resource="0" file="Source/motion/MotionEditorPanels.cpp"/>
+      <FILE id="MotCliMain" name="MotionMain.cpp" compile="1" resource="0"
+            file="Source/motion/cli/MotionMain.cpp"/>
+      <FILE id="MotCliCommands" name="MotionCli.cpp" compile="1" resource="0"
+            file="Source/motion/cli/MotionCli.cpp"/>
+      <FILE id="MotCliHeader" name="MotionCli.h" compile="0" resource="0"
+            file="Source/motion/cli/MotionCli.h"/>
+      <FILE id="MotCliNames" name="CommandNames.h" compile="0" resource="0"
+            file="Source/motion/cli/CommandNames.h"/>
+      <FILE id="MotCliCompos" name="CliComposition.h" compile="0" resource="0"
+            file="Source/motion/cli/CliComposition.h"/>
+      <FILE id="MotCliBeam" name="BeamFrame.h" compile="0" resource="0" file="Source/motion/cli/BeamFrame.h"/>
+      <FILE id="MotCliStats" name="FrameStats.h" compile="0" resource="0"
+            file="Source/motion/cli/FrameStats.h"/>
+      <FILE id="MotCliDiff" name="SignalDiff.h" compile="0" resource="0"
+            file="Source/motion/cli/SignalDiff.h"/>
+      <FILE id="MotCliRecipe" name="Recipe.h" compile="0" resource="0" file="Source/motion/cli/Recipe.h"/>
+      <FILE id="MotCliProps" name="PropertyReference.h" compile="0" resource="0"
+            file="Source/motion/cli/PropertyReference.h"/>
+      <FILE id="MotCliScope" name="ScopeRender.h" compile="0" resource="0"
+            file="Source/motion/cli/ScopeRender.h"/>
+      <FILE id="MotMotionEditorSourceEditorscpp" name="MotionEditorSourceEditors.cpp"
+            compile="1" resource="0" file="Source/motion/MotionEditorSourceEditors.cpp"/>
       <FILE id="MotMotionEditorSourcescpp" name="MotionEditorSources.cpp"
             compile="1" resource="0" file="Source/motion/MotionEditorSources.cpp"/>
+      <FILE id="MotMotionEditorLivecpp" name="MotionEditorLive.cpp" compile="1"
+            resource="0" file="Source/motion/MotionEditorLive.cpp"/>
+      <FILE id="MotMotionEditorScenesCpp" name="MotionEditorScenes.cpp" compile="1"
+            resource="0" file="Source/motion/MotionEditorScenes.cpp"/>
       <FILE id="MotOutputChannelscpp" name="OutputChannels.cpp" compile="1"
             resource="0" file="Source/motion/OutputChannels.cpp"/>
       <FILE id="MotOutputChannelsh" name="OutputChannels.h" compile="0" resource="0"
@@ -482,14 +604,34 @@
               resource="0" file="Source/motion/import/RasterBeamBuilder.h"/>
         <FILE id="MotimportRasterDecodercpp" name="RasterDecoder.cpp" compile="1"
               resource="0" file="Source/motion/import/RasterDecoder.cpp"/>
+        <FILE id="MotimportFbxReaderCpp" name="FbxReader.cpp" compile="1" resource="0"
+              file="Source/motion/import/FbxReader.cpp"/>
+        <FILE id="MotimportMeshSimplifierCpp" name="MeshSimplifier.cpp" compile="1"
+              resource="0" file="Source/motion/import/MeshSimplifier.cpp"/>
+        <FILE id="MotimportBlenderProgramCpp" name="BlenderProgram.cpp" compile="1"
+              resource="0" file="Source/motion/import/BlenderProgram.cpp"/>
+        <FILE id="MotimportSceneBuilderCpp" name="SceneBuilder.cpp" compile="1"
+              resource="0" file="Source/motion/import/SceneBuilder.cpp"/>
         <FILE id="MotimportRasterDecoderh" name="RasterDecoder.h" compile="0"
               resource="0" file="Source/motion/import/RasterDecoder.h"/>
         <FILE id="MotimportRasterSourcePreparerh" name="RasterSourcePreparer.h"
               compile="0" resource="0" file="Source/motion/import/RasterSourcePreparer.h"/>
+        <FILE id="MotimportTextLayouth" name="TextLayout.h" compile="0" resource="0"
+              file="Source/motion/import/TextLayout.h"/>
+        <FILE id="MotimportTimedTextFilesh" name="TimedTextFiles.h" compile="0"
+              resource="0" file="Source/motion/import/TimedTextFiles.h"/>
+        <FILE id="MotimportTimedTextFilescpp" name="TimedTextFiles.cpp" compile="1"
+              resource="0" file="Source/motion/import/TimedTextFiles.cpp"/>
+        <FILE id="MotimportTemporaryFileh" name="TemporaryFile.h" compile="0"
+              resource="0" file="Source/motion/import/TemporaryFile.h"/>
+        <FILE id="MotimportLyricDecodingcpp" name="LyricDecoding.cpp" compile="1"
+              resource="0" file="Source/motion/import/LyricDecoding.cpp"/>
         <FILE id="MotimportSourceDecodingcpp" name="SourceDecoding.cpp" compile="1"
               resource="0" file="Source/motion/import/SourceDecoding.cpp"/>
         <FILE id="MotimportSourceDecodingh" name="SourceDecoding.h" compile="0"
               resource="0" file="Source/motion/import/SourceDecoding.h"/>
+        <FILE id="MotimportVideoLinesh" name="VideoLines.h" compile="0" resource="0"
+              file="Source/motion/import/VideoLines.h"/>
         <FILE id="MotimportVideoSourcePreparerh" name="VideoSourcePreparer.h"
               compile="0" resource="0" file="Source/motion/import/VideoSourcePreparer.h"/>
         <GROUP id="MotimportThirdParty" name="third_party">
@@ -540,8 +682,10 @@
         <FILE id="MotionDoc" name="Document.cpp" compile="1" resource="0" file="Source/motion/model/Document.cpp"/>
         <FILE id="MotionDocClips" name="DocumentClips.cpp" compile="1" resource="0"
               file="Source/motion/model/DocumentClips.cpp"/>
-        <FILE id="MotionDocSources" name="DocumentSources.cpp" compile="1" resource="0"
-              file="Source/motion/model/DocumentSources.cpp"/>
+        <FILE id="MotmodelDocumentParticlescpp" name="DocumentParticles.cpp"
+              compile="1" resource="0" file="Source/motion/model/DocumentParticles.cpp"/>
+        <FILE id="MotionDocSources" name="DocumentSources.cpp" compile="1"
+              resource="0" file="Source/motion/model/DocumentSources.cpp"/>
         <FILE id="MotionDocRig" name="DocumentRig.cpp" compile="1" resource="0"
               file="Source/motion/model/DocumentRig.cpp"/>
         <FILE id="MotDocumentEdits" name="DocumentEdits.h" compile="0" resource="0"
@@ -549,6 +693,10 @@
         <FILE id="MotDocument" name="Document.h" compile="0" resource="0" file="Source/motion/model/Document.h"/>
         <FILE id="MotLoadNotes" name="LoadNotes.h" compile="0" resource="0"
               file="Source/motion/model/LoadNotes.h"/>
+        <FILE id="MotColourSpace" name="ColourSpace.h" compile="0" resource="0"
+              file="Source/motion/model/ColourSpace.h"/>
+        <FILE id="MotProjectUpgrade" name="ProjectUpgrade.h" compile="0" resource="0"
+              file="Source/motion/model/ProjectUpgrade.h"/>
         <FILE id="MotProjectSummary" name="ProjectSummary.h" compile="0" resource="0"
               file="Source/motion/model/ProjectSummary.h"/>
         <FILE id="MotProjectFile" name="ProjectFile.h" compile="0" resource="0"
@@ -581,6 +729,8 @@
               file="Source/motion/model/ModulationGraph.h"/>
         <FILE id="motmodulators" name="Modulators.h" compile="0" resource="0"
               file="Source/motion/model/Modulators.h"/>
+        <FILE id="MotmodelPointFrameStreamh" name="PointFrameStream.h" compile="0"
+              resource="0" file="Source/motion/model/PointFrameStream.h"/>
         <FILE id="MotmodelPointFrameCacheh" name="PointFrameCache.h" compile="0"
               resource="0" file="Source/motion/model/PointFrameCache.h"/>
         <FILE id="MotmodelPreparedAudioh" name="PreparedAudio.h" compile="0"
@@ -591,6 +741,8 @@
               compile="0" resource="0" file="Source/motion/model/PreparedPointFrames.h"/>
         <FILE id="MotPreparedSource" name="PreparedSource.h" compile="0" resource="0"
               file="Source/motion/model/PreparedSource.h"/>
+        <FILE id="MotmodelPropertyListh" name="PropertyList.h" compile="0"
+              resource="0" file="Source/motion/model/PropertyList.h"/>
         <FILE id="MotmodelPropertySchemah" name="PropertySchema.h" compile="0"
               resource="0" file="Source/motion/model/PropertySchema.h"/>
         <FILE id="MotmodelPropertySpecsh" name="PropertySpecs.h" compile="0"
@@ -614,6 +766,10 @@
               resource="0" file="Source/motion/model/TextSettings.h"/>
         <FILE id="mottimegrid" name="TimeGrid.h" compile="0" resource="0" file="Source/motion/model/TimeGrid.h"/>
         <FILE id="MotTimeline" name="Timeline.h" compile="0" resource="0" file="Source/motion/model/Timeline.h"/>
+        <FILE id="MotmodelDigesth" name="Digest.h" compile="0" resource="0"
+              file="Source/motion/model/Digest.h"/>
+        <FILE id="MotmodelEnumNamesh" name="EnumNames.h" compile="0" resource="0"
+              file="Source/motion/model/EnumNames.h"/>
         <FILE id="MotmodelVec3h" name="Vec3.h" compile="0" resource="0" file="Source/motion/model/Vec3.h"/>
       </GROUP>
       <GROUP id="MotionSrcRender" name="render">
@@ -623,16 +779,48 @@
               compile="0" resource="0" file="Source/motion/render/BeamTransitionGuard.h"/>
         <FILE id="MotrenderCompositionPreparationWorkerh" name="CompositionPreparationWorker.h"
               compile="0" resource="0" file="Source/motion/render/CompositionPreparationWorker.h"/>
+        <FILE id="MotParticles" name="Particles.h" compile="0" resource="0"
+              file="Source/motion/model/Particles.h"/>
+        <FILE id="MotParticleCh" name="ParticleChoice.h" compile="0" resource="0"
+              file="Source/motion/model/ParticleChoice.h"/>
+        <FILE id="MotParticleHnd" name="ParticleHandles.h" compile="0" resource="0"
+              file="Source/motion/model/ParticleHandles.h"/>
+        <FILE id="MotMusicShape" name="MusicShape.h" compile="0" resource="0"
+              file="Source/motion/render/MusicShape.h"/>
+        <FILE id="MotSungWords" name="SungWords.h" compile="0" resource="0"
+              file="Source/motion/render/SungWords.h"/>
+        <FILE id="MotSoundHits" name="SoundHits.h" compile="0" resource="0"
+              file="Source/motion/model/SoundHits.h"/>
+        <FILE id="MotHitShape" name="HitShapeEditor.h" compile="0" resource="0"
+              file="Source/motion/ui/HitShapeEditor.h"/>
+        <FILE id="MotSoundPic" name="SoundPicture.h" compile="0" resource="0"
+              file="Source/motion/ui/SoundPicture.h"/>
+        <FILE id="MotParticleSrc" name="ParticleSource.h" compile="0" resource="0"
+              file="Source/motion/render/ParticleSource.h"/>
+        <FILE id="MotLyricParts" name="LyricParts.h" compile="0" resource="0"
+              file="Source/motion/render/LyricParts.h"/>
         <FILE id="MotCompositionRenderer" name="CompositionRenderer.h" compile="0"
               resource="0" file="Source/motion/render/CompositionRenderer.h"/>
         <FILE id="MotrenderPreparedCliph" name="PreparedClip.h" compile="0"
               resource="0" file="Source/motion/render/PreparedClip.h"/>
+        <FILE id="MotrenderJellyh" name="Jelly.h" compile="0" resource="0"
+              file="Source/motion/render/Jelly.h"/>
+        <FILE id="MotrenderClipSourcesh" name="ClipSources.h" compile="0" resource="0"
+              file="Source/motion/render/ClipSources.h"/>
+        <FILE id="MotrenderPreparedParticlesh" name="PreparedParticles.h" compile="0"
+              resource="0" file="Source/motion/render/PreparedParticles.h"/>
+        <FILE id="MotrenderPreparedJellyh" name="PreparedJelly.h" compile="0"
+              resource="0" file="Source/motion/render/PreparedJelly.h"/>
         <FILE id="MotrenderPreparedCamerah" name="PreparedCamera.h" compile="0"
               resource="0" file="Source/motion/render/PreparedCamera.h"/>
         <FILE id="MotrenderHiddenLinescpp" name="HiddenLines.cpp" compile="1"
               resource="0" file="Source/motion/render/HiddenLines.cpp"/>
         <FILE id="MotrenderHiddenLineBakerh" name="HiddenLineBaker.h" compile="0"
               resource="0" file="Source/motion/render/HiddenLineBaker.h"/>
+        <FILE id="MotrenderBlendDrawingh" name="BlendDrawing.h" compile="0"
+              resource="0" file="Source/motion/render/BlendDrawing.h"/>
+        <FILE id="MotrenderClipBlendsh" name="ClipBlends.h" compile="0" resource="0"
+              file="Source/motion/render/ClipBlends.h"/>
         <FILE id="MotrenderHiddenLineShapesh" name="HiddenLineShapes.h" compile="0"
               resource="0" file="Source/motion/render/HiddenLineShapes.h"/>
         <FILE id="MotrenderHiddenLineTourh" name="HiddenLineTour.h" compile="0"
@@ -657,12 +845,14 @@
       <GROUP id="MotionSrcSearch" name="search">
         <FILE id="MotsearchFuzzyMatchh" name="FuzzyMatch.h" compile="0" resource="0"
               file="Source/motion/search/FuzzyMatch.h"/>
-        <FILE id="MotsearchSearchIndexh" name="SearchIndex.h" compile="0"
-              resource="0" file="Source/motion/search/SearchIndex.h"/>
+        <FILE id="MotsearchSearchIndexh" name="SearchIndex.h" compile="0" resource="0"
+              file="Source/motion/search/SearchIndex.h"/>
         <FILE id="MotsearchVocabularyh" name="Vocabulary.h" compile="0" resource="0"
               file="Source/motion/search/Vocabulary.h"/>
         <FILE id="MotsearchSynonymsh" name="Synonyms.h" compile="0" resource="0"
               file="Source/motion/search/Synonyms.h"/>
+        <FILE id="MotsearchMissLogh" name="MissLog.h" compile="0" resource="0"
+              file="Source/motion/search/MissLog.h"/>
       </GROUP>
       <GROUP id="MotionSrcUi" name="ui">
         <FILE id="MotuiAssetLibrarycpp" name="AssetLibrary.cpp" compile="1"
@@ -671,8 +861,6 @@
               file="Source/motion/ui/AssetLibrary.h"/>
         <FILE id="MotuiBakeSettingsPanelh" name="BakeSettingsPanel.h" compile="0"
               resource="0" file="Source/motion/ui/BakeSettingsPanel.h"/>
-        <FILE id="MotuiBlenderSourcePanelh" name="BlenderSourcePanel.h" compile="0"
-              resource="0" file="Source/motion/ui/BlenderSourcePanel.h"/>
         <FILE id="MotCameraPanel" name="CameraPanel.h" compile="0" resource="0"
               file="Source/motion/ui/CameraPanel.h"/>
         <FILE id="MotCanvasSize" name="CanvasSizeEditor.h" compile="0" resource="0"
@@ -680,6 +868,10 @@
         <FILE id="MotuiChiph" name="Chip.h" compile="0" resource="0" file="Source/motion/ui/Chip.h"/>
         <FILE id="MotClipTiming" name="ClipTimingPanel.h" compile="0" resource="0"
               file="Source/motion/ui/ClipTimingPanel.h"/>
+        <FILE id="MotuiBlendPanelh" name="BlendPanel.h" compile="0" resource="0"
+              file="Source/motion/ui/BlendPanel.h"/>
+        <FILE id="MotuiBlendCurveh" name="BlendCurve.h" compile="0" resource="0"
+              file="Source/motion/ui/BlendCurve.h"/>
         <FILE id="MotuiCompositionGizmoh" name="CompositionGizmo.h" compile="0"
               resource="0" file="Source/motion/ui/CompositionGizmo.h"/>
         <FILE id="MotuiCompositionPanelh" name="CompositionPanel.h" compile="0"
@@ -716,8 +908,15 @@
               file="Source/motion/ui/EffectStack.h"/>
         <FILE id="MotuiFormControlsh" name="FormControls.h" compile="0" resource="0"
               file="Source/motion/ui/FormControls.h"/>
-        <FILE id="MotuiFractalSettingsPanelh" name="FractalSettingsPanel.h"
-              compile="0" resource="0" file="Source/motion/ui/FractalSettingsPanel.h"/>
+        <FILE id="MotCameraH" name="Camera.h" compile="0" resource="0" file="Source/motion/live/Camera.h"/>
+        <FILE id="MotCameraMac" name="Camera_mac.mm" compile="1" resource="0"
+              file="Source/motion/live/Camera_mac.mm"/>
+        <FILE id="MotCameraThr" name="CameraThread.h" compile="0" resource="0"
+              file="Source/motion/live/CameraThread.h"/>
+        <FILE id="MotCameraLin" name="Camera_linux.cpp" compile="1" resource="0"
+              file="Source/motion/live/Camera_linux.cpp"/>
+        <FILE id="MotCameraWin" name="Camera_windows.cpp" compile="1" resource="0"
+              file="Source/motion/live/Camera_windows.cpp"/>
         <FILE id="MotGrabCursorC" name="GrabCursor.cpp" compile="1" resource="0"
               file="Source/motion/ui/GrabCursor.cpp"/>
         <FILE id="MotGrabCursorH" name="GrabCursor.h" compile="0" resource="0"
@@ -732,8 +931,8 @@
               file="Source/motion/ui/KeyPanel.h"/>
         <FILE id="MotuiKeyPositionscpp" name="KeyPositions.cpp" compile="1"
               resource="0" file="Source/motion/ui/KeyPositions.cpp"/>
-        <FILE id="MotuiKeyPositionsh" name="KeyPositions.h" compile="0"
-              resource="0" file="Source/motion/ui/KeyPositions.h"/>
+        <FILE id="MotuiKeyPositionsh" name="KeyPositions.h" compile="0" resource="0"
+              file="Source/motion/ui/KeyPositions.h"/>
         <FILE id="MotuiLuaSourceEditorh" name="LuaSourceEditor.h" compile="0"
               resource="0" file="Source/motion/ui/LuaSourceEditor.h"/>
         <FILE id="MotuiMarkerPanelh" name="MarkerPanel.h" compile="0" resource="0"
@@ -748,16 +947,27 @@
               file="Source/motion/ui/MotionPath.h"/>
         <FILE id="MotuiMotionStyleh" name="MotionStyle.h" compile="0" resource="0"
               file="Source/motion/ui/MotionStyle.h"/>
-        <FILE id="MotuiPlayheadStriph" name="PlayheadStrip.h" compile="0"
-              resource="0" file="Source/motion/ui/PlayheadStrip.h"/>
+        <FILE id="MotuiPlayheadStriph" name="PlayheadStrip.h" compile="0" resource="0"
+              file="Source/motion/ui/PlayheadStrip.h"/>
+        <FILE id="MotuiPopoverKeysh" name="PopoverKeys.h" compile="0" resource="0"
+              file="Source/motion/ui/PopoverKeys.h"/>
         <FILE id="MotuiPreviewGestureh" name="PreviewGesture.h" compile="0"
               resource="0" file="Source/motion/ui/PreviewGesture.h"/>
+        <FILE id="MotuiPropertyEditingh" name="PropertyEditing.h" compile="0"
+              resource="0" file="Source/motion/ui/PropertyEditing.h"/>
         <FILE id="MotuiPropertyInspectorcpp" name="PropertyInspector.cpp" compile="1"
               resource="0" file="Source/motion/ui/PropertyInspector.cpp"/>
+        <FILE id="MotuiPropertyInspectorParticlescpp" name="PropertyInspectorParticles.cpp"
+              compile="1" resource="0" file="Source/motion/ui/PropertyInspectorParticles.cpp"/>
+        <FILE id="MotuiFlyouth" name="Flyout.h" compile="0" resource="0" file="Source/motion/ui/Flyout.h"/>
+        <FILE id="MotuiModeBarh" name="ModeBar.h" compile="0" resource="0"
+              file="Source/motion/ui/ModeBar.h"/>
+        <FILE id="MotuiSceneEditingh" name="SceneEditing.h" compile="0" resource="0"
+              file="Source/motion/ui/SceneEditing.h"/>
+        <FILE id="MotuiPropertyHelph" name="PropertyHelp.h" compile="0" resource="0"
+              file="Source/motion/ui/PropertyHelp.h"/>
         <FILE id="MotuiPropertyInspectorh" name="PropertyInspector.h" compile="0"
               resource="0" file="Source/motion/ui/PropertyInspector.h"/>
-        <FILE id="MotuiRasterSettingsPanelh" name="RasterSettingsPanel.h" compile="0"
-              resource="0" file="Source/motion/ui/RasterSettingsPanel.h"/>
         <FILE id="MotuiSceneToolbarh" name="SceneToolbar.h" compile="0" resource="0"
               file="Source/motion/ui/SceneToolbar.h"/>
         <FILE id="MotuiScopeSettingsh" name="ScopeSettings.h" compile="0" resource="0"
@@ -775,6 +985,10 @@
               file="Source/motion/ui/StartScreen.h"/>
         <FILE id="MotuiSourcePreviewh" name="SourcePreview.h" compile="0" resource="0"
               file="Source/motion/ui/SourcePreview.h"/>
+        <FILE id="MotuiSourceSettingsPanelh" name="SourceSettingsPanel.h" compile="0"
+              resource="0" file="Source/motion/ui/SourceSettingsPanel.h"/>
+        <FILE id="MotuiLiveSourcePanelh" name="LiveSourcePanel.h" compile="0"
+              resource="0" file="Source/motion/ui/LiveSourcePanel.h"/>
         <FILE id="MotuiStatusBarh" name="StatusBar.h" compile="0" resource="0"
               file="Source/motion/ui/StatusBar.h"/>
         <FILE id="MotuiTextAnimationPanelh" name="TextAnimationPanel.h" compile="0"
@@ -795,8 +1009,14 @@
               resource="0" file="Source/motion/ui/TimelineViewBeam.cpp"/>
         <FILE id="MotuiTimelineViewClipscpp" name="TimelineViewClips.cpp" compile="1"
               resource="0" file="Source/motion/ui/TimelineViewClips.cpp"/>
+        <FILE id="MotuiTimelineViewBlendscpp" name="TimelineViewBlends.cpp"
+              compile="1" resource="0" file="Source/motion/ui/TimelineViewBlends.cpp"/>
+        <FILE id="MotuiTimelineViewFadescpp" name="TimelineViewFades.cpp" compile="1"
+              resource="0" file="Source/motion/ui/TimelineViewFades.cpp"/>
         <FILE id="MotuiTimelineViewKeyscpp" name="TimelineViewKeys.cpp" compile="1"
               resource="0" file="Source/motion/ui/TimelineViewKeys.cpp"/>
+        <FILE id="MotuiTimelineViewLinescpp" name="TimelineViewLines.cpp" compile="1"
+              resource="0" file="Source/motion/ui/TimelineViewLines.cpp"/>
         <FILE id="MotuiTimelineViewNavigationcpp" name="TimelineViewNavigation.cpp"
               compile="1" resource="0" file="Source/motion/ui/TimelineViewNavigation.cpp"/>
         <FILE id="MotuiTimelineViewRowscpp" name="TimelineViewRows.cpp" compile="1"
@@ -822,8 +1042,6 @@
             file="Resources/images/motion_small.png"/>
       <FILE id="MotionLogo" name="motion_logo.png" compile="0" resource="1"
             file="Resources/images/motion_logo.png"/>
-      <FILE id="MotionMark" name="motion_mark.svg" compile="0" resource="1"
-            file="Resources/images/motion_mark.svg"/>
     </GROUP>
   </MAINGROUP>
   <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_WEB_BROWSER="0" JUCE_USE_MP3AUDIOFORMAT="1"
@@ -882,11 +1100,11 @@
       <CONFIGURATIONS>
         <CONFIGURATION isDebug="1" name="Debug" targetName="osci-motion" headerPath="..\..\..\modules\osci_scripting\third_party\LuaJIT\src&#10;..\..\..\Source\thorvg-config&#10;..\..\..\modules\thorvg\inc&#10;..\..\..\modules\thorvg\src&#10;..\..\..\modules\thorvg\src\common&#10;..\..\..\modules\thorvg\src\renderer&#10;..\..\..\modules\thorvg\src\loaders&#10;..\..\..\modules\thorvg\src\loaders\lottie&#10;..\..\..\modules\thorvg\src\loaders\lottie\rapidjson&#10;..\..\..\modules\thorvg\src\loaders\raw&#10;..\..\..\modules\Clipper2\CPP\Clipper2Lib\include"
                        libraryPath="..\..\..\modules\osci_scripting\third_party\LuaJIT\src"
-                       prebuildCommand="call ..\..\..\luajit_win.bat"/>
+                       prebuildCommand="call ..\..\..\luajit_win.bat" postbuildCommand="if exist &quot;$(OutDir)osci-motion.exe&quot; cl /nologo /std:c++20 /O2 /MT /EHsc ..\..\..\Source\motion\cli\WindowsTerminal.cpp &quot;/Fo$(IntDir)\&quot; &quot;/Fe$(OutDir)osci-motion.com&quot;"/>
         <CONFIGURATION isDebug="0" name="Release" targetName="osci-motion" alwaysGenerateDebugSymbols="1"
                        debugInformationFormat="ProgramDatabase" headerPath="..\..\..\modules\osci_scripting\third_party\LuaJIT\src&#10;..\..\..\Source\thorvg-config&#10;..\..\..\modules\thorvg\inc&#10;..\..\..\modules\thorvg\src&#10;..\..\..\modules\thorvg\src\common&#10;..\..\..\modules\thorvg\src\renderer&#10;..\..\..\modules\thorvg\src\loaders&#10;..\..\..\modules\thorvg\src\loaders\lottie&#10;..\..\..\modules\thorvg\src\loaders\lottie\rapidjson&#10;..\..\..\modules\thorvg\src\loaders\raw&#10;..\..\..\modules\Clipper2\CPP\Clipper2Lib\include"
                        libraryPath="..\..\..\modules\osci_scripting\third_party\LuaJIT\src"
-                       prebuildCommand="call ..\..\..\luajit_win.bat"/>
+                       prebuildCommand="call ..\..\..\luajit_win.bat" postbuildCommand="if exist &quot;$(OutDir)osci-motion.exe&quot; cl /nologo /std:c++20 /O2 /MT /EHsc ..\..\..\Source\motion\cli\WindowsTerminal.cpp &quot;/Fo$(IntDir)\&quot; &quot;/Fe$(OutDir)osci-motion.com&quot;"/>
       </CONFIGURATIONS>
       <MODULEPATHS>
         <MODULEPATH id="juce_audio_basics" path="../../../JUCE/modules"/>
@@ -926,23 +1144,27 @@
         <MODULEPATH id="osci_scripting" path="modules"/>
       </MODULEPATHS>
     </VS2022>
-    <XCODE_MAC targetFolder="Builds/osci-motion/MacOSX" extraLinkerFlags="-Wl,-weak_reference_mismatches,weak -framework IOSurface"
+    <XCODE_MAC targetFolder="Builds/osci-motion/MacOSX" extraLinkerFlags="-Wl,-weak_reference_mismatches,weak -framework IOSurface -framework AVFoundation -framework CoreMedia -framework CoreVideo"
                extraDefs="JUCE_SILENCE_XCODE_15_LINKER_WARNING=1" smallIcon="MotionSmallIcon"
                bigIcon="MotionIcon" applicationCategory="public.app-category.music"
-               microphonePermissionNeeded="1" hardenedRuntime="1" hardenedRuntimeOptions="com.apple.security.cs.allow-jit,com.apple.security.cs.allow-unsigned-executable-memory,com.apple.security.cs.disable-library-validation,com.apple.security.device.audio-input"
+               microphonePermissionNeeded="1" cameraPermissionNeeded="1" cameraPermissionText="osci-motion draws your webcam on the scope. It records only when you press Record."
+               hardenedRuntime="1" hardenedRuntimeOptions="com.apple.security.cs.allow-jit,com.apple.security.cs.allow-unsigned-executable-memory,com.apple.security.cs.disable-library-validation,com.apple.security.device.audio-input,com.apple.security.device.camera"
                iosDevelopmentTeamID="D86A3M3H2L" customPList="&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;&#10;&#10;&lt;!DOCTYPE plist PUBLIC &quot;-//Apple//DTD PLIST 1.0//EN&quot; &quot;http://www.apple.com/DTDs/PropertyList-1.0.dtd&quot;&gt;&#10;&lt;plist&gt;&#10;  &lt;dict&gt;&#10;    &lt;key&gt;NSAudioCaptureUsageDescription&lt;/key&gt;&#10;    &lt;string&gt;osci-motion needs permission to capture audio from other applications for visualization.&lt;/string&gt;&#10;    &lt;key&gt;NSBluetoothAlwaysUsageDescription&lt;/key&gt;&#10;    &lt;string&gt;osci-motion needs Bluetooth access to connect to Bluetooth MIDI devices.&lt;/string&gt;&#10;  &lt;/dict&gt;&#10;&lt;/plist&gt;&#10;"
                externalLibraries="luajit">
       <CONFIGURATIONS>
-        <CONFIGURATION isDebug="1" name="Debug" targetName="osci-motion" customXcodeFlags="OTHER_CODE_SIGN_FLAGS = --timestamp --force --deep,CLANG_X86_VECTOR_INSTRUCTIONS=avx"
+        <CONFIGURATION macOSDeploymentTarget="10.13" isDebug="1" name="Debug" targetName="osci-motion"
+                       customXcodeFlags="OTHER_CODE_SIGN_FLAGS = --timestamp --force --deep,CLANG_X86_VECTOR_INSTRUCTIONS=avx"
                        usePrecompiledHeaderFile="1" precompiledHeaderFile="Source/pch.h"
                        codeSigningIdentity="Developer ID Application: James Ball (D86A3M3H2L)"
                        headerPath="../../../modules/osci_scripting/third_party/LuaJIT/src&#10;../../../Source/thorvg-config&#10;../../../modules/thorvg/inc&#10;../../../modules/thorvg/src&#10;../../../modules/thorvg/src/common&#10;../../../modules/thorvg/src/renderer&#10;../../../modules/thorvg/src/loaders&#10;../../../modules/thorvg/src/loaders/lottie&#10;../../../modules/thorvg/src/loaders/lottie/rapidjson&#10;../../../modules/thorvg/src/loaders/raw&#10;../../../modules/Clipper2/CPP/Clipper2Lib/include"
                        libraryPath="../../../modules/osci_scripting/third_party/LuaJIT/src"/>
-        <CONFIGURATION name="Release" targetName="osci-motion" customXcodeFlags="CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO,OTHER_CODE_SIGN_FLAGS = --timestamp --force --deep,CLANG_X86_VECTOR_INSTRUCTIONS=avx"
+        <CONFIGURATION macOSDeploymentTarget="10.13" name="Release" targetName="osci-motion"
+                       customXcodeFlags="CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO,OTHER_CODE_SIGN_FLAGS = --timestamp --force --deep,CLANG_X86_VECTOR_INSTRUCTIONS=avx"
                        codeSigningIdentity="Developer ID Application: James Ball (D86A3M3H2L)"
                        headerPath="../../../modules/osci_scripting/third_party/LuaJIT/src&#10;../../../Source/thorvg-config&#10;../../../modules/thorvg/inc&#10;../../../modules/thorvg/src&#10;../../../modules/thorvg/src/common&#10;../../../modules/thorvg/src/renderer&#10;../../../modules/thorvg/src/loaders&#10;../../../modules/thorvg/src/loaders/lottie&#10;../../../modules/thorvg/src/loaders/lottie/rapidjson&#10;../../../modules/thorvg/src/loaders/raw&#10;../../../modules/Clipper2/CPP/Clipper2Lib/include"
                        libraryPath="../../../modules/osci_scripting/third_party/LuaJIT/src"/>
-        <CONFIGURATION name="Release (Development)" targetName="osci-motion" customXcodeFlags="OTHER_CODE_SIGN_FLAGS = --timestamp --force --deep,CLANG_X86_VECTOR_INSTRUCTIONS=avx"
+        <CONFIGURATION macOSDeploymentTarget="10.13" name="Release (Development)" targetName="osci-motion"
+                       customXcodeFlags="OTHER_CODE_SIGN_FLAGS = --timestamp --force --deep,CLANG_X86_VECTOR_INSTRUCTIONS=avx"
                        codeSigningIdentity="Developer ID Application: James Ball (D86A3M3H2L)"
                        headerPath="../../../modules/osci_scripting/third_party/LuaJIT/src&#10;../../../Source/thorvg-config&#10;../../../modules/thorvg/inc&#10;../../../modules/thorvg/src&#10;../../../modules/thorvg/src/common&#10;../../../modules/thorvg/src/renderer&#10;../../../modules/thorvg/src/loaders&#10;../../../modules/thorvg/src/loaders/lottie&#10;../../../modules/thorvg/src/loaders/lottie/rapidjson&#10;../../../modules/thorvg/src/loaders/raw&#10;../../../modules/Clipper2/CPP/Clipper2Lib/include"
                        libraryPath="../../../modules/osci_scripting/third_party/LuaJIT/src"/>

@@ -1,4 +1,5 @@
 #include "OfflineAudioToVideoRenderer.h"
+#include "OfflineFrameWriter.h"
 #include "OfflineFrameSchedule.h"
 
 #if OSCI_PREMIUM
@@ -56,6 +57,8 @@ OfflineAudioToVideoRendererComponent::OfflinePreviewRenderer::OfflinePreviewRend
 void OfflineAudioToVideoRendererComponent::OfflinePreviewRenderer::newOpenGLContextCreated()
 {
     VisualiserRenderer::newOpenGLContextCreated();
+    // Frames are drawn to be written, not watched: none waits for the screen.
+    openGLContext.setSwapInterval(0);
     glReadyEvent.signal();
     offlineRenderLog.event("offline preview OpenGL context created");
 }
@@ -363,6 +366,7 @@ OfflineAudioToVideoRendererComponent::Result OfflineAudioToVideoRendererComponen
 
     if (!ffmpegEncoderManager.supportsVideoCodec(codec)) {
         offlineRenderLog.event("render failed: selected video encoder unavailable");
+        result.byFFmpeg = true;
         result.errorMessage = encodingConfiguration.preserveAlpha
             ? "This FFmpeg installation does not include the ProRes 4444 encoder required for transparent video."
             : "This FFmpeg installation does not include an encoder for the selected video codec.";
@@ -393,6 +397,7 @@ OfflineAudioToVideoRendererComponent::Result OfflineAudioToVideoRendererComponen
     if (encodeCmd.isEmpty() || !ffmpegProcess.start(encodeCmd))
     {
         offlineRenderLog.event("render failed: FFmpeg video encoder did not start; command=" + encodeCmd);
+        result.byFFmpeg = true;
         result.errorMessage = "Failed to start FFmpeg video encoder.";
         return result;
     }
@@ -416,6 +421,10 @@ OfflineAudioToVideoRendererComponent::Result OfflineAudioToVideoRendererComponen
     };
 
     juce::int64 framesWritten = 0;
+    OfflineFrameWriter frameWriter(ffmpegProcess, VideoEncodingConstants::frameWriteTimeoutMs);
+    // Where the time goes: drawing (and reading each frame back), and waiting
+    // for FFmpeg to have room for it.
+    double drawingMs = 0, waitingForFFmpegMs = 0;
     double lastHeartbeatMs = renderStartedMs;
     constexpr int heartbeatProgressStepPercent = 25;
     constexpr double heartbeatIntervalMs = 60000.0;
@@ -485,6 +494,7 @@ OfflineAudioToVideoRendererComponent::Result OfflineAudioToVideoRendererComponen
         const int capturedBeforeRender = capturedFrameCount.load();
         preview.runTask(renderBuffer);
         const double frameRenderMs = juce::Time::getMillisecondCounterHiRes() - frameStartedMs;
+        drawingMs += frameRenderMs;
         const int capturedAfterRender = capturedFrameCount.load();
 
         if (frameRenderMs >= 2500.0)
@@ -527,7 +537,10 @@ OfflineAudioToVideoRendererComponent::Result OfflineAudioToVideoRendererComponen
 
         {
             const juce::ScopedLock lock(frameLock);
-            if (framePixels.empty())
+            // What isn't drawn is the last frame again.
+            const bool drawnAgain = capturedAfterRender == capturedBeforeRender && capturedAfterRender > 0;
+            if (drawnAgain) { framePixels.clear(); }
+            if (framePixels.empty() && !drawnAgain)
             {
                 offlineRenderLog.event(
                     "render failed: captured frame was empty at frame " + juce::String(frameIndex + 1)
@@ -537,7 +550,7 @@ OfflineAudioToVideoRendererComponent::Result OfflineAudioToVideoRendererComponen
                 break;
             }
 
-            if (framePixels.size() != expectedBytes)
+            if (framePixels.size() != expectedBytes && !drawnAgain)
             {
                 offlineRenderLog.event(
                     "render failed: captured frame size mismatch at frame " + juce::String(frameIndex + 1)
@@ -555,17 +568,19 @@ OfflineAudioToVideoRendererComponent::Result OfflineAudioToVideoRendererComponen
                 break;
             }
 
-            if (ffmpegProcess.write(framePixels.data(), expectedBytes, VideoEncodingConstants::frameWriteTimeoutMs) == 0)
+            const double givingStartedMs = juce::Time::getMillisecondCounterHiRes();
+            const auto taken = frameWriter.give(framePixels);
+            waitingForFFmpegMs += juce::Time::getMillisecondCounterHiRes() - givingStartedMs;
+            if (!taken)
             {
                 offlineRenderLog.event(
-                    "render failed: FFmpeg frame write failed at frame " + juce::String(frameIndex + 1)
+                    "render failed: FFmpeg stopped taking frames by frame " + juce::String(frameIndex + 1)
                     + ", bytes=" + juce::String((juce::int64) expectedBytes)
                     + ", renderMs=" + juce::String(frameRenderMs, 0));
+                result.byFFmpeg = true;
                 result.errorMessage = "An error occurred while writing video frames to FFmpeg.";
                 break;
             }
-
-            framesWritten++;
         }
 
         if (result.cancelled)
@@ -582,7 +597,16 @@ OfflineAudioToVideoRendererComponent::Result OfflineAudioToVideoRendererComponen
         }
     }
 
-    if (!ffmpegProcess.close(shouldCancel() ? 0 : 5000) && !shouldCancel() && result.errorMessage.isEmpty()) {
+    const auto [writtenFrames, allTaken] = frameWriter.finish(!result.cancelled && result.errorMessage.isEmpty());
+    framesWritten = writtenFrames;
+    if (!allTaken && !shouldCancel() && result.errorMessage.isEmpty()) {
+        result.byFFmpeg = true;
+        result.errorMessage = "An error occurred while writing video frames to FFmpeg.";
+    }
+    // FFmpeg still drains its encoder and writes the file's index after the pipe
+    // closes; slow presets can take minutes, so wait for it unless cancelled.
+    if (!ffmpegProcess.close(-1, shouldCancel) && !shouldCancel() && result.errorMessage.isEmpty()) {
+        result.byFFmpeg = true;
         result.errorMessage = "FFmpeg could not finish writing the video file.";
     }
     result.cancelled = result.cancelled || shouldCancel();
@@ -590,6 +614,9 @@ OfflineAudioToVideoRendererComponent::Result OfflineAudioToVideoRendererComponen
         "render loop finished: framesWritten=" + juce::String(framesWritten)
         + " of " + juce::String(totalFrames)
         + ", capturedFrames=" + juce::String(capturedFrameCount.load())
+        + ", drawing=" + durationSummary(drawingMs / 1000.0)
+        + ", waitingForFFmpeg=" + durationSummary(waitingForFFmpegMs / 1000.0)
+        + ", ffmpegTaking=" + durationSummary(frameWriter.milliseconds() / 1000.0)
         + ", elapsed=" + durationSummary((juce::Time::getMillisecondCounterHiRes() - renderStartedMs) / 1000.0)
         + ", cancelled=" + yesNo(result.cancelled)
         + ", error=" + yesNo(result.errorMessage.isNotEmpty()));
@@ -611,6 +638,7 @@ OfflineAudioToVideoRendererComponent::Result OfflineAudioToVideoRendererComponen
     if (!tempVideoFile.existsAsFile())
     {
         offlineRenderLog.event("render failed: FFmpeg did not produce temp video " + tempVideoFile.getFullPathName());
+        result.byFFmpeg = true;
         result.errorMessage = "FFmpeg did not produce a video file.";
         return result;
     }
@@ -635,6 +663,7 @@ OfflineAudioToVideoRendererComponent::Result OfflineAudioToVideoRendererComponen
                 return result;
             }
 
+            result.byFFmpeg = true;
             result.errorMessage = muxError.isNotEmpty() ? muxError : "Failed to mux audio into video.";
             offlineRenderLog.event("mux failed: " + result.errorMessage.substring(0, 500));
             return result;

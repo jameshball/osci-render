@@ -19,7 +19,7 @@ void check(bool condition, const std::string& message) {
 
 // A mesh's outline seen from `eye`, with the normals and topology it has.
 std::vector<Piece> outline(const std::vector<Vec3>& corners, const std::vector<Face>& faces, Vec3 eye, double crease = .7) {
-    return motion::hidden::surface::outline(corners, faces, normalsOf(corners, faces, crease), Topology::of(corners, faces), eye, crease);
+    return motion::hidden::surface::outline(corners, faces, normalsOf(corners, faces, crease), Topology::of(corners, faces, crease), eye);
 }
 
 // A ball as the sphere generator makes one: parallels and meridians.
@@ -73,6 +73,35 @@ int main() {
             open += (at(uneven, unevenFaces[pieces[index].face], pieces[index].to) - start).length() < 1.0e-9 ? 0 : 1;
         }
         check(lines > 0 && open == 0, std::string(kind == Pattern::rings ? "rings" : "noise") + " are whole loops across uneven faces: " + std::to_string(open) + " of " + std::to_string(lines) + " open");
+    }
+
+    // A tube with eight sides keeps both sides of its outline however it is
+    // squashed, though that takes some of its edges across the crease.
+    for (const auto squash : {1.0, .8, .6, .3, 1.6}) {
+        std::vector<Vec3> tube;
+        std::vector<Face> tubeFaces;
+        constexpr std::uint32_t sides = 8, rings = 12;
+        for (std::uint32_t ring = 0; ring <= rings; ++ring) {
+            for (std::uint32_t side = 0; side < sides; ++side) {
+                const auto angle = 2 * 3.14159265358979323846 * (side + .3) / sides;
+                tube.push_back({ring / 6.0 - 1, .2 * std::cos(angle), .2 * std::sin(angle)});
+                if (ring == rings) { continue; }
+                const auto a = ring * sides + side, b = ring * sides + (side + 1) % sides;
+                tubeFaces.push_back({a, b, b + sides});
+                tubeFaces.push_back({a, b + sides, a + sides});
+            }
+        }
+        const auto smoothing = Smoothing::of(tube, tubeFaces);
+        const auto topology = Topology::of(tube, tubeFaces);
+        for (auto& corner : tube) { corner.y *= squash; }
+        for (int turn = 0; turn < 72; ++turn) {
+            const auto angle = 2 * 3.14159265358979323846 * (turn + .37) / 72;
+            double along = 0;
+            for (const auto& piece : motion::hidden::surface::outline(tube, tubeFaces, smoothing.normals(tube, tubeFaces), topology, {0, 50 * std::cos(angle), 50 * std::sin(angle)})) {
+                along += std::abs(at(tube, tubeFaces[piece.face], piece.to).x - at(tube, tubeFaces[piece.face], piece.from).x);
+            }
+            check(std::abs(along - 4) < 1.0e-6, "a tube squashed to " + std::to_string(squash) + " has two sides, from " + std::to_string(turn) + ": " + std::to_string(along));
+        }
     }
 
     // Slices: level lines, end to end round the ball, one loop a level.
@@ -144,6 +173,34 @@ int main() {
         std::sort(slopes.begin(), slopes.end());
         const auto slope = slopes[slopes.size() / 2];
         check(slope > .1 && slope < .45, "climbing round the higher ball as round the lower: " + std::to_string(std::atan(slope) * 180 / 3.14159265358979323846));
+    }
+    // A drum whose base has a little hollow in it, as a rocket's has: as many
+    // lines up it as with none (a step into the hollow is no way round it).
+    {
+        const auto drum = [](double hollow) {
+            std::vector<Vec3> points;
+            std::vector<Face> sides;
+            constexpr std::uint32_t round = 24;
+            // Up the outside from the rim, and in across the base to a disc
+            // that comes down to the rim's height again.
+            const std::array<std::pair<double, double>, 6> profile {{{0, 3}, {1, 3}, {1, 0}, {.6, hollow}, {.4, hollow}, {.2, 0}}};
+            for (const auto& [radius, up] : profile) {
+                for (std::uint32_t step = 0; step < round; ++step) {
+                    const auto angle = 2 * 3.14159265358979323846 * step / round;
+                    points.push_back({radius * std::cos(angle), up, radius * std::sin(angle)});
+                }
+            }
+            for (std::uint32_t ring = 0; ring + 1 < profile.size(); ++ring) {
+                for (std::uint32_t step = 0; step < round; ++step) {
+                    const auto a = ring * round + step, b = ring * round + (step + 1) % round;
+                    sides.push_back({a, b, b + round});
+                    sides.push_back({a, b + round, a + round});
+                }
+            }
+            return pattern(points, sides, Pattern::spiral, 8).size();
+        };
+        const auto flat = drum(0), hollowed = drum(.02);
+        check(flat > 0 && hollowed > 0 && hollowed < flat * 3, "a hollow in its base winds a spiral no tighter: " + std::to_string(flat) + ", " + std::to_string(hollowed));
     }
     // A flat square, lying down or standing up: a spiral across it is one
     // line, winding in from its edges as a record's groove does, not many

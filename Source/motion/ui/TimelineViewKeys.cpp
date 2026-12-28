@@ -217,11 +217,12 @@ void MotionTimelineView::addKeyAt(const Row& lane, int x, juce::ModifierKeys mod
 void MotionTimelineView::showKeyMenu() {
     if (selectedKeys.empty()) { return; }
     juce::PopupMenu menu;
-    const char* names[] = {"Hold", "Linear", "Auto", "Bezier"};
-    for (int index = 0; index < 4; ++index) {
-        juce::PopupMenu::Item item(names[index]);
-        item.itemID = index + 1;
-        item.image = motion::ui::menu_icons::interpolation(static_cast<motion::Interpolation>(index));
+    for (std::size_t index = 0; index < motion::interpolationCount; ++index) {
+        const auto interpolation = static_cast<motion::Interpolation>(index);
+        if (interpolation == motion::Interpolation::hop && !canHop()) { continue; }
+        juce::PopupMenu::Item item(motion::interpolationLabels[index]);
+        item.itemID = static_cast<int>(index) + 1;
+        item.image = motion::ui::menu_icons::interpolation(interpolation);
         menu.addItem(std::move(item));
     }
     menu.addSeparator();
@@ -242,6 +243,8 @@ bool MotionTimelineView::setSelectedInterpolation(motion::Interpolation shape) {
         // Keys on locked tracks keep theirs; the others change.
         std::vector<KeyRef> open;
         std::copy_if(keys.begin(), keys.end(), std::back_inserter(open), [&project](const auto& key) { return !keysLocked(project, std::array {key}); });
-        return changeKeys(project, open, [shape](motion::Curve& curve, const KeyRef& key) { return motion::keyedit::setInterpolation(curve, key.time, shape); });
+        bool any = false;
+        for (const auto& key : open) { any = motion::setKeyInterpolation(project, key.owner, key.property, key.time, shape) || any; }
+        return any;
     });
 }

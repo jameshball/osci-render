@@ -18,6 +18,8 @@
 
 class MotionCompositionView : public juce::Component, public juce::DragAndDropTarget, public juce::TooltipClient, private juce::Timer {
 public:
+    // While something is on its way in, nothing asks for files.
+    void setExpecting(bool coming) { expecting = coming; repaint(); }
     explicit MotionCompositionView(MotionProcessor& processor);
     ~MotionCompositionView() override;
     // The selection the editor shows everywhere: highlighted here, with its gizmo.
@@ -57,6 +59,9 @@ public:
         refreshPartBar();
     }
     void extractPicked();
+    // The drawing whose parts can be picked in a clip as the Scene shows it
+    // now, or null.
+    const motion::PreparedDrawing* partDrawingOf(motion::Id clip) const;
     // Puts the anchor at the middle of the object's geometry, keeping the
     // object in place; a reason when it cannot.
     juce::String centreAnchor(motion::Id id);
@@ -94,7 +99,9 @@ public:
     void resetView() {
         cancelGesture();
         setDrivenCamera(0);
+        const auto before = camera;
         camera = {};
+        glideCameraFrom(before);
         repaint();
     }
 
@@ -128,6 +135,9 @@ public:
     const motion::PreparedComposition* preparedComposition() const { return prepared.get(); }
     std::function<void()> onPrepared;
     void preview(const motion::Project& project);
+    // More of the song may be worked out: shapes made from it that were waiting
+    // for it can stand up.
+    void soundHeard();
 
     void paint(juce::Graphics& g) override;
     // Output cameras as small pyramids, Blender style. The camera on the
@@ -200,6 +210,7 @@ public:
     bool keyPressed(const juce::KeyPress& key) override;
 
 private:
+    osci::SmoothWheel smoothWheel {*this};
     motion::Id selected = 0;
     // Why the scene is empty at the playhead, and where the next visual starts.
     juce::String emptyMessage() const;
@@ -263,6 +274,8 @@ private:
     const std::vector<ScreenPiece>& screenPieces() const;
     mutable std::vector<ScreenPiece> pieceCache;
     mutable std::optional<PiecesKey> pieceKey;
+    // Drawn without a video frame that was still being traced.
+    mutable bool piecesLate = false;
     mutable std::shared_ptr<const motion::LiveSourceFrames> pieceLive;
     std::uint64_t preparedSerial = 0;
     // Lighting worked out since the project or the composition edited last
@@ -281,6 +294,8 @@ private:
     std::unique_ptr<motion::ScenePreview> scenePreview;
     mutable std::shared_ptr<const motion::ScenePreview::Shown> lighting;
     mutable std::optional<std::tuple<std::uint64_t, double, double, double, double, double, double, double, int, int>> lightingAsked;
+    // Whether a clip is part way through turning into another.
+    bool blending(double time) const;
     // Whether what is shown looks any different lit, asking for its lighting if so.
     bool askForLighting(double time) const;
     double clipTime(const motion::PreparedClip& clip, double time) const;
@@ -351,7 +366,7 @@ private:
     MotionProcessor& processor;
     std::unique_ptr<motion::PreparedComposition> prepared;
     // The preview's segments, stroked together; the selection's draw on top.
-    osci::LineBatch lines, highlightedLines, hoveredLines;
+    osci::LineBatch lines, selectionGlow, highlightedLines, hoveredLines;
     std::optional<motion::Id> dropHover;
     bool effectDrag = false;
     motion::ui::PreviewGesture edit {processor.document};
@@ -361,17 +376,28 @@ private:
     std::optional<juce::Point<float>> lastClick;
     bool cycleOnRelease = false;
     motion::editor::Camera camera, cameraAtDown;
+    // Framing glides the view to its new place (170 ms) rather than
+    // jumping, as Blender's smooth view does; any other move of the view
+    // meanwhile takes over from it.
+    // Turning (a view along an axis, the view reset) takes a little longer,
+    // up to 250 ms for a half turn.
+    void glideCameraFrom(const motion::editor::Camera& from);
+    motion::editor::Camera glideFrom, glideTo, glideLast;
+    double glideStart = 0, glideTime = 170;
+    std::optional<juce::VBlankAttachment> cameraGlide;
     struct Pose {
         double x = 0, y = 0, z = 0, pitch = 0, yaw = 0, fov = 0;
         bool operator==(const Pose&) const = default;
         // Equal but for rounding (degrees to radians and back).
-        bool near(const Pose& other) const {
+        bool isCloseTo(const Pose& other) const {
             constexpr double tolerance = 1.0e-9;
             return std::abs(x - other.x) < tolerance && std::abs(y - other.y) < tolerance && std::abs(z - other.z) < tolerance
                 && std::abs(pitch - other.pitch) < tolerance && std::abs(yaw - other.yaw) < tolerance && std::abs(fov - other.fov) < tolerance;
         }
     };
     motion::Id lockedCamera = 0;
+    // A keyed camera's view was moved during this playback (said once).
+    bool toldKeyedWhilePlaying = false;
     bool followingOutput = false;
     double lastPaintMilliseconds = 0;
     std::optional<Pose> lastPose;
@@ -450,4 +476,5 @@ private:
     std::optional<HandleDrag> handleDrag;
     int hoverGeneratorHandle = -1;
     float wheelSteps = 0;
+    bool expecting = false;
 };

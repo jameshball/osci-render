@@ -4,6 +4,7 @@
 #include "../Source/motion/render/BeamRenderer.h"
 #include "../Source/motion/render/HiddenLineBaker.h"
 #include "../Source/motion/render/HiddenLines.h"
+#include "motion/TestProjects.h"
 
 class MotionReflectionTest : public juce::UnitTest {
 public:
@@ -89,8 +90,8 @@ public:
             // floor and the bar where the eye sees the bar in the floor.
             const auto nearby = [&](bool blocked) {
                 auto project = scene(100, false);
-                addClip(project, generatorAsset(5, "box"), 50, {{"position.y", -.6}, {"position.z", -1.5}, {"generator.width", .6}, {"generator.height", .02}, {"generator.depth", .02}, {"green", 0}, {"blue", 0}});
-                if (blocked) { addClip(project, generatorAsset(6, "box"), 60, {{"position.y", -.7}, {"position.z", -1.28}, {"generator.width", .2}, {"generator.height", .2}, {"generator.depth", .2}}); }
+                addClip(project, motion::test::generatorAsset(5, "box"), 50, {{"position.y", -.6}, {"position.z", -1.5}, {"generator.width", .6}, {"generator.height", .02}, {"generator.depth", .02}, {"colour.hue", 0}, {"colour.saturation", 100}});
+                if (blocked) { addClip(project, motion::test::generatorAsset(6, "box"), 60, {{"position.y", -.7}, {"position.z", -1.28}, {"generator.width", .2}, {"generator.height", .2}, {"generator.depth", .2}}); }
                 const motion::PreparedComposition prepared(project);
                 motion::hidden::Workspace workspace;
                 const auto frame = motion::hidden::cull(prepared, 1, workspace);
@@ -111,7 +112,7 @@ public:
             // A small box poking out of the big one's corner: where it comes
             // out is a line neither box draws.
             auto project = scene(100);
-            addClip(project, generatorAsset(8, "box"), 80, {{"position.x", .3}, {"position.y", .1}, {"position.z", .3}, {"generator.width", .3}, {"generator.height", .3}, {"generator.depth", .3}});
+            addClip(project, motion::test::generatorAsset(8, "box"), 80, {{"position.x", .3}, {"position.y", .1}, {"position.z", .3}, {"generator.width", .3}, {"generator.height", .3}, {"generator.depth", .3}});
             const motion::PreparedComposition prepared(project);
             motion::hidden::Workspace workspace;
             const auto frame = motion::hidden::cull(prepared, 1, workspace);
@@ -140,7 +141,7 @@ public:
             // drawing none of its own lines.
             auto project = scene(0);
             project.tracks.change(0).clips[0].properties["reflects"] = motion::Curve(100);
-            addClip(project, generatorAsset(8, "box"), 80, {{"position.x", .3}, {"position.y", .1}, {"position.z", .3}, {"generator.width", .3}, {"generator.height", .3}, {"generator.depth", .3}, {"solid", 100}});
+            addClip(project, motion::test::generatorAsset(8, "box"), 80, {{"position.x", .3}, {"position.y", .1}, {"position.z", .3}, {"generator.width", .3}, {"generator.height", .3}, {"generator.depth", .3}, {"solid", 100}});
             const motion::PreparedComposition prepared(project);
             motion::hidden::Workspace workspace;
             const auto frame = motion::hidden::cull(prepared, 1, workspace);
@@ -155,7 +156,7 @@ public:
         beginTest("A mirror ball shows the scene on its surface, inside its round rim");
         {
             auto project = scene(0);
-            addClip(project, generatorAsset(7, "sphere"), 70, {{"position.x", 1.1}, {"position.y", -.4}, {"generator.radius", .4}, {"reflects", 100}});
+            addClip(project, motion::test::generatorAsset(7, "sphere"), 70, {{"position.x", 1.1}, {"position.y", -.4}, {"generator.radius", .4}, {"reflects", 100}});
             const motion::PreparedComposition prepared(project);
             motion::hidden::Workspace workspace;
             const auto frame = motion::hidden::cull(prepared, 1, workspace);
@@ -171,6 +172,33 @@ public:
             expectEquals(onBall, seen, "every point of it is on the ball");
             const auto* own = frame->drawing(ballClip);
             expect(own != nullptr && own->empty(), "a ball that reflects wholly draws none of its own lines");
+        }
+
+        beginTest("A box's sides are each one mirror, whichever way it is turned");
+        {
+            // Each side is two triangles, their corners rounded to floats: no
+            // turn may leave them in planes of their own, or the line between
+            // them is drawn across the side for a frame.
+            int wrong = 0;
+            for (int turn = 0; turn < 4000; ++turn) {
+                const auto yaw = turn * .0131, pitch = turn * .0047 + .2;
+                std::vector<std::optional<motion::Vec3>> corners;
+                for (int corner = 0; corner < 8; ++corner) {
+                    const motion::Vec3 at {(corner & 1) != 0 ? .5 : -.5, (corner & 2) != 0 ? .5 : -.5, (corner & 4) != 0 ? .5 : -.5};
+                    const motion::Vec3 turned {at.x * std::cos(yaw) + at.z * std::sin(yaw), at.y, at.z * std::cos(yaw) - at.x * std::sin(yaw)};
+                    const auto y = turned.y * std::cos(pitch) - turned.z * std::sin(pitch), z = turned.z * std::cos(pitch) + turned.y * std::sin(pitch);
+                    corners.push_back(motion::Vec3 {static_cast<float>(turned.x + .3), static_cast<float>(y), static_cast<float>(z)});
+                }
+                // All on a ball, a cube's corners would be taken for one: this has a ninth, off it.
+                corners.push_back(motion::Vec3 {3, 0, 0});
+                corners.push_back(motion::Vec3 {3, 1, 0});
+                corners.push_back(motion::Vec3 {4, 0, 0});
+                const std::vector<std::array<std::uint32_t, 3>> faces {{0, 1, 3}, {0, 3, 2}, {4, 6, 7}, {4, 7, 5}, {0, 4, 5}, {0, 5, 1}, {2, 3, 7}, {2, 7, 6}, {0, 2, 6}, {0, 6, 4}, {1, 5, 7}, {1, 7, 3}, {8, 9, 10}};
+                const auto mirror = motion::hidden::Mirror::of(corners, faces);
+                const auto right = mirror.flats.size() == 7 && std::count_if(mirror.flats.begin(), mirror.flats.end(), [](const auto& flat) { return flat.outline.size() == 4; }) == 6;
+                wrong += right ? 0 : 1;
+            }
+            expectEquals(wrong, 0, "turns with a side in two");
         }
 
         beginTest("The beam draws what mirrors show as part of the mirror");
@@ -198,11 +226,11 @@ private:
         motion::Project project;
         project.duration = 3;
         if (withBox) {
-            addClip(project, generatorAsset(1, "box"), 10, {{"position.y", boxHeight}, {"generator.width", boxSize}, {"generator.height", boxSize}, {"generator.depth", boxSize}, {"solid", 100}});
+            addClip(project, motion::test::generatorAsset(1, "box"), 10, {{"position.y", boxHeight}, {"generator.width", boxSize}, {"generator.height", boxSize}, {"generator.depth", boxSize}, {"solid", 100}});
         } else {
-            addClip(project, generatorAsset(1, "box"), 10, {{"position.x", 9}, {"solid", 100}});
+            addClip(project, motion::test::generatorAsset(1, "box"), 10, {{"position.x", 9}, {"solid", 100}});
         }
-        addClip(project, generatorAsset(2, "grid"), 20, {{"rotation.x", -90}, {"position.y", floorHeight}, {"generator.width", 3}, {"generator.height", 3}, {"reflects", reflects}, {"solid", 100}});
+        addClip(project, motion::test::generatorAsset(2, "grid"), 20, {{"rotation.x", -90}, {"position.y", floorHeight}, {"generator.width", 3}, {"generator.height", 3}, {"reflects", reflects}, {"solid", 100}});
         motion::Camera camera;
         camera.id = 40;
         camera.properties["position.y"] = motion::Curve(1.5);
@@ -254,24 +282,15 @@ private:
         return enter <= leave;
     }
 
-    static std::shared_ptr<motion::Asset> generatorAsset(motion::Id id, const char* kind) {
-        auto asset = std::make_shared<motion::Asset>();
-        asset->id = id;
-        asset->name = motion::findGenerator(kind)->name.data();
-        asset->extension = ".generator";
-        asset->data.append(kind, std::strlen(kind));
-        const auto decoded = motion::decodeAsset(*asset);
-        jassert(decoded.wasOk());
-        return asset;
-    }
-
     static void addClip(motion::Project& project, std::shared_ptr<motion::Asset> asset, motion::Id id, std::initializer_list<std::pair<const char*, double>> properties) {
         project.assets.push_back(asset);
         auto clip = motion::Document::makeClip(id, *asset, 0);
         clip.duration = 3;
         // Square to the scene and white, unless asked otherwise.
         for (const auto* name : {"rotation.x", "rotation.y", "rotation.z"}) { clip.properties[name] = motion::Curve(0); }
-        for (const auto* name : {"red", "green", "blue"}) { clip.properties[name] = motion::Curve(1); }
+        clip.properties["colour.hue"] = motion::Curve(0);
+        clip.properties["colour.saturation"] = motion::Curve(0);
+        clip.properties["colour.brightness"] = motion::Curve(100);
         for (const auto& [name, value] : properties) { clip.properties[name] = motion::Curve(value); }
         motion::Track track;
         track.id = id + 1;

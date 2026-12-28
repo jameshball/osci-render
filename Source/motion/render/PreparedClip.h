@@ -3,7 +3,11 @@
 #include "../model/Document.h"
 #include "../model/SpatialMotion.h"
 #include "../model/PreparedSource.h"
+#include "../model/ColourSpace.h"
 #include "../live/LiveSourceFrames.h"
+#include "ClipBlends.h"
+#include "MusicShape.h"
+#include "ParticleSource.h"
 #include "PreparedEffects.h"
 #include "TimeCache.h"
 #include <algorithm>
@@ -35,10 +39,12 @@ struct LineStyle {
     std::array<double, patternCount> patterns {};
     double detail = objectPropertySpecs[fillDetailIndex].defaultValue;
     double noiseTurn = 0;
-    bool plain() const { return edges == 1 && outline == 0 && std::all_of(patterns.begin(), patterns.end(), [](double amount) { return amount == 0; }); }
+    double simplify = 0;
+    bool plain() const { return edges == 1 && outline == 0 && simplify == 0 && std::all_of(patterns.begin(), patterns.end(), [](double amount) { return amount == 0; }); }
     void include(const LineStyle& outer) {
         edges *= outer.edges;
         outline = std::max(outline, outer.outline);
+        simplify = std::max(simplify, outer.simplify);
         for (std::size_t pattern = 0; pattern < patternCount; ++pattern) { patterns[pattern] = std::max(patterns[pattern], outer.patterns[pattern]); }
     }
 };
@@ -152,7 +158,8 @@ struct TransformPose {
             for (std::size_t axis = 0; axis < 3; ++axis) { pose.translation[axis] = static_cast<float>(curves[axis].evaluate(time)); }
         }
         const auto opacity = static_cast<float>(opacityAt(curves, time));
-        for (std::size_t channel = 0; channel < 3; ++channel) { pose.colour[channel] = static_cast<float>(curves[9 + channel].evaluate(time)) * opacity; }
+        const auto rgb = hsbToRgb({curves[colourIndex].evaluate(time), curves[colourIndex + 1].evaluate(time), curves[colourIndex + 2].evaluate(time)});
+        for (std::size_t channel = 0; channel < 3; ++channel) { pose.colour[channel] = static_cast<float>(rgb[channel]) * opacity; }
         return pose;
     }
     // Opacity as a 0..1 gain; a modulated value past either end is clamped.
@@ -179,6 +186,7 @@ struct TransformPose {
         }
         return false;
     }
+    static bool maySimplify(const std::array<Curve, objectPropertySpecs.size()>& curves) { return mayDiffer(curves, simplifyIndex); }
     // How far round its loop the noise is at a time: its phase, and as many
     // turns as its flow has taken it by then.
     static double noiseTurnAt(const std::array<Curve, objectPropertySpecs.size()>& curves, const NoiseFlow& flow, double time) {
@@ -195,6 +203,7 @@ struct TransformPose {
         LineStyle style;
         style.edges = linesAmount(curves, edgesIndex, time);
         style.outline = linesAmount(curves, outlineIndex, time);
+        style.simplify = linesAmount(curves, simplifyIndex, time);
         for (std::size_t pattern = 0; pattern < patternCount; ++pattern) { style.patterns[pattern] = linesAmount(curves, patternsIndex + pattern, time); }
         return style;
     }
@@ -325,6 +334,28 @@ struct PreparedClip : PreparedClipStage {
     bool light = false;
     // One of the copies an effect makes, which draws while the count does.
     bool hasCopies = false;
+    // A copy Delay makes, drawn as the clip was a moment before.
+    bool delayed = false;
+
+    // Where it fades into, or out of, a clip it blends with (or what holds it
+    // does), in main time.
+    std::vector<BlendEdge> fades;
+
+    // Particles' frames, and how much of the beam each wants.
+    std::shared_ptr<const particles::Drawn> particles;
+    // They are set off by the music, which hasn't been listened to yet.
+    bool awaitsSound = false;
+    // It starts as another turns into it, so it isn't drawn until a frame of
+    // that is baked: whole, it would flash.
+    bool blendsIn = false;
+    // The part of its source it keeps to (see sourceTime).
+    std::optional<juce::Range<double>> waits;
+
+    // Which block or ridge of a shape made from the soundtrack it is.
+    std::optional<music::Part> music;
+
+    // Where each letter of the lyrics it draws is, in the source's own space.
+    std::shared_ptr<const std::vector<juce::Rectangle<float>>> letters;
 
     // The composition's own effects, carried here (after its nested
     // placements') when one of them makes copies, so each copy is a clip.
@@ -349,14 +380,66 @@ struct PreparedClip : PreparedClipStage {
     }
     template <typename Visit>
     void eachEffect(Visit&& visit) const { const_cast<PreparedClip*>(this)->eachEffect([&](const PreparedEffect& effect) { visit(effect); }); }
+    // Every effect that shapes it, as eachEffect, with the time its own keys
+    // are in at main time `time`.
+    template <typename Visit>
+    void eachEffectAt(double time, Visit&& visit) const {
+        const auto stage = [&](const PreparedClipStage& layer) {
+            for (const auto& effect : layer.effects) { visit(effect, layer.localTime(time)); }
+            const auto scoped = layer.scopeTime(time);
+            for (const auto& effect : layer.trackEffects) { visit(effect, scoped); }
+            for (const auto& group : layer.groups) {
+                for (const auto& effect : group.effects) { visit(effect, scoped); }
+            }
+            for (const auto& effect : layer.compositionEffects) { visit(effect, scoped); }
+        };
+        stage(*this);
+        for (const auto& ancestor : ancestors) { stage(ancestor); }
+        for (const auto& effect : rootEffects) { visit(effect, time); }
+    }
+    // The main time a copy Delay makes is drawn as at a time; any other
+    // clip's, that time.
+    double drawnAt(double time) const {
+        if (!delayed) { return time; }
+        double lag = 0;
+        eachEffectAt(time, [&](const PreparedEffect& effect, double at) { lag += effect.lagAt(at); });
+        return time - lag;
+    }
+    // How bright a clip is at a time beside its own opacity: less as it fades
+    // into another, or for a copy Delay makes, the later it is.
+    double brightness(double time) const {
+        double brightness = 1;
+        if (!fades.empty()) {
+            const auto at = drawnAt(time);
+            for (const auto& fade : fades) { brightness *= fade.share(at); }
+        }
+        if (!delayed) { return brightness; }
+        eachEffectAt(time, [&](const PreparedEffect& effect, double at) { brightness *= effect.fadeAt(at); });
+        return brightness;
+    }
+    // Its content's time at main time `time`, as it is drawn then.
+    double localTime(double time) const { return PreparedClipStage::localTime(drawnAt(time)); }
+    // Where in its source that is. Blending, a clip shows for longer than it did
+    // by itself: a video then waits on its first frame, or its last, where it
+    // would have come round to the other.
+    double sourceTime(double time) const {
+        const auto local = localTime(time);
+        return waits.has_value() ? std::clamp(local, waits->getStart(), waits->getEnd()) : local;
+    }
+    // When its particles are drawn as they are: none have come before it began,
+    // which it may be before as it blends in.
+    double particlesAt(double time) const { return std::max(0.0, sourceTime(time)); }
     // Whether this copy draws at a time (every effect's copy within the count
     // it makes then).
     bool copyShows(double time) const {
         bool shows = true;
-        eachEffect([&](const PreparedEffect& effect) { shows = shows && effect.shows(time); });
+        eachEffectAt(time, [&](const PreparedEffect& effect, double at) { shows = shows && effect.shows(at); });
         return shows;
     }
-    bool active(double time) const { return time >= start && time < end; }
+    bool active(double time) const {
+        const auto at = drawnAt(time);
+        return at >= start && at < end;
+    }
     // Visits every layer of curves that shapes it, each at its own time: its
     // own first, then its groups', then its nested placements' and theirs.
     // Allocation-free, for the audio thread.
@@ -365,41 +448,50 @@ struct PreparedClip : PreparedClipStage {
         eachStageLayer(time, visit);
         for (const auto& ancestor : ancestors) { ancestor.eachStageLayer(time, visit); }
     }
+    // Its drawing now, where its source has only one near it (see
+    // particles::Drawn); null for any other. Not for the audio thread.
+    std::shared_ptr<const PreparedDrawing> exactDrawing(double time) const {
+        return particles != nullptr && particles->swarm != nullptr ? particles->drawingAt(particlesAt(time)) : nullptr;
+    }
     // Whether the beam draws it at all: opacity dims a clip through its
     // colour, and only a fully transparent one gives up its beam time.
     bool visible(double time) const {
-        bool shown = !hasCopies || copyShows(time);
-        eachLayer(time, [&](const auto& layer, double at) { shown = shown && TransformPose::opacityAt(layer, at) > 0 && TransformPose::beamAt(layer, at) > 0; });
+        bool shown = (!hasCopies || copyShows(time)) && brightness(time) > 0 && (!music.has_value() || music->at(drawnAt(time)).shown);
+        eachLayer(drawnAt(time), [&](const auto& layer, double at) { shown = shown && TransformPose::opacityAt(layer, at) > 0 && TransformPose::beamAt(layer, at) > 0; });
         return shown;
     }
     // The scale on its share of the beam's time: its own Beam times its
     // groups' and its nested placements'.
     double beam(double time) const {
         double value = 1;
-        eachLayer(time, [&](const auto& layer, double at) { value *= TransformPose::beamAt(layer, at); });
+        eachLayer(drawnAt(time), [&](const auto& layer, double at) { value *= TransformPose::beamAt(layer, at); });
+        if (particles != nullptr) { value *= particles->shareAt(particlesAt(time)); }
         return std::isfinite(value) ? value : 0.0;
     }
     // How opaque it is: its own Opacity times its groups' and its nested
     // placements'. It dims its colour; on a display with no brightness
     // input (XY only), its share of the beam's time instead.
     double opacity(double time) const {
-        double value = 1;
-        eachLayer(time, [&](const auto& layer, double at) { value *= TransformPose::opacityAt(layer, at); });
+        double value = brightness(time);
+        eachLayer(drawnAt(time), [&](const auto& layer, double at) { value *= TransformPose::opacityAt(layer, at); });
         return std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 1.0;
     }
     // How far lights light it: its own Lit by lights times its groups' and
     // its nested placements'.
     double lit(double time) const {
         double value = 1;
-        eachLayer(time, [&](const auto& layer, double at) { value *= TransformPose::litAt(layer, at); });
+        eachLayer(drawnAt(time), [&](const auto& layer, double at) { value *= TransformPose::litAt(layer, at); });
         return std::isfinite(value) ? value : 1.0;
     }
     // How its surfaces draw themselves, with its groups' and nested
     // placements' (see LineStyle). The detail is always its own; the noise's
     // turn is found only while it draws noise.
     LineStyle lines(double time) const {
+        time = drawnAt(time);
         LineStyle style;
-        style.detail = TransformPose::detailAt(curves, localTime(time));
+        style.detail = TransformPose::detailAt(curves, PreparedClipStage::localTime(time));
+        // Lines as far apart up every block, so a taller one has more floors.
+        if (music.has_value()) { style.detail = std::round(style.detail * music->at(time).tall); }
         eachLayer(time, [&](const auto& layer, double at) { style.include(TransformPose::linesAt(layer, at)); });
         if (style.patterns[LineStyle::noisePattern] > 0) {
             addNoiseTurns(time, style.noiseTurn);
@@ -412,11 +504,16 @@ struct PreparedClip : PreparedClipStage {
         eachLayer(0, [&](const auto& layer, double) { may = may || TransformPose::mayRestyle(layer); });
         return may;
     }
+    bool maySimplify() const {
+        bool may = false;
+        eachLayer(0, [&](const auto& layer, double) { may = may || TransformPose::maySimplify(layer); });
+        return may;
+    }
     // How brightly its surfaces reflect: its own Mirror, or its groups' or
     // nested placements', whichever is most.
     double reflects(double time) const {
         double value = 0;
-        eachLayer(time, [&](const auto& layer, double at) { value = std::max(value, TransformPose::reflectsAt(layer, at)); });
+        eachLayer(drawnAt(time), [&](const auto& layer, double at) { value = std::max(value, TransformPose::reflectsAt(layer, at)); });
         return value;
     }
     bool mayReflect() const {
@@ -429,7 +526,7 @@ struct PreparedClip : PreparedClipStage {
     // makes it one.
     double solid(double time) const {
         double value = 1;
-        eachLayer(time, [&](const auto& layer, double at) { value *= TransformPose::solidAt(layer, at); });
+        eachLayer(drawnAt(time), [&](const auto& layer, double at) { value *= TransformPose::solidAt(layer, at); });
         return value;
     }
     bool mayBeSolid() const {
@@ -444,12 +541,18 @@ struct PreparedClip : PreparedClipStage {
     osci::Point sample(double time, double phase, double phaseSpan = 0, double timeSpan = 0, const LiveSourceFrames* liveFrames = nullptr) const {
         const auto* resolved = resolveSource(liveFrames);
         if (resolved == nullptr) { return {0, 0, 0, 0, 0, 0}; }
-        return processPoint(resolved->sample(localTime(time), phase, phaseSpan, std::abs(clock.rate) * timeSpan), time);
+        return processPoint(resolved->sample(sourceTime(time), phase, phaseSpan, std::abs(clock.rate) * timeSpan), time);
     }
+    // A point of its content as it is drawn at main time `time`.
     osci::Point processPoint(osci::Point point, double time) const {
-        point = processStage(point, time);
-        for (const auto& ancestor : ancestors) { point = ancestor.processStage(point, time); }
-        return applyEffects(rootEffects, point, time);
+        const auto at = drawnAt(time);
+        if (music.has_value()) { point = music->put(point, at); }
+        point = processStage(point, at);
+        for (const auto& ancestor : ancestors) { point = ancestor.processStage(point, at); }
+        point = applyEffects(rootEffects, point, at);
+        if (!delayed && fades.empty()) { return point; }
+        const auto gain = static_cast<float>(brightness(time));
+        return point.withColour(point.r * gain, point.g * gain, point.b * gain);
     }
 };
 }

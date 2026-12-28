@@ -48,6 +48,8 @@ try:
         source.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M10 10 L90 10 L50 90 Z"/></svg>')
         step("import selection source", "drop-files", "--file", source, "--class", "MotionEditor", "--exact")
         command("wait-for-locator", "--name", source.name, "--class", "juce::Label", "--exact")
+        # A new clip runs to the composition's end; 5 s, so the copies land where the clicks expect.
+        session.set_clip_duration("5s")
     step("select first clip", "click", "--class", "MotionTimelineView", "--position", "244,68")
     step("duplicate at five seconds", "press", "command + d", "--class", "MotionTimelineView")
     step("duplicate at ten seconds", "press", "command + d", "--class", "MotionTimelineView")

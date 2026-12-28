@@ -38,6 +38,7 @@ public:
         : actions(std::move(toTake)), versionText(version), grid(*this) {
         setName("Start screen");
         setWantsKeyboardFocus(false);
+        railLens.repaintOnlyItsArea();
         grid.recents = std::move(recentCards);
         grid.examples = std::move(exampleCards);
         rows.add(new RailRow("New project", icons::Icon::newProject, "Cmd+N", true));
@@ -46,7 +47,16 @@ public:
         rows.getLast()->onClick = [this] { finish(actions.openProject); };
         rows.add(new RailRow("Keyboard shortcuts", icons::Icon::keyboard, "Cmd+/"));
         rows.getLast()->onClick = [this] { finish(actions.showShortcuts); };
-        for (auto* row : rows) { addAndMakeVisible(row); }
+        for (auto* row : rows) {
+            addAndMakeVisible(row);
+            row->onPointer = [this, row](bool over) {
+                if (over) {
+                    railLens.aim(row->getBounds().toFloat());
+                } else {
+                    railLens.leave(railRows());
+                }
+            };
+        }
         startup.setToggleState(atStartup, juce::dontSendNotification);
         startup.onClick = [this] {
             if (actions.showAtStartup != nullptr) { actions.showAtStartup(startup.getToggleState()); }
@@ -83,7 +93,7 @@ public:
         viewport.setViewedComponent(&grid, false);
         motion::style::fadeScrolling(viewport, osci::OverlayComponent::panelColour());
         addAndMakeVisible(viewport);
-        addAndMakeVisible(mark);
+        addAndMakeVisible(logo);
         setSize(width, height);
     }
     ~StartScreen() override {
@@ -124,27 +134,25 @@ public:
 
     void paint(juce::Graphics& g) override {
         const auto header = getLocalBounds().removeFromTop(headerHeight);
-        auto text = header.withTrimmedLeft(mark.getRight() + 10);
-        g.setColour(osci::Colours::text());
-        g.setFont(style::display());
-        const auto nameWidth = juce::roundToInt(juce::TextLayout::getStringWidth(style::display(), "osci-motion")) + 2;
-        g.drawText("osci-motion", text.removeFromLeft(nameWidth), juce::Justification::centredLeft, false);
         g.setFont(style::caption());
         g.setColour(osci::Colours::textMuted().withAlpha(.7f));
-        g.drawText(versionText, text.withTrimmedLeft(8).withTrimmedTop(4), juce::Justification::centredLeft, false);
+        g.drawText(versionText, header.withTrimmedLeft(logo.getRight() + 10).withTrimmedTop(4), juce::Justification::centredLeft, false);
         // The rail and the grid, set apart by a rule.
         g.setColour(style::hairline());
         g.fillRect(railWidth + railGap / 2, header.getBottom() + headerGap, 1, getHeight() - header.getBottom() - headerGap);
         g.fillRect(0, startup.getY() - 12, railWidth, 1);
     }
-    // The search field's glass, over its fill.
+    // The search field's glass, over its fill; the ring under the pointer
+    // over the ways to begin, as over the Scene's tools.
     void paintOverChildren(juce::Graphics& g) override {
+        if (railLens.alpha() > 0.0f) { style::paintLens(g, railLens.bounds(), railLens.alpha()); }
         icons::draw(g, icons::Icon::search, search.getBounds().toFloat().removeFromLeft(28).translated(2, 0), osci::Colours::textMuted().withAlpha(.8f), style::iconMedium);
     }
     void resized() override {
         auto area = getLocalBounds();
         auto header = area.removeFromTop(headerHeight);
-        mark.setBounds(header.removeFromLeft(34).withSizeKeepingCentre(34, 30));
+        const auto logoWidth = juce::roundToInt(logoHeight * logo.aspect());
+        logo.setBounds(header.removeFromLeft(logoWidth).withSizeKeepingCentre(logoWidth, logoHeight));
         // Clear of the overlay's close button.
         header.removeFromRight(40);
         search.setBounds(header.removeFromRight(232).withSizeKeepingCentre(232, 28));
@@ -163,12 +171,18 @@ public:
             row->setBounds(rail.removeFromTop(row->detail.isNotEmpty() ? 46 : 36));
             rail.removeFromTop(2);
         }
-        viewport.setBounds(area);
-        grid.layOut(area.getWidth() - scrollGutter);
+        // The grid reaches into the gap by the rule, so a card's ring isn't cut.
+        viewport.setBounds(area.withTrimmedLeft(-Grid::ringPad));
+        grid.layOut(area.getWidth() - scrollGutter + Grid::ringPad);
     }
 
 private:
-    static constexpr int headerHeight = 32, headerGap = 22, railWidth = 196, railGap = 25, scrollGutter = 10;
+    static constexpr int headerHeight = 32, headerGap = 22, railWidth = 196, railGap = 25, scrollGutter = 10, logoHeight = 36;
+    juce::Rectangle<int> railRows() const {
+        juce::Rectangle<int> all;
+        for (auto* row : rows) { all = all.isEmpty() ? row->getBounds() : all.getUnion(row->getBounds()); }
+        return all;
+    }
 
     // Runs `action` once the screen has gone: one closing animation, and
     // what comes next (a sheet asking to keep changes) not under it.
@@ -258,7 +272,16 @@ private:
             setMouseCursor(juce::MouseCursor::PointingHandCursor);
         }
         juce::String detail;
-        void buttonStateChanged() override { fade.follow(*this); }
+        // The pointer reached the row or left it: the screen's ring follows.
+        std::function<void(bool)> onPointer;
+        void buttonStateChanged() override {
+            fade.follow(*this);
+            const auto over = isOver();
+            if (over != pointerOver) {
+                pointerOver = over;
+                if (onPointer != nullptr) { onPointer(over); }
+            }
+        }
         void paintButton(juce::Graphics& g, bool, bool down) override {
             auto area = getLocalBounds().toFloat();
             const auto hover = fade.value();
@@ -266,8 +289,8 @@ private:
                 g.setColour(style::accentFill().withMultipliedAlpha(1.0f + hover));
                 g.fillRoundedRectangle(area, style::radiusControl);
             }
-            if (hover > 0 || down) {
-                g.setColour((down ? style::pressFill() : style::hoverFill()).withMultipliedAlpha(down ? 1.0f : hover));
+            if (down) {
+                g.setColour(style::pressFill());
                 g.fillRoundedRectangle(area, style::radiusControl);
             }
             auto content = area.reduced(12, 0);
@@ -293,64 +316,76 @@ private:
     private:
         icons::Icon icon;
         juce::String shortcut;
-        bool lead = false;
+        bool lead = false, pointerOver = false;
         style::Fade fade {*this};
     };
 
-    // osci-motion's mark beside its name: the torus of its icon, drawn by
-    // the beam, with its glow.
-    class Mark final : public juce::Component {
+    // osci-motion's logo, its mark and its name, drawn from the brand's
+    // picture: made once at the size it shows at, halving as it goes so its
+    // lines stay smooth.
+    class Logo final : public juce::Component {
     public:
-        Mark() {
+        Logo() {
             setInterceptsMouseClicks(false, false);
-            const auto svg = juce::String::createStringFromData(BinaryData::motion_mark_svg, BinaryData::motion_mark_svgSize);
-            const auto xml = juce::parseXML(svg);
-            if (xml != nullptr) {
-                for (auto* path : xml->getChildWithTagNameIterator("path")) {
-                    figure = juce::Drawable::parseSVGPath(path->getStringAttribute("d"));
-                    break;
-                }
-            }
-        }
-        void paint(juce::Graphics& g) override {
-            if (figure.isEmpty()) {
+            setTitle("osci-motion");
+            const auto image = juce::ImageCache::getFromMemory(BinaryData::motion_logo_png, BinaryData::motion_logo_pngSize);
+            if (!image.isValid()) {
                 return;
             }
-            const auto area = getLocalBounds().toFloat().reduced(1);
-            const auto placed = figure.getTransformToScaleToFit(area, true);
-            auto path = figure;
-            path.applyTransform(placed);
-            // As the icon draws it: a ribbon, bright edges either side of a
-            // solid green body, over a faint haze.
-            const auto green = style::brand();
-            const auto width = std::max(1.6f, area.getWidth() * 34.0f / 1024.0f * 1.3f);
-            const auto stroke = [&](float thickness, juce::Colour colour) {
-                g.setColour(colour);
-                g.strokePath(path, juce::PathStrokeType(thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            };
-            stroke(width * 2.4f, green.withAlpha(.12f));
-            stroke(width, juce::Colour(0xffaaf58c));
-            stroke(width * .74f, green);
+            // Without the empty margin at its right.
+            const juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
+            auto right = image.getWidth();
+            while (right > 1) {
+                bool empty = true;
+                for (int y = 0; y < image.getHeight() && empty; ++y) { empty = pixels.getPixelColour(right - 1, y).getAlpha() == 0; }
+                if (!empty) {
+                    break;
+                }
+                --right;
+            }
+            source = image.getClippedImage(image.getBounds().withWidth(right));
+        }
+        float aspect() const { return source.isValid() ? static_cast<float>(source.getWidth()) / static_cast<float>(source.getHeight()) : 5.0f; }
+        void paint(juce::Graphics& g) override {
+            if (!source.isValid()) {
+                return;
+            }
+            const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+            const auto width = juce::roundToInt(static_cast<float>(getWidth()) * scale), height = juce::roundToInt(static_cast<float>(getHeight()) * scale);
+            if (width <= 0 || height <= 0) {
+                return;
+            }
+            if (shown.getWidth() != width || shown.getHeight() != height) {
+                auto image = source;
+                while (image.getWidth() / 2 >= width) { image = image.rescaled(image.getWidth() / 2, image.getHeight() / 2, juce::Graphics::highResamplingQuality); }
+                shown = image.rescaled(width, height, juce::Graphics::highResamplingQuality);
+            }
+            g.drawImage(shown, getLocalBounds().toFloat());
         }
     private:
-        juce::Path figure;
+        juce::Image source, shown;
     };
 
     // The cards: projects opened lately, then the examples, each a picture
     // with its name and a line about it.
     class Grid final : public juce::Component, private juce::Timer {
     public:
+        // How far a card's ring stands out from it, all round.
+        static constexpr int ringPad = 7;
         explicit Grid(StartScreen& screen) : owner(screen) {
             setWantsKeyboardFocus(true);
             setMouseClickGrabsKeyboardFocus(false);
             setName("Projects");
             setTitle("Projects");
+            pointerRing.onFrame = [this] { ringFrame(pointerRing, pointerPainted); };
+            chosenRing.onFrame = [this] { ringFrame(chosenRing, chosenPainted); };
         }
         std::vector<StartCard> recents, examples;
 
         void setFilter(const juce::String& text) {
             query = text.trim();
             selected = -1;
+            hovered = -1;
             layOut(getWidth());
             if (auto* viewport = findParentComponentOfClass<juce::Viewport>()) { viewport->setViewPosition(0, 0); }
         }
@@ -365,10 +400,12 @@ private:
                 });
             }
         }
-        void layOut(int width) {
+        void layOut(int fullWidth) {
             placed.clear();
             headings.clear();
             emptyRecents = {};
+            // Everything sits ringPad in from either side, the room a card's ring takes.
+            const auto width = fullWidth - 2 * ringPad;
             const auto cardWidth = (width - gutter * (columns - 1)) / columns;
             const auto pictureHeight = cardWidth * 3 / 4;
             const auto cardHeight = pictureHeight + textHeight;
@@ -384,24 +421,25 @@ private:
                 if (shown.empty() && (query.isNotEmpty() || &cards != &recents)) {
                     return;
                 }
-                headings.push_back({title, juce::Rectangle<int>(0, y, width, headingHeight)});
+                headings.push_back({title, juce::Rectangle<int>(ringPad, y, width, headingHeight)});
                 y += headingHeight;
                 if (shown.empty()) {
-                    emptyRecents = juce::Rectangle<int>(0, y, width, 84);
+                    emptyRecents = juce::Rectangle<int>(ringPad, y, width, 84);
                     y += 84 + sectionGap;
                     return;
                 }
                 for (std::size_t index = 0; index < shown.size(); ++index) {
                     const auto column = static_cast<int>(index) % columns, row = static_cast<int>(index) / columns;
-                    placed.push_back({shown[index], juce::Rectangle<int>(column * (cardWidth + gutter), y + row * (cardHeight + rowGap), cardWidth, cardHeight), pictureHeight});
+                    placed.push_back({shown[index], juce::Rectangle<int>(ringPad + column * (cardWidth + gutter), y + row * (cardHeight + rowGap), cardWidth, cardHeight), pictureHeight});
                 }
                 const auto rowCount = (static_cast<int>(shown.size()) + columns - 1) / columns;
                 y += rowCount * cardHeight + (rowCount - 1) * rowGap + sectionGap;
             };
             section("Recent", recents);
             section("Examples", examples);
-            hover.assign(placed.size(), 0.0f);
-            setSize(width, std::max(y, 120));
+            pointerRing.snap(hovered >= 0 && hovered < static_cast<int>(placed.size()) ? std::optional(ringOf(hovered)) : std::nullopt);
+            chosenRing.snap(selected >= 0 && selected < static_cast<int>(placed.size()) ? std::optional(ringOf(selected)) : std::nullopt);
+            setSize(fullWidth, std::max(y, 120));
             repaint();
         }
         void moveSelection(int across, int down) {
@@ -433,6 +471,8 @@ private:
                 }
                 if (best >= 0) { selected = best; }
             }
+            // A key moves the choice at once; only the pointer's ring glides.
+            chosenRing.snap(ringOf(selected));
             const auto bounds = placed[static_cast<std::size_t>(selected)].bounds;
             if (auto* viewport = findParentComponentOfClass<juce::Viewport>()) {
                 const auto view = viewport->getViewArea();
@@ -452,7 +492,10 @@ private:
         }
 
         void mouseMove(const juce::MouseEvent& event) override { setHovered(cardAt(event.getPosition())); }
-        void mouseExit(const juce::MouseEvent&) override { setHovered(-1); }
+        void mouseExit(const juce::MouseEvent&) override {
+            hovered = -1;
+            pointerRing.aim(std::nullopt);
+        }
         void mouseDown(const juce::MouseEvent& event) override {
             const auto index = cardAt(event.getPosition());
             pressed = index;
@@ -523,6 +566,15 @@ private:
                 g.setColour(osci::Colours::textMuted());
                 g.drawText("No project matches \"" + query + "\".", getLocalBounds().removeFromTop(80), juce::Justification::centred, true);
             }
+            // The pointer's ring, then the chosen card's: each one thing that
+            // glides from card to card, behind the cards.
+            if (pointerRing.alpha() > 0.0f) { style::paintLens(g, pointerRing.bounds(), pointerRing.alpha(), ringRadius); }
+            if (chosenRing.alpha() > 0.0f) {
+                g.setColour(style::accentFill().withMultipliedAlpha(chosenRing.alpha()));
+                g.fillRoundedRectangle(chosenRing.bounds(), ringRadius);
+                g.setColour(style::accent().withMultipliedAlpha(.8f * chosenRing.alpha()));
+                g.drawRoundedRectangle(chosenRing.bounds().reduced(.5f), ringRadius, 1.0f);
+            }
             for (std::size_t index = 0; index < placed.size(); ++index) {
                 // Cards rise into place one after another as the screen opens.
                 const auto delay = static_cast<double>(std::min<std::size_t>(index, 9)) * 32.0;
@@ -531,13 +583,14 @@ private:
                 if (appear <= 0) {
                     continue;
                 }
-                paintCard(g, placed[index], hover[index], static_cast<int>(index) == selected, appear);
+                paintCard(g, placed[index], coverage(static_cast<int>(index)), appear);
             }
         }
 
     private:
         static constexpr std::size_t maxRecents = 6;
         static constexpr int columns = 3, gutter = 18, rowGap = 18, textHeight = 58, headingHeight = 30, sectionGap = 18;
+        static constexpr float ringRadius = style::radiusPanel + 3.0f;
         struct Placed {
             const StartCard* card;
             juce::Rectangle<int> bounds;
@@ -550,12 +603,30 @@ private:
             }
             return -1;
         }
+        // A card and the margin its ring takes; its text ends at its foot.
+        juce::Rectangle<float> ringOf(int index) const {
+            return placed[static_cast<std::size_t>(index)].bounds.toFloat().expanded(static_cast<float>(ringPad)).withTrimmedBottom(2.0f);
+        }
+        // How much of a card the pointer's ring covers now, 0 to 1, so the
+        // card brightens with the ring rather than with the pointer.
+        float coverage(int index) const {
+            if (pointerRing.alpha() <= 0.0f) { return 0.0f; }
+            const auto ring = ringOf(index);
+            const auto overlap = ring.getIntersection(pointerRing.bounds());
+            return pointerRing.alpha() * (overlap.getWidth() * overlap.getHeight()) / (ring.getWidth() * ring.getHeight());
+        }
+        // Between cards the ring waits over the gap, and glides on to the
+        // next one; leaving the grid, it fades where it is.
         void setHovered(int index) {
             if (index == hovered) {
                 return;
             }
             hovered = index;
-            startTimerHz(60);
+            if (index >= 0) {
+                pointerRing.aim(ringOf(index));
+            } else {
+                pointerRing.leave(getLocalBounds());
+            }
             setMouseCursor(index >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         }
         void forget(const juce::File& file) {
@@ -595,20 +666,12 @@ private:
             g.setColour(style::key().withAlpha(.2f));
             g.strokePath(trace, juce::PathStrokeType(1.1f));
         }
-        void paintCard(juce::Graphics& g, const Placed& place, float lit, bool chosen, float appear) {
+        void paintCard(juce::Graphics& g, const Placed& place, float lit, float appear) {
             const auto& card = *place.card;
             constexpr float corner = style::radiusPanel;
-            auto area = place.bounds.toFloat().translated(0, (1.0f - appear) * 12.0f - 2.0f * lit);
+            auto area = place.bounds.toFloat().translated(0, (1.0f - appear) * 12.0f);
             const auto picture = area.removeFromTop(static_cast<float>(place.pictureHeight));
             if (appear < 1.0f) { g.beginTransparencyLayer(appear); }
-            // A soft shadow under a lifted card.
-            if (lit > 0) {
-                for (int layer = 0; layer < 4; ++layer) {
-                    const auto spread = 2.0f + 3.0f * static_cast<float>(layer);
-                    g.setColour(juce::Colours::black.withAlpha(.10f * lit));
-                    g.fillRoundedRectangle(picture.translated(0, 4.0f + static_cast<float>(layer) * 2.0f).expanded(spread * .5f), corner + spread * .5f);
-                }
-            }
             {
                 juce::Graphics::ScopedSaveState saved(g);
                 juce::Path clip;
@@ -617,11 +680,9 @@ private:
                 g.setColour(juce::Colour(0xff030504));
                 g.fillRect(picture);
                 if (card.picture.isValid()) {
-                    // Drawn a little larger as the pointer reaches it.
-                    const auto grown = picture.withSizeKeepingCentre(picture.getWidth() * (1.0f + .035f * lit), picture.getHeight() * (1.0f + .035f * lit));
-                    g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+                    // Brighter as the ring reaches it.
                     g.setOpacity(.84f + .16f * lit);
-                    g.drawImage(card.picture, grown, juce::RectanglePlacement::fillDestination);
+                    g.drawImage(scaledPicture(card, picture, g.getInternalContext().getPhysicalPixelScaleFactor()), picture);
                     g.setOpacity(1.0f);
                 } else {
                     paintPlaceholder(g, picture, card.name);
@@ -640,13 +701,8 @@ private:
                     g.drawText("Open now", badge.withTrimmedLeft(16), juce::Justification::centredLeft, false);
                 }
             }
-            if (chosen) {
-                g.setColour(style::accent());
-                g.drawRoundedRectangle(picture.expanded(3.0f), corner + 3.0f, 2.0f);
-            } else {
-                g.setColour(juce::Colours::white.withAlpha(.09f + .16f * lit));
-                g.drawRoundedRectangle(picture.reduced(.5f), corner, 1.0f);
-            }
+            g.setColour(juce::Colours::white.withAlpha(.09f + .1f * lit));
+            g.drawRoundedRectangle(picture.reduced(.5f), corner, 1.0f);
             auto text = area.withTrimmedTop(10).withTrimmedLeft(2);
             auto nameLine = text.removeFromTop(17);
             if (card.when.isNotEmpty()) {
@@ -670,42 +726,59 @@ private:
         std::vector<Placed> placed;
         std::vector<std::pair<juce::String, juce::Rectangle<int>>> headings;
         juce::Rectangle<int> emptyRecents;
-        std::vector<float> hover;
         int hovered = -1, pressed = -1, selected = -1;
-        double appearedAt = 0, lastFrame = 0;
-        // Hover eases in and out; the cards rise in once. Runs only while
-        // something moves.
+        double appearedAt = 0;
+        osci::Glide pointerRing {*this}, chosenRing {*this};
+        juce::Rectangle<int> pointerPainted, chosenPainted;
+        // Each card's picture, cut to fill its card and scaled to its pixels
+        // once, not resampled from the whole picture on every frame.
+        struct Scaled { juce::Image source, image; };
+        std::map<const StartCard*, Scaled> scaledPictures;
+        const juce::Image& scaledPicture(const StartCard& card, juce::Rectangle<float> area, float scale) {
+            const auto width = std::max(1, juce::roundToInt(area.getWidth() * scale)), height = std::max(1, juce::roundToInt(area.getHeight() * scale));
+            auto& cached = scaledPictures[&card];
+            if (cached.source == card.picture && cached.image.getWidth() == width && cached.image.getHeight() == height) { return cached.image; }
+            // The middle of the picture, as filling the card shows it.
+            const auto source = card.picture.getBounds().toFloat();
+            const auto fit = std::max(area.getWidth() / source.getWidth(), area.getHeight() / source.getHeight());
+            const auto shown = juce::Rectangle<float>(area.getWidth() / fit, area.getHeight() / fit).withCentre(source.getCentre()).toNearestInt().getIntersection(card.picture.getBounds());
+            auto image = card.picture.getClippedImage(shown);
+            // Halved first, so the last step loses nothing.
+            while (image.getWidth() / 2 >= width && image.getHeight() / 2 >= height) { image = image.rescaled(image.getWidth() / 2, image.getHeight() / 2, juce::Graphics::highResamplingQuality); }
+            cached = {card.picture, image.rescaled(width, height, juce::Graphics::highResamplingQuality)};
+            return cached.image;
+        }
+        // A frame of a ring repaints where it was and is, and all of each card
+        // it touches, as a card lights as far as the ring covers it.
+        void ringFrame(const osci::Glide& ring, juce::Rectangle<int>& painted) {
+            const auto now = ring.alpha() > 0.0f ? ring.bounds().expanded(2.0f).getSmallestIntegerContainer() : juce::Rectangle<int>();
+            auto area = painted.isEmpty() ? now : now.isEmpty() ? painted : painted.getUnion(now);
+            painted = now;
+            if (area.isEmpty()) { return; }
+            const auto swept = area;
+            for (int index = 0; index < static_cast<int>(placed.size()); ++index) {
+                const auto card = ringOf(index).getSmallestIntegerContainer();
+                if (card.intersects(swept)) { area = area.getUnion(card); }
+            }
+            repaint(area);
+        }
+        // The cards rise in once; runs only while they do.
         void timerCallback() override {
-            const auto now = juce::Time::getMillisecondCounterHiRes();
-            const auto step = lastFrame == 0 ? 16.0 : std::min(100.0, now - lastFrame);
-            lastFrame = now;
-            auto moving = appearedAt != 0 && now < appearedAt + 300.0 + 9 * 32.0 + 50.0;
-            const auto ease = static_cast<float>(1.0 - std::exp(-step / 55.0));
-            for (std::size_t index = 0; index < hover.size(); ++index) {
-                const auto target = static_cast<int>(index) == hovered ? 1.0f : 0.0f;
-                if (std::abs(hover[index] - target) < .002f) {
-                    hover[index] = target;
-                    continue;
-                }
-                hover[index] += (target - hover[index]) * ease;
-                moving = true;
-            }
             repaint();
-            if (!moving) {
-                stopTimer();
-                lastFrame = 0;
-            }
+            if (juce::Time::getMillisecondCounterHiRes() > appearedAt + 300.0 + 9 * 32.0 + 50.0) { stopTimer(); }
         }
     };
 
     Actions actions;
     juce::String versionText;
+    // Before the rows, which tell it where the pointer is until they go.
+    osci::Glide railLens {*this};
     juce::OwnedArray<RailRow> rows;
     Switch startup {"Show at startup"};
     juce::Label startupLabel;
     juce::TextEditor search;
     osci::ScrollFadeViewport viewport;
-    Mark mark;
+    Logo logo;
     Grid grid;
     osci::OverlayComponent* host = nullptr;
     bool finishing = false;

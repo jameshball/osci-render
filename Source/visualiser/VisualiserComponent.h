@@ -174,6 +174,7 @@ private:
     VisualiserRecordingController recordingController;
     double recordingSampleRate = 0.0;
     std::atomic<bool> recordingFailurePending { false };
+    juce::String recordingFailure(const juce::String& message, bool video);
     std::atomic<bool> recordingStopPending { false };
 
 #if OSCI_PREMIUM

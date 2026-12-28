@@ -13,23 +13,43 @@ void MotionTimelineView::zoomBy(double factor) {
 }
 
 void MotionTimelineView::animateView(double zoom, double scroll) {
+    // With Reduce motion on, the view goes straight there.
+    if (osci::reduceMotion()) {
+        viewAnimation.stopTimer();
+        pixelsPerSecond = zoom;
+        scrollTime = scroll;
+        fitRowsToBar();
+        resized();
+        repaint();
+        return;
+    }
     animationFrom = {pixelsPerSecond, scrollTime};
     animationTo = {zoom, scroll};
-    animationStart = juce::Time::getMillisecondCounterHiRes();
+    animationStart = motion::style::animationClock();
     viewAnimation.startTimerHz(60);
 }
 
-void MotionTimelineView::revealTime(double seconds) {
+void MotionTimelineView::revealTime(double seconds, bool glide) {
     cancelClipGesture();
     if (!std::isfinite(seconds) || seconds < 0) { return; }
-    // A zoom or Fit gliding on would undo the reveal.
-    viewAnimation.stopTimer();
-    const auto visible = std::max(1, getWidth() - namesWidth - 20) / pixelsPerSecond;
-    if (seconds < scrollTime || seconds > scrollTime + visible) {
-        scrollTime = std::max(0.0, seconds - visible * .5);
-        fitRowsToBar();
-        repaint();
+    // Judged against where a zoom or Fit gliding on is going, which the
+    // reveal then takes over.
+    const auto zoom = viewAnimation.isTimerRunning() ? animationTo.first : pixelsPerSecond;
+    const auto scroll = viewAnimation.isTimerRunning() ? animationTo.second : scrollTime;
+    const auto visible = std::max(1, getWidth() - namesWidth - 20) / zoom;
+    if (seconds >= scroll && seconds <= scroll + visible) { return; }
+    const auto target = std::max(0.0, seconds - visible * .5);
+    // Only a short way glides: across more than a view's width it would be a
+    // blur, so it jumps.
+    if (glide && std::abs(target - scroll) <= visible) {
+        animateView(zoom, target);
+        return;
     }
+    viewAnimation.stopTimer();
+    pixelsPerSecond = zoom;
+    scrollTime = target;
+    fitRowsToBar();
+    repaint();
 }
 
 double MotionTimelineView::contentEnd() const {
@@ -166,14 +186,16 @@ double MotionTimelineView::edgeSpeed(int x) const {
 
 int* MotionTimelineView::dragOrigin() {
     auto* clip = active<ClipDrag>();
+    auto* fade = active<FadeDrag>();
     auto* marker = active<MarkerDrag>();
     auto* key = active<KeyDrag>();
     auto* cameraKey = active<CameraKeyDrag>();
     auto* cut = active<CutDrag>();
+    auto* end = active<EndDrag>();
     auto* clips = active<ClipMarquee>();
     auto* keys = active<KeyMarquee>();
-    return clip != nullptr ? &clip->downX : marker != nullptr ? &marker->downX : key != nullptr ? &key->downX : cameraKey != nullptr ? &cameraKey->downX
-         : cut != nullptr ? &cut->downX : clips != nullptr ? &clips->start.x : keys != nullptr ? &keys->start.x : nullptr;
+    return clip != nullptr ? &clip->downX : fade != nullptr ? &fade->downX : marker != nullptr ? &marker->downX : key != nullptr ? &key->downX : cameraKey != nullptr ? &cameraKey->downX
+         : cut != nullptr ? &cut->downX : end != nullptr ? &end->downX : clips != nullptr ? &clips->start.x : keys != nullptr ? &keys->start.x : nullptr;
 }
 
 void MotionTimelineView::followEdge(const juce::MouseEvent& event) {
@@ -211,6 +233,7 @@ void MotionTimelineView::scrollAtEdge() {
 void MotionTimelineView::mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) {
     ensureTrackRows();
     if (dragging()) { return; }
+    if (smoothWheel.take(event, wheel)) { return; }
     using Gesture = motion::ui::WheelGesture;
     const Gesture gesture(event.mods, wheel);
     if (gesture.kind == Gesture::Kind::zoomTime) {

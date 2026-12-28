@@ -30,6 +30,8 @@ bool same(const std::vector<double>& a, const std::vector<double>& b) {
 
 void everyGeneratorHasHandles() {
     for (const auto& definition : generatorDefinitions) {
+        // Particles' depend on how they come out: see ParticleHandles.h.
+        if (definition.category == GeneratorCategory::particles) { continue; }
         const auto values = settle(definition, defaults(definition));
         const auto list = handles(definition, values);
         const auto name = std::string(definition.name);
@@ -58,6 +60,16 @@ void everyGeneratorHasHandles() {
 }
 
 void dragsSetWhatTheySay() {
+    // Bars' side is their width and their top their height, straight or bent.
+    const auto& bars = *findGenerator("bars");
+    auto across = settle(bars, defaults(bars));
+    const auto broader = drag(bars, 0, across, handles(bars, across)[0].at, {-1.5, .1, 0}, false);
+    check(std::abs(broader[1] - 3) < 1.0e-9 && broader[0] == across[0] && broader[2] == across[2], "Bars' width handle sets only their width");
+    const auto taller = drag(bars, 1, across, handles(bars, across)[1].at, {.1, .5, 0}, false);
+    check(std::abs(taller[2] - 1) < 1.0e-9 && taller[0] == across[0] && taller[1] == across[1], "Bars' top handle sets only their height");
+    across[5] = 180;
+    const auto bent = drag(bars, 0, across, handles(bars, across)[0].at, {.1, .5, 0}, false);
+    check(std::abs(bent[2] - 1) < 1.0e-9 && bent[1] == across[1], "bent, their one handle is their height");
     const auto& star = *findGenerator("star");
     const auto values = settle(star, defaults(star));
     // The tip twice as far out doubles the outer radius, only.

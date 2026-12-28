@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlainText.h"
 #include <JuceHeader.h>
 #include <algorithm>
 
@@ -70,7 +71,7 @@ struct ProjectSummary {
         if (finish == end) {
             return {};
         }
-        const auto element = juce::parseXML(juce::String::fromUTF8(start, static_cast<int>(finish - start + static_cast<std::ptrdiff_t>(close.size()))));
+        const auto element = juce::parseXML(plainText(start, static_cast<std::size_t>(finish - start) + close.size()));
         if (element == nullptr || !element->hasTagName(tag)) {
             return {};
         }

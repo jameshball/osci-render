@@ -12,8 +12,9 @@ namespace motion {
 // frame index; only a flushed, header-verified temporary file replaces output.
 class WavExporter {
 public:
+    // `problem`: why what is being written is wrong, asked as it goes; nothing if it isn't.
     template <std::size_t Channels, typename Sampler>
-    static juce::Result write(double duration, const juce::File& destination, double sampleRate, const std::atomic<bool>& cancel, std::atomic<double>* progress, Sampler sample, juce::String label, juce::String nonFiniteError) try {
+    static juce::Result write(double duration, const juce::File& destination, double sampleRate, const std::atomic<bool>& cancel, std::atomic<double>* progress, Sampler sample, juce::String label, juce::String nonFiniteError, const std::function<juce::String()>& problem = {}) try {
         static_assert(Channels > 0 && Channels <= 64);
         if (progress != nullptr) {
             progress->store(0.0, std::memory_order_relaxed);
@@ -71,6 +72,8 @@ public:
                         buffer.setSample(channel, offset, channels[static_cast<std::size_t>(channel)]);
                     }
                 }
+                const auto wrong = problem ? problem() : juce::String();
+                if (wrong.isNotEmpty()) { return juce::Result::fail(wrong); }
                 if (!writer->writeFromAudioSampleBuffer(buffer, 0, count)) {
                     return juce::Result::fail("Couldn't write the WAV. Check the folder's permissions and the free disk space.");
                 }

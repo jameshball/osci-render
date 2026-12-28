@@ -98,6 +98,43 @@ public:
             expectEquals(static_cast<int>(motion::mesh::facesOfLines(lines).triangles.size()), 12, "a square split by its diagonal is its two triangles");
         }
 
+        beginTest("A face with a notch in it is cut to its own shape, and one without is fanned");
+        {
+            // A C, an arrowhead, a square with a square hole joined on, and a pentagon.
+            const std::vector<std::vector<std::array<float, 2>>> outlines {{{-1, -1}, {1, -1}, {1, -.5f}, {-.5f, -.5f}, {-.5f, .5f}, {1, .5f}, {1, 1}, {-1, 1}}, {{0, 0}, {1, -1}, {0, 1}, {-1, -1}}, {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}, {-1, -1}, {-.5f, -.5f}, {-.5f, .5f}, {.5f, .5f}, {.5f, -.5f}, {-.5f, -.5f}}, {{0, 1}, {-1, .2f}, {-.6f, -1}, {.6f, -1}, {1, .2f}}};
+            const std::vector<double> areas {2.5, 1, 3, 2.72};
+            for (std::size_t shape = 0; shape < outlines.size(); ++shape) {
+                // Whichever way it faces, and whichever corner comes first.
+                for (std::size_t turn = 0; turn < outlines[shape].size() * 6; ++turn) {
+                    auto outline = outlines[shape];
+                    std::rotate(outline.begin(), outline.begin() + static_cast<std::ptrdiff_t>(turn / 6), outline.end());
+                    if (turn % 2 == 1) { std::reverse(outline.begin(), outline.end()); }
+                    std::vector<osci::Point> vertices;
+                    std::vector<std::uint32_t> corners;
+                    for (const auto& [x, y] : outline) {
+                        corners.push_back(static_cast<std::uint32_t>(vertices.size()));
+                        const auto along = turn / 2 % 3;
+                        vertices.push_back(along == 0 ? osci::Point(x, y, .2f) : along == 1 ? osci::Point(.2f, x, y) : osci::Point(y, .2f, x));
+                    }
+                    double area = 0;
+                    std::size_t triangles = 0;
+                    motion::mesh::splitFace(corners, vertices, [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+                        const auto one = vertices[b] - vertices[a], other = vertices[c] - vertices[a];
+                        area += std::hypot(one.y * other.z - one.z * other.y, one.z * other.x - one.x * other.z, one.x * other.y - one.y * other.x) / 2;
+                        if (shape == 3) { expect(a == 0 && b == triangles + 1 && c == triangles + 2, "fanned"); }
+                        ++triangles;
+                    });
+                    expectWithinAbsoluteError(area, areas[shape], 1.0e-5, "shape " + juce::String(static_cast<int>(shape)) + ", turn " + juce::String(static_cast<int>(turn)));
+                    expect(triangles <= outline.size() - 2);
+                }
+            }
+            // One that crosses itself has no right answer, but there is an end to it.
+            const std::vector<osci::Point> bow {{-1, -1, 0}, {1, 1, 0}, {1, -1, 0}, {-1, 1, 0}, {0, 2, 0}};
+            int made = 0;
+            motion::mesh::splitFace(std::vector<std::uint32_t> {0, 1, 2, 3, 4}, bow, [&](auto, auto, auto) { ++made; });
+            expect(made <= 3);
+        }
+
         beginTest("Without it, nothing is baked and the cube draws whole");
         const motion::PreparedComposition plain(cubeProject(false));
         expect(plain.hiddenLines == nullptr);
@@ -115,6 +152,27 @@ public:
             if (segment.kind == motion::BeamRenderer::Kind::draw) { drewCulled = segment.drawing == baked->drawing(0); }
         }
         expect(drewCulled, "the planned drawing is the baked one");
+
+        beginTest("The editor's bake keeps its workers: restarted part way and stopped, it still finishes once started again");
+        {
+            const motion::PreparedComposition fresh(project);
+            const auto bake = fresh.hiddenLines;
+            const auto finished = [&bake] {
+                const auto until = juce::Time::getMillisecondCounterHiRes() + 30000.0;
+                while (!bake->complete() && juce::Time::getMillisecondCounterHiRes() < until) { juce::Thread::sleep(5); }
+                return bake->complete();
+            };
+            motion::hidden::Baker baker;
+            // As an edit does: the shown frame alone, on one worker.
+            baker.start(bake, 48000, bake->frameOf(1), 1, 1);
+            baker.start(bake, 48000, 0);
+            baker.stop();
+            baker.start(bake, 48000, 0);
+            expect(finished(), "every frame is baked");
+            // Gone while baking another, it waits only for the step each worker is on.
+            const motion::PreparedComposition other(project);
+            baker.start(other.hiddenLines, 48000, 0);
+        }
 
         beginTest("A bent mesh hides exactly what its bent faces hide");
         {
@@ -198,6 +256,37 @@ public:
             const auto* cubeWhole = prepared.clips[0].source->drawingAt(0);
             expect(cube != nullptr && cube->length() < cubeWhole->length() * .5, "the square in front hides most of the cube");
             expect(fillFrame->drawing(1) == nullptr, "the square's own outline is untouched");
+        }
+
+        beginTest("A fill gives each hole to the outline it is cut in, islands in holes and their own holes included");
+        {
+            const auto fillArea = [this](const juce::String& path) {
+                motion::Asset asset;
+                asset.name = "Fill.svg";
+                asset.extension = ".svg";
+                const auto svg = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="white" d=")" + path + R"("/></svg>)";
+                asset.data.append(svg.toRawUTF8(), svg.getNumBytesAsUTF8());
+                expect(motion::decodeAsset(asset).wasOk());
+                const auto& mesh = asset.source->drawingAt(0)->faces();
+                double area = 0.0;
+                for (const auto& triangle : mesh.triangles) {
+                    const auto& a = mesh.vertices[triangle[0]];
+                    const auto& b = mesh.vertices[triangle[1]];
+                    const auto& c = mesh.vertices[triangle[2]];
+                    area += std::abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) * 0.5;
+                }
+                return area;
+            };
+            const auto whole = fillArea("M0 0 H100 V100 H0 Z");
+            // A square with a hole, an island in the hole with a hole of its own,
+            // and a small island beside that one with a hole too.
+            const auto nested = fillArea("M0 0 H100 V100 H0 Z M10 10 V90 H90 V10 Z M20 20 H80 V80 H20 Z M30 30 V70 H70 V30 Z "
+                                         "M12 12 H18 V18 H12 Z M14 14 V16 H16 V14 Z");
+            expectWithinAbsoluteError(nested / whole, (10000.0 - 6400.0 + 3600.0 - 1600.0 + 36.0 - 4.0) / 10000.0, 1.0e-4);
+            // An island in the hole whose own hole, a triangle, touches it at
+            // every corner: no corner says which outline the triangle is in.
+            const auto touching = fillArea("M0 0 H100 V100 H0 Z M10 10 V90 H90 V10 Z M20 20 H80 V80 H20 Z M20 50 L80 50 L50 20 Z");
+            expectWithinAbsoluteError(touching / whole, (10000.0 - 6400.0 + 3600.0 - 900.0) / 10000.0, 1.0e-4);
         }
 
         beginTest("Where one mesh is sunk into another, the line they cross along is drawn");
@@ -438,12 +527,12 @@ public:
             // The same bulged face, seen from twice as far, needs half the
             // detail; seen by both, it is cut as the nearer needs; seen by
             // neither (both looking away), it is dropped.
-            const auto near = lookingAlongZ();
-            auto far = near;
-            far.eye.position = {0, 0, -2};
-            auto away = near;
-            away.eye.forward = {0, 0, -1};
-            away.eye.right = {-1, 0, 0};
+            const auto nearView = lookingAlongZ();
+            auto farView = nearView;
+            farView.eye.position = {0, 0, -2};
+            auto awayView = nearView;
+            awayView.eye.forward = {0, 0, -1};
+            awayView.eye.right = {-1, 0, 0};
             const auto bulge = [&](const osci::Point& point) { return inScene(osci::Point(point.x, point.y, point.z - .3f * (1 - point.x * point.x) * (1 - point.y * point.y))); };
             const auto dice = [&](std::span<const motion::hidden::DiceView> views) {
                 const auto corner = [&](float x, float y) { const osci::Point point(x, y, 2); return motion::hidden::DiceCorner {point, *bulge(point)}; };
@@ -453,8 +542,8 @@ public:
                 dicer.dice(corner(-1, -1), corner(1, -1), corner(-1, 1), bulge, [&](const auto&, const auto&, const auto&) { ++pieces; });
                 return pieces;
             };
-            const std::array nearOnly {near}, farOnly {far}, neither {away};
-            const std::array both {far, near};
+            const std::array nearOnly {nearView}, farOnly {farView}, neither {awayView};
+            const std::array both {farView, nearView};
             const auto nearPieces = dice(nearOnly), farPieces = dice(farOnly), bothPieces = dice(both);
             expect(farPieces < nearPieces, "a farther view needs fewer pieces (" + juce::String(static_cast<int>(farPieces)) + " against " + juce::String(static_cast<int>(nearPieces)) + ")");
             expectEquals(static_cast<int>(bothPieces), static_cast<int>(nearPieces), "seen by both, it is cut as the nearer needs");

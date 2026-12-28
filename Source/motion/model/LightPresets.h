@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Document.h"
+#include "ColourSpace.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -44,7 +45,7 @@ inline constexpr std::array<Definition, 5> definitions {{
         {"Surge", noiseSmooth, 1.7, "light.intensity", .42, multiply},
         {"Flicker", noiseSmooth, 7.3, "light.intensity", .3, multiply},
         {"Crackle", noiseHold, 19, "light.intensity", .1, multiply},
-        {"Flare", noiseSmooth, 2.9, "green", .09, add},
+        {"Flare", noiseSmooth, 2.9, "colour.hue", 7, add},
         {"Sway", noiseSmooth, 2.3, "position.x", .03, add},
         {"Lick", noiseSmooth, 3.1, "position.y", .04, add},
     }}, 6},
@@ -158,9 +159,10 @@ inline bool applyLightPreset(Composition& composition, Id light, LightPreset pre
     removeLightPreset(composition, light);
     auto* clip = changeClip(composition, light);
     const auto& definition = lightPresetDefinition(preset);
-    clip->properties["red"] = Curve(definition.colour[0]);
-    clip->properties["green"] = Curve(definition.colour[1]);
-    clip->properties["blue"] = Curve(definition.colour[2]);
+    const auto colour = rgbToHsb(definition.colour);
+    clip->properties["colour.hue"] = Curve(colour.hue);
+    clip->properties["colour.saturation"] = Curve(colour.saturation);
+    clip->properties["colour.brightness"] = Curve(colour.brightness);
     for (std::size_t index = 0; index < definition.driveCount; ++index) {
         const auto& drive = definition.drives[index];
         Modulator modulator;

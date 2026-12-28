@@ -7,9 +7,10 @@
 bool MotionCompositionView::askForLighting(double time) const {
     const auto view = camera.view();
     if (scenePreview == nullptr || shownProject == nullptr || prepared == nullptr || !view.has_value() || getWidth() <= 0 || getHeight() <= 0) { return false; }
-    // Only a scene with a light, or something that may reflect or draw
-    // itself other than by its edges, looks any different worked out.
-    if (std::none_of(prepared->clips.begin(), prepared->clips.end(), [](const motion::PreparedClip& clip) { return clip.light || clip.mayReflect() || clip.mayRestyle(); })) { return false; }
+    // Only a scene with a light, something that may reflect or draw itself
+    // other than by its edges, or a clip turning into another, looks any
+    // different worked out.
+    if (!blending(time) && std::none_of(prepared->clips.begin(), prepared->clips.end(), [](const motion::PreparedClip& clip) { return clip.light || clip.mayReflect() || clip.mayRestyle(); })) { return false; }
     const auto asked = std::tuple {preparedSerial, time, camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.pitch, camera.fovDegrees, getWidth(), getHeight()};
     if (lightingAsked == asked) { return true; }
     lightingAsked = asked;
@@ -17,6 +18,10 @@ bool MotionCompositionView::askForLighting(double time) const {
     const motion::hidden::OtherEye eye {{view->position, view->right, view->up, view->forward, 1 / view->tangent}, sceneReach()};
     scenePreview->request(shownProject, preparedSerial, time, eye);
     return true;
+}
+
+bool MotionCompositionView::blending(double time) const {
+    return prepared != nullptr && std::any_of(prepared->blends.begin(), prepared->blends.end(), [time](const motion::PreparedBlend& blend) { return blend.active(time); });
 }
 
 const std::vector<MotionCompositionView::ScreenPiece>& MotionCompositionView::screenPieces() const {
@@ -28,8 +33,9 @@ const std::vector<MotionCompositionView::ScreenPiece>& MotionCompositionView::sc
     auto latest = askForLighting(time) && scenePreview != nullptr ? scenePreview->latest() : nullptr;
     if (latest != nullptr && latest->revision < lightingSince) { latest.reset(); }
     const PiecesKey key {preparedSerial, live.get(), latest.get(), time, camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.pitch, camera.fovDegrees, selected, getWidth(), getHeight(), solidView, partMode};
-    if (pieceKey == key) { return pieceCache; }
+    if (pieceKey == key && !piecesLate) { return pieceCache; }
     pieceKey = key;
+    const auto lateBefore = motion::PreparedPointFrames::late();
     // Held so a later set of live frames cannot reuse this one's address.
     pieceLive = std::move(live);
     lighting = std::move(latest);
@@ -61,11 +67,15 @@ const std::vector<MotionCompositionView::ScreenPiece>& MotionCompositionView::sc
         add(nullptr, entry != nullptr ? .2f : 1.0f);
         if (entry != nullptr && !entry->drawing->empty()) { add(entry->drawing.get(), 1.0f); }
     }
-    // What mirrors show from this view, as part of the mirror (not pickable
+    // What mirrors show from this view, and clips part way through turning
+    // into others, as part of the mirror or the first clip (not pickable
     // shape by shape); in the scene already.
-    static const std::vector<motion::hidden::Frame::Entry> noReflections;
-    const auto& reflections = lighting != nullptr && !partMode ? lighting->frame.reflections : noReflections;
-    for (const auto& reflection : reflections) {
+    std::vector<motion::hidden::Frame::Entry> inScene;
+    if (lighting != nullptr && !partMode) {
+        inScene = lighting->frame.reflections;
+        inScene.insert(inScene.end(), lighting->frame.blends.begin(), lighting->frame.blends.end());
+    }
+    for (const auto& reflection : inScene) {
         if (reflection.clip >= lighting->clips.size() || reflection.drawing == nullptr) { continue; }
         const auto mirror = std::find_if(prepared->clips.begin(), prepared->clips.end(), [&](const motion::PreparedClip& clip) { return motion::ScenePreview::identityOf(clip) == lighting->clips[reflection.clip]; });
         if (mirror == prepared->clips.end()) { continue; }
@@ -86,6 +96,13 @@ const std::vector<MotionCompositionView::ScreenPiece>& MotionCompositionView::sc
         }
     }
     if (solidView) { keepUnhidden(view, time); }
+    // A video's frame still being traced: drawn again until it's here.
+    piecesLate = motion::PreparedPointFrames::late() != lateBefore;
+    if (piecesLate) {
+        juce::Timer::callAfterDelay(50, [view = juce::Component::SafePointer<juce::Component>(const_cast<MotionCompositionView*>(this))] {
+            if (view != nullptr) { view->repaint(); }
+        });
+    }
     return pieceCache;
 }
 
@@ -119,7 +136,12 @@ void MotionCompositionView::keepUnhidden(const CameraView& view, double time) co
         const auto sampleTime = clipTime(clip, time);
         // Only what is solid hides anything, as the beam draws it: a wireframe hides nothing, itself included.
         if (clip.light || !clip.active(sampleTime) || !clip.visible(sampleTime) || clip.source == nullptr || !(clip.solid(sampleTime) > 0)) { continue; }
-        const auto* drawing = clip.source->drawingAt(clip.source->frameIndex(clip.localTime(sampleTime)));
+        // Part way through a blend, neither clip's own faces are there.
+        const auto index = static_cast<std::size_t>(&clip - prepared->clips.data());
+        if (std::any_of(prepared->blends.begin(), prepared->blends.end(), [&](const motion::PreparedBlend& blend) {
+                return blend.active(time) && (std::find(blend.from.begin(), blend.from.end(), index) != blend.from.end() || std::find(blend.to.begin(), blend.to.end(), index) != blend.to.end());
+            })) { continue; }
+        const auto* drawing = clip.source->drawingAt(clip.source->frameIndex(clip.sourceTime(sampleTime)));
         if (drawing == nullptr || drawing->faces().empty()) { continue; }
         const auto& mesh = drawing->faces();
         const auto eyeOf = [&](const osci::Point& point) -> std::optional<motion::Vec3> {
@@ -230,7 +252,8 @@ void MotionCompositionView::forEachPiece(const motion::PreparedClip& clip, doubl
     if (source == nullptr || !view.has_value()) { return; }
     const auto lit = [](const osci::Point& point) { return point.r != 0 || point.g != 0 || point.b != 0; };
     const auto colourOf = [](const osci::Point& point) { return juce::Colour::fromFloatRGBA(point.r, point.g, point.b, 1.0f); };
-    const auto* drawing = litDrawing != nullptr ? litDrawing : source->drawingAt(source->frameIndex(clip.localTime(time)));
+    const auto exact = litDrawing == nullptr ? clip.exactDrawing(time) : nullptr;
+    const auto* drawing = litDrawing != nullptr ? litDrawing : exact != nullptr ? exact.get() : source->drawingAt(source->frameIndex(clip.sourceTime(time)));
     if (drawing == nullptr) {
         // Traced sources walk their stored points at native density, so
         // short lit runs stay visible. Output uses its audio rate.

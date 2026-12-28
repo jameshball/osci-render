@@ -11,7 +11,7 @@ Open-source synthesizer for making music by drawing objects, text, and images on
 
 ## Licensing
 
-Source code is licensed under GPLv3 (see [LICENSE](LICENSE)). Project names/logos/branding are not licensed under GPLv3; see [TRADEMARKS.md](TRADEMARKS.md) and the branding notices in [Resources/images](Resources/images), [Resources/svg](Resources/svg), and [images](images).
+Source code is licensed under GPLv3 (see [LICENSE](LICENSE)). Project names/logos/branding are not licensed under GPLv3; please read [TRADEMARKS.md](TRADEMARKS.md) before redistributing builds, and see the branding notices in [Resources/images](Resources/images), [Resources/svg](Resources/svg), and [images](images).
 
 Everything is controllable from a Digital Audio Workstation (DAW), allowing for parameter automation and MIDI control. If you prefer to use osci-render as a standalone application, you can do that too!
 

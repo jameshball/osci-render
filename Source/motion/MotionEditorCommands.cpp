@@ -23,8 +23,6 @@ constexpr int firstExampleId = 1200;
 // Open recent: one for each recent project, and one to clear the list.
 constexpr int firstRecentId = 1100;
 constexpr int clearRecentId = 1099;
-// One for each output mode.
-constexpr int firstExportAudioId = 1020;
 }
 
 void MotionEditor::buildFileMenu(juce::PopupMenu& menu) {
@@ -56,16 +54,10 @@ void MotionEditor::buildFileMenu(juce::PopupMenu& menu) {
         menu.addItem(1009, "Audio settings...");
         menu.addSeparator();
     }
-    // One export at a time. Audio as each Output choice plays it, whatever
-    // the audio device has room for.
-    juce::PopupMenu audio;
-    using Mode = MotionProcessor::OutputMode;
-    for (const auto mode : {Mode::soundtrack, Mode::xy, Mode::xyz, Mode::xyzInverted, Mode::xyrgb}) {
-        const auto channels = motion::ui::output::roles(mode).size();
-        const auto name = motion::ui::output::exportName(mode) + (channels > 2 ? " (" + juce::String(channels) + " ch)" : juce::String());
-        audio.addItem(firstExportAudioId + static_cast<int>(mode), name + "...", mode != Mode::soundtrack || soundtrackClip() != 0);
-    }
-    menu.addSubMenu("Export audio", audio, exportState == nullptr);
+    // One export at a time. Its sheet chooses what the audio carries.
+    auto audio = motion::style::menuItem("Export audio...", 1006, {});
+    audio.isEnabled = exportState == nullptr;
+    menu.addItem(std::move(audio));
 #if OSCI_PREMIUM
     auto video = motion::style::menuItem("Export video...", 1007, {});
     video.isEnabled = exportState == nullptr;
@@ -80,16 +72,13 @@ bool MotionEditor::fileMenuItemSelected(int id) {
         openExample(examples[static_cast<std::size_t>(id - firstExampleId)]);
         return true;
     }
-    if (id >= firstExportAudioId && id <= firstExportAudioId + static_cast<int>(MotionProcessor::OutputMode::xyzInverted)) {
-        exportSignal(static_cast<MotionProcessor::OutputMode>(id - firstExportAudioId));
-        return true;
-    }
     switch (id) {
         case 1001: resetToDefault(); return true;
         case 1002: CommonPluginEditor::openProject(); return true;
         case 1003: saveProject(); return true;
         case 1004: saveProjectAs(); return true;
         case 1005: chooseSourceFile(); return true;
+        case 1006: exportAudio(); return true;
         case 1007: exportVideo(); return true;
         case 1008: showStartScreen(); return true;
         case 1009: openAudioSettings(); return true;
@@ -131,7 +120,7 @@ void MotionEditor::registerCommands() {
     // Graph's keys, or the timeline's keys or clips. Paste needs a copy.
     const auto anySelection = [this] { return graphShown() ? curveEditor.hasSelectedKeys() : timeline.hasSelectedKeys() || timeline.hasSelectedClips(); };
     for (const auto* name : {"Cut", "Copy"}) { menus.setMenuItemEnabled(editMenu, name, anySelection); }
-    menus.setMenuItemEnabled(editMenu, "Delete", [this, anySelection] { return anySelection() || (!graphShown() && (timeline.hasPickedRows() || selectionIsCamera())); });
+    menus.setMenuItemEnabled(editMenu, "Delete", [this, anySelection] { return anySelection() || (!graphShown() && (timeline.hasPickedRows() || timeline.selectedBlend().has_value() || timeline.selectedFade().has_value() || selectionIsCamera())); });
     menus.setMenuItemEnabled(editMenu, "Ripple delete", [this] { return !graphShown() && timeline.hasSelectedClips(); });
     menus.setMenuItemEnabled(editMenu, "Paste", [this] { return !std::holds_alternative<std::monostate>(clipboard); });
     menus.addMenuSeparator(editMenu);
@@ -152,6 +141,13 @@ void MotionEditor::registerCommands() {
         if (result.failed()) { statusBar.show("Couldn't duplicate: " + result.getErrorMessage()); return; }
         timeline.selectClips(duplicates);
     });
+    addCommand(clipMenu, "Blend clips", juce::KeyPress(), {}, [this] { timeline.blendSelection(); });
+    menus.setMenuItemEnabled(clipMenu, "Blend clips", [this] { return timeline.canBlendSelection(); });
+    for (const auto in : {true, false}) {
+        const juce::String name(in ? "Fade in" : "Fade out");
+        addCommand(clipMenu, name, juce::KeyPress(), {}, [this, in] { timeline.fadeSelection(in); });
+        menus.setMenuItemEnabled(clipMenu, name, [this, in] { return timeline.canFadeSelection(in); });
+    }
     addCommand(clipMenu, "Group tracks", juce::KeyPress('g', command, 0), "Cmd+G", [this] { timeline.groupSelectedTracks(); });
     addCommand(clipMenu, "Ungroup", juce::KeyPress('g', command | juce::ModifierKeys::shiftModifier, 0), "Cmd+Shift+G", [this] { timeline.ungroupSelected(); });
     // After Effects' Pre-compose keys; Final Cut's and CapCut's Alt+G works too.
@@ -213,7 +209,7 @@ void MotionEditor::registerCommands() {
     addCommand(transportMenu, "Play / pause", juce::KeyPress(juce::KeyPress::spaceKey), "Space", [this] { togglePlayback(); });
     addCommand(transportMenu, "Play backwards", juce::KeyPress(juce::KeyPress::spaceKey, juce::ModifierKeys::shiftModifier, 0), "Shift+Space", [this] { playBackwards(); });
     addCommand(transportMenu, "Go to start", juce::KeyPress(juce::KeyPress::homeKey), "Home", [this] { seekAndReveal(0); });
-    addCommand(transportMenu, "Go to end", juce::KeyPress(juce::KeyPress::endKey), "End", [this] { seekAndReveal(processor.document.project().duration); });
+    addCommand(transportMenu, "Go to end", juce::KeyPress(juce::KeyPress::endKey), "End", [this] { seekAndReveal(processor.document.project().lastFrame()); });
     menus.addMenuSeparator(transportMenu);
     addCommand(transportMenu, "Previous frame", juce::KeyPress(juce::KeyPress::leftKey), "Left", [this] { stepFrames(-1); });
     addCommand(transportMenu, "Next frame", juce::KeyPress(juce::KeyPress::rightKey), "Right", [this] { stepFrames(1); });
@@ -289,6 +285,10 @@ void MotionEditor::copySelection(bool cut) {
         if (cut) { curveEditor.deleteSelected(); }
         return;
     }
+    if (cut && timeline.hasSelectedLine()) {
+        statusBar.show("A line can be deleted, but not cut. To cut its clip, click the clip.", MotionStatusBar::Kind::notice);
+        return;
+    }
     if (timeline.hasSelectedKeys()) {
         // Only a clip's own keys paste; an effect's are left where they are,
         // and the clipboard keeps what it had.
@@ -326,7 +326,7 @@ void MotionEditor::stepFrames(int frames) {
     const auto& project = processor.document.project();
     const auto rate = project.frameRate > 0 ? project.frameRate : 30.0;
     const auto current = std::round(processor.position.load() * rate);
-    const auto next = std::clamp((current + frames) / rate, 0.0, project.duration);
+    const auto next = std::clamp((current + frames) / rate, 0.0, project.lastFrame());
     processor.playing.store(false);
     seekAndReveal(next);
 }
@@ -417,12 +417,54 @@ void MotionEditor::setAutoKey(bool on) {
     if (on) { statusBar.show("Auto-key on: every change is keyed at the playhead.", MotionStatusBar::Kind::notice); }
 }
 
+void MotionEditor::showNewModulator(const motion::Project& before) {
+    const auto& made = processor.document.project().modulators;
+    const auto isNew = [&before](const auto& modulator) {
+        return std::none_of(before.modulators.begin(), before.modulators.end(), [&modulator](const auto& item) { return item.id == modulator.id; });
+    };
+    const auto first = std::find_if(made.begin(), made.end(), isNew);
+    if (first == made.end()) { return; }
+    const auto id = first->id;
+    libraryTabs.setSelectedIndex(2);
+    modulatorLibrary.reveal(id);
+}
+
+// On something still, Jelly does nothing yet: say what it's waiting for.
+void MotionEditor::explainNewJelly(const motion::Project& before) {
+    const auto& project = processor.document.project();
+    std::optional<motion::Id> on;
+    motion::forEachEffectOwner(project, [&](motion::Id owner, const auto& effects) {
+        for (const auto& effect : effects) {
+            if (effect.type == "jelly" && motion::findEffect(before, effect.id) == nullptr) { on = owner; }
+        }
+    });
+    if (!on.has_value()) { return; }
+    if (*on == 0) {
+        statusBar.show("Jelly wobbles when what it's on moves. The whole composition never does: put it on an object, a track or a group.", MotionStatusBar::Kind::notice);
+        return;
+    }
+    const auto target = motion::findPropertyTarget(project, *on);
+    const auto moves = [](const std::string& name) { return name.starts_with("position.") || name.starts_with("rotation.") || name.starts_with("scale"); };
+    const auto keyed = target.has_value() && target->properties != nullptr && std::any_of(target->properties->begin(), target->properties->end(), [&](const auto& item) { return moves(item.first) && item.second.animated(); });
+    const auto driven = std::any_of(project.routes.begin(), project.routes.end(), [&](const auto& route) { return route.target == *on && moves(route.property); });
+    if (!keyed && !driven) { statusBar.show("Jelly wobbles when what it's on moves: key or modulate its Position or Rotation.", MotionStatusBar::Kind::notice); }
+}
+
 void MotionEditor::editRecorded(const motion::Project& before) {
     if (animating) { return; }
+    showNewModulator(before);
+    explainNewJelly(before);
     const auto& project = processor.document.project();
     const auto time = project.frameTime(processor.position.load());
     auto changes = motion::staticChanges(before, project);
     std::erase_if(changes, [&](const auto& change) { return !motion::canAnimateAt(project, change, time); });
+    // Particles coming out another way start again from good values for it:
+    // those are where it begins, not a move to animate.
+    std::erase_if(changes, [&](const auto& change) {
+        const auto* was = motion::findClip(before, change.target);
+        const auto* is = motion::findClip(project, change.target);
+        return was != nullptr && is != nullptr && was->particles != is->particles;
+    });
     if (changes.empty()) { return; }
     if (autoKeyButton.getToggleState()) {
         const juce::ScopedValueSetter<bool> busy(animating, true);
@@ -455,7 +497,7 @@ void MotionEditor::editRecorded(const motion::Project& before) {
     }
     const auto what = pendingAnimation.size() == 1 ? setting : groups.size() == 1 ? *groups.begin() : juce::String(static_cast<int>(pendingAnimation.size())) + " settings";
     const auto target = motion::findPropertyTarget(project, *targets.begin());
-    const auto where = targets.size() > 1 ? juce::String(static_cast<int>(targets.size())) + " items" : target.has_value() ? juce::String(target->name.data(), target->name.size()) : juce::String("it");
+    const auto where = targets.size() > 1 ? juce::String(static_cast<int>(targets.size())) + " items" : target.has_value() ? juce::String::fromUTF8(target->name.data(), static_cast<int>(target->name.size())) : juce::String("it");
     statusBar.show(what + " changed for the whole of " + where + ".", MotionStatusBar::Kind::notice, "Animate this change", [this] { animatePending(); });
 }
 
@@ -485,13 +527,19 @@ void MotionEditor::toggleLoop() {
 }
 
 void MotionEditor::setLoopEdge(bool start) {
+    // Like a DAW's loop markers, I and O move the range; L switches looping.
+    setLoopEdgeAt(start, processor.position.load(), processor.document.project().looping);
+}
+
+void MotionEditor::setLoopEdgeAt(bool start, double at, bool enabled) {
     const auto& project = processor.document.project();
-    const auto time = std::clamp(processor.position.load(), 0.0, project.duration);
-    const auto first = start ? time : (project.hasLoop() ? project.loopStart : 0.0);
+    const auto time = std::clamp(at, 0.0, project.duration);
+    // The other end stays where it is unless that would turn the loop inside
+    // out; then it goes to the composition's start or end.
+    const auto first = start ? time : (project.hasLoop() && project.loopStart < time ? project.loopStart : 0.0);
     const auto last = start ? (project.hasLoop() && project.loopEnd > time ? project.loopEnd : project.duration) : time;
     if (last - first < 1 / std::max(1.0, project.frameRate)) { statusBar.show(start ? "The loop start must be at least a frame before its end." : "The loop end must be at least a frame after its start."); return; }
-    // Like a DAW's loop markers, I and O move the range; L switches looping.
-    setLoop(first, last, project.looping, start ? "Set loop start" : "Set loop end");
+    setLoop(first, last, enabled, start ? "Set loop start" : "Set loop end");
 }
 
 void MotionEditor::loopSelection() {
@@ -623,29 +671,8 @@ void MotionEditor::splitAtPlayhead() {
         statusBar.show("Select a clip under the playhead to split it there.", MotionStatusBar::Kind::notice);
         return;
     }
-    const auto* track = motion::findClipTrack(processor.document.project(), selection);
-    if (track != nullptr && track->locked) {
-        statusBar.show("Unlock the track to split its clip.", MotionStatusBar::Kind::notice);
-        return;
-    }
-    const auto id = processor.document.newId();
-    processor.document.tryEdit("Split clip", [&](motion::Project& project) {
-        const auto* original = motion::findClipTrack(project, selection);
-        if (original == nullptr || original->locked) { return false; }
-        auto parts = motion::findClip(project, selection)->split(time, id, project.tempo());
-        if (!parts.has_value()) { return false; }
-        // The right half keeps the left's routes and internal links.
-        std::map<motion::Id, motion::Id> owners {{parts->first.id, id}};
-        for (auto& effect : parts->second.effects) {
-            const auto clone = processor.document.newId();
-            owners.emplace(effect.id, clone);
-            effect.id = clone;
-        }
-        *motion::changeClip(project, selection) = std::move(parts->first);
-        if (!motion::changeClipTrack(project, selection)->insert(std::move(parts->second), project.tempo())) { return false; }
-        motion::cloneDrivers(project, owners, [this] { return processor.document.newId(); });
-        return true;
-    });
+    const auto split = processor.document.splitClip(selection, time);
+    if (split.failed()) { statusBar.show(split.getErrorMessage(), MotionStatusBar::Kind::notice); }
 }
 
 void MotionEditor::showShortcuts() {
@@ -808,7 +835,8 @@ bool MotionEditor::restoreAtLaunch() {
     juce::MemoryBlock session;
     if (left.existsAsFile() && left.loadFileAsData(session) && session.getSize() > 0) {
         processor.setStateInformation(session.getData(), static_cast<int>(session.getSize()));
-        statusBar.show("Reopened your work from " + left.getLastModificationTime().formatted("%H:%M") + ", after osci-motion closed unexpectedly. Save it to keep it.", MotionStatusBar::Kind::warning);
+        // With nothing unsaved in it, it's only the project that was open.
+        if (processor.document.unsaved()) { statusBar.show("Reopened your work from " + left.getLastModificationTime().formatted("%H:%M") + ", after osci-motion closed unexpectedly. Save it to keep it.", MotionStatusBar::Kind::warning); }
     }
     recoveredState = {processor.document.generation(), processor.document.revision(), processor.document.unsaved()};
     return !osci::isJucewrightAutomationLaunch() && processor.globalSettings.getBool("showStartScreen", true);
@@ -849,10 +877,12 @@ void MotionEditor::keepRecovery() {
 // Written at once, with the picture of the Scope drawn a moment ago; with
 // none yet (the Scope hidden), the project keeps the picture it had.
 void MotionEditor::beforeSaving(std::function<void()> write) {
-    if (recentFrame.isValid()) { processor.picture = motion::ProjectSummary::encode(recentFrame); }
-    processor.savingProjectFile = true;
-    write();
-    processor.savingProjectFile = false;
+    withSceneEdits([this, write = std::move(write)] {
+        if (recentFrame.isValid()) { processor.picture = motion::ProjectSummary::encode(recentFrame); }
+        processor.savingProjectFile = true;
+        write();
+        processor.savingProjectFile = false;
+    });
 }
 
 void MotionEditor::refreshTiming() {
@@ -916,6 +946,42 @@ bool MotionEditor::applyTiming(int result) {
         return true;
     }
     return false;
+}
+
+void MotionEditor::offerTempoFrom(motion::Id id, std::shared_ptr<const motion::PreparedAudio> audio) {
+    if (audio == nullptr || processor.document.editingComposition() != 0) { return; }
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    const auto beatsPerBar = processor.document.mainProject().beatsPerBar;
+    juce::Thread::launch([owner, audio, id, beatsPerBar] {
+        std::vector<float> mono(audio->frameCount());
+        const auto channels = audio->channelCount();
+        for (std::size_t channel = 0; channel < channels; ++channel) {
+            const auto samples = audio->channel(channel);
+            for (std::size_t i = 0; i < mono.size(); ++i) { mono[i] += samples[i] / static_cast<float>(channels); }
+        }
+        const auto estimate = motion::TempoDetection::estimate(mono, audio->sampleRate(), beatsPerBar);
+        juce::MessageManager::callAsync([owner, estimate, id] {
+            if (owner == nullptr || !estimate.has_value() || estimate->confidence < 0.4) { return; }
+            auto& document = owner->processor.document;
+            const auto& project = document.mainProject();
+            const auto* clip = motion::findClip(project, id);
+            // Already at the tempo, or the clip went (undone, deleted) meanwhile.
+            if (clip == nullptr || document.editingComposition() != 0 || std::abs(project.bpm - estimate->bpm) < 0.5) { return; }
+            const auto bpm = estimate->bpm, downbeat = estimate->firstDownbeat;
+            const auto name = juce::String(clip->name);
+            owner->statusBar.show(name + " is at " + motion::style::bpm(bpm) + ".", MotionStatusBar::Kind::notice, "Use " + motion::style::bpm(bpm), [owner, id, bpm, downbeat] {
+                if (owner == nullptr) { return; }
+                double moved = 0;
+                const auto result = owner->processor.document.setTempoFromAudio(id, bpm, downbeat, moved);
+                if (result.failed()) {
+                    owner->statusBar.show(result.getErrorMessage());
+                    return;
+                }
+                owner->refreshTiming();
+                owner->statusBar.show("Tempo is now " + motion::style::bpm(bpm) + (moved > 0 ? ". The audio moved " + juce::String(moved, 3) + " s so its first downbeat falls on a bar." : juce::String(".")), MotionStatusBar::Kind::notice);
+            });
+        });
+    });
 }
 
 void MotionEditor::tap() {

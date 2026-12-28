@@ -3,6 +3,7 @@
 #include "../Source/motion/import/SourceDecoding.h"
 #include "../Source/motion/import/LuaSliderBakes.h"
 #include "../Source/motion/render/CompositionRenderer.h"
+#include "motion/TestProjects.h"
 
 class MotionLuaSlidersTest : public juce::UnitTest {
 public:
@@ -84,6 +85,67 @@ public:
             expect(offline.tracks[0].clips[0].luaBake != nullptr && offline.tracks[0].clips[0].luaBake->key == plan->key, "the same bake the app makes");
         }
 
+        beginTest("Frames too big to save are drawn all the same, and baked again once opened");
+        {
+            juce::String error;
+            const auto big = motion::LuaSliderBakes::bakeNow(*plan, nullptr, error, 64);
+            expect(big != nullptr && error.isEmpty() && big->archive.isEmpty(), error);
+            if (big != nullptr) {
+                const auto point = big->source->sample(1.95, 0);
+                expectWithinAbsoluteError(std::hypot(point.x, point.y), 0.95f, 1.0e-4f, "the slider moves in them");
+                const auto id = document.project().tracks[0].clips[0].id;
+                const auto kept = document.project().tracks[0].clips[0].luaBake;
+                document.setLuaBake(id, big);
+                motion::Project opened;
+                expect(motion::Document::prepareLoad(document.save(), opened).wasOk());
+                expect(opened.tracks[0].clips[0].luaBake == nullptr);
+                expect(motion::LuaSliderBakes::bakeAll(opened, nullptr).wasOk());
+                expect(opened.tracks[0].clips[0].luaBake != nullptr && opened.tracks[0].clips[0].luaBake->key == plan->key);
+                document.setLuaBake(id, kept);
+            }
+        }
+
+        beginTest("Sliders that can't be baked say why until they can, unless their track is muted");
+        {
+            juce::UndoManager brokenUndo;
+            motion::Document broken(brokenUndo);
+            auto failing = std::make_shared<motion::Asset>(*asset);
+            failing->id = broken.newId(); failing->name = "far.lua"; failing->bakedData.reset();
+            const juce::String reaching("if slider_a > 0.5 then error('too far') end return {slider_a, 0}");
+            failing->data.replaceAll(reaching.toRawUTF8(), reaching.getNumBytesAsUTF8());
+            const auto made = motion::decodeAsset(*failing);
+            expect(made.wasOk(), made.getErrorMessage());
+            auto one = motion::Document::makeClip(broken.newId(), *failing, 0);
+            one.duration = 1; one.properties["slider.a"].base = 1;
+            motion::Track lua;
+            lua.id = broken.newId(); lua.name = "Lua"; lua.insert(one, motion::Tempo(120));
+            motion::Project start;
+            start.duration = 1; start.assets = {failing}; start.tracks = {lua};
+            broken.reset(start);
+            motion::LuaSliderBakes baking(broken);
+            const auto finish = [&baking] {
+                baking.update();
+                for (int attempt = 0; attempt < 400 && baking.busy(); ++attempt) { juce::MessageManager::getInstance()->runDispatchLoopUntil(10); }
+            };
+            finish();
+            expect(!baking.busy() && baking.failure().contains("far.lua") && baking.failure().contains("too far"), baking.failure());
+            finish();
+            expect(baking.failure().isNotEmpty(), "still so when asked again");
+            auto offline = broken.project();
+            expect(motion::LuaSliderBakes::bakeAll(offline, nullptr).failed());
+            broken.edit("Mute", [](motion::Project& updated) { updated.tracks.change(0).muted = true; });
+            finish();
+            expect(baking.failure().isEmpty(), "a muted clip isn't drawn");
+            offline = broken.project();
+            expect(motion::LuaSliderBakes::bakeAll(offline, nullptr).wasOk());
+            broken.edit("Nearer", [](motion::Project& updated) {
+                updated.tracks.change(0).muted = false;
+                updated.tracks.change(0).clips[0].properties["slider.a"].base = 0.25;
+            });
+            finish();
+            expect(baking.failure().isEmpty() && broken.project().tracks[0].clips[0].luaBake != nullptr, baking.failure());
+        }
+
         beginTest("A stale saved bake is dropped at load");
         {
             auto xml = document.save();
@@ -146,6 +208,108 @@ public:
             const auto retimed = motion::LuaSliderBakes::planFor(*asset, document.project().tracks[0].clips[0], document.project());
             expect(retimed.has_value() && moved.has_value() && retimed->key != moved->key, "a tempo change re-bakes routed sliders");
         }
+        beginTest("Music drives a slider as it drives anything else, and is heard again when it changes");
+        {
+            // Kicks at 1 and 2 seconds, in a song that starts half a second in.
+            std::vector<float> samples(24000 * 3);
+            motion::test::addKick(samples, .5);
+            motion::test::addKick(samples, 1.5);
+            const auto song = motion::test::songAsset(501, samples);
+            const auto made = [&](motion::Modulation shape) {
+                motion::Project music;
+                music.duration = 4;
+                music.assets = {asset, song};
+                auto moving = motion::Document::makeClip(511, *asset, 0);
+                moving.duration = 4;
+                moving.properties["slider.a"] = motion::Curve(.1);
+                motion::Track lua;
+                lua.id = 510;
+                lua.insert(moving, motion::Tempo(120));
+                auto sounding = motion::test::trackOf(520, 521, *song, 3);
+                sounding.clips[0].start = .5;
+                music.tracks = {lua, sounding};
+                shape.waveform = motion::ModulationWaveform::soundtrack;
+                music.modulators.push_back({530, "Kick", shape});
+                motion::ModulationRoute route;
+                route.id = 531; route.modulator = 530; route.target = 511; route.property = "slider.a"; route.amount = .8;
+                music.routes.push_back(route);
+                return music;
+            };
+            const auto radius = [](const motion::Clip& drawn, double seconds) { const auto point = drawn.luaBake->source->sample(seconds, 0); return static_cast<double>(std::hypot(point.x, point.y)); };
+            motion::Modulation hits;
+            hits.follows = motion::MusicFollows::hits;
+            hits.band = motion::ModulationBand::bass;
+            hits.fall = .5;
+            auto drawn = made(hits);
+            expect(motion::LuaSliderBakes::bakeAll(drawn, nullptr).wasOk());
+            const auto& moving = drawn.tracks[0].clips[0];
+            expect(moving.luaBake != nullptr);
+            if (moving.luaBake != nullptr) {
+                expectWithinAbsoluteError(radius(moving, .75), .1, .01, "still before the first");
+                expect(radius(moving, 1.05) > .5 && radius(moving, 2.05) > .5, "out at each kick, where the song is");
+                expectWithinAbsoluteError(radius(moving, 1.85), .1, .01, "and back between them");
+                expect(moving.luaBake->archive.isEmpty(), "heard again when it's opened, so not saved");
+            }
+            // It lands on the hit with a rise, and other shapes are baked anew.
+            auto rising = hits;
+            rising.rise = .4;
+            auto early = made(rising);
+            expect(motion::LuaSliderBakes::bakeAll(early, nullptr).wasOk());
+            expect(radius(early.tracks[0].clips[0], .85) > .3 && early.tracks[0].clips[0].luaBake->key != moving.luaBake->key);
+            motion::Modulation loud;
+            auto level = made(loud);
+            expect(motion::LuaSliderBakes::bakeAll(level, nullptr).wasOk());
+            expect(radius(level.tracks[0].clips[0], 1.05) > radius(level.tracks[0].clips[0], .75) + .2, "its loudness too");
+            // Another key once the song sounds different, the same while it doesn't.
+            const auto keyOf = [](const motion::Project& project) {
+                motion::LuaSliderBakes::Music heard(project);
+                return motion::LuaSliderBakes::planFor(*project.assets[0], project.tracks[0].clips[0], project, &heard)->key;
+            };
+            auto later = drawn;
+            later.tracks.change(1).clips[0].start = .75;
+            auto quiet = drawn;
+            quiet.tracks.change(1).clips[0].properties["gain"] = motion::Curve(-6);
+            auto renamed = drawn;
+            renamed.tracks.change(1).name = "Song, renamed";
+            expect(keyOf(drawn) == moving.luaBake->key && keyOf(renamed) == keyOf(drawn) && keyOf(later) != keyOf(drawn) && keyOf(quiet) != keyOf(drawn));
+            // Inside another composition placed a second in, it still moves with
+            // the song as the song plays there.
+            auto nested = made(hits);
+            auto inner = std::make_shared<motion::CompositionDefinition>();
+            inner->id = 540;
+            inner->name = "Inner";
+            inner->duration = 3;
+            inner->tracks = {nested.tracks[0]};
+            inner->modulators = nested.modulators;
+            inner->routes = nested.routes;
+            nested.modulators.clear();
+            nested.routes.clear();
+            nested.definitions.push_back(inner);
+            motion::Clip placed;
+            placed.id = 551;
+            placed.composition = 540;
+            placed.start = 1;
+            placed.duration = 3;
+            motion::Track holds;
+            holds.id = 550;
+            holds.clips.push_back(placed);
+            nested.tracks = {holds, nested.tracks[1]};
+            expect(motion::LuaSliderBakes::bakeAll(nested, nullptr).wasOk());
+            const auto& within = nested.definitions[0]->tracks[0].clips[0];
+            expect(within.luaBake != nullptr && radius(within, .05) > .5 && radius(within, 1.05) > .5 && radius(within, .85) < .15);
+            // The app does the same behind the editor, and settles.
+            juce::UndoManager musicUndo;
+            motion::Document playing(musicUndo);
+            playing.reset(made(hits));
+            motion::LuaSliderBakes behind(playing);
+            behind.update();
+            for (int attempt = 0; attempt < 600 && behind.busy(); ++attempt) { juce::MessageManager::getInstance()->runDispatchLoopUntil(10); }
+            const auto& shown = playing.project().tracks[0].clips[0];
+            expect(shown.luaBake != nullptr && radius(shown, 1.05) > .5);
+            behind.update();
+            expect(!behind.busy(), "nothing has changed, so nothing bakes again");
+        }
+
         beginTest("Replacing a Lua source with another kind removes its sliders");
         document.edit("Slider again", [&](motion::Project& updated) { updated.tracks.change(0).clips[0].properties["slider.b"].base = 0.5; });
         auto shape = std::make_shared<motion::Asset>();

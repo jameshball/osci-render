@@ -2,6 +2,7 @@
 #include "../Source/motion/model/Document.h"
 #include "../Source/motion/import/SourceDecoding.h"
 #include "../Source/motion/render/HiddenLines.h"
+#include "motion/TestProjects.h"
 
 // Generators: sources made from a few numbers, which each clip keeps as its
 // own properties, keyed and modulated like any other.
@@ -31,7 +32,7 @@ public:
 
         beginTest("A generator decodes at its defaults, and its clip holds its parameters");
         {
-            const auto star = generatorAsset(1, "star");
+            const auto star = motion::test::generatorAsset(1, "star");
             expect(star->source != nullptr && star->source->frameCount() == 1, "a star draws one frame");
             const auto* drawing = star->source->drawingAt(0);
             expect(drawing != nullptr && drawing->shapeCount() == 10, "five points: ten edges");
@@ -161,7 +162,7 @@ public:
         {
             // A box in front of a star: the star's middle is hidden.
             auto project = generatorProject("star");
-            auto box = generatorAsset(5, "box");
+            auto box = motion::test::generatorAsset(5, "box");
             project.assets.push_back(box);
             auto clip = motion::Document::makeClip(6, *box, 0);
             clip.duration = 2;
@@ -187,7 +188,7 @@ public:
         beginTest("A grid is solid: it hides what is behind it, and draws all its own lines");
         {
             auto project = generatorProject("star");
-            auto grid = generatorAsset(5, "grid");
+            auto grid = motion::test::generatorAsset(5, "grid");
             project.assets.push_back(grid);
             auto clip = motion::Document::makeClip(6, *grid, 0);
             clip.duration = 2;
@@ -213,20 +214,10 @@ public:
     }
 
 private:
-    static std::shared_ptr<motion::Asset> generatorAsset(motion::Id id, const char* kind) {
-        auto asset = std::make_shared<motion::Asset>();
-        asset->id = id;
-        asset->name = motion::findGenerator(kind)->name.data();
-        asset->extension = ".generator";
-        asset->data.append(kind, std::strlen(kind));
-        const auto decoded = motion::decodeAsset(*asset);
-        jassert(decoded.wasOk());
-        return asset;
-    }
     static motion::Project generatorProject(const char* kind) {
         motion::Project project;
         project.duration = 2;
-        const auto asset = generatorAsset(1, kind);
+        const auto asset = motion::test::generatorAsset(1, kind);
         project.assets.push_back(asset);
         auto clip = motion::Document::makeClip(2, *asset, 0);
         clip.duration = 2;

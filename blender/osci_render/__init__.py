@@ -7,6 +7,8 @@ from bpy.props import StringProperty
 from bpy.app.handlers import persistent
 from bpy_extras.io_utils import ExportHelper
 
+from . import scene as scene_file
+
 HOST = "localhost"
 
 sock = None
@@ -32,6 +34,8 @@ class OBJECT_PT_osci_render_settings(bpy.types.Panel):
         else:
             self.layout.operator("render.osci_render_close", text="Close osci-render connection")
         self.layout.operator("render.osci_render_save", text="Save line art to file")
+        self.layout.separator()
+        self.layout.operator("export_scene.osci_motion", text="Export 3D scene for osci-motion")
 
 class osci_render_connect(bpy.types.Operator):
     bl_label = "Connect to osci-render"
@@ -74,6 +78,36 @@ class osci_render_save(bpy.types.Operator, ExportHelper):
             return {"CANCELLED"}
         self.report({"INFO"}, "Line art saved")
         return {"FINISHED"}
+
+
+class osci_motion_export(bpy.types.Operator, ExportHelper):
+    bl_label = "Export osci-motion scene"
+    bl_idname = "export_scene.osci_motion"
+    bl_description = "Save the objects, their animation and the cameras, to open in osci-motion with lights and surface effects"
+    filename_ext = ".osciscene"
+
+    filter_glob: StringProperty(default="*.osciscene", options={"HIDDEN"})
+
+    def execute(self, context):
+        manager = context.window_manager
+        manager.progress_begin(0, 1)
+        path = bpy.path.ensure_ext(self.filepath, self.filename_ext)
+        try:
+            written = scene_file.write(path, context.scene, progress=lambda done, total: manager.progress_update(done / total))
+        except (OSError, ValueError, RuntimeError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        finally:
+            manager.progress_end()
+        if not written["objects"]:
+            self.report({"WARNING"}, "Nothing in this scene shows when it is rendered, so the file is empty")
+            return {"FINISHED"}
+        self.report({"INFO"}, "Saved %d objects over %d frames for osci-motion" % (written["objects"], written["frames"]))
+        return {"FINISHED"}
+
+
+def add_to_export_menu(self, context):
+    self.layout.operator(osci_motion_export.bl_idname, text="osci-motion scene (.osciscene)")
 
 
 class osci_render_close(bpy.types.Operator):
@@ -193,7 +227,7 @@ def send_scene_to_osci_render(scene):
             close_osci_render()
 
 
-operations = [OBJECT_PT_osci_render_settings, osci_render_connect, osci_render_close, osci_render_save]
+operations = [OBJECT_PT_osci_render_settings, osci_render_connect, osci_render_close, osci_render_save, osci_motion_export]
 
 
 def register():
@@ -206,6 +240,8 @@ def register():
     for operation in operations:
         if not operation.is_registered:
             bpy.utils.register_class(operation)
+    bpy.types.TOPBAR_MT_file_export.remove(add_to_export_menu)
+    bpy.types.TOPBAR_MT_file_export.append(add_to_export_menu)
 
 
 def unregister():
@@ -216,6 +252,7 @@ def unregister():
         if send_scene_to_osci_render in handlers:
             handlers.remove(send_scene_to_osci_render)
     atexit.unregister(close_osci_render)
+    bpy.types.TOPBAR_MT_file_export.remove(add_to_export_menu)
     for operation in reversed(operations):
         if operation.is_registered:
             bpy.utils.unregister_class(operation)

@@ -24,6 +24,12 @@ inline double wrapTime(double seconds, double length) {
     return wrapped < 0 ? wrapped + length : wrapped;
 }
 
+// Which frame shows `seconds` in, of `length` seconds that repeat, `rate` of
+// them a second. A time worked out from a clip's place can fall a rounding
+// error short of the frame it is: near enough counts, or one frame would show
+// twice and the next not at all.
+inline double frameNumber(double seconds, double length, double rate) { return std::floor(wrapTime(seconds + 1.0e-6 / rate, length) * rate); }
+
 // Immutable presentation timing for sources with unequal frame durations.
 // GIF delays retain their authored millisecond boundaries; live captures may
 // provide more precise cumulative-second boundaries without quantisation.
@@ -71,7 +77,7 @@ public:
     double averageFrameRate() const { return static_cast<double>(ends.size()) / duration(); }
     std::size_t frameIndex(double seconds) const {
         if (!std::isfinite(seconds)) { return 0; }
-        const auto found = std::upper_bound(ends.begin(), ends.end(), wrapTime(seconds, duration()));
+        const auto found = std::upper_bound(ends.begin(), ends.end(), wrapTime(seconds + 1.0e-8, duration()));
         return std::min(static_cast<std::size_t>(found - ends.begin()), ends.size() - 1);
     }
 private:

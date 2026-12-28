@@ -1,0 +1,111 @@
+{
+  "name": "Blends",
+  "description": "Clips that overlap on one track blend: draw, morph or fade, as each word says. Click where two overlap to change the blend, or drag one to make it longer.",
+  "picture": 9.5,
+  "duration": 11,
+  "fps": 60,
+  "beam": {"intensity": 12, "persistence": 0.2, "glow": 0.3},
+  "objects": [
+    {
+      "name": "Cat",
+      "file": "Cat.svg",
+      "track": "Things",
+      "start": 0,
+      "duration": 2.5,
+      "properties": {"position.y": 0.2, "scale.x": 0.75, "scale.y": 0.75}
+    },
+    {
+      "name": "Fish",
+      "file": "Fish.svg",
+      "track": "Things",
+      "start": 1.5,
+      "duration": 3.5,
+      "blend": "morph",
+      "properties": {"position.y": 0.2, "scale.x": 0.75, "scale.y": 0.75}
+    },
+    {
+      "name": "Doughnut",
+      "generator": "torus",
+      "track": "Things",
+      "start": 4,
+      "duration": 3.5,
+      "blend": "fade",
+      "properties": {"position.y": 0.2, "rotation.x": 35, "rotation.y": 0, "generator.radius": 0.42, "generator.thickness": 0.18}
+    },
+    {
+      "name": "Cube",
+      "generator": "box",
+      "track": "Things",
+      "start": 6.5,
+      "duration": 3.5,
+      "blend": "morph",
+      "properties": {"position.y": 0.2, "rotation.x": 35, "rotation.y": 0, "generator.width": 0.75, "generator.height": 0.75, "generator.depth": 0.75}
+    },
+    {
+      "name": "Cat again",
+      "file": "Cat.svg",
+      "track": "Things",
+      "start": 9,
+      "duration": 2,
+      "blend": "draw",
+      "properties": {"position.y": 0.2, "scale.x": 0.75, "scale.y": 0.75}
+    },
+    {
+      "name": "draw",
+      "text": "draw",
+      "track": "Words",
+      "start": 0,
+      "duration": 2.5,
+      "typography": {"bold": true, "align": "centre", "tracking": 0.06},
+      "properties": {"position.y": -0.58, "scale.x": 0.4, "scale.y": 0.4}
+    },
+    {
+      "name": "morph",
+      "text": "morph",
+      "track": "Words",
+      "start": 1.5,
+      "duration": 3.5,
+      "blend": "morph",
+      "typography": {"bold": true, "align": "centre", "tracking": 0.06},
+      "properties": {"position.y": -0.58, "scale.x": 0.4, "scale.y": 0.4}
+    },
+    {
+      "name": "fade",
+      "text": "fade",
+      "track": "Words",
+      "start": 4,
+      "duration": 3.5,
+      "blend": "fade",
+      "typography": {"bold": true, "align": "centre", "tracking": 0.06},
+      "properties": {"position.y": -0.58, "scale.x": 0.4, "scale.y": 0.4}
+    },
+    {
+      "name": "morph again",
+      "text": "morph",
+      "track": "Words",
+      "start": 6.5,
+      "duration": 3.5,
+      "blend": "morph",
+      "typography": {"bold": true, "align": "centre", "tracking": 0.06},
+      "properties": {"position.y": -0.58, "scale.x": 0.4, "scale.y": 0.4}
+    },
+    {
+      "name": "draw again",
+      "text": "draw",
+      "track": "Words",
+      "start": 9,
+      "duration": 2,
+      "blend": "draw",
+      "typography": {"bold": true, "align": "centre", "tracking": 0.06},
+      "properties": {"position.y": -0.58, "scale.x": 0.4, "scale.y": 0.4}
+    }
+  ],
+  "modulators": [
+    {
+      "name": "Sway",
+      "waveform": "sine",
+      "rate": 0.25,
+      "routes": [{"to": "Doughnut", "property": "rotation.y", "amount": 40}, {"to": "Cube", "property": "rotation.y", "amount": 40}]
+    }
+  ]
+}

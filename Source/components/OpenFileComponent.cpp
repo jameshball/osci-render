@@ -1,4 +1,5 @@
 #include "OpenFileComponent.h"
+#include "../JucewrightAutomation.h"
 #include "../parser/FileFormatRegistry.h"
 #include <osci_gui/osci_gui.h>
 #include "../../JuceLibraryCode/BinaryData.h"
@@ -202,7 +203,7 @@ void OpenFileComponent::populate()
 
 void OpenFileComponent::openFileChooser()
 {
-    chooser = std::make_unique<juce::FileChooser>("Open", audioProcessor.getLastOpenedDirectory(), osci::files::sourceWildcard());
+    chooser = osci::makeFileChooser("Open", audioProcessor.getLastOpenedDirectory(), osci::files::sourceWildcard(), getTopLevelComponent());
     auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectMultipleItems |
                  juce::FileBrowserComponent::canSelectFiles;
 

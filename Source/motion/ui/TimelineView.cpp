@@ -8,6 +8,7 @@ MotionTimelineView::MotionTimelineView(MotionProcessor& ownerProcessor) : proces
         motion::Track track;
         track.id = processor.document.newId();
         track.name = "Track " + std::to_string(processor.document.project().tracks.size() + 1);
+        placesBeforeAdd = rowPlaces();
         processor.document.edit("Add track", [track](motion::Project& project) { project.tracks.push_back(track); });
     };
     snapButton.setName("Snapping");
@@ -32,6 +33,8 @@ MotionTimelineView::MotionTimelineView(MotionProcessor& ownerProcessor) : proces
         addAndMakeVisible(button);
     }
     snapButton.iconSize = motion::style::iconMedium;
+    toolBar.onDone = [this] { setTool(Tool::move); };
+    addChildComponent(toolBar);
     headerArea.setInterceptsMouseClicks(false, true);
     addAndMakeVisible(headerArea);
     // Add track sits under the last track and scrolls with the list. Its
@@ -61,6 +64,9 @@ void MotionTimelineView::setSelection(motion::Id id) {
     if (!notifyingSelection) {
         // Picked from elsewhere (the Scene, the library): keys selected here
         // would otherwise go on being what Delete or Cut acts on.
+        chosenBlend = 0;
+        chosenFade = {};
+        selectedLine.reset();
         selectedKeys.clear();
         selectedClips.clear();
         if (isClip(id)) { selectedClips.insert(id); }
@@ -276,8 +282,17 @@ std::vector<motion::Document::CopiedClip> MotionTimelineView::copiedClips() cons
 }
 
 void MotionTimelineView::deleteSelection() {
+    // A line's clip is selected with it, but the line is what's outlined.
+    if (selectedLine.has_value()) { deleteSelectedLine(); return; }
     if (!selectedKeys.empty()) { deleteSelectedKeys(); return; }
     if (!selectedClips.empty()) { deleteSelectedClips(false); return; }
+    if (removeSelectedFade()) { return; }
+    if (selectedBlend().has_value()) {
+        const auto clip = chosenBlend;
+        selectClip(0);
+        report(processor.document.removeBlend(clip));
+        return;
+    }
     deleteTracks(pickedTracks());
 }
 
@@ -291,6 +306,7 @@ std::optional<std::pair<double, motion::Id>> MotionTimelineView::dropTarget(juce
 
 void MotionTimelineView::selectClips(const std::vector<motion::Id>& ids) {
     clearCameraSelection();
+    selectedLine.reset();
     selectedKeys.clear();
     selectedClips = {ids.begin(), ids.end()};
     notifySelection(ids.empty() ? 0 : ids.front());
@@ -323,6 +339,18 @@ void MotionTimelineView::setTool(Tool next) {
     cancelClipGesture();
     tool = next;
     updateToolButtons();
+    // Any tool but Select says so where the clips are, so it's never a
+    // mystery why a drag slips or stretches instead of moving.
+    const auto back = "Back to Select (V or Esc)";
+    if (tool == Tool::slip) {
+        toolBar.show("Slip", "Drag a clip to move what's inside it", back);
+    } else if (tool == Tool::stretch) {
+        toolBar.show("Stretch", "Drag a clip's edge to change its length and speed", back);
+    } else if (tool == Tool::ripple) {
+        toolBar.show("Ripple trim", "Trimming a clip moves the clips after it", back);
+    } else {
+        toolBar.hide();
+    }
     repaint();
 }
 
@@ -387,15 +415,19 @@ void MotionTimelineView::refreshTracks() {
             header->onSelect = [this](motion::Id id, juce::ModifierKeys mods) { pickTrack(id, mods); };
             header->isPicked = [this](motion::Id id) { return selectedTracks.contains(id) || (selectedTracks.empty() && selected == id); };
             header->onCollapse = [this](motion::Id id) {
+                const auto places = rowPlaces(true);
                 if (collapsedGroups.contains(id)) { collapsedGroups.erase(id); } else { collapsedGroups.insert(id); }
                 refreshTracks();
                 selectClip(id);
+                slideRowsFrom(places);
             };
             header->onReorder = [this](motion::Id id, juce::Point<int> screen, bool finished) { dragTrack(id, getLocalPoint(nullptr, screen).y, finished); };
             header->onLanes = [this](motion::Id id) {
+                const auto places = rowPlaces(true);
                 toggleLanes(id);
                 layoutRevision.reset();
                 refreshTracks();
+                slideRowsFrom(places);
             };
             header->onLock = [this](motion::Id id) { toggleLock(id); };
             header->onMute = [this](motion::Id id) { toggleTrack(id, false); };
@@ -404,7 +436,7 @@ void MotionTimelineView::refreshTracks() {
             headers.push_back(std::move(header));
             found = headers.end() - 1;
         }
-        const auto lanes = !group && hasLanes(track);
+        const auto lanes = !group && hasLanes(project, track);
         (*found)->update(track, group, collapsedGroups.contains(track.id), lanes, expandedTracks.contains(track.id));
     };
     if (!project.effects.empty()) {
@@ -414,9 +446,11 @@ void MotionTimelineView::refreshTracks() {
             header->onSelect = [this](motion::Id, juce::ModifierKeys) { showCompositionEffects(); };
             header->onMenu = [this](motion::Id) { showCompositionEffects(); };
             header->onLanes = [this](motion::Id id) {
+                const auto places = rowPlaces(true);
                 toggleLanes(id);
                 layoutRevision.reset();
                 refreshTracks();
+                slideRowsFrom(places);
             };
             headerArea.addAndMakeVisible(*header);
             headers.push_back(std::move(header));
@@ -437,6 +471,11 @@ void MotionTimelineView::refreshTracks() {
     layoutRevision = processor.document.revision();
     resized();
     repaint();
+    if (placesBeforeAdd.has_value()) {
+        const auto places = std::move(*placesBeforeAdd);
+        placesBeforeAdd.reset();
+        slideRowsFrom(places);
+    }
 }
 
 void MotionTimelineView::resized() {
@@ -446,11 +485,16 @@ void MotionTimelineView::resized() {
     auto tools = juce::Rectangle<int>(cardInset - 1, 2, 4 * 22, 22);
     for (auto* button : {&selectTool, &slipTool, &stretchTool, &rippleTool}) { button->setBounds(tools.removeFromLeft(22)); }
     snapButton.setBounds(tools.getX() + 9, 2, 22, 22);
+    // The tool's bar floats over the foot of the clips, centred under them.
+    const auto barWidth = std::min(toolBar.idealWidth(), std::max(0, getWidth() - namesWidth - 16));
+    toolBar.setBounds(namesWidth + (getWidth() - namesWidth - barWidth) / 2, rulerHeight + viewHeight() - 8 - MotionModeBar::idealHeight(), barWidth, MotionModeBar::idealHeight());
+    toolBar.toFront(false);
     scrollY = std::clamp(scrollY, 0, maximumScrollY());
     // Headers live in a container clipped below the ruler, so rows scroll
     // smoothly under it.
     headerArea.setBounds(0, rulerHeight, namesWidth - 5, viewHeight());
     const auto* trackDrag = active<TrackDrag>();
+    const auto coverTop = coverTops();
     for (auto& header : headers) {
         const auto found = headerRow(header->id);
         if (found < 0) { header->setVisible(false); continue; }
@@ -467,12 +511,18 @@ void MotionTimelineView::resized() {
         const auto top = lifted ? liftedTop() - rulerHeight + rowY(static_cast<int>(row)) - rowY(trackDrag->first) : y + shiftOf(static_cast<int>(row));
         header->setBounds(indent, top + (resizeStrip - bandGap) / 2, namesWidth - 5 - indent, height - resizeStrip);
         header->setLifted(lifted);
+        // While rows slide (a group unfolding), a header fades in over the
+        // last 40% of its row being uncovered, so its name never shows
+        // through the sliding one's.
+        if (!coverTop.empty()) { header->setAlpha(revealed(static_cast<int>(row), coverTop)); }
         if (lifted) { header->setVisible(true); header->toFront(false); }
     }
     // While an asset is dragged below the tracks, the new track's preview
     // takes this place.
     addTrack.setVisible(!dropPosition.has_value());
-    addTrack.setBounds(cardInset, rowY(static_cast<int>(rows.size())) - rulerHeight + addTrackGap, addTrack.idealWidth(), addTrackHeight);
+    // It slides with the end of the rows.
+    const auto endOffset = trackDrag == nullptr && !rowShift.empty() ? juce::roundToInt(endShift) : 0;
+    addTrack.setBounds(cardInset, rowY(static_cast<int>(rows.size())) - rulerHeight + addTrackGap + endOffset, addTrack.idealWidth(), addTrackHeight);
 }
 
 void MotionTimelineView::paintOverChildren(juce::Graphics& g) {
@@ -495,9 +545,24 @@ void MotionTimelineView::paintOverChildren(juce::Graphics& g) {
         return path;
     };
     // A wide soft shadow and a tight one, so the block reads as lifted
-    // above and below even over the dark rows.
-    juce::DropShadow(juce::Colours::black.withAlpha(.9f), 22, {0, 3}).drawForPath(g, shape(0.0f));
-    juce::DropShadow(juce::Colours::black.withAlpha(.6f), 6, {0, 1}).drawForPath(g, shape(0.0f));
+    // above and below even over the dark rows: blurred once for the drag,
+    // then only moved with it.
+    {
+        constexpr int margin = 30;
+        const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+        if (liftShadow.isNull() || liftShadowSize != block.getBottomRight() - block.getTopLeft() || !juce::approximatelyEqual(liftShadowScale, scale)) {
+            liftShadowSize = block.getBottomRight() - block.getTopLeft();
+            liftShadowScale = scale;
+            liftShadow = juce::Image(juce::Image::ARGB, juce::roundToInt(static_cast<float>(block.getWidth() + 2 * margin) * scale), juce::roundToInt(static_cast<float>(block.getHeight() + 2 * margin) * scale), true);
+            juce::Graphics image(liftShadow);
+            image.addTransform(juce::AffineTransform::scale(scale));
+            juce::Path at;
+            at.addRoundedRectangle(block.withPosition(margin, margin).toFloat(), motion::style::radiusControl);
+            juce::DropShadow(juce::Colours::black.withAlpha(.9f), 22, {0, 3}).drawForPath(image, at);
+            juce::DropShadow(juce::Colours::black.withAlpha(.6f), 6, {0, 1}).drawForPath(image, at);
+        }
+        g.drawImageTransformed(liftShadow, juce::AffineTransform::scale(1.0f / scale).translated(static_cast<float>(block.getX() - margin), static_cast<float>(block.getY() - margin)));
+    }
     g.setColour(osci::Colours::veryDark());
     g.fillPath(shape(0.0f));
     {
@@ -584,22 +649,32 @@ void MotionTimelineView::paint(juce::Graphics& g) {
     // While rows slide (dragging or settling) some come from off screen.
     const auto sliding = dragging || !rowShift.empty();
     const auto reach = sliding ? (dragging ? trackDrag->height : getHeight()) : 0;
+    const auto coverTop = coverTops();
     for (int visible = sliding ? 0 : firstVisibleRow(); visible < static_cast<int>(rows.size()); ++visible) {
         if (rowY(visible) - reach >= getHeight()) { break; }
         if (dragging && visible >= trackDrag->first && visible < trackDrag->last) { continue; }
         // Only rows in the repainted region: during playback, the playhead's strip.
         if (!g.clipRegionIntersects({0, rowY(visible) + shiftOf(visible), getWidth(), heightOf(static_cast<std::size_t>(visible))})) { continue; }
         juce::Graphics::ScopedSaveState shifted(g);
+        // A row appearing as others slide shows only where they have
+        // uncovered, fading in with its header.
+        const auto shown = coverTop.empty() ? 1.0f : revealed(visible, coverTop);
+        if (shown <= 0.0f) { continue; }
+        if (!coverTop.empty()) { g.reduceClipRegion(0, 0, getWidth(), std::max(0, coverTop[static_cast<std::size_t>(visible) + 1])); }
         g.addTransform(juce::AffineTransform::translation(0.0f, static_cast<float>(shiftOf(visible))));
+        if (shown < 1.0f) { g.beginTransparencyLayer(shown); }
         paintRow(g, visible);
+        if (shown < 1.0f) { g.endTransparencyLayer(); }
         if (dragging && trackDrag->group != 0 && rows[static_cast<std::size_t>(visible)].group() && rows[static_cast<std::size_t>(visible)].id == trackDrag->group) {
             // The group it will join.
             g.setColour(motion::style::accent().withAlpha(.7f));
             g.drawRoundedRectangle(juce::Rectangle<float>(0.0f, static_cast<float>(rowY(visible)), static_cast<float>(getWidth()), static_cast<float>(heightOf(static_cast<std::size_t>(visible)) - bandGap)).reduced(.75f), motion::style::radiusControl, 1.5f);
         }
     }
+    paintPastEnd(g, rulerHeight, viewHeight());
     g.restoreState();
     paintBeamLabel(g);
+    paintJoin(g);
     if (blocked.has_value()) {
         juce::Graphics::ScopedSaveState ghost(g);
         g.reduceClipRegion(namesWidth, rulerHeight, getWidth() - namesWidth, getHeight() - rulerHeight);
@@ -609,7 +684,7 @@ void MotionTimelineView::paint(juce::Graphics& g) {
         g.setColour(motion::style::error());
         g.drawRoundedRectangle(area, motion::style::radiusControl, 1.2f);
         g.setFont(motion::style::caption());
-        g.drawText("Overlaps", area.reduced(8, 0), juce::Justification::centredLeft, true);
+        g.drawText("Would cover a clip", area.reduced(8, 0), juce::Justification::centredLeft, true);
     }
     // While an effect is dragged, every clip shown that can take it is outlined.
     if (effectDragActive) {
@@ -674,6 +749,8 @@ void MotionTimelineView::paint(juce::Graphics& g) {
         }
     }
     paintCameraBand(g);
+    paintEnd(g);
+    paintLineLabel(g);
     if (snapGuide.has_value()) {
         const auto x = timeX(*snapGuide);
         if (x >= namesWidth && x <= getWidth()) {
@@ -712,7 +789,7 @@ void MotionTimelineView::paint(juce::Graphics& g) {
     }
     paintPlayhead(g);
     // An empty timeline says where sources go.
-    if (tracks.empty()) {
+    if (tracks.empty() && !expecting) {
         g.setColour(osci::Colours::textMuted());
         g.setFont(motion::style::caption());
         g.drawText("Drop sources here", getLocalBounds().withTrimmedTop(rulerHeight), juce::Justification::centred);
@@ -723,12 +800,20 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
     grabKeyboardFocus();
     ensureTrackRows();
     cancelClipGesture();
+    if (joinShown && restingJoin.has_value() && event.mods.isLeftButtonDown() && joinButton(*restingJoin).contains(event.getPosition())) {
+        blendJoin(*restingJoin);
+        return;
+    }
+    hoverJoin(std::nullopt);
     // The middle button grabs the view anywhere, as it moves the Scene's.
     if (event.mods.isMiddleButtonDown()) {
         gesture = Pan {event.getPosition(), scrollTime, scrollY};
         setMouseCursor(motion::grabbingCursor());
         return;
     }
+    // The one selected is taken first where lines overlap, so before it's let go.
+    const auto line = lineAt(event.getPosition());
+    selectedLine.reset();
     if (onNamesEdge(event) && event.mods.isLeftButtonDown()) {
         gesture = NamesResize {};
         return;
@@ -741,6 +826,7 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
         gesture = HeightDrag {id, heightOf(static_cast<std::size_t>(edge)), event.y, storedHeight(id)};
         return;
     }
+    if (event.mods.isLeftButtonDown() && endHandle().contains(event.getPosition())) { endDown(event); return; }
     if (inCameraBand(event.y)) {
         cameraBandDown(event);
         return;
@@ -773,6 +859,7 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
     if (event.y < rulerHeight && event.x < namesWidth) { return; }
     if (event.y >= rulerHeight && laneAtY(event.y) != nullptr) {
         if (event.x < namesWidth) { return; }
+        if (laneAtY(event.y)->lane == linesLane) { lineDown(event, line); return; }
         // Keys in a lane are what Delete acts on now, not a camera's.
         clearCameraSelection();
         const auto key = keyAt(event.getPosition());
@@ -804,6 +891,19 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
         repaint();
         return;
     }
+    const auto blend = blendAt(event.getPosition());
+    if (event.mods.isPopupMenu() && blend.has_value()) {
+        selectBlend(blend->overlap.to);
+        showBlendMenu(blend->overlap.to);
+        return;
+    }
+    const auto fade = fadeAt(event.getPosition());
+    if (event.mods.isPopupMenu() && fade.has_value() && fade->fade.end > fade->fade.start) {
+        const FadeRef ref {fade->fade.clip, fade->fade.in};
+        selectFade(ref);
+        showFadeMenu(ref);
+        return;
+    }
     if (event.mods.isPopupMenu()) {
         int row = 0;
         const auto* clip = clipAt(event.getPosition(), row);
@@ -813,6 +913,15 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
                 selectClip(id);
             } else {
                 notifySelection(id);
+            }
+            // On a key tick along its foot: the keys at that time, as a lane's are.
+            const auto keys = clipKeysAt(*clip, row, event.getPosition());
+            if (!keys.empty()) {
+                clearCameraSelection();
+                selectedKeys = keys;
+                repaint();
+                showKeyMenu();
+                return;
             }
             showClipMenu(id);
         } else { showSpaceMenu(); }
@@ -824,6 +933,14 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
     if (event.y < rulerHeight && event.x >= namesWidth) {
         gesture = Scrub {};
         seek(event.x, event.mods);
+        return;
+    }
+    if (blend.has_value() && !event.mods.isShiftDown() && !event.mods.isCommandDown() && (tool == Tool::move || tool == Tool::ripple)) {
+        blendDown(*blend, event);
+        return;
+    }
+    if (fade.has_value() && !event.mods.isShiftDown() && !event.mods.isCommandDown()) {
+        fadeDown(*fade, event);
         return;
     }
     if (beamDown(event)) { return; }
@@ -919,6 +1036,8 @@ juce::Rectangle<int> MotionTimelineView::hoverBounds(motion::Id id) const {
 }
 
 void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
+    const auto line = lineAt(event.getPosition());
+    hoverLine(line.has_value() ? std::optional<LineRef>(line->line) : std::nullopt);
     if (onNamesEdge(event)) {
         setHover(0, 0, event.x);
         setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
@@ -956,9 +1075,16 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
     const auto loop = loopBounds();
     if (!loop.isEmpty() && event.y >= loopTop - 4 && event.y < loopTop + loopHeight && event.x >= loop.getX() - 5 && event.x <= loop.getRight() + 5) {
         setHover(0, 0, event.x);
-        const auto edge = std::abs(event.x - loop.getX()) <= 5 || std::abs(event.x - loop.getRight()) <= 5;
+        const auto edge = loopEndAt(event.x) != LoopEnd::none;
         setMouseCursor(edge ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::DraggingHandCursor);
         setTooltip("Double-click to switch looping on or off");
+        return;
+    }
+    hoverEnd(endHandle().contains(event.getPosition()));
+    if (endHover) {
+        setHover(0, 0, event.x);
+        setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+        setTooltip("The composition ends here, at " + juce::String(processor.document.project().timeGrid().positionLabel(processor.document.project().duration)) + ". Drag to change its duration");
         return;
     }
     if (edgeRow >= 0) {
@@ -967,12 +1093,49 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
         setTooltip("Double-click for the default height; Alt+wheel resizes every track");
         return;
     }
+    const auto join = joinAt(event.getPosition());
+    // Its button stays while the pointer is on it.
+    if (!(joinShown && restingJoin.has_value() && joinButton(*restingJoin).contains(event.getPosition()))) { hoverJoin(join); }
+    if (joinShown && restingJoin.has_value() && joinButton(*restingJoin).contains(event.getPosition())) {
+        setHover(0, 0, event.x);
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        setTooltip("Blend these clips");
+        return;
+    }
+    const auto blend = tool == Tool::move || tool == Tool::ripple ? blendAt(event.getPosition()) : std::nullopt;
+    const auto over = blend.has_value() ? blend->overlap.to : motion::Id(0);
+    if (over != hoveredBlend) {
+        for (const auto id : {hoveredBlend, over}) {
+            const auto spot = blendInto(id);
+            if (spot.has_value()) { repaint(spot->bounds.expanded(4, 0)); }
+        }
+        hoveredBlend = over;
+    }
+    if (blend.has_value()) {
+        if (hoveredFade != FadeRef {}) { hoveredFade = {}; repaint(blend->bounds.withX(0).withWidth(getWidth())); }
+        setHover(0, 0, event.x);
+        const auto locked = processor.document.project().tracks[static_cast<std::size_t>(blend->row)].locked;
+        setMouseCursor(!locked && blendEdgeAt(*blend, event.getPosition()) != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
+        const auto grid = processor.document.project().timeGrid();
+        setTooltip(blendName(blend->overlap) + "\n" + grid.durationLabel(blend->overlap.start, blend->overlap.end) + ". Drag either end to change how long it takes");
+        return;
+    }
+    if (hoverFade(event)) { return; }
     // A share's edge belongs to the clip (or group row) under the pointer.
     const auto beamTarget = beamEdgeAt(event.getPosition());
     if (beamTarget.has_value()) {
         setHover(beamTarget->id, beamTarget->id, event.x);
         setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
         setTooltip("Beam: drag up to give this object more of the beam's time; " + motion::style::shortcutText("Cmd-click") + " adds a key");
+        return;
+    }
+    if (line.has_value()) {
+        setHover(0, 0, event.x);
+        const auto place = linePlace(line->line);
+        const auto grid = processor.document.project().timeGrid();
+        const auto start = place->timing.projectTime(place->line.start), end = place->timing.projectTime(place->line.end);
+        setMouseCursor(line->part == motion::LinePart::whole ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::LeftRightResizeCursor);
+        setTooltip(place->line.text + "\n" + grid.positionLabel(start) + " - " + grid.positionLabel(end) + "  (" + grid.durationLabel(start, end) + "). Double-click to change its words");
         return;
     }
     int row = 0;
@@ -1013,7 +1176,12 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
 void MotionTimelineView::mouseExit(const juce::MouseEvent&) {
     if (hoveredBar != 0) { hoveredBar = 0; repaint(); }
     if (hoveredEdge >= 0) { hoveredEdge = -1; repaint(); }
+    hoverEnd(false);
+    hoverLine(std::nullopt);
     setHover(0, 0, beamPointer);
+    hoverJoin(std::nullopt);
+    if (hoveredBlend != 0) { hoveredBlend = 0; repaint(); }
+    if (hoveredFade != FadeRef {}) { hoveredFade = {}; repaint(); }
     if (addHover) { addHover = false; repaint(addCameraBounds()); }
 }
 
@@ -1047,6 +1215,7 @@ void MotionTimelineView::mouseDrag(const juce::MouseEvent& event) {
     if (active<BeamDrag>() != nullptr) { beamDragged(event); return; }
     if (active<BarDrag>() != nullptr) { barDragged(event); return; }
     if (active<LoopDrag>() != nullptr) { loopDragged(event); return; }
+    if (active<EndDrag>() != nullptr) { endDragged(event); return; }
     const auto* heightDrag = active<HeightDrag>();
     if (heightDrag != nullptr) {
         processor.document.setTrackHeight(heightDrag->track, std::clamp(heightDrag->startHeight + event.y - heightDrag->downY, motion::Track::minimumHeight, motion::Track::maximumHeight));
@@ -1070,6 +1239,8 @@ void MotionTimelineView::mouseDrag(const juce::MouseEvent& event) {
         return;
     }
     if (active<KeyDrag>() != nullptr) { dragKeys(event.x, event.mods); return; }
+    if (active<LineDrag>() != nullptr) { dragLine(event.x, event.mods); return; }
+    if (active<FadeDrag>() != nullptr) { fadeDragged(event); return; }
     auto* clipMarquee = active<ClipMarquee>();
     if (clipMarquee != nullptr) {
         clipMarquee->area = juce::Rectangle<int>(clipMarquee->start, event.getPosition());
@@ -1089,7 +1260,7 @@ void MotionTimelineView::mouseDrag(const juce::MouseEvent& event) {
             selectedKeys.clear();
             selectedClips = chosen;
             // The inspector keeps its clip while it stays in the box.
-            notifySelection(chosen.contains(selected) ? selected : first != 0 ? first : (chosen.empty() ? 0 : *chosen.begin()));
+            notifySelectionSoon(chosen.contains(selected) ? selected : first != 0 ? first : (chosen.empty() ? 0 : *chosen.begin()));
         }
         repaint();
         return;
@@ -1134,7 +1305,12 @@ void MotionTimelineView::mouseUp(const juce::MouseEvent&) {
         gesture = {};
         return;
     }
-    if (active<KeyMarquee>() != nullptr || active<ClipMarquee>() != nullptr) { gesture = {}; repaint(); return; }
+    if (active<KeyMarquee>() != nullptr || active<ClipMarquee>() != nullptr) {
+        flushSelection();
+        gesture = {};
+        repaint();
+        return;
+    }
     if (active<Scrub>() != nullptr) { gesture = {}; return; }
     endDocumentDrag(true);
 }
@@ -1152,6 +1328,12 @@ void MotionTimelineView::mouseDoubleClick(const juce::MouseEvent& event) {
         return;
     }
     const auto* lane = event.y >= rulerHeight ? laneAtY(event.y) : nullptr;
+    if (lane != nullptr && lane->lane == linesLane) {
+        endDocumentDrag(false);
+        const auto line = lineAt(event.getPosition());
+        if (line.has_value() && onOpenLine) { onOpenLine(line->line.clip, line->line.index); }
+        return;
+    }
     if (lane != nullptr) {
         if (event.x >= namesWidth && !keyAt(event.getPosition()).has_value()) { addKeyAt(*lane, event.x, event.mods); }
         return;
@@ -1165,6 +1347,9 @@ void MotionTimelineView::mouseDoubleClick(const juce::MouseEvent& event) {
         if (camera != 0 && onLookThrough) { onLookThrough(camera); }
         return;
     }
+    // A blend is about both its clips: neither opens.
+    if ((tool == Tool::move || tool == Tool::ripple) && blendAt(event.getPosition()).has_value()) { return; }
+    if (fadeAt(event.getPosition()).has_value()) { return; }
     int row = 0;
     const auto* clip = clipAt(event.getPosition(), row);
     if (clip != nullptr && clip->composition != 0 && onEnterComposition) { onEnterComposition(clip->id); return; }
@@ -1215,6 +1400,8 @@ bool MotionTimelineView::keyPressed(const juce::KeyPress& key) {
     }
     auto* clipMarquee = active<ClipMarquee>();
     if (escape && clipMarquee != nullptr) {
+        pendingSelection.reset();
+        selectionFlush.stopTimer();
         selectedClips = std::move(clipMarquee->base);
         gesture = {};
         notifySelection(selectedClips.empty() ? 0 : *selectedClips.begin());
@@ -1232,18 +1419,23 @@ bool MotionTimelineView::keyPressed(const juce::KeyPress& key) {
         repaint();
         return true;
     }
-    if ((key.getKeyCode() == juce::KeyPress::deleteKey || key.getKeyCode() == juce::KeyPress::backspaceKey) && !selectedKeys.empty()) {
-        deleteSelectedKeys();
+    if ((key.getKeyCode() == juce::KeyPress::deleteKey || key.getKeyCode() == juce::KeyPress::backspaceKey) && (selectedLine.has_value() || !selectedKeys.empty() || selectedBlend().has_value() || selectedFade().has_value())) {
+        deleteSelection();
         return true;
     }
     const auto arrow = key.getKeyCode() == juce::KeyPress::leftKey ? -1 : key.getKeyCode() == juce::KeyPress::rightKey ? 1 : 0;
     if (arrow != 0 && key.getModifiers().isAltDown() && !key.getModifiers().isCommandDown()) {
         const auto frames = arrow * (key.getModifiers().isShiftDown() ? 10 : 1);
+        if (selectedLine.has_value()) { return nudgeSelectedLine(frames); }
         if (!selectedKeys.empty()) { return nudgeSelectedKeys(frames); }
         if (!selectedClips.empty()) { return nudgeSelectedClips(frames); }
     }
     if (escape && clipGesture()) {
         cancelClipGesture();
+        return true;
+    }
+    if (escape && tool != Tool::move) {
+        setTool(Tool::move);
         return true;
     }
     if (!key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() && !key.getModifiers().isAltDown() && !key.getModifiers().isShiftDown()) {
@@ -1284,7 +1476,7 @@ bool MotionTimelineView::keyPressed(const juce::KeyPress& key) {
 }
 
 void MotionTimelineView::cancelClipGesture() {
-    if (active<ClipDrag>() != nullptr || active<MarkerDrag>() != nullptr) {
+    if (active<ClipDrag>() != nullptr || active<FadeDrag>() != nullptr || active<MarkerDrag>() != nullptr) {
         endDocumentDrag(false);
     } else if (active<Scrub>() != nullptr) {
         gesture = {};
@@ -1297,17 +1489,25 @@ juce::String MotionTimelineView::dragLabel() const {
         using Drag = std::decay_t<decltype(drag)>;
         if constexpr (std::is_same_v<Drag, ClipDrag>) {
             const auto ripple = drag.mode == Mode::rippleLeft || drag.mode == Mode::rippleRight;
-            const juce::String action = drag.mode == Mode::move ? "Move clip" : drag.mode == Mode::slip ? "Slip clip" : drag.mode == Mode::stretch ? "Stretch clip" : ripple ? "Ripple trim clip" : "Trim clip";
+            const juce::String action = drag.mode == Mode::move ? "Move" : drag.mode == Mode::slip ? "Slip" : drag.mode == Mode::stretch ? "Stretch" : ripple ? "Ripple trim" : "Trim";
             // A ripple trim takes one clip; the others take every selected clip.
-            return action + (selectedClips.size() > 1 && !ripple ? "s" : "");
+            if (ripple || selectedClips.size() <= 1) { return motion::clipStep(action, {drag.original.name}); }
+            return motion::clipStep(action, processor.document.project(), std::vector<motion::Id>(selectedClips.begin(), selectedClips.end()));
+        } else if constexpr (std::is_same_v<Drag, FadeDrag>) {
+            const auto had = drag.end > drag.start;
+            return juce::String(!fadeOf(drag.ref).has_value() ? "Remove fade " : had ? "Change fade " : "Fade ") + (drag.ref.in ? "in" : "out");
         } else if constexpr (std::is_same_v<Drag, MarkerDrag>) {
             return "Move marker";
         } else if constexpr (std::is_same_v<Drag, KeyDrag>) {
             return drag.keys.size() > 1 ? "Move keys" : "Move key";
+        } else if constexpr (std::is_same_v<Drag, LineDrag>) {
+            return drag.part == motion::LinePart::whole ? "Move line" : "Trim line";
         } else if constexpr (std::is_same_v<Drag, BeamDrag>) {
             return "Change Beam share";
         } else if constexpr (std::is_same_v<Drag, LoopDrag>) {
             return "Move loop";
+        } else if constexpr (std::is_same_v<Drag, EndDrag>) {
+            return "Change composition duration";
         } else if constexpr (std::is_same_v<Drag, CutDrag>) {
             return drag.mode == CutDrag::Mode::move ? "Move camera cut" : "Trim camera cut";
         } else if constexpr (std::is_same_v<Drag, CameraKeyDrag>) {
@@ -1333,7 +1533,9 @@ bool MotionTimelineView::endDocumentDrag(bool commit) {
             // The selection goes back with what was dragged.
             const auto* keyDrag = std::get_if<KeyDrag>(&ended);
             const auto* cameraKeyDrag = std::get_if<CameraKeyDrag>(&ended);
+            const auto* lineDrag = std::get_if<LineDrag>(&ended);
             if (keyDrag != nullptr) { selectedKeys = keyDrag->keys; }
+            if (lineDrag != nullptr) { selectedLine = lineDrag->line; }
             if (cameraKeyDrag != nullptr) { selectedCameraKey = std::make_pair(cameraKeyDrag->camera, cameraKeyDrag->from); }
         }
     }
@@ -1343,13 +1545,37 @@ bool MotionTimelineView::endDocumentDrag(bool commit) {
 
 void MotionTimelineView::notifySelection(motion::Id id) {
     selected = id;
+    chosenBlend = 0;
+    chosenFade = {};
     const juce::ScopedValueSetter<bool> notification(notifyingSelection, true);
     if (onSelection) { onSelection(id); }
     repaint();
 }
 
+void MotionTimelineView::notifySelectionSoon(motion::Id id) {
+    selected = id;
+    pendingSelection = id;
+    repaint();
+    const auto since = juce::Time::getMillisecondCounterHiRes() - lastSelectionNotice;
+    if (since >= selectionNoticeMilliseconds) {
+        flushSelection();
+    } else if (!selectionFlush.isTimerRunning()) {
+        selectionFlush.startTimer(static_cast<int>(selectionNoticeMilliseconds - since) + 1);
+    }
+}
+
+void MotionTimelineView::flushSelection() {
+    selectionFlush.stopTimer();
+    if (!pendingSelection.has_value()) { return; }
+    const auto id = *pendingSelection;
+    pendingSelection.reset();
+    lastSelectionNotice = juce::Time::getMillisecondCounterHiRes();
+    notifySelection(id);
+}
+
 void MotionTimelineView::selectClip(motion::Id id) {
     clearCameraSelection();
+    selectedLine.reset();
     selectedKeys.clear();
     selectedClips.clear();
     if (isClip(id)) { selectedClips.insert(id); }
@@ -1414,6 +1640,15 @@ std::optional<double> MotionTimelineView::magnet(double time, const motion::Proj
             const auto timing = clip.timing(project.tempo());
             consider(timing.start);
             consider(timing.end());
+            // So do lines, to put things on the words (a line being dragged
+            // stops at the others by itself).
+            const auto words = active<LineDrag>() == nullptr && timing.rate != 0 ? linesOf(project, clip) : nullptr;
+            if (words != nullptr) {
+                for (const auto& line : words->lines) {
+                    const auto time = timing.projectTime(line.start);
+                    if (time > timing.start && time < timing.end()) { consider(time); }
+                }
+            }
             // Keys count whether or not lanes are open: clips show them as ticks.
             if (timing.rate == 0) { continue; }
             for (const auto& [name, curve] : clip.properties) {
@@ -1443,7 +1678,7 @@ void MotionTimelineView::seek(int x, juce::ModifierKeys modifiers) {
     // The playhead moves freely and snaps only to things that matter
     // (clip edges, keys, markers, the loop); Alt bypasses even those.
     const auto target = modifiers.isAltDown() ? std::optional<double>() : magnet(raw, project, {}, nullptr, false);
-    processor.seek(std::clamp(target.value_or(raw), 0.0, project.duration));
+    processor.seek(std::clamp(target.value_or(raw), 0.0, project.lastFrame()));
     repaint();
 }
 

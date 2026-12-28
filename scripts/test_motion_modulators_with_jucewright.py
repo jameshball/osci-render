@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Shared modulators, routing, property links and spatial motion modes through the real workspace."""
 import json
+import math
 import struct
 import subprocess
+import time
+import wave
 import xml.etree.ElementTree as ET
 from jucewright_osci_browser.cli import parse_args
 from jucewright_osci_browser.session import BrowserSession
@@ -78,6 +81,7 @@ try:
     # A shared LFO, edited in the library.
     step("modulator tab", "click", "--name", "Modulators", "--class", "osci::TabBar::Tab", "--exact")
     step("add modulator", "click", "--name", "Add modulator", "--exact")
+    step("an LFO", "click", "--name", "LFO", "--role", "menuItem", "--exact")
     wait_undo("Add modulator")
     step("saw", "click", "--name", "Shape Saw", "--exact")
     step("rate", "set-value", "--name", "Modulator rate", "2")
@@ -159,6 +163,130 @@ try:
     step("undo delete", "click", "--name", "Undo", "--exact")
     tree = saved()
     assert tree.find("modulator") is not None and tree.find("route") is not None
+    # From the Graph's Routing column: a new random modulator driving the
+    # leader's Z, its settings then shown; then the LFO it already has, on X.
+    step("choose position z", "click", "--name", "Curve Position Z", "--exact")
+    step("routing empty", "screenshot", "--file", session.artifact_dir / "routing-empty.png")
+    step("modulate menu", "click", "--name", "Modulate property", "--exact")
+    step("menu screenshot", "screenshot", "--file", session.artifact_dir / "modulate-menu.png")
+    step("new random", "click", "--name", "New random", "--role", "menuItem", "--exact")
+    wait_undo("Route new modulator")
+    command("wait-for-locator", "--name", "Route amount Random 1", "--exact", "--timeout-ms", 5000)
+    step("new random screenshot", "screenshot", "--file", session.artifact_dir / "modulate-new.png")
+    step("choose position x again", "click", "--name", "Curve Position X", "--exact")
+    step("modulate menu again", "click", "--name", "Modulate property", "--exact")
+    step("existing lfo", "click", "--name", "LFO 1", "--role", "menuItem", "--exact")
+    wait_undo("Route modulator")
+    tree = saved()
+    made = next(m for m in tree.iter("modulator") if m.get("name") == "Random 1")
+    assert made.get("waveform") == "4", ET.tostring(made)
+    routes = {(r.get("modulator"), r.get("property")): r for r in tree.iter("route")}
+    assert (made.get("id"), "position.z") in routes and float(routes[(made.get("id"), "position.z")].get("amount")) > 0, routes.keys()
+    lfo = next(m for m in tree.iter("modulator") if m.get("name") == "LFO 1")
+    assert (lfo.get("id"), "position.x") in routes and (lfo.get("id"), "position.y") in routes, routes.keys()
+    # The random one becomes a loudness that follows the bass, renamed for it.
+    step("modulator tab for bands", "click", "--name", "Modulators", "--class", "osci::TabBar::Tab", "--exact")
+    step("random card", "click", "--name", "Random 1", "--exact")
+    step("loudness shape", "click", "--name", "Shape Music", "--exact")
+    wait_undo("Change modulator")
+    tree = json.loads(command("snapshot", "--json", "--full"))
+    bands = first(tree, lambda node: node.get("componentName") == "Soundtrack band")["bounds"]
+    step("bass band", "click-xy", bands["x"] + bands["w"] * 3 // 8, bands["y"] + bands["h"] // 2)
+    command("wait-for-locator", "--name", "Bass 1", "--exact", "--timeout-ms", 5000)
+    library = first(json.loads(command("snapshot", "--json", "--full")), lambda node: node.get("class") == "MotionModulatorLibrary")["bounds"]
+    step("scroll to bands", "wheel", library["x"] + library["w"] // 2, library["y"] + library["h"] // 2, "--dy", "-0.6")
+    step("bands screenshot", "screenshot", "--file", session.artifact_dir / "bands.png")
+    tree = saved()
+    bass = next(m for m in tree.iter("modulator") if m.get("name") == "Bass 1")
+    assert bass.get("waveform") == "6" and bass.get("band") == "1", ET.tostring(bass)
+    # The same modulator on the music's hits, renamed for that too.
+    follows = first(json.loads(command("snapshot", "--json", "--full")), lambda node: node.get("componentName") == "Music follows")["bounds"]
+    step("on its hits", "click-xy", follows["x"] + follows["w"] // 2, follows["y"] + follows["h"] // 2)
+    command("wait-for-locator", "--name", "Bass hits 1", "--exact", "--timeout-ms", 5000)
+    step("less sensitive", "set-value", "--component-name", "Hit sensitivity", "--exact", "30")
+    step("hits screenshot", "screenshot", "--file", session.artifact_dir / "hits.png", "--scale", "2")
+    hits = next(m for m in saved().iter("modulator") if m.get("name") == "Bass hits 1")
+    assert hits.get("hits") == "1" and hits.get("sensitivity") == "30", ET.tostring(hits)
+    # Its shape is pulled about: the start back before the hit, the top out to
+    # hold, and one number shows whichever was touched last.
+    def shaped():
+        return next(m for m in saved().iter("modulator") if m.get("name") == "Bass hits 1")
+
+    def handle(name):
+        return first(json.loads(command("snapshot", "--json", "--full")), lambda node: node.get("componentName") == name and node.get("visible", True))["bounds"]
+
+    def pull(name, dx):
+        at = handle(name)
+        x, y = at["x"] + at["w"] // 2, at["y"] + at["h"] // 2
+        step("pull " + name, "drag-xy", x, y, x + dx, y)
+
+    pull("Hit rise handle", -30)
+    rise = float(shaped().get("rise"))
+    assert .05 < rise < .2, rise
+    pull("Hit hold handle", 25)
+    assert .05 < float(shaped().get("hold")) < .15, ET.tostring(shaped())
+    step("typed", "set-value", "--component-name", "Hit hold", "--exact", "0.09")
+    step("the same height", "click", "--component-name", "Every hit the same height", "--exact")
+    step("shaped screenshot", "screenshot", "--file", session.artifact_dir / "hit-shape.png", "--scale", "2")
+    now = shaped()
+    assert float(now.get("hold")) == .09 and now.get("even") == "1" and float(now.get("rise")) == rise, ET.tostring(now)
+    # And stepping on at each: no Fall, and nothing falls. The panel has
+    # scrolled to what was clicked.
+    follows = handle("Music follows")
+    step("steps", "click-xy", follows["x"] + follows["w"] * 5 // 6, follows["y"] + follows["h"] // 2)
+    command("wait-for-locator", "--name", "Bass steps 1", "--exact", "--timeout-ms", 5000)
+    now = json.loads(command("snapshot", "--json", "--full"))
+    assert first(now, lambda node: node.get("componentName") == "Hit sensitivity" and node.get("visible", True)), "Steps have a sensitivity"
+    assert not first(now, lambda node: node.get("componentName") == "Hit fall" and node.get("visible", True)), "Steps don't fall"
+    pull("Step settles in handle", -120)
+    step("steps screenshot", "screenshot", "--file", session.artifact_dir / "steps.png", "--scale", "2")
+    steps = next(m for m in saved().iter("modulator") if m.get("name") == "Bass steps 1")
+    assert steps.get("hits") == "1" and steps.get("steps") == "1" and float(steps.get("settle")) == 0, ET.tostring(steps)
+    # With one sound there is nothing to choose; with two, it can listen to
+    # either by itself, and is named for it.
+    for name, pitch in (("Drums", 60), ("Voice", 330)):
+        with wave.open(str(session.artifact_dir / f"{name}.wav"), "wb") as sound:
+            sound.setparams((1, 2, 24000, 48000, "NONE", ""))
+            sound.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * pitch * n / 24000))) for n in range(48000)))
+    listens = lambda: first(json.loads(command("snapshot", "--json", "--full")), lambda node: node.get("componentName") == "Listens to" and node.get("visible", True))
+    step("one sound", "drop-files", "--file", session.artifact_dir / "Drums.wav", "--class", "MotionEditor", "--exact")
+    wait_undo("Import audio")
+    step("back to modulators", "click", "--name", "Modulators")
+    assert not listens(), "One sound leaves nothing to choose"
+    step("two sounds", "drop-files", "--file", session.artifact_dir / "Voice.wav", "--class", "MotionEditor", "--exact")
+    wait_undo("Import audio")
+    step("modulators again", "click", "--name", "Modulators")
+    command("wait-for-locator", "--component-name", "Listens to", "--exact", "--timeout-ms", 5000)
+    voice = next(t for t in saved().iter("track") if t.get("kind") == "audio" and "Voice" in t.find("clip").get("name"))
+    step("listen to the voice", "select-option", "--name", "Listens to", "--class", "juce::ComboBox", "--exact", "--text", voice.get("name"))
+    command("wait-for-locator", "--name", "Voice", "--exact", "--timeout-ms", 5000)
+    step("listening screenshot", "screenshot", "--file", session.artifact_dir / "listening.png", "--scale", "2")
+    listening = next(m for m in saved().iter("modulator") if m.get("track"))
+    assert listening.get("track") == voice.get("id") and listening.get("name") == "Voice", ET.tostring(listening)
+    step("listen to everything", "select-option", "--name", "Listens to", "--class", "juce::ComboBox", "--exact", "--text", "All the music")
+    command("wait-for-locator", "--name", "Bass steps 1", "--exact", "--timeout-ms", 5000)
+    assert not any(m.get("track") for m in saved().iter("modulator"))
+    # Whatever makes a modulator opens Modulators at it: here a search. An
+    # undo or a redo of it leaves the tab that is open.
+    step("timeline for the search", "click", "--name", "Timeline", "--class", "osci::TabBar::Tab", "--exact")
+    step("select leader to spin", "click", "--class", "MotionTimelineView", "--position", "314,64")
+    step("sources tab", "click", "--name", "Sources", "--class", "osci::TabBar::Tab", "--exact")
+    step("search spin", "fill", "--class", "motion::ui::SearchField::Field", "--exact", "Spin in 3D")
+    time.sleep(1)
+    step("spin it", "press", "return", "--class", "motion::ui::SearchField::Field", "--exact")
+    wait_undo("Spin in 3D")
+    command("wait-for-locator", "--name", "Add modulator", "--exact", "--timeout-ms", 5000)
+    step("opened screenshot", "screenshot", "--file", session.artifact_dir / "opened.png", "--scale", "2")
+    selected = first(json.loads(command("snapshot", "--json", "--full")), lambda node: node.get("componentName") == "Modulator name")
+    assert "Spin" in json.dumps(selected), selected
+    step("sources tab again", "click", "--name", "Sources", "--class", "osci::TabBar::Tab", "--exact")
+    step("undo the spin", "click", "--name", "Undo", "--class", "osci::WithPopupMenu<motion::icons::Button>", "--exact")
+    step("redo the spin", "click", "--name", "Redo", "--class", "osci::WithPopupMenu<motion::icons::Button>", "--exact")
+    wait_undo("Spin in 3D")
+    time.sleep(.5)
+    assert any("Spin" in m.get("name") for m in saved().iter("modulator"))
+    command("wait-for-locator", "--name", "Add source", "--exact", "--timeout-ms", 5000)
+    step("stayed screenshot", "screenshot", "--file", session.artifact_dir / "stayed.png")
     print("Shared modulators, routing, links and spatial path passed.", flush=True)
 finally:
     session.stop_app()

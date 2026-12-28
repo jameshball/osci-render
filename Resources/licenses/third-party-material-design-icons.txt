@@ -1,0 +1,7 @@
+Name: Material Design Icons
+License: Apache-2.0
+URL: https://pictogrammers.com/library/mdi
+
+Icons by Pictogrammers.
+
+Licensed under the Apache License, Version 2.0, whose full text is at the end of this list.

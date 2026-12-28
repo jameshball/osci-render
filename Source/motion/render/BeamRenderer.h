@@ -10,9 +10,11 @@
 #include <span>
 
 namespace motion {
-// Beam cycles are latched plans. Each cycle is a pure function of its index,
-// the sample rate, the composition snapshot and the latched timeline time, so
-// random access, live playback and offline export produce identical samples.
+// Beam cycles are latched plans. What each draws, and how brightly, is a pure
+// function of its index, the sample rate, the composition snapshot and the
+// latched timeline time. The order it draws things in isn't quite: a cycle that
+// follows on from the last keeps its order, so that things moving don't flicker
+// (see keepOrder), where one looked at by itself takes the shortest way round.
 //
 // Within a cycle every visible layer is drawn once. Samples are apportioned by
 // projected path length, so every layer keeps the same brightness per unit
@@ -58,9 +60,11 @@ public:
         // The vector drawing drawn (hidden lines removed, when baked); none
         // for point frames.
         const PreparedDrawing* drawing = nullptr;
-        // Its points are in the scene already: what a mirror shows, or the
-        // camera's hatching.
+        // Its points are in the scene already: what a mirror shows, the
+        // camera's hatching, or clips turning into others.
         bool world = false;
+        // Traced by its strokes' ends and evenly by length (see finishPlan).
+        bool even = false;
         // Whether its drawing is traced stroke by stroke (complete strokes
         // where they fit), or else by phase (a point source's runs).
         bool floored = true;
@@ -73,6 +77,8 @@ public:
         // shows: the colour it shows in, at full brightness. Dark where
         // nothing is drawn.
         std::array<float, 3> hue {0, 0, 0};
+        // A streamed source's frame, as this cycle draws it.
+        const PreparedPointFrames::Copy* copy = nullptr;
     };
 
     // A steady frequency's cycles lie on a fixed grid, the same however
@@ -90,7 +96,13 @@ public:
     // Allocates once; sampling and planning never allocate.
     BeamRenderer() : segments(std::make_unique<std::array<Segment, maximumSegments>>()), layers(std::make_unique<std::array<Layer, maximumLayers>>()) {}
 
-    void reset() { planned = false; }
+    void reset() { visitedCount = 0; planned = false; }
+    // Before the render thread uses it: a streamed frame that isn't in memory
+    // is never waited for, nor memory for one asked for.
+    void playLive() {
+        realtime = true;
+        for (auto& copy : copies) { copy.reserve(); }
+    }
     // Diagnostic: plans keep the greedy travel order when disabled.
     void setOrderImprovement(bool enabled) { improving = enabled; planned = false; }
 
@@ -132,7 +144,13 @@ public:
             planCycleRate = cycleRate;
             planAdvancing = advancing;
         }
-        return evaluate(composition, index);
+        auto point = evaluate(composition, index);
+        if (planGain < 1) {
+            point.r *= planGain;
+            point.g *= planGain;
+            point.b *= planGain;
+        }
+        return point;
     }
 
     // Plans one cycle at `time` without sampling, so the editor can show how
@@ -184,13 +202,47 @@ private:
         // Fewer samples that still reach every stroke's ends.
         std::int64_t coarse = 2;
         // Points in the scene, placed by the camera alone: what a mirror
-        // shows, or the camera's hatching.
+        // shows, the camera's hatching, or clips turning into others.
         bool world = false;
+        // What a mirror shows, or hatching: the first simplified when a cycle
+        // can't fit everything.
+        bool yields = false;
         // Traced stroke by stroke (see Segment::floored).
         bool floored = true;
         // Its colour at full brightness, for an XY-only display.
         std::array<float, 3> hue {1, 1, 1};
+        // A streamed source's frame, as this cycle draws it.
+        const PreparedPointFrames::Copy* copy = nullptr;
     };
+
+    // This cycle's frame of a streamed source for a clip: the clip's own copy
+    // from before, or the one longest unused. Null when the frame, and any
+    // before it, can't be had.
+    const PreparedPointFrames::Copy* copyOf(const PreparedPointFrames& frames, std::size_t frame, std::size_t clip) {
+        std::size_t best = copies.size();
+        for (std::size_t index = 0; index < copies.size(); ++index) {
+            if (copyOwners[index].clip == clip && copyOwners[index].source == frames.serial()) { best = index; break; }
+        }
+        if (best == copies.size()) {
+            best = 0;
+            for (std::size_t index = 1; index < copies.size(); ++index) {
+                if (copyOwners[index].used < copyOwners[best].used) { best = index; }
+            }
+            // More streamed clips at once than there are copies.
+            if (copyOwners[best].used == planCount) { return nullptr; }
+            if (!realtime && copies[best].points.empty()) { copies[best].reserve(); }
+            copies[best].source = 0;
+            copyOwners[best] = {frames.serial(), clip, 0};
+        }
+        copyOwners[best].used = planCount;
+        const auto here = realtime ? frames.copyFrame(frame, best, copies[best]) : frames.fetchFrame(frame, copies[best]);
+        return here ? &copies[best] : nullptr;
+    }
+    static osci::Point sampleOf(const PreparedSource& source, std::size_t frame, const PreparedPointFrames::Copy* copy, double phase, double span = 0) {
+        if (copy == nullptr) { return source.sampleFrame(frame, phase, span); }
+        const auto point = source.pointFrames()->sampleCopy(*copy, phase, span);
+        return {point.x, point.y, point.z, point.r, point.g, point.b};
+    }
 
     // The beam's travel between two points; a non-finite one counts as far.
     static double distance(double ax, double ay, double bx, double by) {
@@ -257,7 +309,7 @@ private:
         if (!(share > 0)) { return std::nullopt; }
         const auto* source = clip.resolveSource(liveFrames);
         if (source == nullptr || source->frameCount() == 0) { return std::nullopt; }
-        const auto frame = source->frameIndex(clip.localTime(time));
+        const auto frame = source->frameIndex(clip.sourceTime(time));
         const auto [drawing, shown] = shownDrawing(composition, baked, clip, *source, frame);
         // Wholly hidden behind meshes.
         if (drawing != nullptr && drawing->empty()) { return std::nullopt; }
@@ -273,13 +325,20 @@ private:
         planned = true; planFirst = first; planEnd = end; planRate = rate; planTime = time; planSimplified = false;
         ++planCount;
         segmentCount = 0; layerCount = 0; lastSegment = 0;
-        const auto* baked = composition.hiddenLines != nullptr ? composition.hiddenLines->at(time) : nullptr;
+        const auto* baked = composition.hiddenLines != nullptr ? composition.hiddenLines->readFrame(time) : nullptr;
         for (const auto& clip : composition.clips) {
             if (layerCount == maximumLayers) { break; }
+            // The next frame has it turning into this; until then the last of
+            // what it turns from is drawn.
+            if (clip.blendsIn && baked != nullptr && clip.start > composition.hiddenLines->timeOf(composition.hiddenLines->frameOf(time)) + 1.0e-9) { continue; }
             const auto shown = visible(composition, baked, clip, time, liveFrames);
             if (!shown.has_value()) { continue; }
+            const auto* frames = shown->source->pointFrames();
+            const auto streamed = frames != nullptr && frames->isStreamed();
+            const auto* copy = streamed ? copyOf(*frames, shown->frame, static_cast<std::size_t>(&clip - composition.clips.data())) : nullptr;
+            if (streamed && copy == nullptr) { continue; }
             measure(composition, {.clip = &clip, .source = shown->source, .frame = shown->frame, .length = 0, .start = {}, .end = {}, .minimum = shown->minimum, .share = shown->share,
-                .drawing = shown->drawing, .shown = shown->shown, .coarse = shown->coarse, .floored = shown->floored});
+                .drawing = shown->drawing, .shown = shown->shown, .coarse = shown->coarse, .floored = shown->floored, .copy = copy});
         }
         // What mirrors show, and the camera's hatching, each drawn as part
         // of its clip.
@@ -293,10 +352,45 @@ private:
                 const auto& drawing = *entry.drawing;
                 const auto blanking = !composition.scope.xyOnly;
                 measure(composition, {.clip = &clip, .source = nullptr, .frame = 0, .length = 0, .start = {}, .end = {}, .minimum = std::max<std::int64_t>(2, drawing.minimumTraversalSamples(blanking)), .share = share,
-                    .drawing = &drawing, .shown = 1, .coarse = std::max<std::int64_t>(2, drawing.coarseTraversalSamples(blanking)), .world = true});
+                    .drawing = &drawing, .shown = 1, .coarse = std::max<std::int64_t>(2, drawing.coarseTraversalSamples(blanking)), .world = true, .yields = true});
             }
         }
+        // Clips part way through turning into others, as any clip's lines.
+        for (std::size_t index = 0; baked != nullptr && index < baked->blends.size() && layerCount < maximumLayers; ++index) {
+            const auto& entry = baked->blends[index];
+            if (entry.clip >= composition.clips.size() || !(entry.share > 0)) { continue; }
+            const auto& drawing = *entry.drawing;
+            const auto blanking = !composition.scope.xyOnly;
+            measure(composition, {.clip = &composition.clips[entry.clip], .source = nullptr, .frame = 0, .length = 0, .start = {}, .end = {}, .minimum = std::max<std::int64_t>(2, drawing.minimumTraversalSamples(blanking)), .share = entry.share,
+                .drawing = &drawing, .shown = 1, .coarse = std::max<std::int64_t>(2, drawing.coarseTraversalSamples(blanking)), .world = true});
+        }
+        // A few particles with the whole beam to themselves are no brighter
+        // than they are among many.
+        double wanted = 0;
+        // How far all of it is particles: part of the way where some turn into
+        // something else, or something into them.
+        auto particles = layerCount > 0 && !composition.scope.xyOnly ? 1.0 : 0.0;
+        for (std::size_t index = 0; index < layerCount && particles > 0; ++index) {
+            const auto& layer = (*layers)[index];
+            wanted += layer.share;
+            particles = std::min(particles, layer.clip == nullptr ? 0.0 : layer.world && !layer.yields ? particlesIn(composition, *layer.clip, time) : layer.clip->particles != nullptr ? 1.0 : 0.0);
+        }
+        planGain = static_cast<float>(1 - particles * (1 - std::clamp(wanted / particles::enough, 0.0, 1.0)));
         finishPlan(composition, first, end, rate);
+    }
+
+    // How much of a blend that `clip` stands for is particles, now.
+    static double particlesIn(const PreparedComposition& composition, const PreparedClip& clip, double time) {
+        const auto index = static_cast<std::size_t>(&clip - composition.clips.data());
+        const auto are = [&](const std::vector<std::size_t>& clips) { return !clips.empty() && std::all_of(clips.begin(), clips.end(), [&](std::size_t each) { return composition.clips[each].particles != nullptr; }) ? 1.0 : 0.0; };
+        for (const auto& blend : composition.blends) {
+            if (!blend.active(time) || blend.any() != index) { continue; }
+            // Out of nothing, or into it, it is what it is all along.
+            if (blend.alone()) { return are({blend.any()}); }
+            const auto share = blend.share(time);
+            return are(blend.from) * (1 - share) + are(blend.to) * share;
+        }
+        return clip.particles != nullptr ? 1.0 : 0.0;
     }
 
     // Lengths and endpoints from probes; appends the layer.
@@ -316,7 +410,7 @@ private:
         for (int probe = 0; probe < probes; ++probe) {
             const auto phase = static_cast<double>(probe) / (probes - 1);
             // A point source is measured on its own frame, as always.
-            const auto raw = exact ? vector->sample(phase) : layer.source->sampleFrame(layer.frame, phase);
+            const auto raw = exact ? vector->sample(phase) : sampleOf(*layer.source, layer.frame, layer.copy, phase);
             const auto point = place(composition, *layer.clip, raw, layer.world).value_or(osci::Point(0, 0, 0, 0, 0, 0));
             if (probe == 0) {
                 layer.start = point;
@@ -354,12 +448,14 @@ private:
         }
         const auto timing = timingFor(composition.scope, rate);
         const auto dwell = timing.dwell, settle = timing.settle;
-        order();
-        improveOrder();
+        const auto follows = keepOrder(composition);
+        if (!follows) { order(); }
+        improveOrder(follows ? steadiness : 1.0e-9);
+        rememberOrder(composition);
         // Each layer's floor: the samples its complete strokes need. When the
         // floors do not all fit, the layer needing the most makes do with its
         // strokes' ends alone, and so on until the rest fit; past that, the
-        // heaviest keep their longest strokes (three samples each at least),
+        // heaviest keep their longest strokes (three samples a layer at least),
         // and only then does the last in the travel order drop.
         // Reflections go through all that before the rest does.
         std::int64_t budget = 0;
@@ -373,7 +469,25 @@ private:
         // fitted the cycle or not it would switch between its corners and its
         // length and flash.
         for (std::size_t i = 0; i < layerCount; ++i) {
-            if (items[i].world && items[i].coarse < floors[i]) { floors[i] = items[i].coarse; }
+            if (items[i].yields && items[i].coarse < floors[i]) { floors[i] = items[i].coarse; }
+        }
+        // Thousands of sparks have more ends than a cycle has samples. They keep
+        // to their own part of it, as many of them drawn as fit, rather than
+        // starve what is beside them and be dimmed to match it. More of the beam
+        // for more of them helps only while they fit: past that they ask for
+        // less, down to an ordinary object's part.
+        for (std::size_t i = 0; i < layerCount; ++i) {
+            if (items[i].clip == nullptr || items[i].clip->particles == nullptr || items[i].yields || items[i].coarse <= total) { continue; }
+            items[i].share = std::max(std::min(items[i].share, 1.0), items[i].share * static_cast<double>(total) / static_cast<double>(items[i].coarse));
+        }
+        // Their part by length: how much more or less they ask for comes after,
+        // as for everything.
+        double lengths = 0;
+        for (std::size_t i = 0; i < layerCount; ++i) { lengths += items[i].length; }
+        for (std::size_t i = 0; i < layerCount && lengths > 0; ++i) {
+            if (items[i].clip == nullptr || items[i].clip->particles == nullptr || items[i].yields) { continue; }
+            const auto fair = static_cast<std::int64_t>(static_cast<double>(total) * items[i].length / lengths);
+            if (floors[i] > fair) { floors[i] = std::max<std::int64_t>(3, std::min(items[i].coarse, fair)); }
         }
         // The jumps between layers in travel order: the order stays as it
         // is while floors ease, and only the last layers drop, so each is
@@ -394,7 +508,7 @@ private:
             // it can be before anything it shows is.
             bool eased = false;
             for (const auto reflectionsOnly : {true, false}) {
-                const auto yields = [&](std::size_t i) { return !reflectionsOnly || items[i].world; };
+                const auto yields = [&](std::size_t i) { return !reflectionsOnly || items[i].yields; };
                 // The heaviest that can make do with its strokes' ends.
                 std::size_t heaviest = layerCount;
                 for (std::size_t i = 0; i < layerCount; ++i) {
@@ -571,12 +685,74 @@ private:
             const auto& layer = items[i];
             if (layer.coarse > counts[i]) { planSimplified = true; }
             push({.kind = Kind::draw, .first = cursor, .count = counts[i], .clip = layer.clip, .source = layer.source, .frame = layer.frame, .reversed = reversedFlags[i],
-                .from = layer.start, .to = layer.end, .drawing = layer.drawing, .world = layer.world, .floored = layer.floored, .gain = gains[i], .hue = layer.hue});
+                .from = layer.start, .to = layer.end, .drawing = layer.drawing, .world = layer.world, .even = layer.yields, .floored = layer.floored, .gain = gains[i], .hue = layer.hue, .copy = layer.copy});
             cursor += counts[i];
         }
         hold(exitOf(layerCount - 1), dwell, layerCount - 1);
         move(exitOf(layerCount - 1), entryOf(0), std::min(end - cursor, timing.travel(exitOf(layerCount - 1), entryOf(0))), 0);
         hold(entryOf(0), end - cursor, 0);
+    }
+
+    // What is drawn last in a frame has faded least, so looks brightest. Were
+    // the order worked out afresh for each, layers that move would change places
+    // whenever two ways round were about as long, and flicker. So a plan that
+    // follows on from the last keeps its order, unless another is shorter by
+    // more than this (the frame spans 2). A plan that doesn't is a function of
+    // its moment alone.
+    static constexpr double steadiness = .1;
+    struct Visited {
+        const PreparedClip* clip = nullptr;
+        bool world = false, yields = false, reversed = false;
+    };
+    // Puts the layers in the last plan's order, and those new to it where they
+    // are nearest. False when this doesn't follow on from it.
+    bool keepOrder(const PreparedComposition& composition) {
+        const auto since = planTime - visitedTime;
+        if (composition.scope.freshOrder || visitedCount < 2 || visitedComposition != composition.publicationRevision || visitedClips != composition.clips.data() || !(std::abs(since) < .1)) { return false; }
+        auto& items = *layers;
+        reversedFlags.fill(false);
+        std::size_t placed = 0;
+        for (std::size_t index = 0; index < visitedCount && placed < layerCount; ++index) {
+            const auto& last = visited[index];
+            for (auto candidate = placed; candidate < layerCount; ++candidate) {
+                const auto& item = items[candidate];
+                if (item.clip != last.clip || item.world != last.world || item.yields != last.yields) { continue; }
+                std::swap(items[placed], items[candidate]);
+                reversedFlags[placed++] = last.reversed;
+                break;
+            }
+        }
+        if (placed == 0) { return false; }
+        for (; placed < layerCount; ++placed) {
+            const auto fresh = items[placed];
+            auto best = placed;
+            auto least = std::numeric_limits<double>::infinity();
+            for (std::size_t before = 1; before <= placed; ++before) {
+                const auto from = exitOf(before - 1), to = before < placed ? entryOf(before) : entryOf(0);
+                const auto longer = distance(from, fresh.start) + distance(fresh.end, to) - distance(from, to);
+                if (longer < least) {
+                    least = longer;
+                    best = before;
+                }
+            }
+            for (auto index = placed; index > best; --index) {
+                items[index] = items[index - 1];
+                reversedFlags[index] = reversedFlags[index - 1];
+            }
+            items[best] = fresh;
+            reversedFlags[best] = false;
+        }
+        return true;
+    }
+    void rememberOrder(const PreparedComposition& composition) {
+        visitedCount = layerCount;
+        visitedTime = planTime;
+        visitedComposition = composition.publicationRevision;
+        visitedClips = composition.clips.data();
+        for (std::size_t index = 0; index < layerCount; ++index) {
+            const auto& item = (*layers)[index];
+            visited[index] = {item.clip, item.world, item.yields, reversedFlags[index]};
+        }
     }
 
     // Greedy nearest-neighbour order from the first layer, allowing either
@@ -615,7 +791,8 @@ private:
     // layer. The first layer stays first, improving moves are taken in scan
     // order and work is capped, so the tour is a deterministic function of the
     // greedy order, never longer than it, at bounded cost. Allocates nothing.
-    void improveOrder() {
+    // `least`: how much shorter a move must make it to be worth it.
+    void improveOrder(double least) {
         if (!improving || layerCount < 2) { return; }
         for (std::size_t i = 0; i < layerCount; ++i) {
             const auto entry = entryOf(i), exit = exitOf(i);
@@ -635,7 +812,7 @@ private:
                     const auto& after = ends[j + 1 == layerCount ? 0 : j + 1];
                     const auto change = distance(before.exitX, before.exitY, last.exitX, last.exitY) + distance(first.entryX, first.entryY, after.entryX, after.entryY)
                         - removed - distance(last.exitX, last.exitY, after.entryX, after.entryY);
-                    if (change < -1.0e-9) {
+                    if (change < -least) {
                         reverse(i, j);
                         work += static_cast<std::int64_t>(j - i + 1);
                         improved = true;
@@ -743,10 +920,10 @@ private:
                 const auto* drawing = segment.drawing;
                 osci::Point raw;
                 if (drawing != nullptr && segment.floored && drawing->coarseTraversalSamples() > 0 && n >= 3) {
-                    raw = drawing->sampleTraversal(step, n, segment.world, &segment.cursor, !composition.scope.xyOnly);
+                    raw = drawing->sampleTraversal(step, n, segment.even, &segment.cursor, !composition.scope.xyOnly);
                 } else {
                     const auto span = n > 1 ? 1.0 / static_cast<double>(n - 1) : 1.0;
-                    raw = drawing != nullptr ? drawing->sample(static_cast<double>(step) * span, span) : segment.source->sampleFrame(segment.frame, static_cast<double>(step) * span, span);
+                    raw = drawing != nullptr ? drawing->sample(static_cast<double>(step) * span, span) : sampleOf(*segment.source, segment.frame, segment.copy, static_cast<double>(step) * span, span);
                 }
                 // Behind the camera there is no position: hold dark where the
                 // layer is entered.
@@ -765,14 +942,30 @@ private:
         return {0, 0, 0, 0, 0, 0};
     }
 
+    // As many streamed sources as are drawn at once.
+    std::array<PreparedPointFrames::Copy, PointFrameWindow<PointSample>::players> copies;
+    struct Owner {
+        std::uint64_t source = 0;
+        std::size_t clip = 0;
+        std::uint64_t used = 0;
+    };
+    std::array<Owner, PointFrameWindow<PointSample>::players> copyOwners;
     std::unique_ptr<std::array<Segment, maximumSegments>> segments;
     std::unique_ptr<std::array<Layer, maximumLayers>> layers;
     std::array<bool, maximumLayers> reversedFlags{};
+    // The last plan's order.
+    std::array<Visited, maximumLayers> visited {};
+    std::size_t visitedCount = 0;
+    double visitedTime = 0;
+    std::uint64_t visitedComposition = 0;
+    const PreparedClip* visitedClips = nullptr;
     // Entry and exit of each ordered layer while the tour is improved.
     struct Ends { double entryX, entryY, exitX, exitY; };
     std::array<Ends, maximumLayers> ends{};
     std::size_t segmentCount = 0, layerCount = 0, lastSegment = 0;
-    bool planSimplified = false;
+    bool planSimplified = false, realtime = false;
+    // How bright the cycle is drawn.
+    float planGain = 1;
     bool planned = false, planAdvancing = true, improving = true;
     std::int64_t planFirst = 0, planEnd = 0;
     double planRate = 0, planTime = 0, planCycleRate = 0;

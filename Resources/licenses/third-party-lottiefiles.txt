@@ -1,0 +1,12 @@
+Name: LottieFiles animations
+License: Lottie Simple License
+URL: https://lottiefiles.com/page/license
+
+These example animations are used under the Lottie Simple License (https://lottiefiles.com/page/license):
+
+"Hello (apple)" by Noé M
+"Blinking Eye" by Bhargav Savaliya
+"Loading" by Animations by A.Basit
+"Material wave loading" by LottieFiles
+"Cat Movement" by Abdul Latif
+"Dice roll" by Vladyslav Oliinyk

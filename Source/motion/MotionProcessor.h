@@ -30,7 +30,7 @@ public:
     bool isUndoExcluded(const juce::String& paramID) const override {
         return CommonAudioProcessor::isUndoExcluded(paramID) || paramID == "visualiserPaused" || paramID == "textureOutputEnabled";
     }
-    // Where the sound and the beam play on the audio interface.
+    // Where the audio tracks and the scope signal play on the audio interface.
     motion::OutputRouting getRouting() const { return motion::OutputRouting::unpack(routing.load()); }
     void setRouting(const motion::OutputRouting& value) { routing.store(value.pack()); }
     // The live rate: exports use it so the file matches what the scope showed.
@@ -62,7 +62,7 @@ public:
     static constexpr std::array<double, 5> playbackSpeeds { 0.25, 0.5, 1.0, 2.0, 4.0 };
     // The most outputs it plays on: JUCE's audio player allocates on every
     // callback for 32 channels or more.
-    static constexpr int mostOutputs = 31;
+    static constexpr int mostOutputs = motion::OutputRouting::mostOutputs;
     std::atomic<double> playbackSpeed { 1.0 };
     void seek(double seconds) {
         seekSerial.fetch_add(1);
@@ -99,6 +99,12 @@ public:
     motion::LiveTextureController& textureInputs() { return *textures; }
     bool isPreparingComposition() const { return acceptedPreparationRevision != preparationRevision; }
     juce::String getPreparationError() const { return preparationError; }
+    // Message thread: the soundtrack's loudness by band as the last prepared
+    // composition built it, for the Graph; the count moves when it changes.
+    const motion::SoundtrackEnvelopes& soundtrackLoudness() const { return loudness; }
+    std::uint64_t soundtrackLoudnessRevision() const { return loudnessRevision; }
+    // Goes up with each version of the project that is ready to play.
+    std::uint64_t playingRevision() const { return acceptedPreparationRevision; }
     // Message thread: prepares `project` for playback off the audio thread.
     // Editors pass transient previews this way too; saved state is untouched.
     void prepareComposition(const motion::Project& project);
@@ -119,6 +125,8 @@ private:
     double preparationSampleRate = 48000;
     motion::hidden::Reach preparationReach;
     juce::String preparationError;
+    motion::SoundtrackEnvelopes loudness;
+    std::uint64_t loudnessRevision = 0;
     std::uint64_t previousRevision = 0;
     bool wasPlaying = false;
     // The fraction of a sample a slow or fast speed has carried over.
@@ -136,7 +144,8 @@ private:
     std::array<std::atomic<float>, motion::beamPropertySpecs.size()> scopeBeam;
     std::unique_ptr<motion::ScopeBeamSlots> scopeBeamSlots;
     juce::int64 oscillatorSample = 0;
-    std::atomic<std::uint32_t> routing { motion::OutputRouting {}.pack() };
+    std::atomic<std::uint64_t> routing { motion::OutputRouting {}.pack() };
+    motion::BeamDelay beamDelay;
     motion::PreparedState<motion::PreparedComposition> composition;
     motion::LiveSourceExchange liveSources;
     std::unique_ptr<motion::LiveBlenderController> blender;
@@ -159,16 +168,20 @@ public:
     // The current composition's bake of its hidden lines, when it has one,
     // and how many of its frames are still to bake; message thread.
     std::shared_ptr<const motion::hidden::Bake> hiddenLineBake() const { return publishedBake; }
-    std::optional<std::size_t> hiddenLinesRemaining() const { return publishedBake != nullptr && !publishedBake->complete() ? std::optional(publishedBake->remaining()) : std::nullopt; }
+    std::optional<std::size_t> hiddenLinesRemaining() const { return publishedBake != nullptr && !publishedBake->complete() && !publishedBake->full() ? std::optional(publishedBake->remaining()) : std::nullopt; }
     // Bakes from the playhead's frame on, wherever it goes; message thread.
     void followPlayhead() {
-        if (publishedBake != nullptr) { publishedBake->focusOn(publishedBake->frameOf(position.load())); }
+        if (publishedBake == nullptr) { return; }
+        publishedBake->focusOn(publishedBake->frameOf(position.load()));
+        // A long composition's workers stop once enough is ready ahead.
+        if (publishedBake->full() && !fullBake.isTimerRunning() && hiddenLineBaker.idle() && publishedBake->wantsMore()) { fullBake.start(); }
     }
     bool hidesHiddenLines() const { return publishedBake != nullptr && publishedBake->settings.hides; }
     bool lightsFrames() const { return publishedBake != nullptr && publishedBake->settings.lights; }
     bool reflectsFrames() const { return publishedBake != nullptr && publishedBake->settings.reflects; }
     bool restylesFrames() const { return publishedBake != nullptr && publishedBake->settings.restyles; }
     bool hatchesFrames() const { return publishedBake != nullptr && publishedBake->settings.hatches; }
+    bool streamsParticles() const { return publishedBake != nullptr && publishedBake->settings.particles; }
 private:
     // Removes the lines cameras can't see, off the audio thread, from the
     // playhead out. Last, so its workers stop before the rest is destroyed.
@@ -202,4 +215,14 @@ private:
     std::uint64_t unrestoredGeneration = 0, unrestoredRevision = 0;
     juce::String restoreError;
     motion::hidden::Baker hiddenLineBaker;
+    // Edits in quick succession (a drag) bake only the frame being shown;
+    // the rest bakes on every core once the edits pause.
+    static constexpr int fullBakeDelayMilliseconds = 300;
+    struct FullBake : juce::Timer {
+        std::function<void()> start;
+        void timerCallback() override {
+            stopTimer();
+            start();
+        }
+    } fullBake;
 };

@@ -60,6 +60,7 @@ int FileController::addFile(juce::String name, std::shared_ptr<juce::MemoryBlock
 int FileController::appendFile(juce::String name, std::shared_ptr<juce::MemoryBlock> data,
     std::shared_ptr<FileParser> parser, ShapeSound::Ptr sound) {
     files.push_back({ nextFileId++, std::move(name), std::move(data), std::move(parser), std::move(sound) });
+    processor.projectEdited = true;
     const int index = size() - 1;
     parseFile(index);
     return index;
@@ -86,6 +87,7 @@ void FileController::updateFileUnlocked(int index, std::shared_ptr<juce::MemoryB
         return;
     }
     files[index].data = std::move(data);
+    processor.projectEdited = true;
     parseFile(index);
 }
 
@@ -107,6 +109,7 @@ juce::String FileController::renameFile(int index, juce::String newName) {
     const juce::String legalName = juce::File::createLegalFileName(newName.trim());
     if (legalName.isNotEmpty()) {
         files[index].name = legalName;
+        processor.projectEdited = true;
     }
     return legalName;
 }
@@ -140,6 +143,7 @@ void FileController::removeFileUnlocked(int index) {
     }
 
     files.erase(files.begin() + index);
+    processor.projectEdited = true;
     if (files.empty()) {
         clearSelection();
     } else {

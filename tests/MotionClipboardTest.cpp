@@ -59,7 +59,7 @@ public:
             expect(copy != nullptr && copy->start == 7 && copy->id != f.first);
             expectEquals(static_cast<int>(f.document.project().tracks.size()), 1);
             if (copy != nullptr) { expectEquals(copy->properties.at("position.x").evaluate(.5), f.clip(f.first)->properties.at("position.x").evaluate(.5)); }
-            expect(f.undo.getUndoDescription() == "Paste clip");
+            expect(f.undo.getUndoDescription() == "Paste triangle.obj");
             expect(f.undo.undo());
             expectEquals(static_cast<int>(f.document.project().tracks[0].clips.size()), 2);
         }
@@ -71,7 +71,8 @@ public:
             auto b = f.clip(f.second)->timing(tempo);
             a.moveTo(3);
             b.moveTo(7);
-            // Moving the first clip alone would overlap the second one.
+            a.setDuration(4);
+            // Changing the first clip alone would cover the second one.
             expect(f.document.setClipTiming(f.first, a).failed());
             expect(f.document.setClipTimings({{f.first, a}, {f.second, b}}).wasOk());
             expectEquals(f.clip(f.first)->start, 3.0);
@@ -80,9 +81,10 @@ public:
             expect(f.undo.undo());
             expectEquals(f.clip(f.first)->start, 0.0);
             expectEquals(f.clip(f.second)->start, 4.0);
+            a.setDuration(4);
             b.moveTo(4);
             const auto description = f.undo.getUndoDescription();
-            expect(f.document.setClipTimings({{f.first, a}, {f.second, b}}).failed(), "Overlapping results are rejected");
+            expect(f.document.setClipTimings({{f.first, a}, {f.second, b}}).failed(), "Results that cover a clip are rejected");
             expectEquals(f.clip(f.first)->start, 0.0);
             expect(f.undo.getUndoDescription() == description, "A rejected batch adds no undo step");
         }
@@ -105,7 +107,7 @@ public:
             fine.setDuration(60);
             expect(f.document.setClipTiming(f.second, fine).wasOk(), "a long, fast clip within the limits");
         }
-        beginTest("Nudged clips move together, presses in a row one undo step, never onto another or before the start");
+        beginTest("Nudged clips move together, presses in a row one undo step, never covering another or before the start");
         {
             Fixture f; f.initialise();
             const auto description = f.undo.getUndoDescription();
@@ -115,8 +117,8 @@ public:
             expect(f.document.nudgeClips({f.first, f.second}, .5).wasOk());
             expectEquals(f.clip(f.first)->start, 1.0);
             expectEquals(f.clip(f.second)->start, 5.0);
-            expect(f.undo.getUndoDescription() == "Nudge clips");
-            expect(f.document.nudgeClips({f.first}, 2.5).failed(), "A clip can't land on another");
+            expect(f.undo.getUndoDescription() == "Nudge 2 clips");
+            expect(f.document.nudgeClips({f.first}, 4).failed(), "A clip can't cover another");
             expectEquals(f.clip(f.first)->start, 1.0);
             expect(f.undo.undo());
             expectEquals(f.clip(f.first)->start, 0.0);
@@ -237,6 +239,37 @@ public:
             expectEquals(static_cast<int>(f.document.project().assets.size()), 2);
         }
 
+        beginTest("Removing a used source removes its clips with it, in one undo step");
+        {
+            Fixture f; f.initialise();
+            const auto used = f.document.project().assets[0]->id;
+            const auto name = f.document.project().assets[0]->name;
+            expect(f.document.assetUses(used) == 2);
+            int clips = 0;
+            expect(f.document.removeSource(used, clips).wasOk());
+            expectEquals(clips, 2);
+            expect(f.document.project().assets.empty() && f.document.assetUses(used) == 0);
+            expect(f.undo.getUndoDescription() == "Remove " + name);
+            expect(f.undo.undo());
+            expect(f.document.assetUses(used) == 2 && f.document.project().assets.size() == 1, "Undo brings back the source and its clips");
+            f.document.edit("Lock", [](motion::Project& project) { project.tracks.change(0).locked = true; });
+            expect(f.document.removeSource(used, clips).failed() && f.document.assetUses(used) == 2, "A locked track keeps the source and its clips");
+        }
+
+        beginTest("Undo and redo are told apart from new edits, so a notice about an edit can go");
+        {
+            Fixture f; f.initialise();
+            int steps = 0;
+            f.document.onHistoryStep = [&steps] { ++steps; };
+            f.document.edit("Rename", [](motion::Project& project) { project.name = "Renamed"; });
+            expectEquals(steps, 0, "a new edit is no history step");
+            expect(f.undo.undo());
+            expectEquals(steps, 1);
+            expect(f.undo.redo());
+            expectEquals(steps, 2);
+            f.document.onHistoryStep = nullptr;
+        }
+
         beginTest("Locked tracks reject pasted keys without an undo step");
         {
             Fixture f; f.initialise();
@@ -250,12 +283,13 @@ public:
         {
             Fixture f; f.initialise();
             const auto& project = f.document.project();
-            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "rings"), 25.0, 1.0e-9);
-            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "opacity"), 25.0, 1.0e-9);
-            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "position.x"), 0.25, 1.0e-9);
-            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "scale.y"), 0.25, 1.0e-9);
-            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "rotation.z"), 45.0, 1.0e-9);
-            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "red"), 0.5, 1.0e-9);
+            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "rings", {}), 25.0, 1.0e-9);
+            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "opacity", {}), 25.0, 1.0e-9);
+            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "position.x", {}), 0.25, 1.0e-9);
+            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "scale.y", {}), 0.25, 1.0e-9);
+            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "rotation.z", {}), 45.0, 1.0e-9);
+            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "colour.hue", {}), 45.0, 1.0e-9);
+            expectWithinAbsoluteError(motion::Document::routeAmount(project, f.first, "colour.brightness", {}), 25.0, 1.0e-9);
         }
         beginTest("A property's keyframes go in one step, holding its value at the playhead, and come back on undo");
         {
@@ -312,6 +346,18 @@ public:
             expect(f.undo.getUndoDescription() == "Replace source");
             expect(f.undo.undo());
             expect(f.document.project().assets[0] == original);
+        }
+        beginTest("Clip steps name the clip they were done to, or how many");
+        {
+            Fixture f; f.initialise();
+            motion::Id copy = 0;
+            expect(f.document.duplicateClip(f.second, copy).wasOk());
+            expect(f.undo.getUndoDescription() == "Duplicate triangle.obj");
+            expect(f.document.removeClips({f.first}).wasOk());
+            expect(f.undo.getUndoDescription() == "Delete triangle.obj", "named from before the clip went");
+            expect(f.document.removeClips({f.second, copy}, true).wasOk());
+            expect(f.undo.getUndoDescription() == "Ripple delete 2 clips");
+            expect(motion::clipStep("Move", {std::string()}) == "Move clip", "an unnamed clip is a clip");
         }
     }
 };

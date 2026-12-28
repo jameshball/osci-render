@@ -38,7 +38,6 @@ public:
     virtual juce::Rectangle<int> updatePromptArea(int width, int height) const { return {getWidth() - width - 14, 42, width, height}; }
     virtual void resetWindowSizeAndPosition();
     void updateTitle();
-    void fileUpdated(juce::String fileName);
     void openAudioSettings();
     void openLicenseAndUpdates();
     void openPrivacyAndTerms();
@@ -64,6 +63,9 @@ public:
     virtual void resetToDefault();
     // Called once the project is written to its file.
     virtual void projectSaved() {}
+    // Whether there are changes not yet saved, marked in the standalone
+    // window's title: an undoable edit or a file changed, by default.
+    virtual bool hasUnsavedChanges() const { return audioProcessor.projectEdited.load(); }
     void toggleFullScreen();
     bool isFullScreen();
     void resized() override;
@@ -81,6 +83,8 @@ protected:
     virtual juce::String offlineRenderTitle() const { return "Render Audio File to Video"; }
     // Says an offline render to `outputFile` failed; `errorMessage` may be empty.
     virtual void showOfflineRenderFailure(const juce::String& errorMessage, const juce::File& outputFile);
+    // Whether anyone is there to be asked about a download.
+    virtual bool canOfferDownloads() const { return true; }
     // Completion retains caller resources until the worker and OpenGL renderer
     // have stopped, and is told whether the render succeeded. It also runs
     // (unsuccessful) on failed launch/editor teardown: cleanup only. A beam,
@@ -104,7 +108,6 @@ public:
 
     juce::String appName;
     juce::String projectFileType;
-    juce::String currentFileName;
 
 #if OSCI_PREMIUM
     DownloaderComponent ffmpegDownloader;
@@ -140,6 +143,31 @@ public:
     juce::MenuBarComponent menuBar;
     juce::SharedResourcePointer<CustomTooltipWindow> tooltipWindow;
 
+    // Follows what is unsaved, so the title's mark keeps up with edits from
+    // anywhere: any undoable edit counts as one.
+    struct EditedWatch final : private juce::Timer, private juce::ChangeListener {
+        explicit EditedWatch(CommonPluginEditor& owner) : editor(owner) {
+            editor.audioProcessor.getUndoManager().addChangeListener(this);
+            startTimer(250);
+        }
+        ~EditedWatch() override { editor.audioProcessor.getUndoManager().removeChangeListener(this); }
+        void changeListenerCallback(juce::ChangeBroadcaster*) override {
+            // Clearing the history (opening a project) is no edit.
+            auto& undo = editor.audioProcessor.getUndoManager();
+            if (undo.canUndo() || undo.canRedo()) { editor.audioProcessor.projectEdited = true; }
+            timerCallback();
+        }
+        void timerCallback() override {
+            const auto edited = editor.hasUnsavedChanges();
+            if (edited != shown) {
+                shown = edited;
+                editor.updateTitle();
+            }
+        }
+        CommonPluginEditor& editor;
+        bool shown = false;
+    };
+
     osci::UndoRedoComponent undoRedoControls{
         audioProcessor.getUndoManager(),
         juce::String::createStringFromData(BinaryData::undo_svg, BinaryData::undo_svgSize),
@@ -149,6 +177,7 @@ public:
     bool usingNativeMenuBar = false;
     // A click away from a text field ends the typing in it.
     osci::ClickAwayUnfocuser clickAway {*this};
+    EditedWatch editedWatch {*this};
 
 #if JUCE_LINUX
     juce::OpenGLContext openGlContext;

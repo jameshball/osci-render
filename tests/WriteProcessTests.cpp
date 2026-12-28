@@ -1,5 +1,8 @@
 #include <JuceHeader.h>
 #include <osci_render_core/concurrency/osci_WriteProcess.h>
+#include "../Source/visualiser/OfflineFrameWriter.h"
+#include <atomic>
+#include <thread>
 
 namespace {
 
@@ -62,6 +65,57 @@ public:
         expect(current.sa_handler == previous.sa_handler);
 #endif
 
+        beginTest("A child that has gone ends nothing else, whatever other threads there are");
+        {
+            // macOS sends a broken pipe's signal to any thread that will take it.
+            std::atomic<bool> done {false};
+            std::vector<std::thread> others;
+            for (int index = 0; index < 4; ++index) { others.emplace_back([&done] { while (!done.load()) { juce::Thread::sleep(1); } }); }
+            for (int attempt = 0; attempt < 10; ++attempt) {
+                expect(process.start(exitCommand()));
+                std::thread([&] { expectEquals(process.write(frame.data(), frame.size(), 2000), size_t(0)); }).join();
+            }
+            done.store(true);
+            for (auto& other : others) { other.join(); }
+        }
+
+        beginTest("Frames handed over from another thread arrive in order, one drawn again included");
+        {
+            expect(process.start(readerCommand(output.getFile())));
+            juce::MemoryBlock expected;
+            OfflineFrameWriter writer(process, readerTimeoutMs);
+            std::vector<unsigned char> drawn;
+            for (int index = 0; index < 9; ++index) {
+                // A size of its own each time, so a frame used again must be filled again.
+                drawn.assign(static_cast<std::size_t>(200000 + index * 1000), static_cast<unsigned char>(index));
+                expected.append(drawn.data(), drawn.size());
+                if (index == 4) { expected.append(drawn.data(), drawn.size()); }
+                expect(writer.give(drawn));
+                if (index == 4) {
+                    drawn.clear();
+                    expect(writer.give(drawn));
+                }
+            }
+            const auto [written, whole] = writer.finish(true);
+            expect(whole && written == 10);
+            expect(process.close(readerTimeoutMs));
+            juce::MemoryBlock result;
+            expect(output.getFile().loadFileAsData(result));
+            expect(result == expected);
+        }
+
+        beginTest("When the child goes, handing over stops and says so");
+        {
+            expect(process.start(exitCommand()));
+            OfflineFrameWriter writer(process, 2000);
+            bool taken = true;
+            for (int index = 0; index < 20 && taken; ++index) {
+                std::vector<unsigned char> drawn(frame);
+                taken = writer.give(drawn);
+            }
+            expect(!taken && !writer.finish(true).second);
+        }
+
         beginTest("Shutdown bounds a child that does not exit on EOF");
         expect(process.start(nonReadingCommand()));
         const auto before = juce::Time::getMillisecondCounterHiRes();
@@ -69,6 +123,20 @@ public:
         expect(juce::Time::getMillisecondCounterHiRes() - before < 1500.0);
         expect(!process.isRunning());
         expect(process.close(0));
+
+        beginTest("Closing without a limit waits for a child that finishes slowly after EOF");
+        expect(process.start(slowFinishCommand()));
+        const auto slowStart = juce::Time::getMillisecondCounterHiRes();
+        expect(process.close(-1));
+        expect(juce::Time::getMillisecondCounterHiRes() - slowStart >= 900.0);
+        expect(!process.isRunning());
+
+        beginTest("Closing without a limit stops the child once asked to abort");
+        expect(process.start(nonReadingCommand()));
+        const auto abortStart = juce::Time::getMillisecondCounterHiRes();
+        expect(!process.close(-1, [abortStart] { return juce::Time::getMillisecondCounterHiRes() - abortStart > 100.0; }));
+        expect(juce::Time::getMillisecondCounterHiRes() - abortStart < 1500.0);
+        expect(!process.isRunning());
 
 #if JUCE_WINDOWS
         beginTest("A GUI host without console handles can launch a writer");
@@ -108,6 +176,15 @@ private:
         return "ping -n 31 127.0.0.1 > nul";
 #else
         return "sleep 30 & wait";
+#endif
+    }
+
+    // Reads to EOF, then keeps working for about 1.5 s before exiting cleanly.
+    static juce::String slowFinishCommand() {
+#if JUCE_WINDOWS
+        return "more > nul & ping -n 3 127.0.0.1 > nul";
+#else
+        return "cat > /dev/null; sleep 1.5";
 #endif
     }
 

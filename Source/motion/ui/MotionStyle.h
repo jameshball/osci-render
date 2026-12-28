@@ -62,6 +62,9 @@ inline juce::Colour gridZero() { return juce::Colours::white.withAlpha(.12f); }
 // display: the app's name on the start screen, and nothing else.
 // The separator between short facts, as in the status bar.
 inline juce::String dot() { return juce::String::fromUTF8(" \xc2\xb7 "); }
+// How a typed time or length reads, for every field that takes one.
+inline juce::String timeHint() { return "a time as the ruler shows it, or with s for seconds, f for frames or b for bars.beats (5.1b)"; }
+inline juce::String lengthHint() { return "a length as the ruler shows it, or with s for seconds, f for frames or b for bars.beats (1.2b is a bar and two beats)"; }
 // A number without decimals when it is whole, else with this many.
 inline juce::String trimmed(double value, int decimals) { return juce::String(value, value == std::round(value) ? 0 : decimals); }
 inline juce::String hertz(double value) { return trimmed(value, 2) + " Hz"; }
@@ -150,13 +153,13 @@ inline juce::Colour error() { return juce::Colour(0xffe98080); }
 inline juce::Colour axisX() { return juce::Colour(0xffe07a7a); }
 inline juce::Colour axisY() { return juce::Colour(0xff7ad69a); }
 inline juce::Colour axisZ() { return juce::Colour(0xff7aa6e0); }
-// A spec's axis (X/Y/Z, or R/G/B for colour) as its colour; anything else
+// A spec's axis (X/Y/Z) as its colour; anything else (a colour's H/S/B)
 // takes the fallback.
 inline juce::Colour axisColour(std::string_view axis, juce::Colour fallback = key()) {
     const auto letter = axis.empty() ? ' ' : axis[0];
-    if (letter == 'X' || letter == 'R') { return axisX(); }
-    if (letter == 'Y' || letter == 'G') { return axisY(); }
-    if (letter == 'Z' || letter == 'B') { return axisZ(); }
+    if (letter == 'X') { return axisX(); }
+    if (letter == 'Y') { return axisY(); }
+    if (letter == 'Z') { return axisZ(); }
     return fallback;
 }
 
@@ -180,6 +183,9 @@ inline const std::array<TrackLabel, 9>& trackLabels() {
         {"Aqua", 0xff2f5a5e}, {"Blue", 0xff2f4657}, {"Purple", 0xff4a4260}, {"Pink", 0xff66405a}}};
     return labels;
 }
+
+// The clock animations run on, in milliseconds.
+inline double animationClock() { return juce::Time::getMillisecondCounterHiRes(); }
 
 // A short eased fade for hover feedback. It runs only while changing.
 class Fade final {
@@ -218,20 +224,400 @@ private:
 };
 
 // A fold's chevron in `arrow` (8 px square): down when open, right when folded.
-inline void drawFold(juce::Graphics& g, juce::Rectangle<float> arrow, bool open, juce::Colour colour) {
-    juce::Path chevron;
-    if (open) {
-        chevron.startNewSubPath(arrow.getX(), arrow.getY() + 2);
-        chevron.lineTo(arrow.getCentreX(), arrow.getBottom() - 2);
-        chevron.lineTo(arrow.getRight(), arrow.getY() + 2);
-    } else {
-        chevron.startNewSubPath(arrow.getX() + 2, arrow.getY());
-        chevron.lineTo(arrow.getRight() - 2, arrow.getCentreY());
-        chevron.lineTo(arrow.getX() + 2, arrow.getBottom());
+// A picture of what `component` shows on screen now (the part not scrolled
+// or clipped out of view), so a closing fold can keep drawing what it hid.
+struct Snapshot {
+    juce::Image image;
+    juce::Rectangle<int> area; // where it was taken, in the component
+
+    static Snapshot of(juce::Component& component) {
+        auto area = component.getLocalBounds();
+        for (auto* parent = component.getParentComponent(); parent != nullptr; parent = parent->getParentComponent()) { area = area.getIntersection(component.getLocalArea(parent, parent->getLocalBounds())); }
+        if (area.isEmpty() || !component.isShowing()) { return {}; }
+        const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect(component.getScreenBounds());
+        const auto scale = display != nullptr ? static_cast<float>(display->scale) : 1.0f;
+        return {component.createComponentSnapshot(area, true, scale), area};
     }
+};
+
+// What a fold closes, still drawn from a Snapshot while what is below slides
+// up over it: shown only above cover() (in its parent), so it is covered
+// rather than overlapped, and never in the way of the pointer.
+class FoldGhost final : public juce::Component {
+public:
+    FoldGhost(juce::Component& parent, Snapshot taken, juce::Rectangle<int> band, std::function<int()> coverTop) : picture(std::move(taken)), cover(std::move(coverTop)) {
+        setInterceptsMouseClicks(false, false);
+        setBounds(band);
+        parent.addAndMakeVisible(this);
+        toFront(false);
+    }
+    void paint(juce::Graphics& g) override {
+        const auto shown = juce::jlimit(0, getHeight(), cover() - getY());
+        if (shown <= 0 || !picture.image.isValid()) { return; }
+        g.reduceClipRegion(0, 0, getWidth(), shown);
+        g.drawImage(picture.image, picture.area.toFloat().translated(static_cast<float>(-getX()), static_cast<float>(-getY())));
+    }
+
+private:
+    Snapshot picture;
+    std::function<int()> cover;
+};
+
+// Folds open and close like a drawer, wherever something folds between
+// other content. Opening, what was below slides down to its new place
+// (180 ms) and what the fold brings in shows as it is uncovered; closing,
+// what is below slides up (150 ms) over what the fold hid, which stays drawn
+// until covered. Nothing jumps and nothing shows through. Call before() just
+// before the change and after() once laid out again; a panel that paints
+// things itself (headings, hairlines) says where with setPainted() and draws
+// each at offsetAt(its y). A fold nested deeper (a card in a stack in a
+// panel) finds the panel's with around(). With Reduce motion on, new content
+// only fades in and closing is instant.
+class Unfold final {
+public:
+    static constexpr double openTime = 180.0, closeTime = 150.0, fadeTime = 120.0;
+
+    explicit Unfold(juce::Component& area) : owner(area) { owner.getProperties().set(key(), juce::var(static_cast<juce::int64>(reinterpret_cast<juce::pointer_sized_int>(this)))); }
+    ~Unfold() {
+        stop();
+        owner.getProperties().remove(key());
+    }
+
+    // The Unfold of the nearest panel holding `component`, if any.
+    static Unfold* around(juce::Component& component) {
+        for (auto* parent = component.getParentComponent(); parent != nullptr; parent = parent->getParentComponent()) {
+            const auto found = parent->getProperties()[key()];
+            if (!found.isVoid()) { return reinterpret_cast<Unfold*>(static_cast<juce::pointer_sized_int>(static_cast<juce::int64>(found))); }
+        }
+        return nullptr;
+    }
+
+    // Where everything shows now, from wherever a running fold has got to.
+    void before() {
+        was.clear();
+        visit([this](juce::Component& component) {
+            const auto area = shownArea(component);
+            was[&component] = {area.getY(), area.getBottom(), component.getParentComponent()};
+        });
+        picture = osci::reduceMotion() ? Snapshot() : Snapshot::of(owner);
+    }
+    // Moves what moved back to where it was and starts it towards its new
+    // place: opening, what is new shows as that uncovers it; closing, what
+    // went stays drawn until what slides up covers it.
+    void after() {
+        if (was.empty()) { return; }
+        std::vector<juce::Component::SafePointer<juce::Component>> carried;
+        for (auto& item : newcomers) {
+            if (item.component != nullptr) { carried.push_back(item.component); }
+        }
+        stop();
+        std::map<juce::Component*, int> now;
+        visit([&now, this](juce::Component& component) { now[&component] = shownArea(component).getY(); });
+        std::map<juce::Component*, int> shifts;
+        for (const auto& [component, y] : now) {
+            const auto found = was.find(component);
+            if (found != was.end() && found->second.top != y) { shifts[component] = found->second.top - y; }
+        }
+        // What went: the outermost of it, and the band it showed in.
+        std::optional<juce::Range<int>> gone;
+        juce::Component* holder = nullptr;
+        for (const auto& [component, old] : was) {
+            if (now.contains(component) || !(old.parent == &owner || now.contains(old.parent))) { continue; }
+            gone = gone.has_value() ? gone->getUnionWith({old.top, old.bottom}) : juce::Range<int>(old.top, old.bottom);
+            holder = old.parent;
+        }
+        for (const auto& [component, y] : now) {
+            const auto isNew = !was.contains(component) || std::any_of(carried.begin(), carried.end(), [component](const auto& item) { return item.getComponent() == component; });
+            // Only the outermost of what is new: its children come with it.
+            if (isNew && (component->getParentComponent() == &owner || was.contains(component->getParentComponent()))) { newcomers.push_back({component, y, component->getHeight(), boundsOfHolders(*component->getParentComponent(), now)}); }
+        }
+        const auto shiftOf = [&shifts](juce::Component* component) {
+            const auto found = shifts.find(component);
+            return found != shifts.end() ? found->second : 0;
+        };
+        for (const auto& [component, y] : now) {
+            if (std::any_of(newcomers.begin(), newcomers.end(), [component](const auto& item) { return item.component.getComponent() == component; }) || !was.contains(component)) { continue; }
+            const auto shift = shiftOf(component);
+            places.push_back({component, y, shift, shift - shiftOf(component->getParentComponent())});
+        }
+        std::sort(places.begin(), places.end(), [](const auto& a, const auto& b) { return a.top < b.top; });
+        was.clear();
+        if (gone.has_value()) {
+            newcomers.clear();
+            if (osci::reduceMotion() || shifts.empty() || !picture.image.isValid()) {
+                places.clear();
+                return;
+            }
+            // What held it (an effect's card) shrinks as the rest slides, so
+            // what went shows only within that too.
+            const auto band = gone->getStart();
+            const auto holders = holder != nullptr && holder != &owner && now.contains(holder) ? boundsOfHolders(*holder, now) : std::vector<int>();
+            const auto coverNow = [this, band, holders] {
+                auto cover = coverFrom(band);
+                for (const auto bottom : holders) { cover = std::min(cover, static_cast<float>(bottom + offsetAt(bottom))); }
+                return cover;
+            };
+            // Where what covers it comes to rest may leave a gap (the space
+            // under the fold's own row): it is cut off that much higher, so
+            // it is all covered as the slide ends.
+            const auto lift = std::max(0.0f, coverNow() - static_cast<float>(band));
+            ghost = std::make_unique<FoldGhost>(owner, std::move(picture), juce::Rectangle<int>(0, band, owner.getWidth(), gone->getLength()), [coverNow, lift] { return juce::roundToInt(coverNow() - lift); });
+            duration = closeTime;
+            run();
+            return;
+        }
+        picture = {};
+        // Nothing below to slide (or Reduce motion on): what is new fades in.
+        if (osci::reduceMotion() || shifts.empty()) {
+            places.clear();
+            if (newcomers.empty()) { return; }
+            for (auto& item : newcomers) { item.component->setAlpha(0.0f); }
+            fadeOnly = true;
+            run();
+            return;
+        }
+        duration = openTime;
+        run();
+    }
+
+    // Where the panel paints things of its own (headings, hairlines) in its
+    // new layout, so what a fold brings in shows only once uncovered by them
+    // too, and what it hides stays until they cover it. Set with each layout.
+    void setPainted(std::vector<int> tops) { painted = std::move(tops); }
+
+    // How far from its laid-out `y` something the panel paints itself shows
+    // now: with whatever is laid out next below it.
+    int offsetAt(int y) const {
+        for (const auto& place : places) {
+            if (place.top >= y) { return juce::roundToInt(static_cast<float>(place.shift) * (1.0f - eased)); }
+        }
+        return 0;
+    }
+    // The same for something `painter` (inside the panel) paints at its own `y`.
+    int offsetAt(juce::Component& painter, int y) const {
+        for (auto* parent = &painter; parent != nullptr && parent != &owner; parent = parent->getParentComponent()) { y += parent->getY(); }
+        return offsetAt(y);
+    }
+    bool moving() const { return frames.has_value(); }
+
+private:
+    struct Old {
+        int top = 0, bottom = 0;
+        juce::Component* parent = nullptr;
+    };
+    // Each thing laid out before and after: its new top, how far it moved
+    // (shift) and how far within its parent (own, which its transform takes).
+    struct Place {
+        juce::Component::SafePointer<juce::Component> component;
+        int top = 0, shift = 0, own = 0;
+    };
+    struct Newcomer {
+        juce::Component::SafePointer<juce::Component> component;
+        int top = 0, height = 0;
+        std::vector<int> within; // the bottoms of what holds it
+    };
+    static juce::Identifier key() {
+        static const juce::Identifier name("motionUnfold");
+        return name;
+    }
+    template <typename Visit> void visit(Visit&& each) {
+        std::function<void(juce::Component&)> walk = [&](juce::Component& parent) {
+            for (auto* child : parent.getChildren()) {
+                if (!child->isVisible() || child == ghost.get()) { continue; }
+                each(*child);
+                walk(*child);
+            }
+        };
+        walk(owner);
+    }
+    // Where it shows in the panel, its fold's own move included.
+    juce::Rectangle<int> shownArea(juce::Component& component) const { return owner.getLocalArea(&component, component.getLocalBounds()); }
+    // The laid-out bottoms of `holder` and what holds it, inside the panel.
+    std::vector<int> boundsOfHolders(juce::Component& holder, const std::map<juce::Component*, int>& now) const {
+        std::vector<int> bottoms;
+        for (auto* parent = &holder; parent != nullptr && parent != &owner; parent = parent->getParentComponent()) {
+            const auto found = now.find(parent);
+            if (found != now.end()) { bottoms.push_back(found->second + parent->getHeight()); }
+        }
+        return bottoms;
+    }
+    // The top of what shows next at or below `y` (laid out), where it is now.
+    float coverFrom(int y) const {
+        auto cover = std::numeric_limits<float>::max();
+        for (const auto& place : places) {
+            if (place.top >= y) { cover = std::min(cover, static_cast<float>(place.top) + static_cast<float>(place.shift) * (1.0f - eased)); }
+        }
+        for (const auto top : painted) {
+            if (top >= y) { cover = std::min(cover, static_cast<float>(top + offsetAt(top))); }
+        }
+        return cover;
+    }
+
+    void run() {
+        start = animationClock();
+        eased = 0.0f;
+        frames.emplace(&owner, [this] { step(); });
+        step();
+    }
+    void step() {
+        static const auto curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+        const auto elapsed = animationClock() - start;
+        const auto t = static_cast<float>(juce::jlimit(0.0, 1.0, elapsed / duration));
+        eased = curve(t);
+        for (const auto& place : places) {
+            if (place.component == nullptr || place.own == 0) { continue; }
+            place.component->setTransform(juce::AffineTransform::translation(0.0f, static_cast<float>(place.own) * (1.0f - eased)));
+        }
+        const auto fade = static_cast<float>(juce::jlimit(0.0, 1.0, elapsed / fadeTime));
+        for (const auto& item : newcomers) {
+            if (item.component == nullptr) { continue; }
+            item.component->setAlpha(fadeOnly ? fade : revealed(item));
+        }
+        owner.repaint();
+        if (t >= 1.0f && (!fadeOnly || fade >= 1.0f)) { stop(); }
+    }
+    // As the rows below slide off it: it fades in over the last 20% of
+    // being uncovered, so nothing shows through what slides over it.
+    float revealed(const Newcomer& item) const {
+        auto cover = coverFrom(item.top);
+        for (const auto bottom : item.within) { cover = std::min(cover, static_cast<float>(bottom + offsetAt(bottom))); }
+        if (cover == std::numeric_limits<float>::max()) { return 1.0f; }
+        const auto uncovered = item.height > 0 ? (cover - static_cast<float>(item.top)) / static_cast<float>(item.height) : 1.0f;
+        return juce::jlimit(0.0f, 1.0f, uncovered * 5.0f - 4.0f);
+    }
+    void stop() {
+        frames.reset();
+        for (const auto& place : places) {
+            if (place.component != nullptr && place.own != 0) { place.component->setTransform({}); }
+        }
+        for (const auto& item : newcomers) {
+            if (item.component != nullptr) { item.component->setAlpha(1.0f); }
+        }
+        places.clear();
+        newcomers.clear();
+        ghost.reset();
+        fadeOnly = false;
+        eased = 1.0f;
+        owner.repaint();
+    }
+
+    juce::Component& owner;
+    std::map<juce::Component*, Old> was;
+    std::vector<Place> places;
+    std::vector<Newcomer> newcomers;
+    std::vector<int> painted;
+    Snapshot picture;
+    std::unique_ptr<FoldGhost> ghost;
+    std::optional<juce::VBlankAttachment> frames;
+    double start = 0.0, duration = openTime;
+    float eased = 1.0f;
+    bool fadeOnly = false;
+};
+
+// Brings `component` in: from `offset` pixels away to its place (150 ms)
+// while it fades in from nothing (90 ms), so new content reads as arriving
+// rather than swapped. It moves by its transform, so nothing is laid out
+// again; a second entrance on it takes over from the first. With Reduce
+// motion on, it only fades.
+class Entrance final : private juce::ComponentListener {
+public:
+    static void start(juce::Component& component, juce::Point<float> offset) {
+        auto& running = all();
+        const auto found = running.find(&component);
+        if (found != running.end()) { delete found->second; }
+        running[&component] = new Entrance(component, osci::reduceMotion() ? juce::Point<float>() : offset);
+    }
+
+private:
+    static std::map<juce::Component*, Entrance*>& all() {
+        static std::map<juce::Component*, Entrance*> running;
+        return running;
+    }
+    Entrance(juce::Component& entering, juce::Point<float> from) : component(entering), offset(from), started(animationClock()) {
+        component.addComponentListener(this);
+        frames.emplace(&component, [this] { step(); });
+        step();
+    }
+    ~Entrance() override {
+        all().erase(&component);
+        component.removeComponentListener(this);
+        component.setTransform({});
+        component.setAlpha(1.0f);
+    }
+    void step() {
+        static const auto curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+        const auto elapsed = animationClock() - started;
+        const auto moved = curve(static_cast<float>(juce::jlimit(0.0, 1.0, elapsed / 150.0)));
+        const auto shown = curve(static_cast<float>(juce::jlimit(0.0, 1.0, elapsed / 90.0)));
+        component.setTransform(juce::AffineTransform::translation(offset * (1.0f - moved)));
+        component.setAlpha(shown);
+        if (elapsed >= 150.0) { delete this; }
+    }
+    void componentBeingDeleted(juce::Component&) override {
+        frames.reset();
+        delete this;
+    }
+    juce::Component& component;
+    juce::Point<float> offset;
+    double started;
+    std::optional<juce::VBlankAttachment> frames;
+};
+inline void enter(juce::Component& component, juce::Point<float> offset) { Entrance::start(component, offset); }
+
+// `open` 0 points right (folded), 1 down; between, it is turning.
+inline void drawFold(juce::Graphics& g, juce::Rectangle<float> arrow, float open, juce::Colour colour) {
+    juce::Path chevron;
+    chevron.startNewSubPath(arrow.getX() + 2, arrow.getY());
+    chevron.lineTo(arrow.getRight() - 2, arrow.getCentreY());
+    chevron.lineTo(arrow.getX() + 2, arrow.getBottom());
+    chevron.applyTransform(juce::AffineTransform::rotation(open * juce::MathConstants<float>::halfPi, arrow.getCentreX(), arrow.getCentreY()));
     g.setColour(colour);
     g.strokePath(chevron, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
+inline void drawFold(juce::Graphics& g, juce::Rectangle<float> arrow, bool open, juce::Colour colour) { drawFold(g, arrow, open ? 1.0f : 0.0f, colour); }
+
+// A fold's chevron turning: clicked, it turns from right to down (150 ms)
+// from wherever it had got to; set from elsewhere (a panel rebuilt open), it
+// simply points the new way, as it does with Reduce motion on. Its owner
+// paints it with drawFold(…, at(open), …).
+class FoldTurn final {
+public:
+    static constexpr double turnTime = 150.0;
+    explicit FoldTurn(juce::Component& component) : owner(component) {}
+
+    void turnTo(bool open) {
+        const auto now = animationClock();
+        turnFrom = turn(now);
+        target = open ? 1.0f : 0.0f;
+        turnStart = osci::reduceMotion() ? now - turnTime : now;
+        if (osci::reduceMotion()) {
+            owner.repaint();
+            return;
+        }
+        turning.emplace(&owner, [this] {
+            owner.repaint();
+            if (animationClock() - turnStart >= turnTime) { turning.reset(); }
+        });
+    }
+    float at(bool open) {
+        if (target != (open ? 1.0f : 0.0f)) {
+            turnFrom = target = open ? 1.0f : 0.0f;
+            turning.reset();
+        }
+        return turn(animationClock());
+    }
+
+private:
+    float turn(double now) const {
+        static const auto curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+        const auto t = static_cast<float>(juce::jlimit(0.0, 1.0, (now - turnStart) / turnTime));
+        return turnFrom + (target - turnFrom) * curve(t);
+    }
+    juce::Component& owner;
+    float turnFrom = 0.0f, target = 0.0f;
+    double turnStart = 0.0;
+    std::optional<juce::VBlankAttachment> turning;
+};
 
 // "More" / "Less" (or its own words): a caption with a chevron that folds a
 // section open.
@@ -241,16 +627,27 @@ public:
         setClickingTogglesState(true);
         setWantsKeyboardFocus(false);
     }
+    // One text, open or closed.
+    void setText(const juce::String& text) {
+        if (closed == text && opened == text) { return; }
+        closed = opened = text;
+        repaint();
+    }
+    // The fold, a gap, then its longer text, with a little room after.
+    int idealWidth() const { return 14 + juce::roundToInt(std::ceil(std::max(juce::TextLayout::getStringWidth(caption(), closed), juce::TextLayout::getStringWidth(caption(), opened)))) + 6; }
     void paintButton(juce::Graphics& g, bool highlighted, bool) override {
         auto area = getLocalBounds().toFloat();
-        const auto open = getToggleState();
-        drawFold(g, area.removeFromLeft(12).withSizeKeepingCentre(8, 8), open, highlighted ? osci::Colours::text() : osci::Colours::textMuted());
+        const auto turned = fold.at(getToggleState());
+        drawFold(g, area.removeFromLeft(12).withSizeKeepingCentre(8, 8), turned, highlighted ? osci::Colours::text() : osci::Colours::textMuted());
         g.setFont(caption());
-        g.drawText(open ? opened : closed, area.withTrimmedLeft(2), juce::Justification::centredLeft, false);
+        // Its words change as the chevron passes halfway, so they agree.
+        g.drawText(turned > .5f ? opened : closed, area.withTrimmedLeft(2), juce::Justification::centredLeft, false);
     }
 
 private:
+    void clicked() override { fold.turnTo(getToggleState()); }
     juce::String closed, opened;
+    FoldTurn fold {*this};
 };
 
 // Properties' rows share one grid: three value columns, then a gutter
@@ -365,23 +762,41 @@ inline void drawDiamond(juce::Graphics& g, juce::Point<float> centre, float radi
     addDiamond(diamond, centre, radius);
     if (filled) { g.fillPath(diamond); } else { g.strokePath(diamond, juce::PathStrokeType(stroke)); }
 }
+// A field's edge: a quiet outline fading in under the pointer and the accent
+// fading in with keyboard focus, each eased (osci::HoverFade).
+inline void paintFieldEdge(juce::Graphics& g, juce::Component& field, juce::Rectangle<float> bounds, bool hovered, bool focused, juce::Colour quiet = osci::Colours::outlineSubtle().withAlpha(.8f), juce::Colour rest = juce::Colours::transparentBlack) {
+    const auto hover = osci::HoverFade::amount(field, hovered, 0);
+    const auto focus = osci::HoverFade::amount(field, focused, 1);
+    const auto edge = rest.interpolatedWith(quiet, hover).interpolatedWith(accent().withAlpha(.8f), focus);
+    if (edge.getAlpha() == 0) { return; }
+    g.setColour(edge);
+    g.drawRoundedRectangle(bounds.reduced(.5f), radiusControl, 1.0f);
+}
+
+// The ring that shows which of several choices is under the pointer, as it
+// glides between them (osci::Glide): the Scene's tools, tiles, segments.
+inline void paintLens(juce::Graphics& g, juce::Rectangle<float> ring, float alpha, float radius = radiusControl) {
+    g.setColour(juce::Colours::white.withAlpha(.04f * alpha));
+    g.fillRoundedRectangle(ring, radius);
+    g.setColour(juce::Colours::white.withAlpha(.26f * alpha));
+    g.drawRoundedRectangle(ring.reduced(.5f), radius, 1.0f);
+}
+
 // A dropdown: the field fill with a small stroked chevron, quiet until
 // hovered, like the rest of the field-style controls.
 inline void paintComboBox(juce::Graphics& g, int width, int height, juce::ComboBox& box) {
     const auto bounds = juce::Rectangle<float>(0, 0, static_cast<float>(width), static_cast<float>(height));
     g.setColour(box.findColour(juce::ComboBox::backgroundColourId));
     g.fillRoundedRectangle(bounds, radiusControl);
-    const auto hover = box.isEnabled() && box.isMouseOver(true);
-    if (hover || box.hasKeyboardFocus(true)) {
-        g.setColour(box.hasKeyboardFocus(true) ? accent().withAlpha(.8f) : osci::Colours::outlineSubtle().withAlpha(.8f));
-        g.drawRoundedRectangle(bounds.reduced(.5f), radiusControl, 1.0f);
-    }
+    const auto hovered = box.isEnabled() && box.isMouseOver(true);
+    paintFieldEdge(g, box, bounds, hovered, box.hasKeyboardFocus(true));
+    const auto hover = osci::HoverFade::amount(box, hovered, 0);
     const auto centre = juce::Point<float>(static_cast<float>(width) - 12.0f, static_cast<float>(height) * .5f);
     juce::Path chevron;
     chevron.startNewSubPath(centre.x - 3.5f, centre.y - 1.75f);
     chevron.lineTo(centre.x, centre.y + 1.75f);
     chevron.lineTo(centre.x + 3.5f, centre.y - 1.75f);
-    g.setColour(osci::Colours::text().withAlpha(!box.isEnabled() ? .25f : hover ? .85f : .55f));
+    g.setColour(osci::Colours::text().withAlpha(!box.isEnabled() ? .25f : .55f + .3f * hover));
     g.strokePath(chevron, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
@@ -397,11 +812,13 @@ inline void paintButtonBackground(juce::Graphics& g, juce::Button& button, juce:
         g.drawRoundedRectangle(bounds.reduced(.5f), radiusControl, 1.0f);
         return;
     }
+    // Hover eases in and out; a press shows at once.
+    const auto hover = osci::HoverFade::amount(button, highlighted);
     if (colour.isTransparent()) {
-        if (!down && !highlighted) { return; }
-        g.setColour(wash(1.0f, down));
+        if (!down && hover <= 0.0f) { return; }
+        g.setColour(wash(hover, down));
     } else {
-        g.setColour(down ? colour.brighter(.25f) : highlighted ? colour.brighter(.12f) : colour);
+        g.setColour(down ? colour.brighter(.25f) : colour.brighter(.12f * hover));
     }
     g.fillRoundedRectangle(bounds, radiusControl);
 }
@@ -418,7 +835,8 @@ public:
         // Focus and progress in motion's green, not the shared accent.
         setColour(juce::TextEditor::focusedOutlineColourId, accent());
         setColour(juce::ProgressBar::foregroundColourId, accent());
-        setColour(juce::PopupMenu::highlightedBackgroundColourId, accent());
+        // A menu's gliding highlight is motion's green, as it always was.
+        setColour(juce::PopupMenu::highlightedBackgroundColourId, accent().withAlpha(.6f));
         // Scroll thumbs are quiet grey everywhere, never as bright as text.
         setColour(juce::ScrollBar::thumbColourId, juce::Colours::white.withAlpha(.16f));
     }
@@ -429,12 +847,14 @@ public:
     static constexpr int menuPadding = 8;
     int getMenuBarItemWidth(juce::MenuBarComponent&, int, const juce::String& text) override { return juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(body(), text))) + 2 * menuPadding; }
     // Quiet like the transport's icons until hovered; an open menu lifts.
-    void drawMenuBarItem(juce::Graphics& g, int width, int height, int, const juce::String& text, bool over, bool open, bool, juce::MenuBarComponent& bar) override {
-        if (open || (over && bar.isEnabled())) {
-            g.setColour(wash(1.0f, open));
+    void drawMenuBarItem(juce::Graphics& g, int width, int height, int item, const juce::String& text, bool over, bool open, bool, juce::MenuBarComponent& bar) override {
+        // Hover eases in and out item by item; an open menu shows at once.
+        const auto hover = osci::HoverFade::amount(bar, over && bar.isEnabled(), item);
+        if (open || hover > 0.0f) {
+            g.setColour(wash(hover, open));
             g.fillRoundedRectangle(juce::Rectangle<float>(static_cast<float>(width), static_cast<float>(height)).reduced(0.0f, 4.0f), radiusControl);
         }
-        g.setColour(osci::Colours::text().withAlpha(bar.isEnabled() ? (open || over ? 1.0f : .72f) : .4f));
+        g.setColour(osci::Colours::text().withAlpha(bar.isEnabled() ? (open ? 1.0f : .72f + .28f * hover) : .4f));
         g.setFont(body());
         g.drawFittedText(text, 0, 0, width, height, juce::Justification::centred, 1);
     }
@@ -499,7 +919,7 @@ public:
     DialogLookAndFeel() {
         setColour(juce::TextEditor::highlightColourId, accent().withAlpha(.35f));
         setColour(juce::TextEditor::focusedOutlineColourId, accent().withAlpha(.9f));
-        setColour(juce::PopupMenu::highlightedBackgroundColourId, accent());
+        setColour(juce::PopupMenu::highlightedBackgroundColourId, accent().withAlpha(.6f));
         setColour(juce::TextEditor::highlightedTextColourId, juce::Colours::white);
         setColour(juce::ScrollBar::thumbColourId, juce::Colours::white.withAlpha(.16f));
     }
@@ -541,6 +961,11 @@ inline juce::Rectangle<int> layoutHeader(juce::Rectangle<int> bounds, juce::Comp
     cancel.setBounds(header.removeFromRight(buttonWidth));
     header.removeFromRight(padding);
     return header;
+}
+// Whether a key pressed in the editor, but on none of its words, stops there:
+// any but Save, Play and Tab would act on the timeline behind it.
+inline bool keeps(const juce::KeyPress& key) {
+    return key.getKeyCode() != juce::KeyPress::spaceKey && key.getKeyCode() != juce::KeyPress::tabKey && !(key.getModifiers().isCommandDown() && osci::shortcutKey(key) == 'S');
 }
 inline juce::Rectangle<int> page(juce::Rectangle<int> bounds) { return bounds.withTrimmedTop(headerHeight + 1); }
 // Where the source's name goes, after the mode.

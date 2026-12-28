@@ -73,7 +73,7 @@ try:
     step('composition settings', 'screenshot', '--file', session.artifact_dir / 'canvas-workspace.png')
     step('open file menu', 'click', '--name', 'File', '--exact')
     step('open export', 'click', '--name', 'Export video...', '--exact')
-    step('export uses the canvas', 'wait-for-locator', '--text', '1280 \u00d7 720 px')
+    step('export uses the canvas', 'wait-for-value', '--component-name', 'Export canvas', '--value', '1280 \u00d7 720')
     step('export dialog', 'screenshot', '--file', session.artifact_dir / 'export-canvas.png')
     step('cancel export changes', 'press', 'Escape')
     step('save after cancelled export', 'press', 'command + s', '--class', 'MotionEditor')

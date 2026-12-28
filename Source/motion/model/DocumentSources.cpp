@@ -2,12 +2,15 @@
 // made of them.
 
 #include "Document.h"
+#include "ColourSpace.h"
 #include "DocumentEdits.h"
 #include "CompositionGraph.h"
 #include "LuaClipBake.h"
 #include "ModulationGraph.h"
-#include "PropertySchema.h"
+#include "Particles.h"
+#include "PropertyList.h"
 #include "../import/SourceDecoding.h"
+#include "../live/TextureSource.h"
 #include <numbers>
 #include <set>
 
@@ -128,22 +131,14 @@ juce::Result Document::replaceAsset(Id assetId, std::shared_ptr<const Asset> rep
     if (audio(*found) != audio(*replacement)) {
         return juce::Result::fail(audio(*found) ? "Replace audio with another audio file." : "Replace a visual source with another visual file.");
     }
-    const bool lua = replacement->extension.equalsIgnoreCase(".lua");
-    const bool fractal = isFractal(replacement->extension);
-    const auto* generator = generatorOf(*replacement);
     // Every clip of it, in every composition, not only the one being edited.
-    editProject("Replace source", [assetId, replacement, lua, fractal, generator](Project& project) {
+    editProject("Replace source", [assetId, replacement](Project& project) {
         for (auto& asset : project.assets) {
             if (asset != nullptr && asset->id == assetId) { asset = replacement; }
         }
         // The old source's own properties (a script's sliders, a
         // generator's parameters) and a script's bake go with it; routes and
         // links to them are pruned.
-        const auto ownedByNew = [&](const Track& track, const std::string& name) {
-            const auto specs = track.kind == TrackKind::audio ? std::span<const PropertySpec>(audioPropertySpecs) : std::span<const PropertySpec>(objectPropertySpecs);
-            return findPropertySpec(specs, name) != nullptr || (lua && name.starts_with("slider.")) || (fractal && findPropertySpec(fractalPropertySpecs, name) != nullptr)
-                || (generator != nullptr && findPropertySpec(generator->parameters, name) != nullptr);
-        };
         const auto trackUses = [assetId](const Track& track) {
             return std::any_of(track.clips.begin(), track.clips.end(), [assetId](const auto& clip) { return clip.asset == assetId; });
         };
@@ -152,7 +147,7 @@ juce::Result Document::replaceAsset(Id assetId, std::shared_ptr<const Asset> rep
                 for (auto& clip : track.clips) {
                     if (clip.asset != assetId) { continue; }
                     clip.luaBake.reset();
-                    std::erase_if(clip.properties, [&](const auto& item) { return !ownedByNew(track, item.first); });
+                    std::erase_if(clip.properties, [&](const auto& item) { return clipPropertySpec(track.kind, replacement.get(), item.first) == nullptr; });
                 }
             });
             pruneReferences(composition);
@@ -202,6 +197,34 @@ juce::Result Document::removeUnusedAssets(std::vector<Id> assetIds, int& removed
     return juce::Result::ok();
 }
 
+juce::Result Document::removeSource(Id assetId, int& clips) {
+    clips = 0;
+    const auto asset = findAsset(mainProject().assets, assetId);
+    if (asset == nullptr) { return juce::Result::fail("The source no longer exists."); }
+    const auto trackUses = [assetId](const Track& track) {
+        return std::any_of(track.clips.begin(), track.clips.end(), [assetId](const auto& clip) { return clip.asset == assetId; });
+    };
+    juce::String locked;
+    forEachComposition(mainProject(), [&](const auto& composition) {
+        for (const auto& track : composition.tracks) {
+            if (locked.isEmpty() && track.locked && trackUses(track)) { locked = juce::String(track.name); }
+        }
+    });
+    if (locked.isNotEmpty()) { return juce::Result::fail("Unlock " + locked + " to remove " + asset->name + " and its clips."); }
+    clips = static_cast<int>(assetUses(assetId));
+    editProject("Remove " + asset->name, [assetId, &trackUses](Project& project) {
+        const auto uses = [&](const Composition& composition) { return std::any_of(composition.tracks.begin(), composition.tracks.end(), trackUses); };
+        changeEachComposition(project, uses, [&](Composition& composition) {
+            composition.tracks.changeEach(trackUses, [assetId](Track& track) {
+                std::erase_if(track.clips, [assetId](const auto& clip) { return clip.asset == assetId; });
+            });
+            pruneReferences(composition);
+        });
+        std::erase_if(project.assets, [assetId](const auto& candidate) { return candidate != nullptr && candidate->id == assetId; });
+    });
+    return juce::Result::ok();
+}
+
 juce::Result Document::addBlenderSource(juce::String name, BlenderSourceSettings settings, Id& id) {
     if (!settings.valid() || name.trim().isEmpty()) { return juce::Result::fail("Enter a source name and a port from 51600 to 51699."); }
     auto asset = std::make_shared<Asset>();
@@ -220,7 +243,7 @@ juce::Result Document::addTextureSource(const juce::MemoryBlock& sender, const j
     auto asset = std::make_shared<Asset>();
     asset->id = newId();
     asset->name = uniqueAssetName(mainProject(), name.trim().isEmpty() ? juce::String("Live picture") : name.trim());
-    asset->extension = ".texture";
+    asset->extension = texture::decode(sender).value_or(texture::Sender {}).camera.isNotEmpty() ? texture::webcamExtension : texture::extension;
     asset->data = sender;
     asset->rasterSettings = settings;
     const auto result = decodeAsset(*asset);
@@ -232,7 +255,7 @@ juce::Result Document::addTextureSource(const juce::MemoryBlock& sender, const j
 
 juce::Result Document::setTextureSettings(Id id, RasterSettings settings) {
     const auto found = findAsset(state.assets, id);
-    if (found == nullptr || found->liveIdentity == nullptr || !found->extension.equalsIgnoreCase(".texture")) { return juce::Result::fail("The live picture no longer exists."); }
+    if (found == nullptr || found->liveIdentity == nullptr || !texture::isSource(found->extension)) { return juce::Result::fail("The live picture no longer exists."); }
     const auto error = settings.validate();
     if (!error.empty()) { return juce::Result::fail(juce::String(error)); }
     auto replacement = std::make_shared<Asset>(*found);
@@ -240,6 +263,20 @@ juce::Result Document::setTextureSettings(Id id, RasterSettings settings) {
     tryEditCoalesced("Change live picture", "texture:" + juce::String(id), [id, replacement](Project& project) {
         for (auto& asset : project.assets) { if (asset->id == id) { asset = replacement; return true; } }
         return false;
+    });
+    return juce::Result::ok();
+}
+
+juce::Result Document::setTextureSender(Id id, const juce::MemoryBlock& sender) {
+    const auto found = findAsset(state.assets, id);
+    if (found == nullptr || found->liveIdentity == nullptr || !texture::isSource(found->extension)) { return juce::Result::fail("The live picture no longer exists."); }
+    const auto wanted = texture::decode(sender);
+    if (!wanted.has_value() || wanted->camera.isNotEmpty() != texture::isWebcam(found->extension)) { return juce::Result::fail("That can't be drawn here."); }
+    if (found->data == sender) { return juce::Result::ok(); }
+    auto replacement = std::make_shared<Asset>(*found);
+    replacement->data = sender;
+    edit(texture::isWebcam(found->extension) ? "Choose camera" : "Choose live picture", [id, replacement](Project& project) {
+        for (auto& asset : project.assets) { if (asset->id == id) { asset = replacement; break; } }
     });
     return juce::Result::ok();
 }
@@ -259,7 +296,11 @@ juce::Result Document::setBlenderSource(Id id, juce::String name, BlenderSourceS
     return juce::Result::ok();
 }
 
-Clip Document::makeClip(Id id, const Asset& asset, double time) {
+bool Document::hasOwnLength(const Asset& asset) {
+    return asset.audio != nullptr || (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".lua") || asset.extension.equalsIgnoreCase(".blender-capture") || asset.extension.equalsIgnoreCase(texture::captureExtension) || osci::files::isVideo(asset.extension)));
+}
+
+Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
     Clip clip;
     clip.id = id;
     clip.asset = asset.id;
@@ -270,16 +311,25 @@ Clip Document::makeClip(Id id, const Asset& asset, double time) {
         clip.properties = defaultProperties(audioPropertySpecs);
         return clip;
     }
-    if (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".lua") || asset.extension.equalsIgnoreCase(".blender-capture") || osci::files::isVideo(asset.extension))) {
+    if (asset.lyrics != nullptr) {
+        // To where its last line ends: its source stays blank after that.
+        clip.duration = asset.lyrics->end();
+        // Drawn on, unless there are so many it would take long to work out.
+        clip.lines = asset.lyrics->lines.size() <= 300 ? LineChange::draw : LineChange::cut;
+    } else if (hasOwnLength(asset)) {
         clip.duration = asset.source->duration();
+    } else if (until > time) {
+        clip.duration = spanUntil(time, until);
     }
     clip.properties = defaultProperties(objectPropertySpecs);
+    // A file that says when each word is sung is for singing along to.
+    if (asset.lyrics != nullptr && asset.lyrics->hasSungWords()) { clip.properties["lyrics.unsung"] = Curve(25.0); }
     // What has depth (a solid, a grid, a model) starts solid, hiding what is
     // behind it; a flat drawing (a shape, text, an SVG's fill) starts a
     // wireframe, so flat designs laid over each other all show.
     const auto* generator = generatorOf(asset);
     const auto* drawing = asset.source != nullptr && asset.source->frameCount() > 0 ? asset.source->drawingAt(0) : nullptr;
-    const auto flat = generator != nullptr ? generator->category == GeneratorCategory::shape : drawing != nullptr && drawing->faces().planar;
+    const auto flat = asset.lyrics != nullptr || (generator != nullptr ? generator->category == GeneratorCategory::shape : drawing != nullptr && drawing->faces().planar);
     if (flat) { clip.properties["solid"] = Curve(0); }
     // An L-system's clip starts at the depth chosen as it was imported.
     if (isFractal(asset.extension)) { clip.properties["fractal.depth"] = Curve(asset.fractalDepth); }
@@ -288,9 +338,27 @@ Clip Document::makeClip(Id id, const Asset& asset, double time) {
     // reads as 3D in a camera looking straight at it.
     if (generator != nullptr) {
         for (const auto& spec : generator->parameters) { clip.properties[std::string(spec.id)] = Curve(spec.defaultValue); }
+        if (generator->category == GeneratorCategory::particles) {
+            clip.particles.seed = 1 + static_cast<int>(id % 997);
+            // They give off their own light.
+            clip.properties["solid"] = Curve(0);
+            clip.properties["lit"] = Curve(0);
+            startParticles(clip, particles::startOf(clip.particles.way));
+            return clip;
+        }
         if (generator->category == GeneratorCategory::solid) {
             clip.properties["rotation.x"] = Curve(25);
             clip.properties["rotation.y"] = Curve(-35);
+        }
+        // Seen from a little above, so the rows behind show.
+        if (generator->category == GeneratorCategory::music) {
+            clip.properties["rotation.x"] = Curve(generator->kind == GeneratorKind::bars ? 14 : 24);
+            clip.properties["rotation.y"] = Curve(generator->kind == GeneratorKind::bars ? -24 : 0);
+            if (generator->kind == GeneratorKind::bars) {
+                // Lit windows up each side.
+                clip.properties["slices"] = Curve(100);
+                clip.properties["fillDetail"] = Curve(11);
+            }
         }
         // A light starts white, above and to the left of the middle of the
         // scene, in front (clear of the Scene's axes in its corner); one that
@@ -318,10 +386,12 @@ Clip Document::makeClip(Id id, const Asset& asset, double time) {
             return clip;
         }
     }
-    // A source without its own colours starts in the phosphor green.
-    if (asset.source == nullptr || !asset.source->hasExplicitColour()) {
-        clip.properties["red"] = Curve(0.2);
-        clip.properties["blue"] = Curve(0.35);
+    // A source without its own colours starts in the phosphor green. A live
+    // picture has its own, though nothing of it has arrived yet.
+    if (!texture::isSource(asset.extension) && (asset.source == nullptr || !asset.source->hasExplicitColour())) {
+        const auto green = rgbToHsb({0.2, 1, 0.35});
+        clip.properties["colour.hue"] = Curve(green.hue);
+        clip.properties["colour.saturation"] = Curve(green.saturation);
     }
     return clip;
 }

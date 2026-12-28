@@ -21,6 +21,10 @@ int main() {
     parses("90:59.999", 5459.999); parses("30 f", 1);
     parses(grid.positionLabel(12.345), 12.345); parses(grid.positionLabel(1e15), 1e15);
     for (const auto* text : {"", " ", "-1", "-0", "+1", "NaN", "inf", "1junk", "1,5", "1 2", "1e", "1e+", "1e309", "1e-9999", "1e-400", "1:60", "1:60:00", "1:2:60", "1::2", ":2", "1:", "1:2:3:4", "1.5:20", "1:2e1", "1.5f", "1sf", "s", "f"}) { rejects(text); }
+    // b reads bars.beats whatever the ruler shows (120 BPM in 4/4 here).
+    parses("5.1b", 8); parses("5b", 8); parses("2.3b", 3); parses("1.1.480b", .25);
+    for (const auto* text : {"b", "0.1b", "1.5.0b", "1.1bs"}) { rejects(text); }
+    assert(grid.parseDuration("1.2b", 0).has_value() && close(*grid.parseDuration("1.2b", 0), 3));
     rejects(std::string(129, '0'));
     rejects(std::string("1\0s", 3));
     parses(std::string(127, '0') + "1", 1);

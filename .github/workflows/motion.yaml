@@ -1,0 +1,317 @@
+name: osci-motion
+# One platform of osci-motion, called by the Build workflow for each: its tests
+# and its build run at the same time, and it is published only if both passed.
+#
+# osci-motion is a standalone-only app (no plugin formats, so no pluginval),
+# premium only. It is packaged (.pkg / .exe / .zip, signed and notarized on
+# macOS) and published to release-plane as an alpha. [skip-validation] skips
+# the tests but still builds and publishes.
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: The runner to build on
+        type: string
+        required: true
+      platform:
+        description: The platform release-plane knows it by
+        type: string
+        required: true
+      kind:
+        description: The kind of installer, which is its extension
+        type: string
+        required: true
+      publish:
+        type: boolean
+        required: true
+
+jobs:
+  test:
+    name: Test
+    runs-on: ${{ inputs.os }}
+    # Windows and Linux builds of osci-motion have never been validated, so
+    # their failures don't fail the workflow. A job allowed to fail counts as a
+    # success to the jobs that need it, so publishing goes by `passed` instead.
+    continue-on-error: ${{ inputs.os != 'macos-latest' }}
+    timeout-minutes: 90
+    outputs:
+      passed: ${{ steps.done.outputs.passed }}
+    steps:
+      - name: Fix up git URLs
+        run: echo -e '[url "https://github.com/"]\n  insteadOf = "git@github.com:"' >> ~/.gitconfig
+        shell: bash
+
+      - uses: actions/checkout@v1
+        with:
+          token: ${{ secrets.ACCESS_TOKEN }}
+          submodules: recursive
+
+      - name: Set platform variables
+        shell: bash
+        run: |
+          echo "OUTPUT_NAME=osci-motion" >> $GITHUB_ENV
+          if [[ "${{ runner.os }}" == Linux ]]; then
+            echo "OS=linux" >> $GITHUB_ENV
+            if [[ "${{ runner.arch }}" == X64 ]]; then echo "CFLAGS=-mavx" >> $GITHUB_ENV; fi
+          elif [[ "${{ runner.os }}" == macOS ]]; then
+            echo "OS=mac" >> $GITHUB_ENV
+          else
+            echo "OS=win" >> $GITHUB_ENV
+          fi
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        if: inputs.os == 'macos-latest'
+        with:
+          xcode-version: latest
+
+      - name: Check commit message for skip-validation marker
+        id: ci_flags
+        shell: bash
+        run: |
+          MSG=$(git log -1 --pretty=%B || true)
+          if [[ "$MSG" == *"[skip-validation]"* ]]; then
+            echo "skip_validation=true" >> "$GITHUB_OUTPUT"
+            echo "Commit requests skip-validation: Motion tests will be skipped."
+          else
+            echo "skip_validation=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Standalone C++20 Motion model/render/editor tests; needs clang++ or g++ on PATH.
+      # Ubuntu's clang++ 18 crashes compiling these tests; its g++ builds them.
+      - name: Run Motion portable tests
+        if: steps.ci_flags.outputs.skip_validation != 'true'
+        shell: bash
+        env:
+          CXX: ${{ runner.os == 'Linux' && 'g++' || '' }}
+        run: python3 scripts/test_motion_portable.py
+
+      # The visualiser's bundled resampler under ASan/UBSan; needs clang++.
+      - name: Run visualiser resampling tests
+        if: steps.ci_flags.outputs.skip_validation != 'true' && runner.os != 'Windows'
+        shell: bash
+        run: sh modules/osci_gui/tests/run_visualiser_resampling_tests.sh
+
+      - name: Run Motion unit tests
+        if: steps.ci_flags.outputs.skip_validation != 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          source ./ci/setup-env.sh
+          source ./ci/test.sh Motion MotionLive MotionBake MotionRaster MotionVideo
+
+      - name: Say it passed
+        id: done
+        shell: bash
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    runs-on: ${{ inputs.os }}
+    continue-on-error: ${{ inputs.os != 'macos-latest' }}
+    timeout-minutes: 90
+    outputs:
+      passed: ${{ steps.done.outputs.passed }}
+    steps:
+      - name: Fix up git URLs
+        run: echo -e '[url "https://github.com/"]\n  insteadOf = "git@github.com:"' >> ~/.gitconfig
+        shell: bash
+
+      - uses: actions/checkout@v1
+        with:
+          token: ${{ secrets.ACCESS_TOKEN }}
+          submodules: recursive
+
+      - name: Set platform variables
+        shell: bash
+        run: |
+          echo "OUTPUT_NAME=osci-motion" >> $GITHUB_ENV
+          if [[ "${{ runner.os }}" == Linux ]]; then
+            echo "OS=linux" >> $GITHUB_ENV
+            if [[ "${{ runner.arch }}" == X64 ]]; then echo "CFLAGS=-mavx" >> $GITHUB_ENV; fi
+          elif [[ "${{ runner.os }}" == macOS ]]; then
+            echo "OS=mac" >> $GITHUB_ENV
+          else
+            echo "OS=win" >> $GITHUB_ENV
+          fi
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        if: inputs.os == 'macos-latest'
+        with:
+          xcode-version: latest
+
+      # The Release configuration signs with the Developer ID Application identity.
+      - name: Import application certificates
+        if: inputs.os == 'macos-latest'
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          keychain: oscirender
+          keychain-password: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+          p12-file-base64: ${{ secrets.APPLE_APPLICATION_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_APPLICATION_CERTIFICATE_PASSWORD }}
+
+      - name: Import installer certificates
+        if: inputs.os == 'macos-latest'
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          keychain: oscirender
+          keychain-password: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+          p12-file-base64: ${{ secrets.APPLE_INSTALLER_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_INSTALLER_CERTIFICATE_PASSWORD }}
+          create-keychain: false
+
+      - name: Setup NuGet.exe for use with actions
+        if: inputs.os == 'windows-2022'
+        uses: NuGet/setup-nuget@v1.0.5
+
+      - name: NuGet Sources
+        if: inputs.os == 'windows-2022'
+        run: nuget sources
+
+      - name: Build osci-motion (Standalone)
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          source ./ci/setup-env.sh
+          source ./ci/build.sh osci-motion premium
+
+      # macOS packaging & notarization
+      - name: Download Packages installer build tool
+        if: inputs.os == 'macos-latest'
+        run: wget http://s.sudre.free.fr/files/Packages_1211_dev.dmg
+
+      - name: Mount Packages image
+        if: inputs.os == 'macos-latest'
+        run: hdiutil attach Packages_1211_dev.dmg
+
+      - name: Install Packages
+        if: inputs.os == 'macos-latest'
+        run: sudo installer -pkg /Volumes/Packages\ 1.2.11/Install\ Packages.pkg -target /
+
+      - name: Build installer (macOS pkg)
+        if: inputs.os == 'macos-latest'
+        run: packagesbuild --project packaging/osci-motion.pkgproj
+
+      - name: Sign installer (macOS pkg)
+        if: inputs.os == 'macos-latest'
+        run: |
+          productsign -s "${{ secrets.APPLE_DEVELOPER_ID_INSTALLER }}" "packaging/build/osci-motion.pkg" "bin/${{ env.OUTPUT_NAME }}.pkg"
+          pkgutil --check-signature "bin/${{ env.OUTPUT_NAME }}.pkg"
+
+      - name: Notarize installer (macOS)
+        if: inputs.os == 'macos-latest'
+        uses: lando/notarize-action@v2
+        with:
+          product-path: "bin/${{ env.OUTPUT_NAME }}.pkg"
+          appstore-connect-username: ${{ secrets.APPLE_ID }}
+          appstore-connect-password: ${{ secrets.APPLE_NOTARIZATION_PASSWORD }}
+          appstore-connect-team-id: ${{ secrets.APPLE_TEAM_ID }}
+          primary-bundle-id: com.osci-motion.pkg
+          tool: notarytool
+          verbose: true
+
+      - name: Staple installer (macOS)
+        if: inputs.os == 'macos-latest'
+        run: xcrun stapler staple "bin/${{ env.OUTPUT_NAME }}.pkg"
+
+      - name: Check installer (macOS)
+        if: inputs.os == 'macos-latest'
+        run: spctl -a -vvv -t install "bin/${{ env.OUTPUT_NAME }}.pkg"
+
+      # Windows packaging (Inno Setup)
+      - name: Compile .ISS to .EXE Installer
+        if: inputs.os == 'windows-2022'
+        uses: Minionguyjpro/Inno-Setup-Action@v1.2.2
+        with:
+          path: packaging/osci-motion.iss
+
+      - name: Stage Windows installer executable
+        if: inputs.os == 'windows-2022'
+        shell: bash
+        run: mv "packaging/build/osci-motion.exe" "bin/${OUTPUT_NAME}.exe"
+
+      # The repository is public, and so is what a run uploads: the installer
+      # goes to the publish job encrypted, and only when it is to be published.
+      - name: Seal installer
+        if: inputs.publish
+        shell: bash
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+        run: |
+          mkdir -p sealed
+          bash ci/seal.sh seal "bin/${OUTPUT_NAME}.${{ inputs.kind }}" sealed/installer.sealed
+
+      - name: Upload sealed installer
+        if: inputs.publish
+        uses: actions/upload-artifact@v4
+        with:
+          name: osci-motion-${{ inputs.platform }}-sealed
+          retention-days: 1
+          if-no-files-found: error
+          path: sealed
+
+      - name: Say it passed
+        id: done
+        shell: bash
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
+
+  # Every platform that passed publishes a signed alpha artifact to
+  # release-plane, for the updater to fetch once promoted.
+  publish:
+    name: Publish
+    needs: [test, build]
+    if: inputs.publish && needs.test.outputs.passed == 'true' && needs.build.outputs.passed == 'true'
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ inputs.os != 'macos-latest' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+    env:
+      PUBLISH_API_TOKEN: ${{ secrets.PUBLISH_API_TOKEN }}
+      RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: osci-motion-${{ inputs.platform }}-sealed
+          path: sealed
+
+      - name: Open installer
+        shell: bash
+        run: |
+          mkdir -p bin
+          bash ci/seal.sh open sealed/installer.sealed "bin/osci-motion.${{ inputs.kind }}"
+
+      - name: Publish release artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${PUBLISH_API_TOKEN:-}" ]] || [[ -z "${RELEASE_SIGNING_PRIVATE_KEY:-}" ]]; then
+            echo "::error::PUBLISH_API_TOKEN or RELEASE_SIGNING_PRIVATE_KEY GitHub secrets are not set"
+            exit 1
+          fi
+          python3 -m pip install --quiet --break-system-packages pynacl
+          VERSION=$(python3 ci/extract_version.py osci-motion.jucer)
+          python3 ci/publish_release.py --prepare-only --product osci-motion --semver "${VERSION}" --release-manifest ci/release.json
+          python3 ci/publish_release.py \
+            --release-manifest ci/release.json \
+            --product osci-motion \
+            --semver "${VERSION}" \
+            --platform "${{ inputs.platform }}" \
+            --variant premium \
+            --release-track alpha \
+            --artifact-kind "${{ inputs.kind }}" \
+            --artifact "bin/osci-motion.${{ inputs.kind }}" \
+            --notes "Auto-published by CI from ${GITHUB_SHA}"
+
+      # Kept if publishing failed, so that this job can be run again.
+      - name: Delete sealed installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=osci-motion-${{ inputs.platform }}-sealed" --jq '.artifacts[].id' | while read -r id; do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/$id"
+          done

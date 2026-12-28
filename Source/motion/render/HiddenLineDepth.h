@@ -110,6 +110,32 @@ public:
         planes.clear();
     }
     bool isEmpty() const { return empty; }
+    // The least and most of the inverse depths nearest at a point's pixel and
+    // the eight about it (0 where there is no surface); none by the edge.
+    struct Around {
+        float least, most;
+    };
+    std::optional<Around> around(double x, double y) const {
+        const auto column = cell(std::floor(toPixelX(x))), row = cell(std::floor(toPixelY(y)));
+        if (column < 1 || row < 1 || column >= width - 1 || row >= height - 1) { return std::nullopt; }
+        Around found {std::numeric_limits<float>::infinity(), 0};
+        for (auto line = row - 1; line <= row + 1; ++line) {
+            const auto* at = pixels.data() + static_cast<std::ptrdiff_t>(line) * width + column;
+            for (int across = -1; across <= 1; ++across) {
+                const auto w = std::max(0.0f, at[across].w);
+                found.least = std::min(found.least, w);
+                found.most = std::max(found.most, w);
+            }
+        }
+        return found;
+    }
+    // The inverse depth of the nearest surface at a point: 0 where there is
+    // none.
+    double nearest(double x, double y) const {
+        const auto column = cell(std::floor(toPixelX(x))), row = cell(std::floor(toPixelY(y)));
+        if (empty || column < 0 || row < 0 || column >= width || row >= height) { return 0; }
+        return std::max(0.0, static_cast<double>(pixels[static_cast<std::size_t>(row) * static_cast<std::size_t>(width) + static_cast<std::size_t>(column)].w));
+    }
 
     // Draws a triangle of surface; corners must be in front of the eye.
     void triangle(Screen a, Screen b, Screen c) {

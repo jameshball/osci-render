@@ -2,6 +2,7 @@
 """Author, drag, navigate, edit and persist composition markers through Motion."""
 import struct
 import subprocess
+import time
 import xml.etree.ElementTree as ET
 from jucewright_osci_browser.cli import parse_args
 from jucewright_osci_browser.session import BrowserSession
@@ -65,6 +66,10 @@ try:
     edit("Marker name", "Chorus")
     edit("Marker position", "6s")
     step("add chorus marker", "click", "--name", "Add marker", "--exact")
+    # The undo button already reads "Add marker", so wait for the marker.
+    deadline = time.monotonic() + 10
+    while markers() != {"Verse": 2, "Chorus": 6} and time.monotonic() < deadline:
+        time.sleep(.1)
     assert markers() == {"Verse": 2, "Chorus": 6}
     step("drag verse one second", "drag", "--class", "MotionTimelineView", "--position", "334,36", "--dx", 70, "--dy", 0, "--steps", 12)
     assert markers() == {"Verse": 3, "Chorus": 6}

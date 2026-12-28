@@ -1,4 +1,5 @@
 #include "CommonPluginProcessor.h"
+#include "JucewrightAutomation.h"
 #include "CommonPluginEditor.h"
 #include "components/OfflineRenderOverlay.h"
 #include "components/OverlayDialogHelpers.h"
@@ -116,6 +117,8 @@ CommonPluginEditor::CommonPluginEditor(CommonAudioProcessor& p, juce::String app
     tooltipWindow->setMillisecondsBeforeTipAppears(500);
     tooltipWindow->setLookAndFeel(&lookAndFeel);
 
+    // What the app restored as it started is no edit.
+    audioProcessor.projectEdited = false;
     updateTitle();
 
     // On startup (especially standalone state restore), the editor may not yet be attached to a
@@ -206,7 +209,8 @@ void CommonPluginEditor::handleCommandLine(const juce::String& commandLine) {
     paths.removeEmptyStrings();
     for (auto path : paths) {
         path = path.trim().unquoted();
-        const auto file = juce::File::createFileWithoutCheckingPath(path);
+        // A name typed in a terminal is found from where that is.
+        const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(path);
         if (!file.existsAsFile()) {
             osci::showOverlayMessage(*this, "Invalid Command Line", "File not found: " + path);
         } else if (!openFile(file)) {
@@ -422,7 +426,13 @@ void CommonPluginEditor::openProject(const juce::File& file) {
             osci::showOverlayMessage(*this, "Open Project Failed", "Could not read:\n" + file.getFullPathName());
             return;
         }
+        // Saving would otherwise write the open project over a file that never loaded.
+        if (CommonAudioProcessor::readProject(data.getData(), (int)data.getSize()) == nullptr) {
+            osci::showOverlayMessage(*this, "Open Project Failed", appName + " can't read this project, so it may be damaged:\n" + file.getFullPathName());
+            return;
+        }
         audioProcessor.setStateInformation(data.getData(), data.getSize());
+        audioProcessor.projectEdited = false;
         audioProcessor.currentProjectFile = file.getFullPathName();
         audioProcessor.setLastOpenedDirectory(file.getParentDirectory());
         audioProcessor.addRecentProjectFile(file);
@@ -431,7 +441,7 @@ void CommonPluginEditor::openProject(const juce::File& file) {
 }
 
 void CommonPluginEditor::openProject() {
-    chooser = std::make_unique<juce::FileChooser>("Load " + appName + " Project", audioProcessor.getLastOpenedDirectory(), "*." + projectFileType);
+    chooser = osci::makeFileChooser("Load " + appName + " Project", audioProcessor.getLastOpenedDirectory(), "*." + projectFileType, this);
     auto flags = juce::FileBrowserComponent::openMode |
         juce::FileBrowserComponent::canSelectFiles;
 
@@ -458,6 +468,7 @@ void CommonPluginEditor::saveProject() {
                 osci::showOverlayMessage(*safeThis, "Save Project Failed", "Could not write:\n" + file.getFullPathName());
                 return;
             }
+            safeThis->audioProcessor.projectEdited = false;
             safeThis->projectSaved();
             safeThis->updateTitle();
         });
@@ -476,7 +487,7 @@ void CommonPluginEditor::saveProjectAs() {
             start = start.getChildFile(named + "." + projectFileType);
         }
     }
-    chooser = std::make_unique<juce::FileChooser>("Save " + appName + " Project", start, "*." + projectFileType);
+    chooser = osci::makeFileChooser("Save " + appName + " Project", start, "*." + projectFileType, this);
     auto flags = juce::FileBrowserComponent::saveMode;
 
     juce::Component::SafePointer<CommonPluginEditor> safeThis(this);
@@ -511,19 +522,35 @@ void CommonPluginEditor::resetWindowSizeAndPosition() {
 }
 
 void CommonPluginEditor::updateTitle() {
+    // The project's file name, as each platform titles a document: on macOS
+    // the name alone, beside the file's icon, with the dot in the close
+    // button and "Edited" after it while unsaved; elsewhere "name - app",
+    // with a star before it while unsaved. No project: the app's name.
+    const juce::File project = audioProcessor.currentProjectFile.isEmpty() ? juce::File() : juce::File(audioProcessor.currentProjectFile);
+    const auto edited = juce::JUCEApplicationBase::isStandaloneApp() && hasUnsavedChanges();
     juce::String title = appName;
-    if (!audioProcessor.currentProjectFile.isEmpty()) {
-        title += " - " + audioProcessor.currentProjectFile;
+#if JUCE_MAC
+    if (project != juce::File()) {
+        title = project.getFileName();
     }
-    if (currentFileName.isNotEmpty()) {
-        title += " - " + currentFileName;
+    if (edited) {
+        title += juce::String(juce::CharPointer_UTF8(" \xe2\x80\x94 Edited"));
     }
-    getTopLevelComponent()->setName(title);
-}
-
-void CommonPluginEditor::fileUpdated(juce::String fileName) {
-    currentFileName = fileName;
-    updateTitle();
+#else
+    if (project != juce::File()) {
+        title = project.getFileName() + " - " + appName;
+    }
+    if (edited) {
+        title = "*" + title;
+    }
+#endif
+    auto* window = getTopLevelComponent();
+    window->setName(title);
+    auto* peer = window->getPeer();
+    if (peer != nullptr) {
+        peer->setDocumentEditedStatus(edited);
+        peer->setRepresentedFile(project);
+    }
 }
 
 void CommonPluginEditor::openAudioSettings() {
@@ -587,10 +614,7 @@ void CommonPluginEditor::renderAudioFileToVideo() {
     offlineRenderLog.started();
 
     // Step 1: choose input audio file
-    chooser = std::make_unique<juce::FileChooser>(
-        "Choose an input audio file",
-        audioProcessor.getLastOpenedDirectory(),
-        osci::files::audioWildcard());
+    chooser = osci::makeFileChooser("Choose an input audio file", audioProcessor.getLastOpenedDirectory(), osci::files::audioWildcard(), this);
 
     auto openFlags = juce::FileBrowserComponent::openMode |
         juce::FileBrowserComponent::canSelectFiles;
@@ -626,7 +650,7 @@ void CommonPluginEditor::renderAudioFileToVideo() {
             const auto& ext = encodingConfiguration.fileExtension;
             const auto suggestedOutput = inputFile.getParentDirectory().getChildFile(inputFile.getFileNameWithoutExtension() + "." + ext);
 
-            safeThis->chooser = std::make_unique<juce::FileChooser>("Choose an output video file", suggestedOutput, "*." + ext);
+            safeThis->chooser = osci::makeFileChooser("Choose an output video file", suggestedOutput, "*." + ext, safeThis.getComponent());
 
             auto saveFlags = juce::FileBrowserComponent::saveMode |
                 juce::FileBrowserComponent::canSelectFiles |
@@ -690,8 +714,27 @@ bool CommonPluginEditor::startOfflineVideoRender(const juce::File& inputSignal, 
         return false;
     }
     const auto safeThis = juce::Component::SafePointer<CommonPluginEditor>(this);
-    // Ensure FFmpeg exists. If it doesn't, this will prompt the user to download it.
-    if (!audioProcessor.ensureFFmpegExists()) {
+    // Ensure FFmpeg exists. If it doesn't, this prompts the user to download it,
+    // and the render starts once the download finishes instead of being dropped.
+    // A working FFmpeg calls onSuccess straight away too, so retry only once deferred.
+    auto deferred = std::make_shared<bool>(false);
+    auto retry = [safeThis, deferred, inputSignal, muxAudio, outputFile, encodingConfiguration, initialRenderMode, completionGuard, succeeded, beam] {
+        if (!*deferred || safeThis == nullptr) {
+            return;
+        }
+        offlineRenderLog.event("FFmpeg downloaded", "retrying render");
+        safeThis->startOfflineVideoRender(inputSignal, muxAudio, outputFile, encodingConfiguration, initialRenderMode, [completionGuard, succeeded](bool ok) {
+            *succeeded = ok;
+        }, beam);
+    };
+    // Rendered again if the FFmpeg this computer had lets it down, once there
+    // is another; what's rendered is kept until then.
+    const std::function<void()> again = [deferred, retry] {
+        *deferred = true;
+        retry();
+    };
+    if (!audioProcessor.ensureFFmpegExists(nullptr, retry)) {
+        *deferred = true;
         offlineRenderLog.event("render deferred", "FFmpeg unavailable");
         return false;
     }
@@ -747,7 +790,7 @@ bool CommonPluginEditor::startOfflineVideoRender(const juce::File& inputSignal, 
     auto overlay = std::make_unique<OfflineRenderOverlay>(std::move(content), preferredContentSize, offlineRenderTitle());
     *overlayHolder = overlay.get();
 
-    overlay->onDismissRequested = [safeThis, wasVisualiserPaused, wasOfflineRenderActive, resultHolder, outputFile] {
+    overlay->onDismissRequested = [safeThis, wasVisualiserPaused, wasOfflineRenderActive, resultHolder, outputFile, again] {
         if (safeThis == nullptr) {
             return;
         }
@@ -759,7 +802,13 @@ bool CommonPluginEditor::startOfflineVideoRender(const juce::File& inputSignal, 
 
         if (resultHolder != nullptr && resultHolder->has_value()) {
             const auto& r = resultHolder->value();
-            if (!r.success && !r.cancelled) {
+            if (!r.success && !r.cancelled && r.byFFmpeg && safeThis->audioProcessor.refuseInstalledFFmpeg() && safeThis->canOfferDownloads()) {
+                offlineRenderLog.event("installed FFmpeg failed", "asking for a download");
+                // Once this one has gone.
+                juce::MessageManager::callAsync([safeThis, again] {
+                    if (safeThis != nullptr) { safeThis->audioProcessor.ensureFFmpegExists(nullptr, again, "The FFmpeg on your computer couldn't make this video. Would you like to download one that's known to work, and carry on?"); }
+                });
+            } else if (!r.success && !r.cancelled) {
                 safeThis->showOfflineRenderFailure(r.errorMessage, outputFile);
             }
         }
@@ -775,8 +824,9 @@ bool CommonPluginEditor::startOfflineVideoRender(const juce::File& inputSignal, 
 void CommonPluginEditor::resetToDefault() {
     juce::StandaloneFilterWindow* window = findParentComponentOfClass<juce::StandaloneFilterWindow>();
     if (window != nullptr) {
+        // This deletes this editor and its processor, so nothing of theirs may
+        // be touched after it. The new ones start unedited and title the window.
         window->resetToDefaultState();
-        window->setName(ProjectInfo::projectName);
     }
 }
 

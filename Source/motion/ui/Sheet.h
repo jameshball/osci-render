@@ -208,7 +208,8 @@ public:
         if (detail.isNotEmpty()) {
             g.setFont(style::caption());
             g.setColour(osci::Colours::textMuted().withAlpha(.6f));
-            g.drawText(detail, heading, juce::Justification::centredRight, true);
+            // Clear of the title, however long (an audio device's name can be).
+            g.drawText(detail, heading.withTrimmedLeft(static_cast<int>(std::ceil(juce::TextLayout::getStringWidth(style::heading(), title))) + 12), juce::Justification::centredRight, true);
         }
     }
     void resized() override {
@@ -293,7 +294,7 @@ public:
 protected:
     void layoutBody(juce::Rectangle<int> area) override {
         text.setBounds(area);
-        if (alternative.isVisible()) { alternative.setBounds(footerLeft.withWidth(std::min(footerLeft.getWidth(), alternative.getBestWidthForHeight(footerHeight) + 16))); }
+        if (alternative.isVisible()) { alternative.setBounds(footerLeft.withWidth(std::min(footerLeft.getWidth(), alternative.getBestWidthForHeight(footerHeight) - footerHeight / 2))); }
     }
 
 private:

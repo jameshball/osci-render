@@ -2,6 +2,7 @@
 
 #include "Timeline.h"
 #include "PropertySpecs.h"
+#include "SceneLink.h"
 #include <set>
 
 namespace motion {
@@ -18,6 +19,8 @@ struct Group {
     bool spatialPath = false, quaternionRotation = false;
     // Timeline row height in pixels (0: the default), as a track's: view state.
     int height = 0;
+    // The 3D scene it holds the objects of, if it came from one.
+    SceneLink scene;
 
     bool valid() const { return id != 0 && parent != id && validProperties(properties, objectPropertySpecs); }
 };

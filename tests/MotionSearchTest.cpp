@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "../Source/motion/search/SearchIndex.h"
 #include "../Source/motion/search/Vocabulary.h"
+#include "../Source/motion/search/MissLog.h"
 
 class MotionSearchTest : public juce::UnitTest {
 public:
@@ -163,7 +164,7 @@ public:
                 entry("Free look", Kind::action, "Scene"),
                 entry("Look through camera", Kind::action, "Scene"),
                 entry("Loop playback", Kind::action, "Transport"),
-                entry("Beam frequency", Kind::setting, "Composition", {"hz", "refresh"}),
+                entry("Frequency", Kind::setting, juce::String::fromUTF8("Scope › Picture"), {"beam frequency", "hz", "refresh"}),
                 entry("Play slower", Kind::action, "Transport"),
                 entry("Play faster", Kind::action, "Transport"),
                 entry("Glow", Kind::setting, juce::String::fromUTF8("Scope › Picture")),
@@ -175,7 +176,7 @@ public:
             };
             expect(finds(index, "loop", "Loop playback"));
             expect(!finds(index, "loop", "Free look") && !finds(index, "loop", "Look through camera"), "No near misses beside a real match");
-            expect(!finds(index, "loop", "Beam frequency"));
+            expect(!finds(index, "loop", "Frequency"));
             expectEquals(first(index, "glow"), juce::String("Glow"));
             expect(!finds(index, "glow", "Play slower"));
             expect(!finds(index, "rate", "Play slower"), "Rate is no word for speed");
@@ -281,25 +282,124 @@ public:
                 }
             };
             add("Import source...", Kind::action, vocabulary::menuKeywords("Import source..."));
-            add("Add Audio loudness modulator", Kind::add, vocabulary::modulatorKeywords("Audio loudness"));
+            add("Add modulator that follows the music", Kind::add, vocabulary::modulatorKeywords("Music"));
+            add("Add modulator that jumps on the music's hits", Kind::add, vocabulary::modulatorKeywords("Music hits"));
             add("Add Saw modulator", Kind::add, vocabulary::modulatorKeywords("Saw"));
             add("Rotation", Kind::property, vocabulary::propertyKeywords("Rotation"));
             add("Mute Road", Kind::action, {"silence", "hide", "disable"});
             add("Field of view", Kind::property, vocabulary::propertyKeywords("Field of view"));
             add("Intensity", Kind::setting, vocabulary::scopeKeywords("Intensity"));
             add("Glow", Kind::setting, vocabulary::scopeKeywords("Glow"));
-            add("Persistence", Kind::setting, vocabulary::scopeKeywords("Persistence"));
-            add("Export beam XYRGB (5 ch)...", Kind::action, vocabulary::menuKeywords("Export beam XYRGB (5 ch)..."));
+            add("Trails", Kind::setting, vocabulary::scopeKeywords("Trails"));
+            add("Export audio...", Kind::action, vocabulary::menuKeywords("Export audio..."));
             add("Make it spin", Kind::action, {"spin", "rotate forever"}, true);
             add("Keyframe rotation", Kind::action, vocabulary::menuKeywords("Keyframe rotation"));
             expectEquals(first(index, "add music"), juce::String("Import source..."), "A phrase that is a keyword wins");
+            expectEquals(first(index, "sidechain"), juce::String("Add modulator that follows the music"));
+            expectEquals(first(index, "beat detection"), juce::String("Add modulator that jumps on the music's hits"));
             expectEquals(first(index, "spin"), juce::String("Rotation"), "What can run comes before what can't");
             expect(!finds(index, "spin", "Mute Road"), "Turn (for spin) isn't the start of turn off");
             expect(!finds(index, "spin", "Field of view"), "Nor is angle the end of wide angle");
             expect(finds(index, "brighter", "Intensity") && finds(index, "brighter", "Glow"));
-            expectEquals(first(index, "longer trails"), juce::String("Persistence"));
-            expectEquals(first(index, "export for my laser"), juce::String("Export beam XYRGB (5 ch)..."));
+            expectEquals(first(index, "longer trails"), juce::String("Trails"));
+            expectEquals(first(index, "export for my laser"), juce::String("Export audio..."));
             expectEquals(first(index, "add keyframe"), juce::String("Keyframe rotation"));
+        }
+
+        beginTest("Effects on clips and right-click actions are found by their words");
+        {
+            using motion::search::Kind;
+            namespace vocabulary = motion::search::vocabulary;
+            motion::search::Index index;
+            index.entries.push_back(entry("Add Bulge effect", Kind::add, "Effects", {"effect"}));
+            index.entries.push_back(entry("Bulge effect", Kind::object, "On Road", {"effect"}));
+            index.entries.back().literal = true;
+            index.entries.push_back(entry("Remove Bulge effect", Kind::action, juce::String::fromUTF8("Road › Bulge effect"), {"right-click"}));
+            index.entries.push_back(entry("Replace with file...", Kind::action, juce::String::fromUTF8("Source › Title.txt"), {"right-click"}));
+            index.entries.push_back(entry("Import source...", Kind::action, "File", vocabulary::menuKeywords("Import source...")));
+            expectEquals(first(index, "where did my bulge go"), juce::String("Bulge effect"), "The effect itself before adding another");
+            expectEquals(first(index, "remove bulge"), juce::String("Remove Bulge effect"));
+            expectEquals(first(index, "replace with file"), juce::String("Replace with file..."));
+        }
+
+        beginTest("A value after the words sets what takes one; a time alone goes there");
+        {
+            using motion::search::Kind;
+            using motion::search::Index;
+            expect(Index::splitValue("persistence 0.8") == std::pair<juce::String, juce::String> {"persistence", "0.8"});
+            expect(Index::splitValue("tempo 128 bpm") == std::pair<juce::String, juce::String> {"tempo", "128 bpm"});
+            expect(Index::splitValue("opacity 80%") == std::pair<juce::String, juce::String> {"opacity", "80%"});
+            expect(Index::splitValue("go to 0:10") == std::pair<juce::String, juce::String> {"go to", "0:10"});
+            expect(Index::splitValue("rotation -90") == std::pair<juce::String, juce::String> {"rotation", "-90"});
+            expect(Index::splitValue("meter 6/8").second.isEmpty(), "A meter is a choice's name");
+            expect(Index::splitValue("spin 3d").second.isEmpty());
+            expect(Index::splitValue("s").second.isEmpty());
+
+            Index index;
+            juce::String set;
+            const auto settable = [&](juce::String title, juce::StringArray keywords = {}) {
+                index.entries.push_back(entry(title, Kind::setting, {}, keywords));
+                index.entries.back().setTo = [&set](const juce::String& text) { set = text; return true; };
+            };
+            settable("Persistence", {"trails"});
+            settable("Tempo", {"bpm"});
+            index.entries.push_back(entry("Persistence presets", Kind::action));
+            index.entries.push_back(entry("Canvas", Kind::setting, {}, {"16:9", "9:16"}));
+            index.entries.push_back(entry("Go to time", Kind::action, "Transport", {"seek"}));
+            index.entries.back().setTo = [&set](const juce::String& text) { set = text; return true; };
+            index.entries.back().takesBareValue = true;
+
+            auto found = index.search("persistence 0.8");
+            expectEquals(static_cast<int>(found.results.size()), 1, "Only what takes a value");
+            expectEquals(found.results.front().entry->title, juce::String("Persistence"));
+            expectEquals(found.results.front().typedValue, juce::String("0.8"));
+            expectEquals(index.search("longer trails 2").results.front().entry->title, juce::String("Persistence"), "By another word for it too");
+            expectEquals(index.search("tempo 128 bpm").results.front().typedValue, juce::String("128 bpm"));
+            found = index.search("go to 0:10");
+            expectEquals(found.results.front().entry->title, juce::String("Go to time"));
+            expectEquals(found.results.front().typedValue, juce::String("0:10"));
+            found = index.search("0:10");
+            expect(!found.results.empty() && found.results.back().entry->title == "Go to time" && found.results.back().typedValue == "0:10", "A time alone");
+            found = index.search("9:16");
+            expectEquals(found.results.front().entry->title, juce::String("Canvas"), "What the words find comes before going to a time");
+            expect(found.results.front().typedValue.isEmpty());
+            found = index.search("canvas 16:9");
+            expectEquals(found.results.front().entry->title, juce::String("Canvas"), "Nothing to set: the words as they are");
+            expect(found.results.front().typedValue.isEmpty());
+        }
+
+        beginTest("Searches that came to nothing are logged, with what came next, and capped");
+        {
+            const auto file = juce::File::createTempFile(".jsonl");
+            motion::search::MissLog log;
+            log.setFile(file);
+            const auto start = juce::Time(2026, 11, 12, 10, 0, 0, 0, false);
+            log.missed("make it wobble", 0, 0, start);
+            expect(log.waiting(start + juce::RelativeTime::seconds(5)));
+            log.followed("Add Sine modulator", "search", start + juce::RelativeTime::seconds(12));
+            expect(!log.waiting(start + juce::RelativeTime::seconds(13)), "Heard once");
+            auto lines = log.read();
+            expectEquals(lines.size(), 1);
+            auto entry = juce::JSON::parse(lines[0]);
+            expectEquals(entry["query"].toString(), juce::String("make it wobble"));
+            expectEquals(static_cast<int>(entry["results"]), 0);
+            expectEquals(entry["next"].toString(), juce::String("Add Sine modulator"));
+            expectEquals(entry["nextFrom"].toString(), juce::String("search"));
+            expectEquals(static_cast<double>(entry["after"]), 12.0);
+
+            log.missed("kaleidoscope trails", 3, 1, start + juce::RelativeTime::minutes(1));
+            log.followed("Change persistence", "edit", start + juce::RelativeTime::minutes(2));
+            entry = juce::JSON::parse(log.read()[1]);
+            expect(entry["next"].isVoid(), "Too late to count as what came next");
+            expectEquals(static_cast<int>(entry["runnable"]), 1);
+
+            for (int index = 0; index < motion::search::MissLog::mostEntries + 20; ++index) {
+                log.missed("query " + juce::String(index), 0, 0, start);
+            }
+            lines = log.read();
+            expectEquals(lines.size(), motion::search::MissLog::mostEntries);
+            expectEquals(juce::JSON::parse(lines[lines.size() - 1])["query"].toString(), juce::String("query ") + juce::String(motion::search::MissLog::mostEntries + 19));
+            file.deleteFile();
         }
 
         beginTest("Synonyms expand from a typed start");

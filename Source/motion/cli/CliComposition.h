@@ -21,7 +21,7 @@ struct Composition {
         ProjectFile project;
         const auto read = Recipe::isRecipe(file) ? Recipe::read(file, project.project) : ProjectFile::read(file, project);
         if (read.failed()) { return read; }
-        for (const auto& line : project.notes.lines()) { std::cerr << file.getFileName() << ": left out " << line << std::endl; }
+        for (const auto& line : project.notes.lines()) { std::cerr << file.getFileName() << ": " << line << std::endl; }
         // Lua sliders bake as the app bakes them.
         const auto baked = LuaSliderBakes::bakeAll(project.project, &never());
         if (baked.failed()) { return baked; }

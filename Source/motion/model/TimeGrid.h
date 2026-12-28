@@ -136,9 +136,12 @@ struct TimeGrid {
         };
         trim();
         if (text.empty()) { return std::nullopt; }
+        // A suffix reads in its own units whatever the ruler shows: s for
+        // seconds, f for frames, b for bars.beats.
         auto mode = display;
-        if (text.back() == 's' || text.back() == 'f') {
-            mode = text.back() == 's' ? TimeDisplay::seconds : TimeDisplay::frames;
+        const auto suffixed = text.back() == 's' || text.back() == 'f' || text.back() == 'b';
+        if (suffixed) {
+            mode = text.back() == 's' ? TimeDisplay::seconds : text.back() == 'f' ? TimeDisplay::frames : TimeDisplay::beats;
             text.remove_suffix(1);
             trim();
         }
@@ -203,9 +206,10 @@ struct TimeGrid {
             seconds = *frames / frameRate;
         } else if (mode == TimeDisplay::beats) {
             if (!std::isfinite(bpm) || bpm <= 0 || beatsPerBar <= 0) { return std::nullopt; }
+            // A bar alone ("5b") is its first beat.
             const auto parts = split(text, '.');
-            if (parts.size() < 2 || parts.size() > 3) { return std::nullopt; }
-            const auto bar = numeric(parts[0], true), beat = numeric(parts[1], true);
+            if (parts.empty() || parts.size() > 3 || (parts.size() == 1 && !suffixed)) { return std::nullopt; }
+            const auto bar = numeric(parts[0], true), beat = parts.size() > 1 ? numeric(parts[1], true) : std::optional<long double>(1);
             const auto tick = parts.size() == 3 ? numeric(parts[2], true) : std::optional<long double>(0);
             if (!bar || !beat || !tick || *bar < 1 || *beat < 1 || *beat > beatsPerBar || *tick > 959) { return std::nullopt; }
             const auto beats = (*bar - 1) * beatsPerBar + (*beat - 1) + *tick / 960;
@@ -219,12 +223,16 @@ struct TimeGrid {
 
     // The inverse of durationLabel: a length starting at `start`. Musical
     // lengths read bars.beats.ticks (1.2 is one bar and two beats) on the
-    // tempo map; "s" or "f" suffixes and other displays read linear lengths.
+    // tempo map, as the ruler shows them or with a "b" suffix; "s" or "f"
+    // suffixes and other displays read linear lengths.
     std::optional<double> parseDuration(const std::string& input, double start) const {
         std::string text;
         for (const auto c : input) { if (c != ' ' && c != '\t') { text += c; } }
         if (text.empty() || text.size() > 128) { return std::nullopt; }
-        if (display != TimeDisplay::beats || text.back() == 's' || text.back() == 'f') { return parsePosition(text); }
+        const auto musical = text.back() == 'b';
+        if (musical) { text.pop_back(); }
+        if (text.empty()) { return std::nullopt; }
+        if (!musical && (display != TimeDisplay::beats || text.back() == 's' || text.back() == 'f')) { return parsePosition(text); }
         if (!validTempo() || meter() <= 0 || !std::isfinite(start)) { return std::nullopt; }
         std::vector<double> parts;
         std::string part;

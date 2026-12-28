@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -93,6 +94,8 @@ public:
     }
 
     double sampleRate() const { return rate; }
+    // This sound and no other, for as long as the program runs.
+    std::uint64_t serial() const { return identity; }
     std::size_t channelCount() const { return pcm.size(); }
     std::span<const float> channel(std::size_t index) const { return pcm[index]; }
     std::size_t frameCount() const { return frames; }
@@ -171,6 +174,11 @@ public:
     }
 
 private:
+    static std::uint64_t nextSerial() {
+        static std::atomic<std::uint64_t> last {0};
+        return ++last;
+    }
+    const std::uint64_t identity = nextSerial();
     static std::string validate(double sampleRate, std::size_t channels, std::uint64_t frames) {
         if (!std::isfinite(sampleRate) || sampleRate < 1 || sampleRate > maximumSampleRate) {
             return "Audio sample rate must be finite and between 1 and 384000 Hz.";

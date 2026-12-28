@@ -8,12 +8,14 @@
 // drawn at the named sizes (style::iconLarge and smaller), on whole pixels.
 // One button draws them all, so toolbars match.
 namespace motion::icons {
-enum class Icon { bezier, wave, videocam, visibility, visibilityOff, move, rotate, scale, path, fly, frame, play, pause, start, end, loop, add, select, slip, stretch, ripple, magnet, pen, line, rectangle, ellipse, lock, trash, undo, redo, settings, openInNew, fullscreen, fullscreenExit, cast, autoKey, bold, italic, alignLeft, alignCentre, alignRight, close, parts, box, lasso, connected, anchor, centre, folder, newProject, keyboard, search, solidView, link, effects, playReverse };
+enum class Icon { bezier, wave, videocam, visibility, visibilityOff, move, rotate, scale, path, fly, frame, play, pause, start, end, loop, add, select, slip, stretch, ripple, magnet, pen, line, rectangle, ellipse, lock, trash, undo, redo, settings, openInNew, fullscreen, fullscreenExit, cast, autoKey, bold, italic, alignLeft, alignCentre, alignRight, close, parts, box, lasso, connected, anchor, centre, folder, newProject, keyboard, search, solidView, link, linkOff, effects, playReverse, note };
 
 inline const juce::Path& path(Icon icon) {
     static const auto paths = [] {
         std::map<Icon, juce::Path> result;
         const auto add = [&result](Icon key, const char* data) { result[key] = juce::Drawable::parseSVGPath(data); };
+        // Two notes joined, for what follows the music.
+        add(Icon::note, "M8 5v10.3c-.5-.2-1-.3-1.500-.3C4.600 15 3 16.300 3 18s1.600 3 3.500 3S10 19.700 10 18V9.200l9-1.800v6c-.5-.2-1-.3-1.500-.3-1.900 0-3.500 1.300-3.500 3s1.600 3 3.500 3 3.500-1.300 3.500-3V2.500L8 5z");
         // Ways of picking parts: a dashed box, a lasso, separate pieces.
         add(Icon::box, "M3 5h2V3c-1.1 0-2 .9-2 2zm0 8h2v-2H3v2zm4 8h2v-2H7v2zM3 9h2V7H3v2zm10-6h-2v2h2V3zm6 0v2h2c0-1.1-.9-2-2-2zM5 21v-2H3c0 1.1.9 2 2 2zm-2-4h2v-2H3v2zM9 3H7v2h2V3zm2 18h2v-2h-2v2zm8-8h2v-2h-2v2zm0 8c1.1 0 2-.9 2-2h-2v2zm0-12h2V7h-2v2zm0 8h2v-2h-2v2zm-4 4h2v-2h-2v2zm0-16h2V3h-2v2z");
         add(Icon::connected, "M12 2l-5.5 9h11L12 2zm0 3.84L13.93 9h-3.87L12 5.84zM17.5 13c-2.49 0-4.5 2.01-4.5 4.5s2.01 4.5 4.5 4.5 4.5-2.01 4.5-4.5-2.01-4.5-4.5-4.5zm0 7c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5zM3 21.5h8v-8H3v8zm2-6h4v4H5v-4z");
@@ -70,7 +72,9 @@ inline const juce::Path& path(Icon icon) {
         // A wand with sparkles: effects, which act on whatever they are put on.
         add(Icon::effects, "M7.5 5.6L10 7 8.6 4.5 10 2 7.5 3.4 5 2l1.4 2.5L5 7zm12 9.8L17 14l1.4 2.5L17 19l2.5-1.4L22 19l-1.4-2.5L22 14zM22 2l-2.5 1.4L17 2l1.4 2.5L17 7l2.5-1.4L22 7l-1.4-2.5zm-7.63 5.29c-.39-.39-1.02-.39-1.41 0L1.29 18.96c-.39.39-.39 1.02 0 1.41l2.34 2.34c.39.39 1.02.39 1.41 0L16.7 11.05c.39-.39.39-1.02 0-1.41l-2.33-2.35zm-1.03 5.49l-2.12-2.12 2.44-2.44 2.12 2.12-2.44 2.44z");
         // A chain link: a source read from a file on disk.
-        add(Icon::link, "M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z");
+        add(Icon::link, osci::icons::linkPath);
+        // A broken link: a link toggle that is off.
+        add(Icon::linkOff, osci::icons::linkOffPath);
         add(Icon::move, "M10 9h4V6h3l-5-5-5 5h3v3zm-1 1H6V7l-5 5 5 5v-3h3v-4zm14 2l-5-5v3h-3v4h3v3l5-5zm-9 3h-4v3H7l5 5 5-5h-3v-3z");
         add(Icon::rotate, "M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z");
         add(Icon::scale, "M21 11V3h-8l3.29 3.29-10 10L3 13v8h8l-3.29-3.29 10-10z");
@@ -170,6 +174,10 @@ public:
         }
     }
     float iconSize = style::iconLarge;
+    // In a strip that names its tools, a button is as wide as its row: the
+    // icon keeps the row's first square cell, and the strip draws the hover.
+    bool iconAtStart = false;
+    bool washOnHover = true;
     void buttonStateChanged() override { fade.follow(*this); }
     void paintButton(juce::Graphics& g, bool, bool down) override {
         const auto bounds = getLocalBounds().toFloat().reduced(1.0f);
@@ -177,14 +185,17 @@ public:
         if (on) {
             g.setColour(onColour.withMultipliedAlpha(down ? 1.3f : 1.0f));
             g.fillRoundedRectangle(bounds, style::radiusControl);
-        } else if (fade.value() > 0.0f || down) {
-            g.setColour(style::wash(fade.value(), down));
+        } else if ((washOnHover && fade.value() > 0.0f) || down) {
+            g.setColour(style::wash(washOnHover ? fade.value() : 0.0f, down));
             g.fillRoundedRectangle(bounds, style::radiusControl);
         }
-        const auto idle = osci::Colours::text().withAlpha(.72f);
-        const auto colour = tint.has_value() ? *tint : on ? juce::Colours::white : idle.interpolatedWith(osci::Colours::text(), fade.value());
-        draw(g, icon, bounds, colour.withMultipliedAlpha(isEnabled() ? 1.0f : .35f), iconSize);
+        const auto colour = tint.has_value() ? *tint : on ? juce::Colours::white : idle().interpolatedWith(osci::Colours::text(), fade.value());
+        const auto iconArea = iconAtStart ? getLocalBounds().withWidth(getHeight()).toFloat().reduced(1.0f) : bounds;
+        draw(g, icon, iconArea, colour.withMultipliedAlpha(isEnabled() ? 1.0f : .35f), iconSize);
     }
+    // How far the hover has faded in, from 0 to 1.
+    float hover() const { return fade.value(); }
+    static juce::Colour idle() { return osci::Colours::text().withAlpha(.72f); }
     // A glyph that keeps its own colour (the red record dot), and the fill
     // behind a button that is on.
     std::optional<juce::Colour> tint;
@@ -270,13 +281,19 @@ public:
             }
             for (auto* button : group) {
                 if (!button->isVisible()) { continue; }
-                button->setBounds(horizontal ? position : inset, horizontal ? inset : position, cell, cell);
+                button->setBounds(origin.x + (horizontal ? position : inset), origin.y + (horizontal ? inset : position), horizontal ? cell : across, cell);
                 position += cell;
             }
         }
         repaint();
     }
-private:
+protected:
+    // Where the strip's panel starts within it (room for a shadow), and how
+    // wide its buttons run across (wider when it names them).
+    juce::Point<int> origin;
+    int across = cell;
+    // Each separator's offset along the strip, from the panel's start.
+    std::vector<int> separators;
     int length() const {
         int total = inset * 2, shown = 0;
         for (const auto& group : groups) {
@@ -286,7 +303,7 @@ private:
         }
         return total;
     }
+private:
     std::vector<std::vector<juce::Button*>> groups;
-    std::vector<int> separators;
 };
 }

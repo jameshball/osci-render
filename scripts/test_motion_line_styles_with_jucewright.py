@@ -137,7 +137,7 @@ try:
         raise RuntimeError("A surface draws its edges until asked otherwise")
     # Each style's amount is folded under Advanced, every one of them, to mix
     # styles; what only patterns or noise use shows with them.
-    step("open advanced settings", "click", "--name", "Advanced settings", "--exact")
+    step("open advanced settings", "click", "--name", "More settings", "--exact")
     field("edges")
     field("outline")
     field("fillDetail", present=False)

@@ -1,4 +1,5 @@
 #include "../../Source/motion/render/PreparedSoundtrack.h"
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -67,18 +68,20 @@ int main() {
     check(shifted.sample(2.5).left == 0, "content beyond source duration is silent");
     clip.offset = 0;
     clip.rate = 1;
-    clip.properties["gain"] = motion::Curve(2);
+    clip.properties["gain"] = motion::Curve(20 * std::log10(2.0));
     clip.properties["pan"] = motion::Curve(0.5);
     motion::PreparedSoundtrack balanced(project);
-    check(balanced.sample(2.25).left == 1 && balanced.sample(2.25).right == 2, "positive balance attenuates left with unity centre");
-    clip.properties["gain"] = motion::Curve(10);
+    check(nearby(balanced.sample(2.25).left, 1) && nearby(balanced.sample(2.25).right, 2), "positive balance attenuates left with unity centre");
+    clip.properties["gain"] = motion::Curve(30);
     clip.properties["pan"] = motion::Curve(-5);
     motion::PreparedSoundtrack bounded(project);
-    check(bounded.sample(2.25).left == 4 && bounded.sample(2.25).right == 0, "gain and pan evaluated values are bounded");
-    clip.properties["gain"] = motion::Curve(1);
+    check(nearby(bounded.sample(2.25).left, std::pow(10.0, 12.0 / 20.0)) && bounded.sample(2.25).right == 0, "gain and pan evaluated values are bounded");
+    clip.properties["gain"] = motion::Curve(-60);
     clip.properties["pan"] = motion::Curve(0);
-    clip.properties["gain"].setKeyValue(0, 0);
-    clip.properties["gain"].setKeyValue(0.5, 2);
+    check(motion::PreparedSoundtrack(project).sample(2.25).left == 0, "gain at its floor is silent");
+    clip.properties["gain"] = motion::Curve(0);
+    clip.properties["gain"].setKeyValue(0, -6);
+    clip.properties["gain"].setKeyValue(0.5, 6);
     motion::PreparedSoundtrack animated(project);
     check(nearby(animated.sample(2.25).left, 1), "gain automation evaluates in content-local time");
     clip.properties.clear();
@@ -113,7 +116,7 @@ int main() {
     project.definitions = {definition};
     motion::Clip instance; instance.id = 11; instance.composition = 10;
     instance.start = 5; instance.duration = 2; instance.offset = 2; instance.rate = 2;
-    instance.properties["gain"] = motion::Curve(0.5);
+    instance.properties["gain"] = motion::Curve(20 * std::log10(0.5));
     motion::Track container; container.clips = {instance}; project.tracks = {container};
     motion::PreparedSoundtrack nested(project);
     check(nested.preparationError.empty(), "nested soundtrack prepares");

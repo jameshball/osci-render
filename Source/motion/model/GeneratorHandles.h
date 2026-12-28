@@ -197,6 +197,20 @@ inline std::vector<Handle> handles(const GeneratorDefinition& definition, std::s
             result.push_back(point({0, value(1) / 2, 0}, {1}, name(1), std::nullopt, Vec3 {0, 1, 0}));
             result.push_back(point({0, 0, value(2) / 2}, {2}, name(2), std::nullopt, Vec3 {0, 0, 1}));
             break;
+        case GeneratorKind::bars:
+        case GeneratorKind::landscape: {
+            const auto barred = definition.kind == GeneratorKind::bars;
+            namespace bar = generator_specs::bar_index;
+            namespace ridge = generator_specs::ridge_index;
+            const auto width = barred ? bar::width : ridge::width, height = barred ? bar::height : ridge::height;
+            // A bent one's ends aren't where its width would say. Scrolled on, a
+            // side steps how many bars or lines, and the top how many rows.
+            const auto straight = value(barred ? bar::bend : ridge::bend) == 0;
+            if (straight) { result.push_back(point({-value(width) / 2, 0, 0}, {width}, name(width), barred ? bar::count : ridge::count, Vec3 {1, 0, 0})); }
+            const auto counted = !straight ? std::optional(barred ? bar::count : ridge::count) : barred ? std::optional(bar::rows) : std::nullopt;
+            result.push_back(point({0, value(height) / 2, 0}, {height}, name(height), counted, Vec3 {0, 1, 0}));
+            break;
+        }
         case GeneratorKind::sphere:
             result.push_back(point({-value(0), 0, 0}, {0}, name(0), 1, Vec3 {1, 0, 0}));
             result.push_back(counter({0, value(0), 0}, 2, name(2)));
@@ -363,6 +377,13 @@ inline std::vector<double> drag(const GeneratorDefinition& definition, std::size
         case GeneratorKind::box:
             values[index] = 2 * std::abs(index == 0 ? to.x : index == 1 ? to.y : to.z);
             break;
+        case GeneratorKind::bars:
+        case GeneratorKind::landscape: {
+            // A bent one has no width handle, so which is which is by what it sets.
+            const auto parameter = handles(definition, values)[index].parameters.front();
+            values[parameter] = 2 * std::abs(parameter == 1 ? to.x : to.y);
+            break;
+        }
         case GeneratorKind::sphere:
             values[0] = std::abs(to.x);
             break;

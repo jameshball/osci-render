@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlainText.h"
 #include "Document.h"
 #include "AssetKinds.h"
 #include "PropertySchema.h"
@@ -30,6 +31,9 @@ struct LuaSliderPlan {
     PropertyMap sliders;
     // Sliders driven by modulator routes or property links.
     std::vector<std::string> driven;
+    // What drives them that follows the music: those need the song as well,
+    // which this knows nothing of (see LuaSliderBakes::planFor).
+    std::vector<Modulation> music;
 };
 
 inline void writeCurveKey(juce::MemoryOutputStream& key, const Curve& curve) {
@@ -37,14 +41,17 @@ inline void writeCurveKey(juce::MemoryOutputStream& key, const Curve& curve) {
     for (const auto& point : curve.keyframes()) {
         for (const auto value : {point.time, point.value, point.incomingSlope, point.outgoingSlope, point.incomingInfluence, point.outgoingInfluence}) { key.writeDouble(value); }
         key.writeInt(static_cast<int>(point.interpolation));
+        // Only where they matter, so bakes made before still match.
+        if (point.interpolation == Interpolation::spring || point.interpolation == Interpolation::hop) {
+            for (const auto value : {point.wobble, point.settle, point.height}) { key.writeDouble(value); }
+        }
     }
 }
 
 // The bake a Lua clip needs, or nothing when it has no slider curves: the
 // script, its bake settings stretched over the clip's content, and a key over
 // everything that shapes the frames, including the routes, their modulators
-// and the links that drive its sliders. Soundtrack
-// loudness is not available at bake time.
+// and the links that drive its sliders, but for how the song sounds.
 inline std::optional<LuaSliderPlan> luaSliderPlan(const Asset& asset, const Clip& clip, const Composition& composition) {
     if (!asset.extension.equalsIgnoreCase(".lua") || asset.bakeKey.isEmpty()) { return std::nullopt; }
     const auto tempo = composition.tempo();
@@ -56,7 +63,7 @@ inline std::optional<LuaSliderPlan> luaSliderPlan(const Asset& asset, const Clip
     if (plan.sliders.empty()) { return std::nullopt; }
     plan.clip = clip.id;
     plan.name = asset.name;
-    plan.script = asset.data.toString();
+    plan.script = plainText(asset.data);
     plan.settings = asset.bakeSettings;
     // Cover the clip's content, within the source frame budget: content
     // longer than the budget is baked at a lower frame rate, its frames
@@ -106,6 +113,12 @@ inline std::optional<LuaSliderPlan> luaSliderPlan(const Asset& asset, const Clip
                 for (const auto value : {modulator.shape.rateHz, modulator.shape.phase, modulator.shape.beatsPerCycle}) { key.writeDouble(value); }
                 key.writeBool(modulator.shape.tempoSync);
                 key.writeInt64(modulator.shape.seed);
+                if (modulator.shape.waveform != ModulationWaveform::soundtrack) { continue; }
+                const auto& shape = modulator.shape;
+                for (const auto value : {static_cast<int>(shape.band), static_cast<int>(shape.follows), shape.even ? 1 : 0, shape.asBefore ? 1 : 0}) { key.writeInt(value); }
+                for (const auto value : {shape.sensitivity, shape.rise, shape.hold, shape.fall, shape.settle}) { key.writeDouble(value); }
+                key.writeInt64(static_cast<juce::int64>(shape.track));
+                plan.music.push_back(shape);
             }
         }
         if (curve == nullptr || !curve->link.has_value() || depth > 64) { return; }

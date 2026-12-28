@@ -24,6 +24,7 @@ public:
         int blenderPort = -1;
         std::function<void(bool enabled)> onBetaUpdatesChanged;
         std::function<void()> onPrivacyAndTerms;
+        std::function<void()> onThirdPartyLicenses;
     };
 
     explicit AboutComponent(const Info& info);
@@ -41,6 +42,7 @@ private:
     juce::Image logo;
     juce::ImageComponent logoComponent;
     juce::TextButton websiteBtn, discordBtn, privacyBtn;
+    juce::HyperlinkButton licensesLink;
     juce::Rectangle<float> versionStatusBounds;
     juce::String betaUnlockMessage;
     int betaUnlockClicks = 0;
@@ -56,6 +58,7 @@ private:
     static constexpr float kRowH = 34.0f;
     static constexpr float kBtnH = 28.0f;
     static constexpr float kBtnGap = 8.0f;
+    static constexpr float kLinkH = 20.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AboutComponent)
 };

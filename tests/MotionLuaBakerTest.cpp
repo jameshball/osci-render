@@ -46,7 +46,7 @@ public:
         const auto a = motion::LuaBaker::bake("random.lua", "return {math.random(),math.random()}", settings, nullptr, &progress);
         const auto b = motion::LuaBaker::bake("random.lua", "return {math.random(),math.random()}", settings);
         expect(static_cast<bool>(a) && static_cast<bool>(b));
-        expectEquals(progress.load(), 1.0);
+        expectEquals(progress.load(), motion::PreparedPointFrames::madeShare, "the rest is for compressing it");
         if (a && b) {
             for (std::size_t i = 0; i < a.source->data().size(); ++i) {
                 expectEquals(a.source->data()[i].x, b.source->data()[i].x);
@@ -59,6 +59,15 @@ public:
             const auto invalid = motion::LuaBaker::bake("invalid.lua", script, settings);
             expect(!invalid && !invalid.error.empty());
         }
+        // An error says what isn't clear from the script alone: made once, at
+        // the first point, its step is the app's number again by the second.
+        const juce::String taken(motion::LuaBaker::bake("taken.lua", "if not made then function step(a) return a end made = true end\nreturn {step(1), 0}", settings).error);
+        expect(taken.startsWith("Line 2: ") && taken.contains("osci-motion sets \"step\" itself"), taken);
+        const juce::String own(motion::LuaBaker::bake("own.lua", "shape = 4\nreturn {shape(1), 0}", settings).error);
+        expect(own.contains("shape") && !own.contains("osci-motion sets"), own);
+        const juce::String slow(motion::LuaBaker::bake("slow.lua", "n = (n or 0) + 1\nif n == 3 then while true do end end\nreturn {0, 0}", settings).error);
+        expect(slow.contains("point 3 of frame 1") && slow.contains("100,000 steps"), slow);
+        expect(static_cast<bool>(motion::LuaBaker::bake("local.lua", "local function step(a) return a / 4 end\nreturn {step(1), 0}", settings)));
         std::atomic<bool> cancelled {true};
         expect(!motion::LuaBaker::bake("cancel.lua", "return {1,2}", settings, &cancelled));
         settings.duration = 1.0e300;
@@ -79,8 +88,8 @@ public:
         if (decoded.failed()) { return; }
         expect(asset->bakedData.getSize() > 0);
         const auto clip = motion::Document::makeClip(2, *asset, 0);
-        expectEquals(clip.properties.at("red").evaluate(0), 1.0);
-        expectEquals(clip.properties.at("blue").evaluate(0), 1.0);
+        expectEquals(clip.properties.at("colour.saturation").evaluate(0), 0.0);
+        expectEquals(clip.properties.at("colour.brightness").evaluate(0), 100.0);
         juce::UndoManager undo;
         motion::Document document(undo);
         motion::Project project;

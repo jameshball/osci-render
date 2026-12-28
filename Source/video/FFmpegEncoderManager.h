@@ -9,6 +9,9 @@ public:
     explicit FFmpegEncoderManager(const juce::File& ffmpegExecutable);
     ~FFmpegEncoderManager() = default;
 
+    // Which FFmpeg to use from now on (its encoders are read when next refreshed).
+    void setExecutable(const juce::File& executable) { ffmpegExecutable = executable; }
+
     struct EncoderDetails {
         juce::String name;
         juce::String description;

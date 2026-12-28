@@ -19,6 +19,8 @@ if [ "$OS" = "mac" ]; then
   INSTALLER_BINARY="$ROOT/Builds/$APP/MacOSX/build/Release/$APP.app/Contents/MacOS/$APP"
   lipo "$INSTALLER_BINARY" -verify_arch arm64
   lipo "$INSTALLER_BINARY" -verify_arch x86_64
+  source "$ROOT/ci/check_macos_minimum.sh"
+  check_macos_minimum "$ROOT/Builds/$APP/MacOSX/build/Release" "$ROOT/$APP.jucer"
 fi
 
 if [ "$OS" = "linux" ]; then

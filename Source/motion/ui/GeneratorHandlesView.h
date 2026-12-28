@@ -5,6 +5,7 @@
 #include "MotionStyle.h"
 #include "../model/GeneratorHandles.h"
 #include "../model/KeyEdit.h"
+#include "../model/ParticleHandles.h"
 #include "../model/PropertySchema.h"
 
 // A selected generator clip's handles in the Scene: where they sit, how its
@@ -17,6 +18,19 @@ struct Context {
     std::vector<double> values;
     editor::EulerGizmoFrame frame;
     double localTime = 0;
+    // A clip of particles' own, whose handles depend on how they come out.
+    std::optional<ParticleChoice> particles;
+
+    // The scene's down, in the clip's space at its own scale.
+    Vec3 down() const {
+        const auto way = localDirection({0, -1, 0});
+        return way.has_value() ? way->normalized().value_or(Vec3 {0, -1, 0}) : Vec3 {0, -1, 0};
+    }
+    particles::Handles particleHandles() const { return motion::particles::handlesFor(*particles, values, down()); }
+    std::vector<generator::Handle> handles() const { return particles.has_value() ? particleHandles().points : generator::handles(*definition, values); }
+    std::vector<double> dragged(std::size_t index, const generator::Handle& handle, std::span<const double> from, Vec3 previous, Vec3 to, bool constrained) const {
+        return particles.has_value() ? motion::particles::dragTo(*particles, handle.parameters.front(), from, to, down()) : generator::drag(*definition, index, from, previous, to, constrained);
+    }
 
     Vec3 world(Vec3 local) const { return frame.parent.worldOrigin + parentDirection(own().direction(local - frame.evaluatedAnchor)); }
     Vec3 worldDirection(Vec3 local) const { return parentDirection(own().direction(local)); }
@@ -49,6 +63,7 @@ std::optional<Context> context(const ProjectType& project, Id id, double time) {
     if (!frame.has_value()) { return std::nullopt; }
     Context result;
     result.definition = definition;
+    if (definition->category == GeneratorCategory::particles) { result.particles = clip->particles; }
     result.frame = *frame;
     result.localTime = clip->localTime(time, project.tempo());
     for (const auto& spec : definition->parameters) {

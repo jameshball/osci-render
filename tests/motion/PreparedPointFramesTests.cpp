@@ -32,7 +32,8 @@ int main() {
         && nearby(half.r, 0.5f / 15) && nearby(half.g, 0.25f) && nearby(half.b, 0.5f), "adjacent samples interpolate every channel by phase density");
     check(nearby(source.source->sample(0, 15.5 / 16).x, 7.5f), "last point interpolates toward first within same frame");
     check(nearby(source.source->sample(0, -1).x, 0) && nearby(source.source->sample(0, 2).x, 0), "phase clamps at endpoints with final wrapped segment");
-    check(nearby(source.source->sample(0.5, 0).x, 100) && nearby(source.source->sample(std::nextafter(0.5, 0.0), 0).x, 0), "frame selection changes exactly at frame boundary");
+    check(nearby(source.source->sample(0.5, 0).x, 100) && nearby(source.source->sample(0.5 - 1.0e-5, 0).x, 0)
+        && nearby(source.source->sample(std::nextafter(0.5, 0.0), 0).x, 100), "frame selection changes at the frame boundary, a rounding error short of it too");
     check(nearby(source.source->sample(1, 0).x, 0) && nearby(source.source->sample(-0.25, 0).x, 100)
         && nearby(source.source->sample(-1, 0).x, 0), "source time loops and negative offsets wrap deterministically");
     for (const double time : { 0.75, -0.25, 12.75, 0.25, -20.75, 0.75 }) {

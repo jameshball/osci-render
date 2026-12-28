@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -14,6 +15,18 @@ parser.add_argument("--sanitizer", choices=("address", "thread"), help="Address 
 parser.add_argument("--filter", default="", help="Case-insensitive test filename substring")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
+# Windows' own headers define these as macros, so code that uses one as a name
+# builds everywhere else and not there.
+taken = re.compile(r"\b(?:near|far|small|hyper|interface)\b")
+aside = re.compile(r'"(?:\\.|[^"\\])*"|//.*$')
+clashes = []
+for source in sorted(path for folder in ("Source/motion", "tests") for path in (root / folder).rglob("*") if path.suffix in (".h", ".cpp") and "third_party" not in path.parts and not path.stem.endswith(("_linux", "_mac"))):
+    for number, line in enumerate(source.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        found = taken.search(aside.sub("", line))
+        if found:
+            clashes.append(f"{source.relative_to(root)}:{number}: '{found.group()}' is a macro on Windows: use another name")
+if clashes:
+    raise SystemExit("\n".join(clashes))
 compiler = shlex.split(args.cxx) if args.cxx else [shutil.which("clang++") or shutil.which("g++") or shutil.which("cl") or ""]
 if not compiler or not compiler[0]:
     parser.error("A C++20 compiler is required; set CXX or pass --cxx.")

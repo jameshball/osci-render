@@ -1,7 +1,6 @@
 #pragma once
 
 #include <JuceHeader.h>
-#include <initializer_list>
 #include <vector>
 
 namespace motion::search {
@@ -9,9 +8,7 @@ namespace motion::search {
 // spellings (colour, color), other apps' names (precompose, bounce) and plain
 // words for the app's terms (trail for persistence).
 inline const std::vector<juce::StringArray>& synonymGroups() {
-    static const std::vector<juce::StringArray> groups = [] {
-        std::vector<juce::StringArray> made;
-        for (const auto group : std::initializer_list<std::initializer_list<const char*>> {
+    static const std::vector<juce::StringArray> groups {
                  // Spellings
                  {"colour", "color", "hue", "tint", "rgb"},
                  {"grey", "gray"},
@@ -118,11 +115,7 @@ inline const std::vector<juce::StringArray>& synonymGroups() {
                  {"example", "examples", "template", "demo", "sample project"},
                  {"project", "file", "document", "session"},
                  {"panel", "pane", "window", "tab", "sidebar"},
-             }) {
-            made.emplace_back(group);
-        }
-        return made;
-    }();
+    };
     return groups;
 }
 

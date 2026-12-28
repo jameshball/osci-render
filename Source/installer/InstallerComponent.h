@@ -441,6 +441,7 @@ private:
     juce::HyperlinkButton needLicenseLink;
     juce::TextButton premiumInstallButton;
     double progressValue = 0.0;
+    int downloadStageSerial = 0;
     InstallerProgressBar progressBar;
     std::unique_ptr<osci::LicenseHelpOverlay> supportOverlay;
 
@@ -930,11 +931,19 @@ private:
             const auto version = latestInstallable(request.productSlug, request.variant, result);
             juce::MessageManager::callAsync([owner, path, result, version] {
                 if (owner == nullptr) { return; }
-                owner->setBusy(false, {});
-                if (result.failed() || !version.has_value()) {
-                    owner->statusLabel.setText("Could not check installation details. Please try again.", juce::dontSendNotification);
+                if (result.failed()) {
+                    const auto message = errorWithContext("Could not check installation details", result.getErrorMessage());
+                    owner->endAttempt(message);
+                    osci::InstallPrompt::showError(owner.getComponent(), "Install failed", message);
                     return;
                 }
+                if (!version.has_value()) {
+                    const auto message = juce::String("No release is available to install right now. Please try again later.");
+                    owner->endAttempt(message);
+                    osci::InstallPrompt::showError(owner.getComponent(), "Install failed", message);
+                    return;
+                }
+                owner->setBusy(false, {});
                 const auto documents = version->legal;
                 if (!osci::LegalState::valid(documents)) {
                     owner->statusLabel.setText("The release documents could not be verified.", juce::dontSendNotification);
@@ -971,6 +980,15 @@ private:
             runInstallRequest (safeThis, request);
         });
 #endif
+    }
+
+    // Ends a failed or cancelled attempt. The free install has no button of its own, so it
+    // goes back to the free/premium choice to be tried again.
+    void endAttempt(const juce::String& message) {
+        if (currentPath == InstallPath::OsciRenderFree) {
+            currentPath = InstallPath::None;
+        }
+        setBusy(false, message);
     }
 
     void setBusy (bool shouldBeBusy, const juce::String& message) {
@@ -1035,20 +1053,25 @@ private:
             config.downloadDirectory = osci::HardwareInfo::getDefaultStorageDirectory ("osci-installer")
                 .getChildFile ("downloads");
             osci::Downloader downloader (std::move (config));
-            result = downloader.downloadAndVerify (*version, token, [safeThis] (double fraction, juce::int64 downloadedBytes) {
+            const auto onProgress = [safeThis] (double fraction, juce::int64 downloadedBytes) {
                 juce::MessageManager::callAsync ([safeThis, fraction, downloadedBytes] {
                     if (safeThis == nullptr) {
                         return;
                     }
 
                     safeThis->progressValue = fraction >= 0.0 ? fraction * 0.7 : -1.0;
-                    const auto status = fraction >= 1.0
-                        ? juce::String ("Verifying package...")
-                        : "Downloading " + juce::File::descriptionOfSizeInBytes (downloadedBytes);
-                    safeThis->statusLabel.setText (status, juce::dontSendNotification);
+                    safeThis->statusLabel.setText ("Downloading " + juce::File::descriptionOfSizeInBytes (downloadedBytes), juce::dontSendNotification);
                     safeThis->refreshUi();
                 });
-            });
+            };
+            const auto onStage = [safeThis] (osci::Downloader::Stage stage) {
+                juce::MessageManager::callAsync ([safeThis, stage] {
+                    if (safeThis != nullptr) {
+                        safeThis->showDownloadStage (stage);
+                    }
+                });
+            };
+            result = downloader.downloadAndVerify (*version, token, onProgress, onStage);
 
             if (result.wasOk()) {
                 installerFile = downloader.getDownloadedFile();
@@ -1145,6 +1168,38 @@ private:
     }
 #endif
 
+    void showDownloadStage (osci::Downloader::Stage stage) {
+        using Stage = osci::Downloader::Stage;
+        const auto serial = ++downloadStageSerial;
+        juce::String text;
+        switch (stage) {
+            case Stage::RequestingLink: text = "Preparing download..."; break;
+            case Stage::Connecting: text = "Connecting to the download server..."; break;
+            case Stage::Retrying: text = "The download didn't start. Trying again..."; break;
+            case Stage::Verifying: text = "Verifying package..."; break;
+            case Stage::Downloading: return;
+        }
+
+        if (stage != Stage::Verifying) {
+            progressValue = -1.0;
+        }
+        statusLabel.setText (text, juce::dontSendNotification);
+        refreshUi();
+
+        // Security software can hold a download while it checks it, which
+        // looks like nothing happening, so say so if the wait gets long.
+        if (stage == Stage::Connecting) {
+            const juce::Component::SafePointer<InstallerComponent> safeThis (this);
+            juce::Timer::callAfterDelay (10000, [safeThis, serial] {
+                if (safeThis != nullptr && safeThis->downloadStageSerial == serial) {
+                    safeThis->statusLabel.setText ("Still waiting for the download to start. Security software or a VPN may be checking it first.",
+                                                   juce::dontSendNotification);
+                    safeThis->refreshUi();
+                }
+            });
+        }
+    }
+
     static juce::Result preparePremiumToken (osci::LicenseManager& licenseManager,
                                              const juce::String& licenseKey,
                                              juce::String& token) {
@@ -1178,6 +1233,7 @@ private:
                               const std::optional<osci::VersionInfo>& version,
                               const juce::File& installerFile,
                               const osci::LinuxInstaller::Report& installReport) {
+        ++downloadStageSerial;
 #if JUCE_LINUX
         if (installThread != nullptr) {
             installThread->stopThread (-1);
@@ -1186,7 +1242,7 @@ private:
 #endif
         if (result.failed()) {
             progressValue = 0.0;
-            setBusy (false, result.getErrorMessage());
+            endAttempt(result.getErrorMessage());
             osci::InstallPrompt::showError (this, "Install failed", result.getErrorMessage());
             return;
         }
@@ -1194,7 +1250,7 @@ private:
         if (!version.has_value() || !installerFile.existsAsFile()) {
             progressValue = 0.0;
             const auto message = "The installer downloaded, but the installer file was not found on disk.";
-            setBusy (false, message);
+            endAttempt(message);
             osci::InstallPrompt::showError (this, "Install failed", message);
             return;
         }
@@ -1234,7 +1290,7 @@ private:
                 if (launchResult.failed()) {
                     if (safeThis != nullptr) {
                         safeThis->progressValue = 0.0;
-                        safeThis->setBusy (false, launchResult.getErrorMessage());
+                        safeThis->endAttempt(launchResult.getErrorMessage());
                         osci::InstallPrompt::showError (safeThis.getComponent(), "Install failed",
                                                        launchResult.getErrorMessage());
                     }
@@ -1247,7 +1303,8 @@ private:
             },
             [safeThis] {
                 if (safeThis != nullptr) {
-                    safeThis->setBusy (false, "Install cancelled.");
+                    safeThis->progressValue = 0.0;
+                    safeThis->endAttempt("Install cancelled.");
                 }
             }
         });

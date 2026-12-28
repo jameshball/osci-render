@@ -2,8 +2,10 @@
 #include "OutputChannels.h"
 #include "ui/BeamOverload.h"
 #include "ui/MenuIcons.h"
+#include "ui/PopoverKeys.h"
 #include "ui/StartScreen.h"
 #include "../components/AboutComponent.h"
+#include "../components/ThirdPartyLicenses.h"
 #include <cstdlib>
 
 MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
@@ -12,7 +14,8 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
         // A launch that only renders, from the command line, shows nothing:
         // its window is there for the renderer to draw into, unseen, and the
         // app takes no place in the Dock or switcher.
-        const auto* holder = juce::StandalonePluginHolder::getInstance();
+        auto* holder = juce::StandalonePluginHolder::getInstance();
+        if (holder != nullptr) { holder->mayQuit = [this] { return mayQuit(); }; }
         auto* window = juce::TopLevelWindow::getNumTopLevelWindows() > 0 ? dynamic_cast<juce::DocumentWindow*>(juce::TopLevelWindow::getTopLevelWindow(0)) : nullptr;
         if (holder != nullptr && window != nullptr && holder->commandLine.contains("--render-video")) {
             window->setAlpha(0.0f);
@@ -26,6 +29,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     setLookAndFeel(&motionLookAndFeel);
     visualiserSettings.setSurfaceColours(osci::Colours::veryDark(), osci::Colours::surface());
     scopePanel.onXYOnly = [this] { offerHatchingForXY(); };
+    scopePanel.onHeightChanged = [this] { propertyInspector.relayout(); };
     // The Scope's cog selects the Scope, whose beam and display properties
     // animate in Properties and the Graph like any other; keeping
     // openSettings set also keeps the cog in the strip.
@@ -40,6 +44,8 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     // Children in paint order: each draws over those added before it.
     for (auto* header : { &viewportHeader, &outputHeader, &inspectorHeader, &timelineHeader }) {
         addAndMakeVisible(header);
+        // Each meets its panel's content, without rounded corners between.
+        header->setRoundedFoot(false);
     }
     for (auto* component : std::initializer_list<juce::Component*> { &timeline, &composition, &assetLibrary, &importButton, &playButton, &startButton, &endButton, &timeLabel, &propertyInspector, &curveEditor, &timelineTabs, &timelineDivider, &previewDivider, &statusBar }) {
         addAndMakeVisible(component);
@@ -47,7 +53,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     addChildComponent(scopeBack);
     addChildComponent(scopeLabel);
     addChildComponent(scopeShared);
-    for (const auto& [label, text] : std::initializer_list<std::pair<juce::Label*, const char*>> {{&compositionTitle, "Scene"}, {&outputTitle, "Scope"}}) {
+    for (const auto& [label, text] : std::initializer_list<std::pair<juce::Label*, const char*>> {{&compositionTitle, "Scene"}, {&outputTitle, "Preview"}}) {
         addAndMakeVisible(label);
         label->setText(text, juce::dontSendNotification);
         label->setFont(motion::style::title());
@@ -66,7 +72,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     visualiser.addChildComponent(scopeTransport);
     scopeTransport.watch(visualiser);
     scopeTransport.onStart = [this] { seekAndReveal(0); };
-    scopeTransport.onEnd = [this] { seekAndReveal(processor.document.project().duration); };
+    scopeTransport.onEnd = [this] { seekAndReveal(processor.document.project().lastFrame()); };
     scopeTransport.onPlay = [this] { togglePlayback(); };
     scopeTransport.onSeek = [this](double time) { processor.seek(time); };
     scopeTransport.onSpeedMenu = [this](juce::Component& anchor) { showSpeedMenu(anchor); };
@@ -86,6 +92,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     undoDescription.setColour(juce::Label::textColourId, osci::Colours::textMuted());
     undoDescription.setJustificationType(juce::Justification::centredRight);
     undoDescription.setMinimumHorizontalScale(1.0f);
+    undoDescription.onClick = [this] { osci::showUndoHistory(processor.getUndoManager(), false, undoDescription, [this] { refreshUndo(); }); };
     undoButton.onClick = [this] { undoRedoControls.undo(); refreshUndo(); };
     redoButton.onClick = [this] { undoRedoControls.redo(); refreshUndo(); };
     undoButton.onPopupMenu = [this] { osci::showUndoHistory(processor.getUndoManager(), false, undoButton, [this] { refreshUndo(); }); };
@@ -109,21 +116,13 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     // The interface size chosen last: the window was saved at it.
     const auto size = static_cast<float>(processor.globalSettings.getDouble("interfaceSize", 1.0));
     if (std::abs(size - 1.0f) > .001f) { setInterfaceSize(size, false); }
-    addChildComponent(alert);
-    alert.onLayout = [this] { layoutAlert(); };
-    statusBar.onAlert = [this](const juce::String& text, MotionStatusBar::Kind kind, const juce::String& label, std::function<void()> act) {
-        // Acting from the alert settles the status line as well.
-        auto acted = act ? std::function<void()>([this, act] { statusBar.clear(); act(); }) : std::function<void()>();
-        alert.show(text, kind == MotionStatusBar::Kind::error, label, std::move(acted));
-    };
-    statusBar.onDismissed = [this] { alert.dismissAlert(); };
+    cameraRig.onOrbit = [this](const juce::String& text) { statusBar.show(text, MotionStatusBar::Kind::notice); };
     sliderBakes.onStatus = [this](const juce::String& text, bool error) {
         statusBar.show(text, error ? MotionStatusBar::Kind::error : MotionStatusBar::Kind::notice);
-        // A failed bake abandons an export that waited for it.
-        if (error) { afterSliderBakes = nullptr; }
     };
     // An export asked for while they baked goes ahead once they're done,
-    // even when the last one was cancelled rather than finished.
+    // even when the last one was cancelled rather than finished; it stops
+    // there itself if one failed.
     sliderBakes.onIdle = [this] {
         if (afterSliderBakes == nullptr) { return; }
         auto resume = std::exchange(afterSliderBakes, nullptr);
@@ -131,8 +130,15 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
         juce::MessageManager::callAsync([self, resume] { if (self != nullptr) { resume(); } });
     };
     // Beam overloaded: why, and the next rate up to draw it whole.
-    // The rates lead to where the beam's frequency is set, marked there.
-    statusBar.onStatisticsClicked = [this] { showInComposition([this]() -> juce::Component& { return compositionSettings.beamField(); }); };
+    // The rates lead to where the beam's frequency is set: the Scope's
+    // Frequency, marked there.
+    statusBar.onStatisticsClicked = [this] {
+        goToForSearch(processor.document.project().beam.id, "the Scope's settings", [](MotionEditor& editor) { editor.revealForSearch(std::string(motion::beamPropertySpecs[motion::beamFrequencyIndex].id), "frequency"); });
+    };
+    statusBar.onWebcam = [this] {
+        const auto on = processor.textureInputs().webcamsOn();
+        if (!on.empty()) { showLiveSettings(on.front()); }
+    };
     statusBar.onOverload = [this](juce::Component& mark) {
         const auto rate = processor.document.mainProject().sampleRate;
         // Up to the default from below it; past that, twice as fast.
@@ -258,6 +264,7 @@ void MotionEditor::setUpMenus() {
         };
         about.websiteUrl = "https://osci-render.com";
         about.onPrivacyAndTerms = [this] { openPrivacyAndTerms(); };
+        about.onThirdPartyLicenses = [this] { showOverlay(ThirdPartyLicenses::createOverlay(ProjectInfo::projectName)); };
         showOverlay(AboutComponent::createOverlay(about));
     });
     menus.addMenuItem(helpMenu, "License and updates...", [this] { openLicenseAndUpdates(); });
@@ -268,9 +275,19 @@ void MotionEditor::setUpMenus() {
         menus.addMenuItem(helpMenu, "Show app settings file", [] { CommonAudioProcessor::getAppSettingsFile().revealToUser(); });
     }
     menus.addMenuItem(helpMenu, "Show global settings file", [this] { processor.globalSettings.getFile().revealToUser(); });
+    // Searches that found nothing, kept on this computer only.
+    menus.addMenuItem(helpMenu, "Show search log", [this] {
+        const auto log = searchMissFile(processor);
+        if (!log.existsAsFile()) {
+            log.create();
+        }
+        log.revealToUser();
+    });
     menus.endSubMenu(helpMenu);
     initialiseMenuBar(menus);
     menuBar.setLookAndFeel(&motionLookAndFeel);
+    // Its names are pressed like the bar's other controls, so show the hand.
+    menuBar.setMouseCursor(juce::MouseCursor::PointingHandCursor);
 }
 
 void MotionEditor::setUpCompositionNavigation() {
@@ -293,9 +310,8 @@ void MotionEditor::setUpCompositionNavigation() {
 
 void MotionEditor::setUpTransport() {
     // In the status bar, as wide as its routing says.
-    outputButton.setInStatusBar(true);
     outputButton.onWidthChanged = [this] { resized(); };
-    outputButton.setRouting(processor.getRouting(), outputDevice().outputs > 0);
+    refreshOutputChoices();
     outputButton.onClick = [this] { showOutputPanel(); };
     playButton.setTooltip("Play / pause (Space)");
     startButton.setTooltip("Go to start (Home)");
@@ -309,8 +325,10 @@ void MotionEditor::setUpTransport() {
     autoKeyButton.setTooltip("Auto-key: off");
     autoKeyButton.onClick = [this] { setAutoKey(!autoKeyButton.getToggleState()); };
     processor.document.onEdited = [this](const motion::Project& before) { editRecorded(before); };
+    // A notice says what an edit did; undone or redone, it no longer holds.
+    processor.document.onHistoryStep = [this] { statusBar.clearNotice(); };
     startButton.onClick = [this] { seekAndReveal(0); };
-    endButton.onClick = [this] { seekAndReveal(processor.document.project().duration); };
+    endButton.onClick = [this] { seekAndReveal(processor.document.project().lastFrame()); };
     timeLabel.setFont(motion::style::mono());
     timeLabel.setJustificationType(juce::Justification::centred);
     tempoValue.setFont(motion::style::body());
@@ -318,7 +336,7 @@ void MotionEditor::setUpTransport() {
     timeLabel.setName("Timeline position");
     timeLabel.setEditable(false, true);
     timeLabel.setColour(juce::Label::backgroundColourId, osci::Colours::surfaceRaised());
-    timeLabel.setTooltip("Double-click to go to a time: as the ruler shows it, or with s for seconds or f for frames");
+    timeLabel.setTooltip("Double-click and type " + motion::style::timeHint());
     timeLabel.onEditorShow = [this] {
         positionEditGrid = processor.document.project().timeGrid();
         positionEditGeneration = processor.document.scopeGeneration();
@@ -384,6 +402,7 @@ MotionEditor::~MotionEditor() {
     if (luaPreviewCancel != nullptr) { luaPreviewCancel->store(true); }
     luaPreviews.removeAllJobs(true, 10000);
     processor.document.onEdited = nullptr;
+    processor.document.onHistoryStep = nullptr;
     juce::Desktop::getInstance().removeFocusChangeListener(this);
     // Closed as it should be: the session is kept by the app on quitting.
     if (recovery != nullptr) { recovery->finish(); }
@@ -402,7 +421,10 @@ MotionEditor::~MotionEditor() {
     processor.prepareComposition(processor.document.project());
     processor.document.removeChangeListener(this);
     auto* holder = juce::StandalonePluginHolder::getInstance();
-    if (holder != nullptr) { holder->deviceManager.removeChangeListener(this); }
+    if (holder != nullptr) {
+        holder->deviceManager.removeChangeListener(this);
+        holder->mayQuit = nullptr;
+    }
     for (const auto& task : pendingImports) { task->cancelled.store(true); }
     if (projectLoad != nullptr) { projectLoad->cancelled.store(true); }
     imports.removeAllJobs(true, -1);
@@ -410,6 +432,7 @@ MotionEditor::~MotionEditor() {
     if (exportState != nullptr) { exportState->cancelled.store(true); }
     exports.removeAllJobs(true, -1);
     menuBar.setModel(nullptr);
+    if (popover != nullptr) { popover->removeKeyListener(&popoverKeys); }
     setLookAndFeel(nullptr);
 }
 
@@ -421,7 +444,32 @@ void MotionEditor::showPopover(std::unique_ptr<juce::Component> content, juce::R
     // In the editor itself, as everything else it shows.
     auto& box = osci::launchCallOut(std::move(content), *this, anchor, available);
     box.setArrowSize(9.0f);
+    if (popover != nullptr) { popover->removeKeyListener(&popoverKeys); }
     popover = &box;
+    box.addKeyListener(&popoverKeys);
+    // It comes away from its anchor: down when below it, up when above,
+    // and so on.
+    const auto screenAnchor = localAreaToGlobal(anchor);
+    const auto placed = box.getScreenBounds();
+    juce::Point<float> from;
+    if (placed.getY() >= screenAnchor.getCentreY() && placed.getX() < screenAnchor.getRight() && placed.getRight() > screenAnchor.getX()) {
+        from = {0.0f, -4.0f};
+    } else if (placed.getBottom() <= screenAnchor.getCentreY() && placed.getX() < screenAnchor.getRight() && placed.getRight() > screenAnchor.getX()) {
+        from = {0.0f, 4.0f};
+    } else {
+        from = {placed.getCentreX() < screenAnchor.getCentreX() ? 4.0f : -4.0f, 0.0f};
+    }
+    popoverOffset = {};
+    box.setAlpha(0.0f);
+    popoverEntrance.onFrame = [this, shown = juce::Component::SafePointer<juce::CallOutBox>(&box)] {
+        if (shown == nullptr) { return; }
+        const auto offset = popoverEntrance.offset();
+        shown->setBounds(shown->getBounds() - popoverOffset + offset);
+        popoverOffset = offset;
+        shown->setAlpha(popoverEntrance.alpha());
+    };
+    popoverEntrance.reset();
+    popoverEntrance.enter(from);
     // Escape in a field closes the popover, as it does anywhere else in it.
     std::vector<juce::TextEditor*> fields;
     for (auto* child : panel->getChildren()) {
@@ -515,6 +563,7 @@ void MotionEditor::refreshUndo() {
     redoButton.setTooltip((redo.isNotEmpty() ? "Redo " + redo : juce::String("Redo")) + redoKeys + (undoManager.canRedo() ? history : juce::String()));
     // The slot always says something, so the bar's right end stays put.
     undoDescription.setText(undo.isNotEmpty() ? "Undo " + undo : juce::String("Nothing to undo"), juce::dontSendNotification);
+    undoDescription.setMouseCursor(undo.isNotEmpty() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
     undoDescription.setColour(juce::Label::textColourId, undo.isNotEmpty() ? osci::Colours::textMuted() : osci::Colours::textSubtle());
     motion::style::tooltipWhenCut(undoDescription);
 }
@@ -573,10 +622,18 @@ void MotionEditor::timerCallback() {
         visualiser.captureFrame([owner](juce::Image frame) {
             if (owner == nullptr || !frame.isValid()) { return; }
             owner->recentFrame = frame;
-            owner->processor.picture = motion::ProjectSummary::encode(frame);
+            // Encoded off the message thread, so it never holds up a drag.
+            if (owner->pictureEncoder.getNumJobs() > 0) { return; }
+            owner->pictureEncoder.addJob([owner, frame] {
+                auto encoded = motion::ProjectSummary::encode(frame);
+                juce::MessageManager::callAsync([owner, encoded = std::move(encoded)] {
+                    if (owner != nullptr) { owner->processor.picture = encoded; }
+                });
+            });
         });
     }
     refreshUndo();
+    followSearchMiss();
     if (textPreviewDue > 0 && juce::Time::getMillisecondCounterHiRes() >= textPreviewDue) {
         if (newTextOpen) {
             updateNewText();
@@ -610,6 +667,9 @@ void MotionEditor::timerCallback() {
         const auto beamRate = processor.document.mainProject().beam.frequencyAt(processor.position.load());
         const auto layers = processor.beamLayers.load(std::memory_order_relaxed);
         const auto simplified = processor.beamSimplified.load(std::memory_order_relaxed);
+        const auto bake = processor.hiddenLineBake();
+        const auto prepared = bake == nullptr || bake->state(bake->frameOf(processor.position.load())) == motion::hidden::Bake::State::done;
+        const auto overloading = simplified && prepared && (processor.playing.load() || layers > 0);
         const auto dot = motion::style::dot();
         // A short line of what is out of the ordinary, beside the rates; its
         // tooltip says the rest. The timeline's ruler shows the bake itself.
@@ -622,8 +682,7 @@ void MotionEditor::timerCallback() {
         if (processor.playing.load() || layers > 0) {
             details.add("Drawing " + juce::String(layers) + (layers == 1 ? " object" : " objects"));
             // Too much to draw in a cycle: its shortest strokes are left out.
-            if (simplified) {
-                overloadSeenAt = juce::Time::getMillisecondCounterHiRes();
+            if (overloading) {
                 details.add("Simplified to fit: too much to draw in one cycle of the beam, so the shortest strokes are left out (a higher sample rate draws more)");
             }
         }
@@ -635,21 +694,29 @@ void MotionEditor::timerCallback() {
         if (processor.reflectsFrames()) { baked.add("reflections"); }
         if (processor.restylesFrames()) { baked.add("lines drawn on surfaces"); }
         if (processor.hatchesFrames()) { baked.add("hatched"); }
+        if (processor.streamsParticles()) { baked.add("particles"); }
         const auto remaining = processor.hiddenLinesRemaining();
         if (!baked.isEmpty()) {
             if (remaining.has_value()) {
                 line.add("baking");
                 details.add("Baking " + juce::String(static_cast<juce::int64>(*remaining)) + (*remaining == 1 ? " frame" : " frames") + " (" + baked.joinIntoString(", ") + "), from the playhead on; a frame not yet baked draws every line");
             } else {
-                details.add("Every frame baked: " + baked.joinIntoString(", "));
+                const auto bake = processor.hiddenLineBake();
+                details.add((bake != nullptr && bake->full() ? "The frames around the playhead are baked: " : "Every frame baked: ") + baked.joinIntoString(", "));
             }
         }
-        // Overloaded until a moment has passed with nothing simplified, so
-        // the mark doesn't flicker as frames come and go.
-        statusBar.setOverloaded(juce::Time::getMillisecondCounterHiRes() - overloadSeenAt < 1500);
+        statusBar.setWebcamsOn(static_cast<int>(processor.textureInputs().webcamsOn().size()));
+        statusBar.setOverloaded(overloadMark.update(overloading, prepared, juce::Time::getMillisecondCounterHiRes()));
         statusBar.setStatistics(line.joinIntoString(dot), details.joinIntoString("\n"));
     }
     processor.collectPreparedState();
+    // The Graph draws a loudness modulator's Result from what playback prepared.
+    if (processor.soundtrackLoudnessRevision() != shownLoudnessRevision) {
+        shownLoudnessRevision = processor.soundtrackLoudnessRevision();
+        if (curveEditor.isVisible()) { curveEditor.repaint(); }
+    }
+    // Making it worked out how high shapes made from the song stand.
+    if (std::exchange(shownPlayingRevision, processor.playingRevision()) != processor.playingRevision()) { composition.soundHeard(); }
     processor.followPlayhead();
     assetLibrary.updateLiveStatus();
     const auto restoreError = processor.takeRestoreError();
@@ -663,13 +730,8 @@ void MotionEditor::timerCallback() {
             statusBar.clear();
         }
     }
-    if (pendingImports.empty()) {
-        assetLibrary.setImportStatus({});
-    } else {
-        const auto& task = pendingImports.front();
-        assetLibrary.setImportStatus(task->cancelled.load() ? "Cancelling import..." : "Preparing " + task->name + "\n" + juce::String(juce::roundToInt(task->progress.load() * 100)) + "%"
-            + (pendingImports.size() > 1 ? "  (" + juce::String(static_cast<int>(pendingImports.size() - 1)) + " queued)" : ""));
-    }
+    showImportProgress();
+    watchSceneFiles();
     // An audio export's progress, on its line in the status bar.
     if (exportState != nullptr && exportTask.isNotEmpty()) {
         statusBar.updateTask(exportState->cancelled.load() ? juce::String("Cancelling the export...") : exportTask + motion::style::dot() + juce::String(juce::roundToInt(exportState->progress.load() * 100)) + "%");
@@ -735,6 +797,15 @@ void MotionEditor::changeListenerCallback(juce::ChangeBroadcaster* source) {
 }
 
 void MotionEditor::refreshFromDocument() {
+    // Wherever in the project it is now.
+    const auto holdsBurst = [this] {
+        const auto& project = processor.document.mainProject();
+        return motion::findClip(project, shownBurst->clip) != nullptr || std::any_of(project.definitions.begin(), project.definitions.end(), [this](const auto& definition) { return motion::findClip(*definition, shownBurst->clip) != nullptr; });
+    };
+    if (shownBurst.has_value() && !holdsBurst()) {
+        if (!processor.playing.load() && std::abs(processor.position.load() - shownBurst->to) < .01) { processor.seek(shownBurst->from); }
+        shownBurst.reset();
+    }
     // Search lists the project as it was when it opened: another project
     // closes it; a change (an import finishing) lists it afresh.
     if (searchPopup != nullptr && processor.document.generation() != searchIndexGeneration) {
@@ -849,7 +920,7 @@ void MotionEditor::enterComposition(motion::Id id, bool fromLibrary) {
     composition.restoreView({});
     select(0);
     timeline.scrollToStart();
-    timeline.revealTime(time);
+    timeline.revealTime(time, false);
     timelineTabs.setSelectedIndex(0);
     refreshFromDocument();
 }
@@ -866,6 +937,7 @@ void MotionEditor::leaveComposition() {
     select(previous.selection);
     timelineTabs.setSelectedIndex(previous.timelineTab);
     selectCurveTarget(previous.curveTarget, previous.property, previous.cameraCurve);
+    fractionGlide.reset();
     timelineFraction = previous.timelineFraction;
     timeline.restoreView(previous.timeline);
     composition.restoreView(previous.preview);
@@ -876,13 +948,20 @@ void MotionEditor::leaveComposition() {
 void MotionEditor::select(motion::Id id) {
     selection = id;
     clipTimingPanel.setSelection(id);
+    liveSource.setSelection(id);
+    sourceSettings.setSelection(id);
     textAnimation.setSelection(id);
     modelSize.setSelection(id);
+    sceneFile.setSelection(id);
     // Cameras have no effects, so selecting one shows its Properties.
     const auto camera = selectionIsCamera();
     timeline.setSelection(id);
     timeline.revealSelection();
     composition.setSelection(id);
+    // A clip's source is picked in Sources too, scrolled to when out of view;
+    // anything else picks none there.
+    const auto* clip = motion::findClip(processor.document.project(), id);
+    assetLibrary.selectAsset(clip == nullptr ? 0 : clip->asset != 0 ? clip->asset : clip->composition);
     // Looking through, choosing another camera looks through that one.
     if (camera && composition.drivenCamera() != 0 && composition.drivenCamera() != id) {
         composition.setDrivenCamera(id);
@@ -957,7 +1036,16 @@ void MotionEditor::dragOperationEnded(const juce::DragAndDropTarget::SourceDetai
 }
 
 motion::Id MotionEditor::addCamera(double at, bool fromView) {
-    const auto frame = processor.document.project().frameTime(at);
+    const auto& before = processor.document.project();
+    const auto frame = before.frameTime(at);
+    // The camera filming there, which the new one takes over from.
+    juce::String previous = before.cameras.empty() ? juce::String() : juce::String(before.cameras.front().name);
+    for (const auto& cut : before.cameraCuts) {
+        if (!cut.contains(frame)) { continue; }
+        for (const auto& camera : before.cameras) {
+            if (camera.id == cut.camera) { previous = juce::String(camera.name); }
+        }
+    }
     motion::Id id = 0;
     const auto result = processor.document.addCamera(frame, id, fromView ? composition.viewAsCamera() : motion::PropertyMap {});
     if (result.failed()) {
@@ -965,6 +1053,16 @@ motion::Id MotionEditor::addCamera(double at, bool fromView) {
         return 0;
     }
     select(id);
+    // Its cut takes the output over, so say for how long, and how to go
+    // back to the camera it replaced.
+    const auto& project = processor.document.project();
+    const auto cut = std::find_if(project.cameraCuts.begin(), project.cameraCuts.end(), [id](const auto& value) { return value.camera == id; });
+    const auto camera = std::find_if(project.cameras.begin(), project.cameras.end(), [id](const auto& value) { return value.id == id; });
+    if (cut != project.cameraCuts.end() && camera != project.cameras.end() && previous.isNotEmpty()) {
+        const auto grid = project.timeGrid();
+        const auto until = cut->end() >= project.duration - 1.0e-9 ? juce::String("the end") : juce::String(grid.positionLabel(cut->end()));
+        statusBar.show(juce::String(camera->name) + " films from " + juce::String(grid.positionLabel(cut->start)) + " to " + until + "; right-click the Cameras row to cut back to " + previous + ".", MotionStatusBar::Kind::notice);
+    }
     return id;
 }
 
@@ -998,17 +1096,30 @@ bool MotionEditor::selectionIsCamera() const {
 void MotionEditor::refreshInspector() {
     propertyInspector.setSelectionCount(std::max<std::size_t>(1, timeline.selectedClipIds().size()));
     clipTimingPanel.refresh();
+    liveSource.refresh();
+    sourceSettings.refresh();
     textAnimation.refresh();
     modelSize.refresh();
+    sceneFile.refresh();
     compositionSettings.setShown(selection == 0);
     compositionSettings.refresh();
     inspectorLead.resized();
-    // A camera's rig leads its Properties where a clip's timing would.
+    // A blend chosen on the timeline: how one clip becomes the next.
+    const auto blend = selection == 0 ? timeline.selectedBlend() : std::nullopt;
+    const auto* blendTrack = blend.has_value() ? motion::findClipTrack(processor.document.project(), blend->to) : nullptr;
+    // Or one end of a clip, coming out of nothing or going to it.
+    const auto fade = selection == 0 && !blend.has_value() ? timeline.selectedFade() : std::nullopt;
+    const auto blending = blendTrack != nullptr || fade.has_value();
+    if (fade.has_value()) { blendPanel.setEnd(fade->clip, fade->in); } else { blendPanel.setClip(blendTrack != nullptr ? blend->to : 0); }
+    // A camera's rig leads its Properties where a clip's timing would. Set
+    // once: a panel taken out and put back loses the keyboard.
     const auto camera = selectionIsCamera();
     cameraRig.setCamera(camera ? selection : 0);
     const auto scopeSelected = selection != 0 && selection == processor.document.project().beam.id;
     if (camera) {
         propertyInspector.setLead(&cameraRig, [this] { return cameraRig.preferredHeight(); });
+    } else if (blending) {
+        propertyInspector.setLead(&blendPanel, [this] { return blendPanel.preferredHeight(); });
     } else if (scopeSelected) {
         propertyInspector.setLead(nullptr, {});
     } else {
@@ -1016,7 +1127,9 @@ void MotionEditor::refreshInspector() {
     }
     // The Scope has no effects; its fixed options follow its rows instead.
     if (scopeSelected) {
-        propertyInspector.setTrail(&scopePanel, [] { return MotionScopePanel::preferredHeight(); }, {}, true);
+        propertyInspector.setTrail(&scopePanel, [this] { return scopePanel.preferredHeight(); }, {}, true);
+    } else if (blending) {
+        propertyInspector.setTrail(nullptr, {});
     } else if (selection == 0) {
         // The composition's effects, then the project's description.
         if (effectStack.getParentComponent() != &compositionTrail) { compositionTrail.addChildComponent(effectStack); }
@@ -1027,7 +1140,7 @@ void MotionEditor::refreshInspector() {
     }
     const auto& project = processor.document.project();
     const auto target = motion::findPropertyTarget(project, selection);
-    const bool editable = target.has_value() && !target->isEffect;
+    const bool editable = target.has_value() && target->kind != motion::TargetKind::effect;
     // Effects belong to visual clips, groups, tracks and the composition;
     // with nothing selected Properties shows the composition's.
     std::optional<motion::Id> owner;
@@ -1039,8 +1152,15 @@ void MotionEditor::refreshInspector() {
     } else if (track != project.tracks.end()) {
         if (track->kind == motion::TrackKind::visual) { owner = selection; }
         heading = std::pair<juce::String, juce::String>(juce::String(track->name), "Track");
-    } else if (editable && !target->camera && !target->beam && !target->isAudio) {
+    } else if (editable && (target->kind == motion::TargetKind::clip || target->kind == motion::TargetKind::group)) {
         owner = selection;
+    }
+    if (blendTrack != nullptr) {
+        heading = std::pair<juce::String, juce::String>(juce::String(motion::findClip(project, blend->from)->name) + " into " + juce::String(motion::findClip(project, blend->to)->name), blendTrack->kind == motion::TrackKind::visual ? "Blend" : "Crossfade");
+        owner.reset();
+    } else if (fade.has_value()) {
+        heading = std::pair<juce::String, juce::String>(juce::String(motion::findClip(project, fade->clip)->name) + (fade->in ? " comes in" : " goes out"), fade->in ? "Start" : "End");
+        owner.reset();
     }
     propertyInspector.setHeading(heading);
     propertyInspector.setTarget(editable ? selection : 0);
@@ -1084,11 +1204,28 @@ bool MotionEditor::keyPressed(const juce::KeyPress& key) {
     // has been answered, so it holds nothing back.
     const auto sheetUp = std::any_of(activeOverlays.begin(), activeOverlays.end(), [](const auto& overlay) { return !overlay->isDismissing(); });
     if (sheetUp) { return true; }
-    // A popover's keys are its own; what it doesn't use goes to the window,
-    // so saving and undoing work as the buttons do while one is open (the
-    // colour picker edits live; a popover that applies on closing notices a
-    // project changed under it).
-    if (popover != nullptr) { return false; }
+    if (popover != nullptr) { return popoverKeyPressed(key); }
+    return runShortcut(key);
+}
+
+bool MotionEditor::popoverKeyPressed(const juce::KeyPress& key) {
+    const auto rule = motion::ui::behindPopover(key);
+    if (rule == motion::ui::BehindPopover::waits) { return false; }
+    if (rule == motion::ui::BehindPopover::closesFirst) {
+        // At once, as a click outside it does, so what runs next has the
+        // window's keyboard and mouse to itself.
+        auto* box = popover.getComponent();
+        popover = nullptr;
+        if (box != nullptr) {
+            box->removeKeyListener(&popoverKeys);
+            if (box->isCurrentlyModal(false)) { box->exitModalState(0); }
+            box->setVisible(false);
+        }
+    }
+    return runShortcut(key);
+}
+
+bool MotionEditor::runShortcut(const juce::KeyPress& key) {
     if (scopeFullScreen && key == juce::KeyPress::escapeKey) {
         setScopeFullScreen(false);
         return true;
@@ -1135,32 +1272,13 @@ void MotionEditor::selectCurveTarget(motion::Id id, const std::string& property,
         nothingToGraph();
         return;
     }
-    const auto* definition = effect == nullptr ? nullptr : motion::effectDefinition(effect->type);
     const auto target = motion::findPropertyTarget(processor.document.project(), id);
     std::size_t selectedIndex = 0;
-    const auto add = [&](std::string_view name) {
-        if (property == name) { selectedIndex = curveProperties.size(); }
-        curveProperties.emplace_back(name);
-    };
-    if (definition != nullptr) {
-        for (const auto& parameter : definition->parameters) { add(parameter.id); }
-    } else {
-        // A generator's own numbers first, as Properties lists them.
-        const auto* generator = motion::generatorFor(processor.document.project(), id);
-        if (generator != nullptr) {
-            for (const auto& spec : generator->parameters) { add(spec.id); }
-        }
-        const auto surface = motion::hasSurface(processor.document.project(), id);
-        for (const auto& spec : motion::propertySpecs(*target)) {
-            if (motion::hasProperty(generator, spec.id, surface)) { add(spec.id); }
-        }
-        // A Lua clip's slider curves, and an L-system's depth, are graphable once they exist.
-        for (const auto& spec : motion::luaSliderSpecs) {
-            if (target->properties != nullptr && target->properties->contains(spec.id)) { add(spec.id); }
-        }
-        for (const auto& spec : motion::fractalPropertySpecs) {
-            if (target->properties != nullptr && target->properties->contains(spec.id)) { add(spec.id); }
-        }
+    // Everything Properties lists, and those it leaves out until used.
+    const auto& document = processor.document;
+    for (const auto& listed : motion::propertiesOf(document.project(), id, motion::projectHasLight(document.mainProject()))) {
+        if (property == listed.spec.id) { selectedIndex = curveProperties.size(); }
+        curveProperties.emplace_back(listed.spec.id);
     }
     if (curveProperties.empty()) {
         nothingToGraph();
@@ -1170,8 +1288,7 @@ void MotionEditor::selectCurveTarget(motion::Id id, const std::string& property,
     // Opening a new target shows its first animated channel unless one was asked for.
     const auto animated = [&](const std::string& name) {
         const auto* curve = target.has_value() ? target->curve(name) : nullptr;
-        const auto routed = std::any_of(processor.document.project().routes.begin(), processor.document.project().routes.end(), [&](const auto& route) { return route.target == id && route.property == name; });
-        return routed || (curve != nullptr && (!curve->keyframes().empty() || curve->link.has_value()));
+        return motion::isDriven(processor.document.project(), id, name) || (curve != nullptr && !curve->keyframes().empty());
     };
     if (!chosen && previousTarget != id && !animated(curveProperties[selectedIndex])) {
         const auto found = std::find_if(curveProperties.begin(), curveProperties.end(), animated);
@@ -1197,8 +1314,7 @@ void MotionEditor::refreshCurveList() {
         curveEditor.setContextCurves({});
         return;
     }
-    const auto kind = target->camera ? "Camera" : target->isEffect ? "Effect" : target->isGroup ? "Group" : target->beam ? "Scope" : target->isAudio ? "Audio" : "Clip";
-    curveList.setOwner(kind, juce::String(target->name.data(), target->name.size()));
+    curveList.setOwner(motion::kindName(target->kind), juce::String::fromUTF8(target->name.data(), static_cast<int>(target->name.size())));
     std::vector<MotionCurveList::Channel> channels;
     std::map<std::string, juce::Colour> colours;
     for (const auto& name : curveProperties) {
@@ -1210,8 +1326,7 @@ void MotionEditor::refreshCurveList() {
         channel.colour = motion::style::axisColour(spec.has_value() ? spec->axis : std::string_view());
         const auto* curve = target->curve(name);
         channel.keyed = curve != nullptr && !curve->keyframes().empty();
-        const auto routed = std::any_of(project.routes.begin(), project.routes.end(), [&](const auto& route) { return route.target == curveTarget && route.property == name; });
-        channel.driven = routed || (curve != nullptr && curve->link.has_value());
+        channel.driven = motion::isDriven(project, curveTarget, name);
         colours[name] = channel.colour;
         channels.push_back(std::move(channel));
     }
@@ -1240,7 +1355,7 @@ void MotionEditor::refreshKeyPanel() {
     if (selection.count > 0) {
         keyPanel.setTimeGrid(processor.document.project().timeGrid());
         const auto spec = key.has_value() ? motion::specFor(processor.document.project(), curveTarget, key->property) : std::nullopt;
-        keyPanel.show(selection.count, selection.present, selection.editable, key.has_value() ? std::optional<std::pair<double, double>>({key->time, key->value}) : std::nullopt, spec.value_or(motion::ui::amountSpec));
+        keyPanel.show(selection.count, selection.present, selection.hops, selection.spring, selection.hop, selection.editable, key.has_value() ? std::optional<std::pair<double, double>>({key->time, key->value}) : std::nullopt, spec.value_or(motion::ui::amountSpec));
     }
     if (keyPanel.isVisible() != (selection.count > 0) || keyPanel.preferredHeight() != height) {
         keyPanel.setVisible(selection.count > 0);
@@ -1252,45 +1367,77 @@ void MotionEditor::keepOutputPlayable() {
     auto* holder = juce::StandalonePluginHolder::getInstance();
     auto* device = holder != nullptr ? holder->deviceManager.getCurrentAudioDevice() : nullptr;
     if (device == nullptr) { return; }
-    // Another device starts from the sound alone, or from what was chosen
-    // for it last.
+    // Another device starts from the audio tracks alone, or from what was
+    // chosen for it last.
     if (device->getName() != routingDevice) {
         routingDevice = device->getName();
+        outputsRefused = 0;
         const auto previous = processor.getRouting();
-        if (!restoreRouting()) {
-            // The scope's wiring stays: it is the scope's, whatever the interface.
-            const motion::OutputRouting plain {device->getOutputChannelNames().size() >= 2 ? 0 : motion::OutputRouting::off, motion::OutputMode::soundtrack, 0, previous.wiring};
-            processor.setRouting(plain);
-            outputButton.setRouting(plain);
+        const auto saved = savedRouting();
+        if (saved.has_value()) {
+            processor.setRouting(*saved);
+        } else {
+            // What the scope itself needs stays, whatever the interface.
+            motion::OutputRouting plain;
+            plain.flipped = previous.flipped;
+            plain.brightnessDelay = previous.brightnessDelay;
+            plain.silentWhenPaused = previous.silentWhenPaused;
+            processor.setRouting(plain.onActive(device->getActiveOutputChannels()));
         }
         const auto now = processor.getRouting();
         if (now != previous) { statusBar.show("Output on " + routingDevice + ": " + motion::ui::output::summary(now) + ".", MotionStatusBar::Kind::notice); }
     }
     const auto routing = processor.getRouting();
-    const auto active = device->getActiveOutputChannels().countNumberOfSetBits();
-    const auto playable = motion::fitRouting(routing, active);
-    if (playable == routing) { return; }
-    processor.setRouting(playable);
-    outputButton.setRouting(playable);
-    statusBar.show(device->getName() + " plays " + juce::String(active) + " outputs, too few for " + motion::ui::output::summary(routing) + ": now " + motion::ui::output::summary(playable) + ".", MotionStatusBar::Kind::warning);
+    const auto play = [&](int outputs) {
+        const auto playable = motion::fitRouting(routing, outputs);
+        if (playable == processor.getRouting()) { return; }
+        processor.setRouting(playable);
+        statusBar.show(device->getName() + " plays " + juce::String(outputs) + " outputs, too few for " + motion::ui::output::summary(routing) + ": now " + motion::ui::output::summary(playable) + ".", MotionStatusBar::Kind::warning);
+    };
+    play(outputDevice().outputs.size());
+    // Asked once for as many outputs: a device that refuses them says it
+    // changed each time, which would ask again.
+    const auto needed = processor.getRouting().channels();
+    if (needed != outputsRefused && openOutputs(processor.getRouting()).failed()) {
+        outputsRefused = needed;
+        device = holder->deviceManager.getCurrentAudioDevice();
+        if (device != nullptr) { play(device->getActiveOutputChannels().findNextClearBit(0)); }
+    }
+    refreshOutputChoices();
+}
+
+// Turns on the interface's outputs up to the last the routing uses, unless
+// they already are; at least a pair.
+juce::Result MotionEditor::openOutputs(const motion::OutputRouting& routing) {
+    auto* holder = juce::StandalonePluginHolder::getInstance();
+    auto* device = holder != nullptr ? holder->deviceManager.getCurrentAudioDevice() : nullptr;
+    if (device == nullptr) { return routing.channels() > 2 ? juce::Result::fail("More than two outputs need the standalone app's audio device.") : juce::Result::ok(); }
+    const auto needed = std::max(routing.channels(), std::min(2, device->getOutputChannelNames().size()));
+    if (device->getActiveOutputChannels().findNextClearBit(0) >= needed) { return juce::Result::ok(); }
+    return motion::configureOutputOnlyChannels(*holder, needed);
 }
 
 void MotionEditor::refreshOutputChoices() {
-    outputButton.setRouting(processor.getRouting(), outputDevice().outputs > 0);
+    outputButton.setRouting(processor.getRouting(), !outputDevice().outputs.isEmpty(), soundtrackClip() != 0);
 }
 
 MotionOutputPanel::Device MotionEditor::outputDevice() const {
     auto* holder = juce::StandalonePluginHolder::getInstance();
     auto* device = holder != nullptr ? holder->deviceManager.getCurrentAudioDevice() : nullptr;
+    if (device == nullptr) { return {}; }
     // Only the outputs it can play on are offered.
-    return device != nullptr ? MotionOutputPanel::Device {device->getName(), std::min(device->getOutputChannelNames().size(), MotionProcessor::mostOutputs)} : MotionOutputPanel::Device {};
+    auto names = device->getOutputChannelNames();
+    names.removeRange(MotionProcessor::mostOutputs, names.size());
+    return {device->getName(), names, device->getCurrentSampleRate()};
 }
 
-void MotionEditor::showOutputPanel() {
+void MotionEditor::showOutputPanel(const juce::String& guide) {
     auto panel = std::make_unique<MotionOutputPanel>(processor.getRouting(), outputDevice(), soundtrackClip() != 0);
     auto* raw = panel.get();
+    if (guide.isNotEmpty()) { raw->setGuide(guide); }
     outputPanel = raw;
     raw->onChange = [this](motion::OutputRouting routing) { return applyRouting(routing); };
+    raw->onPreview = [this](motion::OutputRouting routing) { processor.setRouting(routing); };
     raw->onDone = [raw] { dismissPopover(raw); };
     raw->onAudioSettings = [this, raw] {
         dismissPopover(raw);
@@ -1302,36 +1449,34 @@ void MotionEditor::showOutputPanel() {
 }
 
 // The routing chosen last, when the same device is open: another (the
-// speakers while the interface is unplugged) plays the sound as usual, and
-// the choice waits for its device.
-bool MotionEditor::restoreRouting() {
-    const auto saved = static_cast<std::uint32_t>(processor.globalSettings.getInt("outputRouting", 0));
-    const auto device = outputDevice();
-    if (saved == 0 || device.outputs <= 0 || device.name != processor.globalSettings.getString("outputRoutingDevice")) { return false; }
-    auto routing = motion::OutputRouting::unpack(saved);
-    if (static_cast<int>(routing.beam) > static_cast<int>(motion::OutputMode::xyzInverted)) { routing.beam = motion::OutputMode::soundtrack; }
-    routing = motion::fitRouting(routing, device.outputs);
+// speakers while the interface is unplugged) plays the audio tracks as usual,
+// and the choice waits for its device.
+std::optional<motion::OutputRouting> MotionEditor::savedRouting() {
     auto* holder = juce::StandalonePluginHolder::getInstance();
-    if (routing.channels() > 2) {
-        const auto opened = holder != nullptr ? motion::configureOutputOnlyChannels(*holder, routing.channels()) : juce::Result::fail({});
-        if (opened.failed()) { routing = motion::fitRouting(routing, 2); }
-    }
-    processor.setRouting(routing);
-    outputButton.setRouting(routing);
-    return true;
+    auto* device = holder != nullptr ? holder->deviceManager.getCurrentAudioDevice() : nullptr;
+    auto& settings = processor.globalSettings;
+    if (device == nullptr || device->getName() != settings.getString("outputRoutingDevice")) { return std::nullopt; }
+    const auto saved = settings.getString("outputSignals");
+    if (saved.isNotEmpty()) { return motion::OutputRouting::unpack(static_cast<std::uint64_t>(saved.getLargeIntValue())); }
+    // Chosen before signals had outputs of their own, counting only the
+    // outputs ticked in Audio Settings.
+    const auto old = motion::OutputRouting::fromOldWord(static_cast<std::uint32_t>(settings.getInt("outputRouting", 0)));
+    if (!old.has_value()) { return std::nullopt; }
+    const auto converted = old->onActive(device->getActiveOutputChannels());
+    settings.set("outputSignals", juce::String(static_cast<juce::int64>(converted.pack())));
+    settings.remove("outputRouting");
+    settings.save();
+    return converted;
 }
 
 juce::Result MotionEditor::applyRouting(motion::OutputRouting routing) {
     const auto previous = processor.getRouting();
-    // More than a pair opens the outputs it needs; a pair is always open.
-    if (routing.channels() > 2) {
-        auto* holder = juce::StandalonePluginHolder::getInstance();
-        const auto opened = holder != nullptr ? motion::configureOutputOnlyChannels(*holder, routing.channels()) : juce::Result::fail("The beam on more than two outputs needs the standalone app's audio device.");
-        if (opened.failed()) { return opened; }
-    }
+    const auto opened = openOutputs(routing);
+    if (opened.failed()) { return opened; }
     processor.setRouting(routing);
-    outputButton.setRouting(routing);
-    processor.globalSettings.set("outputRouting", static_cast<int>(routing.pack()));
+    refreshOutputChoices();
+    processor.globalSettings.set("outputSignals", juce::String(static_cast<juce::int64>(routing.pack())));
+    processor.globalSettings.remove("outputRouting");
     processor.globalSettings.set("outputRoutingDevice", outputDevice().name);
     processor.globalSettings.save();
     // A scope driven by X and Y alone can't show brightness: offer to draw for

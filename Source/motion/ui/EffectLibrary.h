@@ -103,6 +103,13 @@ private:
             }
             g.setColour(tint.withAlpha(.55f + .45f * hover));
             g.strokePath(thumbnail, juce::PathStrokeType(1.0f), transform);
+            // Delay's copies, each fainter than the one before.
+            auto alpha = .55f + .45f * hover;
+            for (const auto& echo : echoes) {
+                alpha *= .62f;
+                g.setColour(tint.withAlpha(alpha));
+                g.strokePath(echo, juce::PathStrokeType(1.0f), transform);
+            }
         }
         void mouseDrag(const juce::MouseEvent& event) override {
             if (event.getDistanceFromDragStart() < 4) { return; }
@@ -129,7 +136,8 @@ private:
             sample.g = key.getFloatGreen();
             sample.b = key.getFloatBlue();
             const auto coloured = motion::applyEffects(effects, sample, .5);
-            tint = juce::Colour::fromFloatRGBA(std::clamp(coloured.r, 0.0f, 1.0f), std::clamp(coloured.g, 0.0f, 1.0f), std::clamp(coloured.b, 0.0f, 1.0f), 1.0f);
+            // A glitch parts the colours by place, so one point's says nothing.
+            tint = definition.kind == motion::EffectKind::glitch ? key : juce::Colour::fromFloatRGBA(std::clamp(coloured.r, 0.0f, 1.0f), std::clamp(coloured.g, 0.0f, 1.0f), std::clamp(coloured.b, 0.0f, 1.0f), 1.0f);
             // What each tile runs through its effect: a grid by default; rows
             // of waves for ripples, which only move points in depth (shown
             // as a slant, like a plotted surface); rings for effects that
@@ -137,14 +145,21 @@ private:
             // over a faint grid as it was.
             using Kind = motion::EffectKind;
             const auto kind = definition.kind;
-            const auto moves = kind == Kind::skew;
+            const auto moves = kind == Kind::skew || kind == Kind::jelly;
             const auto rows = kind == Kind::ripple;
             const auto rings = kind == Kind::polygon || kind == Kind::spiralCrush || kind == Kind::bitCrush;
             // Copies show best of a small shape whose turns and mirrorings
             // read: an F, each copy drawn.
             const auto copies = motion::makesCopies(kind) ? effects.front().mostCopies() : 1;
             std::vector<std::vector<osci::Point>> lines;
-            if (copies > 1) {
+            if (kind == Kind::delay) {
+                // A ball, and behind it where it was: a trail.
+                auto& ball = lines.emplace_back();
+                for (int step = 0; step <= 48; ++step) {
+                    const auto angle = juce::MathConstants<float>::twoPi * static_cast<float>(step) / 48;
+                    ball.emplace_back(.3f * std::sin(angle), .3f * std::cos(angle), 0);
+                }
+            } else if (copies > 1) {
                 const std::array<std::array<float, 4>, 3> strokes {{{-.15f, -.5f, -.15f, .5f}, {-.15f, .5f, .3f, .5f}, {-.15f, .05f, .18f, .05f}}};
                 for (const auto& stroke : strokes) {
                     auto& points = lines.emplace_back();
@@ -162,7 +177,7 @@ private:
                     }
                 }
             } else {
-                const int count = rows ? 6 : 5, steps = rows ? 48 : 24;
+                const int count = rows ? 6 : 5, steps = rows ? 48 : kind == Kind::glitch ? 120 : 24;
                 for (int line = 0; line < count; ++line) {
                     const auto across = -.6f + 1.2f * static_cast<float>(line) / (count - 1);
                     for (const bool vertical : {false, true}) {
@@ -175,15 +190,31 @@ private:
                     }
                 }
             }
+            // Jelly answers how something moves: here, a grid just landed on
+            // its way across.
+            std::shared_ptr<const motion::jelly::Body> landed;
+            if (kind == Kind::jelly) {
+                motion::jelly::Extent room;
+                room.include({-.6, -.6, 0});
+                room.include({.6, .6, 0});
+                const auto falling = [](double time) { return motion::jelly::Place {{}, {std::min(0.0, 4 * (time - .46)), std::max(0.0, 4 * (.46 - time)), 0}, {}}; };
+                landed = std::make_shared<const motion::jelly::Body>(falling, falling, room, 0, 1);
+            }
             for (int copy = 0; copy < copies; ++copy) {
-                effects.front().copy = copy;
+                // Its own: one keeps what it worked out for a moment.
+                auto each = motion::prepareEffects({instance});
+                each.front().copy = copy;
+                each.front().body = landed;
+                auto& path = kind == Kind::delay && copy > 0 ? echoes.emplace_back() : thumbnail;
                 for (const auto& line : lines) {
                     for (std::size_t index = 0; index < line.size(); ++index) {
-                        auto point = motion::applyEffects(effects, line[index], .5);
+                        auto point = motion::applyEffects(each, line[index], .5);
                         if (rows) { point.y += point.z * .8f; }
+                        // Delay's copies are the ball moments before, further left.
+                        if (kind == Kind::delay) { point.x += .4f - .26f * static_cast<float>(copy); }
                         point.x = std::clamp(point.x, -.95f, .95f);
                         point.y = std::clamp(point.y, -.95f, .95f);
-                        if (index == 0) { thumbnail.startNewSubPath(point.x, point.y); } else { thumbnail.lineTo(point.x, point.y); }
+                        if (index == 0) { path.startNewSubPath(point.x, point.y); } else { path.lineTo(point.x, point.y); }
                         if (!moves) { continue; }
                         if (index == 0) { before.startNewSubPath(line[index].x, line[index].y); } else { before.lineTo(line[index].x, line[index].y); }
                     }
@@ -193,6 +224,7 @@ private:
         MotionEffectLibrary& owner;
         const motion::EffectDefinition& definition;
         juce::Path thumbnail, before;
+        std::vector<juce::Path> echoes;
         juce::Colour tint;
     };
     osci::ScrollFadeViewport viewport;

@@ -1,4 +1,6 @@
 #include "MotionEditor.h"
+#include "import/TimedTextFiles.h"
+#include "ui/TextSourceEditor.h"
 #include "ui/CanvasSizeEditor.h"
 #include "ui/MarkerPanel.h"
 #include "ui/GeneratorIcons.h"
@@ -18,6 +20,8 @@ void styleTabs(osci::TabBar& tabs) {
     tabs.setColour(osci::TabBar::textColourId, osci::Colours::textMuted());
     tabs.setColour(osci::TabBar::selectedTextColourId, osci::Colours::text());
     tabs.setColour(osci::TabBar::indicatorColourId, motion::style::accent());
+    // The bar meets its panel's content, without rounded corners between.
+    tabs.setRoundedFoot(false);
 }
 }
 
@@ -42,6 +46,8 @@ void MotionEditor::setUpScene() {
     composition.onToolChanged = [showTool](MotionTransformTool tool) { showTool(tool, false); };
     sceneTools.parts.onClick = [this] { composition.setPartMode(true); };
     addChildComponent(partPickTools);
+    sceneTools.keepOpenOver(partPickTools);
+    sceneTools.onPlaced = [this] { placePartPick(); };
     partPickTools.box.onClick = [this] { composition.setPartPick(MotionCompositionView::PartPick::box); };
     partPickTools.lasso.onClick = [this] { composition.setPartPick(MotionCompositionView::PartPick::lasso); };
     partPickTools.connected.onClick = [this] { composition.setPartPick(MotionCompositionView::PartPick::pieces); };
@@ -142,7 +148,7 @@ void MotionEditor::setUpScene() {
         if (asset == nullptr) { return; }
         if (motion::ui::isDrawing(*asset)) {
             showDrawingEditor(asset->id);
-        } else if (asset->extension.equalsIgnoreCase(".txt") || asset->extension.equalsIgnoreCase(".lua")) {
+        } else if (asset->extension.equalsIgnoreCase(".txt") || asset->extension.equalsIgnoreCase(".lua") || asset->extension == motion::timedtext::extension) {
             assetLibrary.onBake(asset->id);
         }
     };
@@ -152,7 +158,7 @@ void MotionEditor::setUpScene() {
 }
 
 void MotionEditor::setUpScope() {
-    outputHeader.setName("Scope");
+    outputHeader.setName("Preview");
     using Control = VisualiserComponent::Control;
     scopeTools.textureOutput.onClick = [this] { visualiser.clickControl(Control::textureOutput, &scopeTools.textureOutput); };
     scopeTools.settings.onClick = [this] { visualiser.clickControl(Control::settings, &scopeTools.settings); };
@@ -170,16 +176,19 @@ void MotionEditor::showCanvasSettings(juce::Component& anchor) {
     const auto apply = popoverEdit(panel.get(), {}, Requires::sameProject);
     panel->onApply = [apply](VisualiserRenderSize size) {
         apply([size](motion::Document& document) {
-            // The frame is the project's: an edit, saved and undone with it.
-            const auto& current = document.mainProject().exportSettings;
-            if (size.width != current.width || size.height != current.height) {
-                document.edit("Change the canvas", [size](motion::Project& project) {
-                    project.exportSettings.width = size.width;
-                    project.exportSettings.height = size.height;
-                });
-            }
+            setProjectCanvas(document, size);
             return juce::Result::ok();
         });
+    };
+    showPopover(std::move(panel), getLocalArea(&anchor, anchor.getLocalBounds()));
+}
+
+void MotionEditor::pickCanvas(juce::Component& anchor, VisualiserRenderSize shown, std::function<void(VisualiserRenderSize)> picked) {
+    auto panel = std::make_unique<MotionCanvasSettings>(shown);
+    auto* content = panel.get();
+    panel->onApply = [content, picked](VisualiserRenderSize size) {
+        picked(size);
+        dismissPopover(content);
     };
     showPopover(std::move(panel), getLocalArea(&anchor, anchor.getLocalBounds()));
 }
@@ -198,13 +207,23 @@ void MotionEditor::setUpLibrary() {
         modulatorLibrary.setVisible(index == 2);
         if (index == 2) { modulatorLibrary.refresh(); }
         resized();
+        // The page comes in from the side its tab is on.
+        const auto from = juce::Point<float>(index > shownLibraryTab ? 4.0f : -4.0f, 0.0f);
+        shownLibraryTab = index;
+        for (auto* page : std::initializer_list<juce::Component*> {&assetLibrary, &importButton, &effectLibrary, &modulatorLibrary}) {
+            if (page->isVisible()) { motion::style::enter(*page, from); }
+        }
     };
     // Double-clicking an effect adds it to what Properties shows.
     effectLibrary.onInsert = [this](const std::string& type) { effectStack.addEffect(type); };
+    propertyInspector.acceptsEffects = [this] { return effectStack.acceptsEffects(); };
+    propertyInspector.onEffectDropped = [this](const std::string& type) { effectStack.addEffect(type); };
+    propertyInspector.onEffectHover = [this](bool hover) { effectStack.setDropHover(hover); };
     effectLibrary.onSearchEverywhere = [this](const juce::String& query) { openSearch(query); };
     assetLibrary.onSearchEverywhere = [this](const juce::String& query) { openSearch(query); };
     importButton.onClick = [this] { showAddSourceMenu(); };
     assetLibrary.onReplace = [this](motion::Id id) { replaceSourceFile(id); };
+    assetLibrary.onPrepare = [this](motion::Id id) { prepareVideos(id); };
     assetLibrary.onEditDrawing = [this](motion::Id id) { showDrawingEditor(id); };
     assetLibrary.onRemoveComposition = [this](motion::Id id) {
         const auto& definitions = processor.document.mainProject().definitions;
@@ -223,6 +242,18 @@ void MotionEditor::setUpLibrary() {
                 if (result.failed()) { owner->statusBar.show(result.getErrorMessage()); }
             }, {}, true);
     };
+    assetLibrary.onRemoveSource = [this](motion::Id id) {
+        const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
+        if (asset == nullptr) { return; }
+        const auto name = asset->name;
+        int clips = 0;
+        const auto result = processor.document.removeSource(id, clips);
+        if (result.failed()) {
+            statusBar.show(result.getErrorMessage(), MotionStatusBar::Kind::warning);
+            return;
+        }
+        statusBar.show("Removed " + name + (clips == 0 ? juce::String() : clips == 1 ? juce::String(" and its clip") : " and its " + juce::String(clips) + " clips") + ".", MotionStatusBar::Kind::notice);
+    };
     assetLibrary.onOpenComposition = [this](motion::Id id) { enterComposition(id, true); };
     assetLibrary.onMessage = [this](const juce::String& message, bool problem) { statusBar.show(message, problem ? MotionStatusBar::Kind::warning : MotionStatusBar::Kind::notice); };
     assetLibrary.onSelectUses = [this](motion::Id id) {
@@ -230,9 +261,14 @@ void MotionEditor::setUpLibrary() {
         for (const auto& track : processor.document.project().tracks) {
             for (const auto& clip : track.clips) { if (clip.asset == id) { clips.push_back(clip.id); } }
         }
+        // None here: the selection stays, and the status bar says why.
+        if (clips.empty()) {
+            const auto elsewhere = processor.document.assetUses(id) != 0;
+            statusBar.show(elsewhere ? "This source is only used inside other compositions." : "Not on the timeline yet: press its + or drag it there.", MotionStatusBar::Kind::notice);
+            return;
+        }
         timelineTabs.setSelectedIndex(0);
         timeline.selectClips(clips);
-        if (clips.empty()) { statusBar.show("This source is only used inside other compositions.", MotionStatusBar::Kind::notice); }
     };
     assetLibrary.onInsert = [this](motion::Id id) { timeline.insertAsset(id, -1, -1); };
     assetLibrary.liveStatus = [this](motion::Id id) {
@@ -245,12 +281,20 @@ void MotionEditor::setUpLibrary() {
         }
         const auto& assets = processor.document.project().assets;
         const auto found = motion::findAsset(assets, id);
-        if (found == nullptr || (!found->extension.equalsIgnoreCase(".lua") && !found->extension.equalsIgnoreCase(".txt")
-                && !found->extension.equalsIgnoreCase(".lsystem") && !osci::files::isImage(found->extension))) { return; }
+        if (found == nullptr) { return; }
+        // An image or video's settings, or a fractal's depth, are in
+        // Properties, with its clips.
+        if (MotionSourceSettingsPanel::holds(*found) || found->extension.equalsIgnoreCase(".lsystem")) {
+            if (assetLibrary.onSelectUses) { assetLibrary.onSelectUses(id); }
+            return;
+        }
+        if (!found->extension.equalsIgnoreCase(".lua") && !found->extension.equalsIgnoreCase(".txt") && found->extension != motion::timedtext::extension) { return; }
+        // One queued behind the editor would open as it is now, and undo what
+        // the editor is about to change.
+        if (sceneEditorOpen()) { return; }
         preparationRequests.push_back({{}, processor.position.load(), processor.document.generation(), found});
         showNextPreparationSettings();
     };
-    assetLibrary.onCancelImport = [this] { cancelImports(); };
 }
 
 // The Add source menu, under its button.
@@ -301,6 +345,15 @@ juce::PopupMenu MotionEditor::addSourceMenu() {
         }
     }
     menu.addSubMenu("Generate", generate, true, icons::stroked(icons::glyph::shapes(), icons::ink()));
+    for (std::size_t index = 0; index < motion::generatorDefinitions.size(); ++index) {
+        if (motion::generatorDefinitions[index].category == motion::GeneratorCategory::particles) { menu.addItem(generatorItem(index)); }
+    }
+    // Shapes made from the song.
+    juce::PopupMenu music;
+    for (std::size_t index = 0; index < motion::generatorDefinitions.size(); ++index) {
+        if (motion::generatorDefinitions[index].category == motion::GeneratorCategory::music) { music.addItem(generatorItem(index)); }
+    }
+    menu.addSubMenu("Music", music, true, icons::filled(icons::fitted(motion::icons::path(motion::icons::Icon::note)), icons::ink()));
     // Lights: what the Scope draws, lit by them.
     juce::PopupMenu lights;
     for (std::size_t index = 0; index < motion::generatorDefinitions.size(); ++index) {
@@ -330,22 +383,36 @@ juce::PopupMenu MotionEditor::addSourceMenu() {
     }
     menu.addSubMenu("Mirror", mirrors, true, icons::unit(motion::ui::pictures::mirrorBall().lines, icons::ink()));
     menu.addSeparator();
-    // Live: what other apps send, drawn as it arrives, never prepared ahead.
-    juce::PopupMenu live;
-    live.addItem(item(AddMenuId::blenderSource, "Blender...", icons::glyph::live(), [](MotionEditor& editor) { editor.showBlenderSettings(); }));
+    // What arrives live, never prepared ahead: a camera, the pictures other
+    // apps are sharing now, and Blender.
+    if (motion::camera::System::current().available()) {
+        juce::PopupMenu webcams;
+        const auto& cameras = processor.textureInputs().cameras();
+        for (std::size_t index = 0; index < cameras.size(); ++index) {
+            webcams.addItem(item(AddMenuId::firstWebcam + static_cast<int>(index), cameras[index].name, icons::glyph::webcam(), [camera = cameras[index]](MotionEditor& editor) { editor.addTextureSource({camera.name, {}, camera.id}); }));
+        }
+        if (cameras.empty()) {
+            juce::PopupMenu::Item none("No camera is connected");
+            none.isEnabled = false;
+            webcams.addItem(std::move(none));
+        }
+        menu.addSubMenu("Webcam", webcams, true, icons::stroked(icons::glyph::webcam(), icons::ink()));
+    }
     if (motion::LiveTextureController::available()) {
+        juce::PopupMenu pictures;
         const auto senders = motion::LiveTextureController::senders();
-        live.addSectionHeader(motion::texture::technology());
         for (std::size_t index = 0; index < senders.size(); ++index) {
-            live.addItem(item(AddMenuId::firstTexture + static_cast<int>(index), senders[index].describe(), icons::glyph::screen(), [sender = senders[index]](MotionEditor& editor) { editor.addTextureSource(sender); }));
+            pictures.addItem(item(AddMenuId::firstTexture + static_cast<int>(index), senders[index].describe(), icons::glyph::screen(), [sender = senders[index]](MotionEditor& editor) { editor.addTextureSource(sender); }));
         }
         if (senders.empty()) {
             juce::PopupMenu::Item none("No app is sharing a picture");
             none.isEnabled = false;
-            live.addItem(std::move(none));
+            pictures.addItem(std::move(none));
         }
+        menu.addSubMenu(motion::texture::technology(), pictures, true, icons::stroked(icons::glyph::screen(), icons::ink()));
     }
-    menu.addSubMenu("Live", live, true, icons::stroked(icons::glyph::live(), icons::ink()));
+    menu.addItem(item(AddMenuId::blenderSource, "Blender", icons::glyph::live(), [](MotionEditor& editor) { editor.addBlenderSource(); }));
+    menu.addSeparator();
     // The examples that ship with osci-motion, by kind, each pictured as
     // it draws (a blank space until its picture is made).
     juce::PopupMenu examples;
@@ -354,7 +421,7 @@ juce::PopupMenu MotionEditor::addSourceMenu() {
     for (std::size_t kindIndex = 0; kindIndex < motion::ui::exampleKinds.size(); ++kindIndex) {
         const auto& exampleKind = motion::ui::exampleKinds[kindIndex];
         juce::PopupMenu kind;
-        for (const auto& resource : motion::ui::examples::resources(exampleKind.extension)) {
+        for (const auto& resource : motion::ui::examples::resources(exampleKind)) {
             juce::PopupMenu::Item entry(motion::ui::examples::displayName(resource));
             entry.itemID = exampleId++;
             const auto picture = examplePictures.picture(resource);
@@ -375,9 +442,25 @@ void MotionEditor::showAddSourceMenu() {
 }
 
 void MotionEditor::setUpProperties() {
-    effectStack.onPropertySelected = [this](motion::Id id, std::string property) { selectCurveTarget(id, property, false, true); };
+    // Properties' rows and effects' parameters edit alike: what they edit
+    // shows in the Graph, at a selected motion-path key when there is one.
+    for (auto* editing : {&propertyInspector.editing, &effectStack.editing}) {
+        editing->onPropertySelected = [this](motion::Id id, const std::string& property) {
+            const auto found = motion::findPropertyTarget(processor.document.project(), id);
+            selectCurveTarget(id, property, found.has_value() && found->kind == motion::TargetKind::camera, true);
+        };
+        editing->onKeyTimeEdited = [this] { composition.retainSelectedKeyAfterEdit(); };
+    }
+    propertyInspector.editing.selectedKeyTime = [this](motion::Id id) { return composition.selectedKeyContentTime(id); };
+    // A clip's effects run on its clock: a key selected on its path is where they key too.
+    effectStack.editing.selectedKeyTime = [this](motion::Id) {
+        const auto owner = effectStack.effectOwner();
+        const auto onClip = owner.has_value() && motion::findClip(processor.document.project(), *owner) != nullptr;
+        return onClip ? composition.selectedKeyContentTime(*owner) : std::nullopt;
+    };
     effectStack.onModulate = [this](motion::Id id, const std::string& property) { modulate(id, property, false); };
     effectStack.onShowOwner = [this](motion::Id id) { select(id); };
+    propertyInspector.onMusicWanted = [this](motion::Id particles) { chooseMusicFor(particles); };
     propertyInspector.onRouteModulator = [this](motion::Id modulator, motion::Id target, std::vector<std::string> properties) {
         const auto result = processor.document.routeModulator(modulator, target, properties);
         if (result.failed()) { statusBar.show(result.getErrorMessage()); return; }
@@ -398,9 +481,30 @@ void MotionEditor::setUpProperties() {
     // A clip's timing leads its Properties, as layer timing does in other editors.
     inspectorLead.add(compositionSettings, [this] { return compositionSettings.preferredHeight(); });
     inspectorLead.add(clipTimingPanel, [this] { return clipTimingPanel.preferredHeight(); });
+    // A live source's state and capture, then an image, video or shared
+    // picture's trace, under its timing.
+    inspectorLead.add(liveSource, [this] { return liveSource.preferredHeight(); });
+    inspectorLead.add(sourceSettings, [this] { return sourceSettings.preferredHeight(); });
+    inspectorLead.add(sceneFile, [this] { return sceneFile.preferredHeight(); });
+    sceneFile.onUpdate = [this](motion::Id group) { updateScene(group); };
+    sceneFile.hasChanged = [this](motion::Id group) { return sceneFileChanged(group); };
+    importStrip.onCancel = [this] {
+        cancelImports();
+        showImportProgress();
+    };
+    addChildComponent(importStrip);
     inspectorLead.add(modelSize, [this] { return modelSize.preferredHeight(); });
     modelSize.onChange = [this](motion::Id id, bool original) { setModelOriginalSize(id, original); };
-    compositionSettings.onError = [this](const juce::String& message) { statusBar.show(message); };
+    compositionSettings.onError = [this, shown = std::make_shared<juce::String>()](const juce::String& message, const juce::String& action, std::function<void()> act) {
+        // Taken back: cleared only if nothing has replaced it.
+        if (message.isEmpty()) {
+            if (shown->isNotEmpty() && statusBar.text() == *shown) { statusBar.clear(); }
+            shown->clear();
+            return;
+        }
+        *shown = message;
+        statusBar.show(message, MotionStatusBar::Kind::error, action, std::move(act));
+    };
     // Panels in the lead resize it, and Properties lays out again.
     const auto relayoutLead = [this] { inspectorLead.resized(); propertyInspector.relayout(); };
     compositionSettings.onHeightChanged = relayoutLead;
@@ -408,7 +512,42 @@ void MotionEditor::setUpProperties() {
     propertyInspector.setLead(&inspectorLead, [this] { return inspectorLead.preferredHeight(); });
     clipTimingPanel.onHeightChanged = relayoutLead;
     textAnimation.onHeightChanged = relayoutLead;
+    sourceSettings.onHeightChanged = relayoutLead;
+    liveSource.onHeightChanged = relayoutLead;
+    const auto isTexture = [this](motion::Id id) {
+        const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
+        return asset != nullptr && motion::texture::isSource(asset->extension);
+    };
+    liveSource.statusOf = [this, isTexture](motion::Id id) { return isTexture(id) ? processor.textureInputs().statusText(id) : processor.blenderInputs().connectionText(id); };
+    liveSource.captureErrorOf = [this, isTexture](motion::Id id) { return isTexture(id) ? juce::String() : processor.blenderInputs().captureError(id); };
+    liveSource.listening = [this](motion::Id id) { return processor.blenderInputs().listening(id); };
+    liveSource.capturing = [this](motion::Id id) { return liveCapturing(id); };
+    liveSource.onListen = [this](motion::Id id, bool on) {
+        const auto result = processor.blenderInputs().listen(id, on);
+        if (result.failed()) { statusBar.show(result.getErrorMessage()); }
+    };
+    liveSource.onRecord = [this](motion::Id id) {
+        const auto result = recordLiveCapture(id);
+        if (result.failed()) { statusBar.show(result.getErrorMessage()); }
+    };
+    liveSource.onDiscard = [this](motion::Id id) { cancelLiveCapture(id); };
+    liveSource.pictureOf = [this](motion::Id id) { return livePicture(id); };
+    liveSource.choicesOf = [this](motion::Id id) { return livePictureChoices(id); };
+    liveSource.onTurn = [this](motion::Id id, bool on) { processor.textureInputs().turn(id, on); };
+    liveSource.onAllow = [] { motion::camera::System::current().showPermissionSettings(); };
+    // A new port listens again if the old one did.
+    liveSource.onBlenderSettings = [this](motion::Id id, motion::BlenderSourceSettings settings) {
+        const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
+        if (asset == nullptr) { return; }
+        const auto relisten = processor.blenderInputs().listening(id) && asset->blenderSettings.port != settings.port;
+        const auto changed = processor.document.setBlenderSource(id, asset->name, settings);
+        if (changed.failed()) { statusBar.show(changed.getErrorMessage()); return; }
+        const auto listening = relisten ? processor.blenderInputs().listen(id, true) : juce::Result::ok();
+        if (listening.failed()) { statusBar.show(listening.getErrorMessage()); }
+    };
+    sourceSettings.onApply = [this](motion::Id id, motion::RasterSettings settings) { applySourceSettings(id, settings); };
     modelSize.onHeightChanged = relayoutLead;
+    sceneFile.onHeightChanged = relayoutLead;
     // A change to the characters prepares the text source again in place.
     textAnimation.onApply = [this](motion::Id id, motion::TextSettings settings) {
         const auto& assets = processor.document.project().assets;
@@ -443,7 +582,6 @@ void MotionEditor::setUpProperties() {
     };
     // The owner's effects follow its properties.
     propertyInspector.setTrail(&effectStack, [this] { return effectStack.preferredHeight(); }, "Effects");
-    propertyInspector.onPropertySelected = [this](motion::Id id, const std::string& property) { selectCurveTarget(id, property, selectionIsCamera(), true); };
     propertyInspector.onModulate = [this](motion::Id id, const std::string& property) { modulate(id, property, selectionIsCamera()); };
     propertyInspector.onRename = [this](motion::Id id, const juce::String& text) {
         processor.document.tryEdit("Rename camera", [id, name = text.toStdString()](motion::Project& project) {
@@ -453,8 +591,6 @@ void MotionEditor::setUpProperties() {
             return false;
         });
     };
-    propertyInspector.selectedKeyTime = [this](motion::Id id) { return composition.selectedKeyContentTime(id); };
-    propertyInspector.onKeyTimeEdited = [this] { composition.retainSelectedKeyAfterEdit(); };
     propertyInspector.onShowPopover = [this](std::unique_ptr<juce::Component> content, juce::Component& anchor) { showPopover(std::move(content), getLocalArea(&anchor, anchor.getLocalBounds()), Placement::left); };
 }
 
@@ -479,20 +615,45 @@ void MotionEditor::setUpTimeline() {
         curveEditor.setVisible(index == 1);
         if (index == 1) { refreshCurveList(); }
         resized();
+        // Both are time axes, so the new one only fades: a slide would read
+        // as a move in time.
+        motion::style::enter(index == 0 ? static_cast<juce::Component&>(timeline) : curveEditor, {});
     };
-    timelineDivider.onStart = [this] { dividerStart = timelineFraction; };
+    timelineDivider.onStart = [this] {
+        fractionGlide.reset();
+        // From the height it has, which a small window keeps within limits of
+        // its own, so that it follows from the first pixel.
+        dividerStart = static_cast<double>(timelineBounds.getHeight()) / workspaceHeight;
+    };
     timelineDivider.onDrag = [this](int delta) {
         timelineFraction = std::clamp(dividerStart - static_cast<double>(delta) / workspaceHeight, 0.25, 0.65);
         resized();
     };
-    timelineDivider.onReset = [this] { timelineFraction = 0.34; resized(); };
-    previewDivider.onStart = [this] { dividerStart = previewFraction; };
+    timelineDivider.onReset = [this] { glideFraction(timelineFraction, 0.34); };
+    previewDivider.onStart = [this] {
+        fractionGlide.reset();
+        dividerStart = previewFraction;
+    };
     previewDivider.onDrag = [this](int delta) {
         previewFraction = std::clamp(dividerStart + static_cast<double>(delta) / previewWidth, 0.25, 0.75);
         resized();
     };
-    previewDivider.onReset = [this] { previewFraction = 0.5; resized(); };
+    previewDivider.onReset = [this] { glideFraction(previewFraction, 0.5); };
     timeline.onOpenSource = [this](motion::Id id) { composition.onOpenSource(id); };
+    timeline.onOpenLine = [this](motion::Id clip, std::size_t line) {
+        const auto& project = processor.document.project();
+        const auto* found = motion::findClip(project, clip);
+        const auto asset = found != nullptr ? motion::findAsset(project.assets, found->asset) : nullptr;
+        if (asset == nullptr || asset->lyrics == nullptr || line >= asset->lyrics->lines.size()) { return; }
+        // Being edited already: only the caret goes there.
+        const auto editing = [this, &asset] { return !newTextOpen && sceneEditorAs<MotionTextSourceEditor>() != nullptr && textRequest.replacement != nullptr && textRequest.replacement->id == asset->id; };
+        const auto start = asset->lyrics->lines[line].start;
+        if (!editing()) { composition.onOpenSource(clip); }
+        auto* editor = sceneEditorAs<MotionTextSourceEditor>();
+        if (editor == nullptr || !editing()) { return; }
+        const auto row = motion::timedtext::rowStarting(editor->currentText(), start);
+        if (row.has_value()) { editor->showRow(*row); }
+    };
     timeline.onEditTempo = [this](double beat, double bpm, std::optional<double> replacing) {
         const auto& changes = processor.document.project().tempoChanges;
         const auto existing = changes != nullptr && replacing.has_value() ? std::find_if(changes->begin(), changes->end(), [&](const auto& change) { return change.beat == *replacing; }) : std::vector<motion::TempoChange>::const_iterator();
@@ -505,6 +666,7 @@ void MotionEditor::setUpTimeline() {
         };
         showPopover(std::move(panel), getLocalArea(&timeline, timeline.rulerAnchor(processor.document.project().tempo().seconds(beat))));
     };
+    timeline.onSetLoopEdge = [this](bool start, double time) { setLoopEdgeAt(start, time, true); };
     timeline.onEditMarker = [this](motion::Id id, double time) {
         const auto& project = processor.document.project();
         juce::String name = "Marker";
@@ -528,7 +690,11 @@ void MotionEditor::setUpTimeline() {
     };
     timeline.onEnterComposition = [this](motion::Id id) { enterComposition(id); };
     timeline.onSelection = [this](motion::Id id) { select(id); };
+    timeline.onBlendSelected = [this] { refreshInspector(); };
+    blendPanel.onError = [this](const juce::String& message) { statusBar.show(message, MotionStatusBar::Kind::warning); };
     timeline.onAddCamera = [this](double time) { addCamera(time); };
+    timeline.onUpdateScene = [this](motion::Id id) { updateScene(id); };
+    timeline.onReplaceSceneFile = [this](motion::Id id) { replaceSceneFile(id); };
     timeline.onMakeUnique = [this](motion::Id id) {
         libraryTabs.setSelectedIndex(0);
         const auto& project = processor.document.project();
@@ -582,6 +748,17 @@ void MotionEditor::setUpGraph() {
     keyPanel.onTime = [this](double time) { curveEditor.setActiveKeyTime(time); };
     keyPanel.onValue = [this](double value) { curveEditor.setActiveKeyValue(value); };
     keyPanel.onInterpolation = [this](motion::Interpolation interpolation) { curveEditor.setSelectedInterpolation(interpolation); };
+    // The selection goes with a key as it's moved, and back with it.
+    keyPanel.onBegin = [this] {
+        curveEditor.rememberSelection();
+        processor.document.beginHeld({});
+    };
+    keyPanel.onEnd = [this] { processor.document.endHeld(); };
+    keyPanel.onCancel = [this] {
+        processor.document.cancelHeld();
+        curveEditor.recallSelection();
+    };
+    keyPanel.onShape = [this](motion::Interpolation shape, const char* setting, const std::function<void(motion::Keyframe&)>& change) { curveEditor.shapeSelected(shape, setting, change); };
     keyPanel.onEase = [this] { curveEditor.easeSelected(true, true); };
     curveEditor.onSelectionChanged = [this] { refreshKeyPanel(); };
     graphSideViewport.setViewedComponent(&graphSide, false);
@@ -627,4 +804,24 @@ void MotionEditor::setModelOriginalSize(motion::Id asset, bool original) {
     request.generation = processor.document.generation();
     request.originalSize = original;
     beginSourceImport(std::move(request));
+}
+
+void MotionEditor::glideFraction(double& fraction, double target) {
+    if (osci::reduceMotion()) {
+        fractionGlide.reset();
+        fraction = target;
+        resized();
+        return;
+    }
+    glidingFraction = &fraction;
+    glideFrom = fraction;
+    glideTo = target;
+    glideStart = motion::style::animationClock();
+    fractionGlide.emplace(this, [this] {
+        static const auto curve = juce::Easings::createCubicBezier(.22f, .8f, .25f, 1.0f);
+        const auto t = std::clamp((motion::style::animationClock() - glideStart) / 200.0, 0.0, 1.0);
+        *glidingFraction = glideFrom + (glideTo - glideFrom) * curve(static_cast<float>(t));
+        resized();
+        if (t >= 1.0) { fractionGlide.reset(); }
+    });
 }

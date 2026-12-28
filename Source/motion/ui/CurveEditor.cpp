@@ -12,8 +12,7 @@ MotionCurveEditor::MotionCurveEditor(MotionProcessor& processor) : processor(pro
     frameButton.setTooltip("Frame every curve (F). Shift+F frames only the edited curve.");
     frameButton.onClick = [this] {
         userView = false;
-        fit();
-        repaint();
+        frame();
     };
     addChildComponent(frameButton);
 }
@@ -150,18 +149,21 @@ juce::Path MotionCurveEditor::cachedPath(const std::string& name, double from, d
 }
 
 void MotionCurveEditor::paintGrid(juce::Graphics& g, double step, std::optional<double> minorStep) {
-    const auto area = plot();
+    const auto area = plot(), ground = field();
     const auto grid = processor.document.project().timeGrid();
     // Whole-pixel hairlines stay crisp; minor lines sit at half strength.
     const auto vertical = [&](double time, juce::Colour colour) {
         g.setColour(colour);
-        g.fillRect(std::round(timeX(time)), area.getY(), 1.0f, area.getHeight());
+        g.fillRect(std::round(timeX(time)), ground.getY(), 1.0f, ground.getHeight());
     };
     if (minorStep.has_value()) { grid.forEachTick(viewStart, viewEnd, *minorStep, [&](double time) { vertical(time, motion::style::gridMinor()); }); }
     grid.forEachTick(viewStart, viewEnd, step, [&](double time) { vertical(time, motion::style::gridMajor()); });
     const auto valueTick = valueStep(high - low, std::max(3, juce::roundToInt(area.getHeight() / 30)));
     const auto decimals = std::clamp(static_cast<int>(-std::floor(std::log10(valueTick))), 0, 6);
     g.setFont(motion::style::caption());
+    // In the property's unit (0 dB, 90°, 50%), where the gutter has room.
+    const auto spec = motion::specFor(processor.document.project(), targetId, propertyName);
+    const auto unit = spec.has_value() ? juce::String(juce::CharPointer_UTF8(spec->unit.data()), spec->unit.size()) : juce::String();
     // An integer index (capped) so extreme values can never stall the loop.
     const auto first = std::ceil(low / (valueTick / 2));
     for (int index = 0; index < 400 && (first + index) * valueTick / 2 <= high + valueTick * 1e-6; ++index) {
@@ -170,10 +172,13 @@ void MotionCurveEditor::paintGrid(juce::Graphics& g, double step, std::optional<
         const auto major = static_cast<long long>(first + index) % 2 == 0;
         const auto zero = std::abs(value) < valueTick * 1e-6;
         g.setColour(zero ? motion::style::gridZero() : major ? motion::style::gridMajor() : motion::style::gridMinor());
-        g.fillRect(area.getX(), y, area.getWidth(), 1.0f);
+        g.fillRect(ground.getX(), y, ground.getWidth(), 1.0f);
         if (!major || y < area.getY() - 1 || y > area.getBottom() + 1) { continue; }
         g.setColour(osci::Colours::text().withAlpha(zero ? .75f : .5f));
-        g.drawText(juce::String(zero ? 0.0 : value, decimals), 0, juce::roundToInt(y) - 8, gutter - 9, 16, juce::Justification::centredRight);
+        const auto number = juce::String(zero ? 0.0 : value, decimals);
+        const auto withUnit = number + unit;
+        const auto fits = juce::TextLayout::getStringWidth(g.getCurrentFont(), withUnit) <= gutter - 11;
+        g.drawText(fits ? withUnit : number, 0, juce::roundToInt(y) - 8, gutter - 9, 16, juce::Justification::centredRight);
     }
 }
 
@@ -192,23 +197,24 @@ void MotionCurveEditor::paintRuler(juce::Graphics& g, double step, std::optional
     motion::ui::paintRulerLabels(g, grid, viewStart, viewEnd, step, {gutter, 0, getWidth() - gutter, bandHeight - 4}, [this](double time) { return std::round(timeX(time)); });
 }
 
-// A readout beside a key, above it or below when there is no room: the
-// muted label (a time, "Influence") before "|", then the value.
-juce::Rectangle<float> MotionCurveEditor::readoutBounds(juce::Point<float> anchor, const juce::String& text) const {
+// A readout beside a key, above it, or below when there is no room or it
+// would cover `clearOf` (a dot to take hold of): the muted label (a time,
+// "Influence") before "|", then the value.
+juce::Rectangle<float> MotionCurveEditor::readoutBounds(juce::Point<float> anchor, const juce::String& text, std::optional<juce::Point<float>> clearOf) const {
     const auto label = text.upToFirstOccurrenceOf("|", false, false), value = text.fromFirstOccurrenceOf("|", false, false);
     const auto labelWidth = juce::GlyphArrangement::getStringWidthInt(motion::style::caption(), label);
     const auto valueWidth = juce::GlyphArrangement::getStringWidthInt(motion::style::caption(), value);
     juce::Rectangle<float> chip(static_cast<float>(labelWidth + valueWidth + 26), 20.0f);
     chip.setCentre(anchor.x, anchor.y - 21.0f);
-    if (chip.getY() < plot().getY()) { chip.setY(anchor.y + 11.0f); }
     chip.setX(std::clamp(chip.getX(), plot().getX(), std::max(plot().getX(), plot().getRight() - chip.getWidth())));
+    if (chip.getY() < plot().getY() || (clearOf.has_value() && chip.expanded(8.0f).contains(*clearOf))) { chip.setY(anchor.y + 11.0f); }
     return chip;
 }
 
-void MotionCurveEditor::paintReadout(juce::Graphics& g, juce::Point<float> anchor, const juce::String& text) {
+void MotionCurveEditor::paintReadout(juce::Graphics& g, juce::Point<float> anchor, const juce::String& text, std::optional<juce::Point<float>> clearOf) {
     const auto label = text.upToFirstOccurrenceOf("|", false, false), value = text.fromFirstOccurrenceOf("|", false, false);
     const auto labelWidth = juce::GlyphArrangement::getStringWidthInt(motion::style::caption(), label);
-    const auto chip = readoutBounds(anchor, text);
+    const auto chip = readoutBounds(anchor, text, clearOf);
     motion::style::fillFloatingPanel(g, chip, osci::Colours::surfaceRaised());
     g.setFont(motion::style::caption());
     auto row = chip.reduced(9.0f, 0.0f);
@@ -219,7 +225,8 @@ void MotionCurveEditor::paintReadout(juce::Graphics& g, juce::Point<float> ancho
 }
 
 void MotionCurveEditor::paint(juce::Graphics& g) {
-    g.fillAll(osci::Colours::veryDark());
+    // A panel like the lists either side.
+    g.fillAll(osci::Colours::surface());
     const auto clip = motion::findPropertyTarget(processor.document.project(), targetId);
     const auto* storedCurve = findCurve(clip, propertyName);
     if (storedCurve == nullptr) {
@@ -254,19 +261,20 @@ void MotionCurveEditor::paint(juce::Graphics& g) {
     const auto minorStep = grid.snapStep(area.getWidth() / (viewEnd - viewStart), step);
     // The clip's playing span is the stage, lit; time it never plays is shaded.
     const auto clipStart = clip->start, clipEnd = clip->end();
-    const auto stageLeft = std::clamp(timeX(clipStart), area.getX(), area.getRight());
-    const auto stageRight = std::clamp(timeX(clipEnd), area.getX(), area.getRight());
+    const auto ground = field();
+    const auto stageLeft = std::clamp(timeX(clipStart), ground.getX(), ground.getRight());
+    const auto stageRight = std::clamp(timeX(clipEnd), ground.getX(), ground.getRight());
     g.setColour(juce::Colours::white.withAlpha(.025f));
-    g.fillRect(area.withLeft(stageLeft).withRight(stageRight));
+    g.fillRect(ground.withLeft(stageLeft).withRight(stageRight));
     paintGrid(g, step, minorStep);
     {
         const auto left = stageLeft, right = stageRight;
         g.setColour(juce::Colours::black.withAlpha(.26f));
-        g.fillRect(area.withRight(left));
-        g.fillRect(area.withLeft(right));
+        g.fillRect(ground.withRight(left));
+        g.fillRect(ground.withLeft(right));
         g.setColour(juce::Colours::white.withAlpha(.1f));
         for (const auto edge : {timeX(clipStart), timeX(clipEnd)}) {
-            if (edge >= area.getX() && edge <= area.getRight()) { g.fillRect(std::round(edge), area.getY(), 1.0f, area.getHeight()); }
+            if (edge >= ground.getX() && edge <= ground.getRight()) { g.fillRect(std::round(edge), ground.getY(), 1.0f, ground.getHeight()); }
         }
     }
     paintRuler(g, step, minorStep);
@@ -369,6 +377,17 @@ void MotionCurveEditor::paint(juce::Graphics& g) {
                 g.setColour(colour);
                 g.drawEllipse(ring.reduced(.75f), 1.5f);
             }
+            const auto shape = shapePoint(*clip, curve, *selected);
+            if (shape.has_value()) {
+                const auto active = hover.handle == DragMode::shape || (drag.has_value() && drag->mode == DragMode::shape);
+                g.setColour(motion::style::tangent().withAlpha(.8f));
+                const float dashes[] {3.0f, 3.0f};
+                g.drawDashedLine(juce::Line<float>(shape->from, shape->dot), dashes, 2, 1.0f);
+                g.setColour(osci::Colours::veryDark());
+                g.fillEllipse(juce::Rectangle<float>(11.0f, 11.0f).withCentre(shape->dot));
+                g.setColour(active ? juce::Colours::white : motion::style::tangent());
+                g.fillEllipse(juce::Rectangle<float>(8.0f, 8.0f).withCentre(shape->dot));
+            }
         }
     }
     for (const auto& key : curve.keyframes()) {
@@ -407,7 +426,7 @@ void MotionCurveEditor::paint(juce::Graphics& g) {
     const auto x = playheadX(playheadStrip.time());
     if (x.has_value()) {
         g.setColour(motion::style::playhead());
-        g.fillRect(juce::Rectangle<float>(*x - .5f, 0.0f, 1.0f, static_cast<float>(area.getBottom())));
+        g.fillRect(juce::Rectangle<float>(*x - .5f, 0.0f, 1.0f, static_cast<float>(getHeight())));
         juce::Path head;
         head.addTriangle(*x - 5.0f, 0.0f, *x + 5.0f, 0.0f, *x, 8.0f);
         g.fillPath(head);
@@ -450,6 +469,13 @@ void MotionCurveEditor::paint(juce::Graphics& g) {
                 const auto influence = drag->mode == DragMode::incoming ? key->incomingInfluence : key->outgoingInfluence;
                 readout = std::make_pair(keyPoint(*clip, *key), "Influence|" + juce::String(juce::roundToInt(influence * 100)) + "%");
             }
+        } else if (drag.has_value() && selectedTime.has_value() && drag->mode == DragMode::shape) {
+            const auto* key = curve.findKey(*selectedTime);
+            const auto shape = key != nullptr ? shapePoint(*clip, curve, *key) : std::nullopt;
+            if (shape.has_value()) {
+                const auto percent = [](double amount) { return juce::String(juce::roundToInt(amount * 100)) + "%"; };
+                readout = std::make_pair(shape->dot, key->interpolation == motion::Interpolation::hop ? "Height|" + percent(key->height) : "Wobble " + percent(key->wobble) + "|" + juce::String(key->settle, 2) + "s");
+            }
         } else if (!drag.has_value() && hover.key.has_value()) {
             readout = describe(hover.key->property, hover.key->time);
         } else if (!drag.has_value() && hover.curve) {
@@ -464,7 +490,11 @@ void MotionCurveEditor::paint(juce::Graphics& g) {
                 g.drawEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre(readout->first), 1.5f);
             }
         }
-        if (readout.has_value() && area.expanded(4).contains(readout->first)) { paintReadout(g, readout->first, readout->second); }
+        if (readout.has_value() && area.expanded(4).contains(readout->first)) {
+            const auto* selected = selectedTime.has_value() && !drag.has_value() ? curve.findKey(*selectedTime) : nullptr;
+            const auto shape = selected != nullptr ? shapePoint(*clip, curve, *selected) : std::nullopt;
+            paintReadout(g, readout->first, readout->second, shape.has_value() ? std::optional(shape->dot) : std::nullopt);
+        }
     }
 }
 
@@ -511,6 +541,12 @@ MotionCurveEditor::KeySelection MotionCurveEditor::keySelection() const {
         if (key == nullptr) { continue; }
         ++result.count;
         result.present[static_cast<std::size_t>(key->interpolation)] = true;
+        result.hops = result.hops || motion::keyedit::hops(ref.property);
+        // The primary comes last. One with nothing to spring from, or nothing
+        // to hop to, has no settings to show.
+        if (!shapePoint(*clip, *curve, *key).has_value()) { continue; }
+        if (key->interpolation == motion::Interpolation::spring) { result.spring = *key; }
+        if (key->interpolation == motion::Interpolation::hop) { result.hop = *key; }
     }
     return result;
 }
@@ -528,6 +564,11 @@ MotionCurveEditor::Hover MotionCurveEditor::hoverAt(juce::Point<float> point) co
                 next.handle = mode;
                 return next;
             }
+        }
+        const auto shape = shapePoint(*clip, *curve, *selected);
+        if (shape.has_value() && shape->dot.getDistanceFrom(point) <= 8.0f && keyPoint(*clip, *selected).getDistanceFrom(point) > 7.0f) {
+            next.handle = DragMode::shape;
+            return next;
         }
     }
     const auto box = selectionBox(*clip);
@@ -609,6 +650,15 @@ void MotionCurveEditor::mouseDown(const juce::MouseEvent& event) {
                     repaint();
                     return;
                 }
+            }
+            const auto shape = shapePoint(*clip, *curve, *selected);
+            if (shape.has_value() && plot().expanded(5).contains(shape->dot) && keyPoint(*clip, *selected).getDistanceFrom(event.position) > 7.0f
+                && shape->dot.getDistanceFrom(event.position) <= 8.0f) {
+                if (!beginDrag(*clip, DragMode::shape, event.position)) { return; }
+                drag->original = *selected;
+                drag->handle = shape->dot;
+                repaint();
+                return;
             }
         }
     }
@@ -816,6 +866,9 @@ void MotionCurveEditor::mouseDrag(const juce::MouseEvent& event) {
         const auto edgeTime = clip->projectTime(drag->edge);
         const auto target = snapKeyTime(*clip, edgeTime + (event.position.x - drag->down.x) / plot().getWidth() * (viewEnd - viewStart), event.mods, {});
         result = motion::keyedit::scaleKeyTimes(drag->originals, dragSelection(), drag->pivot, drag->edge, clip->localTime(target), minimum, maximum);
+    } else if (drag->mode == DragMode::shape) {
+        result = motion::KeyEditResult { drag->originals, dragSelection() };
+        result->curves[propertyName].setKey(shapedBy(*clip, drag->originals.at(propertyName), drag->original, drag->handle + event.position - drag->down));
     } else if (drag->mode != DragMode::key) {
         auto key = drag->original;
         const auto point = drag->handle + event.position - drag->down;
@@ -895,7 +948,7 @@ void MotionCurveEditor::mouseUp(const juce::MouseEvent&) {
     if (valid && !changed.empty()) {
         const auto plural = selection().size() > 1;
         const auto* label = mode == DragMode::key ? (plural ? "Move keys" : "Move key")
-            : mode == DragMode::scaleLeft || mode == DragMode::scaleRight ? "Scale keys" : "Move key handle";
+            : mode == DragMode::scaleLeft || mode == DragMode::scaleRight ? "Scale keys" : mode == DragMode::shape ? "Shape key" : "Move key handle";
         // One undo step for every curve the drag changed.
         writeCurves(label, {}, std::move(changed));
     }
@@ -941,8 +994,7 @@ bool MotionCurveEditor::keyPressed(const juce::KeyPress& key) {
         const auto primaryOnly = key.getModifiers().isShiftDown();
         // Framing the group is the automatic view, so later edits keep it framed.
         userView = primaryOnly;
-        fit(primaryOnly);
-        repaint();
+        frame(primaryOnly);
         return true;
     }
     if (key.getModifiers().isCommandDown() && osci::shortcutKey(key) == 'Z' && drag.has_value()) {
@@ -986,6 +1038,7 @@ void MotionCurveEditor::mouseWheelMove(const juce::MouseEvent& event, const juce
     if (drag.has_value()) {
         return;
     }
+    if (smoothWheel.take(event, wheel)) { return; }
     userView = true;
     follow.userMoved();
     using Gesture = motion::ui::WheelGesture;
@@ -1132,7 +1185,7 @@ std::vector<std::pair<std::string, juce::Colour>> MotionCurveEditor::siblings(co
     std::vector<std::pair<std::string, juce::Colour>> result;
     const auto specs = motion::propertySpecs(target);
     const auto* current = motion::findPropertySpec(specs, propertyName);
-    if (current == nullptr || target.isEffect) { return result; }
+    if (current == nullptr || target.kind == motion::TargetKind::effect) { return result; }
     for (const auto& spec : specs) {
         if (spec.group != current->group || spec.id == current->id || target.curve(std::string(spec.id)) == nullptr || hiddenCurves.contains(std::string(spec.id))) { continue; }
         result.emplace_back(std::string(spec.id), motion::style::axisColour(spec.axis, motion::style::axisZ()));
@@ -1141,19 +1194,27 @@ std::vector<std::pair<std::string, juce::Colour>> MotionCurveEditor::siblings(co
 }
 
 juce::Colour MotionCurveEditor::primaryColour(const motion::PropertyTarget& target) const {
-    const auto* spec = target.isEffect ? nullptr : motion::findPropertySpec(motion::propertySpecs(target), propertyName);
+    const auto* spec = target.kind == motion::TargetKind::effect ? nullptr : motion::findPropertySpec(motion::propertySpecs(target), propertyName);
     return motion::style::axisColour(spec != nullptr ? spec->axis : std::string_view());
 }
 
 std::shared_ptr<const motion::CurveDrivers> MotionCurveEditor::resultDrivers(const motion::Curve& curve) {
     const auto& document = processor.document;
-    const auto key = std::make_tuple(document.generation(), document.revision(), targetId, propertyName);
+    const auto key = std::make_tuple(document.generation(), document.revision(), processor.soundtrackLoudnessRevision(), targetId, propertyName);
     if (key != driversKey) {
         driversKey = key;
         auto copy = curve;
         copy.drivers.reset();
-        motion::PreparedDrivers prepared(nullptr);
-        prepared.drive(copy, document.project(), motion::ClipTiming {}, targetId, propertyName);
+        // The soundtrack's loudness as playback last prepared it, so a
+        // loudness modulator's Result follows the music.
+        motion::PreparedDrivers prepared([loudness = processor.soundtrackLoudness()](const motion::Modulation& shape) { return motion::musicEnvelope(loudness, shape); });
+        // The Scope's routes live on the main timeline, as playback reads them.
+        if (targetId == document.mainProject().beam.id) {
+            prepared.driveBeam(copy, document.mainProject(), propertyName);
+        } else {
+            const auto spec = motion::specFor(document.project(), targetId, propertyName);
+            prepared.drive(copy, document.project(), motion::ClipTiming {}, targetId, propertyName, spec.has_value() ? &*spec : nullptr);
+        }
         cachedDrivers = copy.drivers;
     }
     return cachedDrivers;
@@ -1306,10 +1367,11 @@ std::optional<juce::Point<float>> MotionCurveEditor::tangentPoint(const motion::
     if (found == keys.end()) {
         return std::nullopt;
     }
-    if (mode == DragMode::incoming && (found == keys.begin() || (found - 1)->interpolation != motion::Interpolation::cubic)) {
+    // Before a spring the value waits, whatever its key's shape.
+    if (mode == DragMode::incoming && (found == keys.begin() || (found - 1)->interpolation != motion::Interpolation::cubic || key.interpolation == motion::Interpolation::spring)) {
         return std::nullopt;
     }
-    if (mode == DragMode::outgoing && (key.interpolation != motion::Interpolation::cubic || found + 1 == keys.end())) {
+    if (mode == DragMode::outgoing && (key.interpolation != motion::Interpolation::cubic || found + 1 == keys.end() || (found + 1)->interpolation == motion::Interpolation::spring)) {
         return std::nullopt;
     }
     const auto span = segmentSpan(curve, key, mode);
@@ -1320,6 +1382,50 @@ std::optional<juce::Point<float>> MotionCurveEditor::tangentPoint(const motion::
     if (!std::isfinite(delta * xScale) || !std::isfinite(slope * delta * yScale)) { return std::nullopt; }
     const auto centre = keyPoint(clip, key);
     return juce::Point<float>(centre.x + static_cast<float>(delta * xScale), centre.y - static_cast<float>(slope * delta * yScale));
+}
+
+std::optional<MotionCurveEditor::ShapePoint> MotionCurveEditor::shapePoint(const motion::PropertyTarget& clip, const motion::Curve& curve, const motion::Keyframe& key) const {
+    const auto& keys = curve.keyframes();
+    const auto found = std::lower_bound(keys.begin(), keys.end(), key.time, [](const auto& item, double time) { return item.time < time; });
+    if (found == keys.end()) { return std::nullopt; }
+    const auto at = [&](double time, double value) { return juce::Point<float>(timeX(clip.projectTime(time)), valueY(value)); };
+    ShapePoint shape;
+    if (key.interpolation == motion::Interpolation::spring) {
+        if (found == keys.begin() || (found - 1)->value == key.value) { return std::nullopt; }
+        const auto peak = key.time + key.springPeak();
+        // On the curve where it gets there, what's left of an earlier wobble included.
+        const auto reached = key.wobble >= motion::Keyframe::leastPeak && (found + 1 == keys.end() || peak < (found + 1)->time);
+        shape = {at(peak, reached ? curve.evaluateBase(peak) : key.value + (key.value - (found - 1)->value) * key.wobble), at(key.time, key.value)};
+    } else if (key.interpolation == motion::Interpolation::hop) {
+        if (found + 1 == keys.end() || (found + 1)->interpolation == motion::Interpolation::spring) { return std::nullopt; }
+        const auto span = (found + 1)->time - key.time, middle = (key.value + (found + 1)->value) / 2;
+        shape = {at(key.time + span / 2, middle + key.hopRise(span, .5)), at(key.time + span / 2, middle)};
+    } else {
+        return std::nullopt;
+    }
+    return shape.dot.isFinite() && shape.from.isFinite() ? std::optional(shape) : std::nullopt;
+}
+
+motion::Keyframe MotionCurveEditor::shapedBy(const motion::PropertyTarget& clip, const motion::Curve& curve, motion::Keyframe key, juce::Point<float> point) const {
+    const auto& keys = curve.keyframes();
+    const auto found = std::lower_bound(keys.begin(), keys.end(), key.time, [](const auto& item, double time) { return item.time < time; });
+    const auto before = shapePoint(clip, curve, key);
+    if (!before.has_value()) { return key; }
+    auto shaped = key;
+    // From where the dot was, so taking hold of it changes nothing.
+    const auto moved = valueAt(point.y) - valueAt(before->dot.y);
+    if (key.interpolation == motion::Interpolation::hop) {
+        auto one = key;
+        one.height = 1;
+        shaped.height = std::clamp(key.height + moved / one.hopRise((found + 1)->time - key.time, .5), -motion::Keyframe::mostHeight, motion::Keyframe::mostHeight);
+    } else {
+        shaped.wobble = std::clamp(key.wobble + moved / (key.value - (found - 1)->value), 0.0, motion::Keyframe::mostWobble);
+        // The time to the peak follows from both, so it is put back under the pointer.
+        auto one = shaped;
+        one.settle = 1;
+        shaped.settle = std::clamp((clip.localTime(projectTime(point.x)) - key.time) / one.springPeak(), motion::Keyframe::shortestSettle, motion::Keyframe::longestSettle);
+    }
+    return shaped.valid() ? shaped : key;
 }
 
 std::optional<std::pair<double, double>> MotionCurveEditor::valueRange(const motion::PropertyTarget& target, const std::string& property) const {
@@ -1401,6 +1507,34 @@ std::optional<MotionCurveEditor::KeyRef> MotionCurveEditor::hitKey(const motion:
     return hit;
 }
 
+void MotionCurveEditor::frame(bool primaryOnly) {
+    viewGlide.reset();
+    glideFrom = {viewStart, viewEnd, low, high};
+    fit(primaryOnly);
+    glideTo = {viewStart, viewEnd, low, high};
+    if (glideFrom == glideTo || osci::reduceMotion()) {
+        repaint();
+        return;
+    }
+    glideStart = motion::style::animationClock();
+    glideLast = glideFrom;
+    std::tie(viewStart, viewEnd, low, high) = std::tuple(glideFrom[0], glideFrom[1], glideFrom[2], glideFrom[3]);
+    viewGlide.emplace(this, [this] {
+        // Moved some other way meanwhile: that wins.
+        if (std::array<double, 4> {viewStart, viewEnd, low, high} != glideLast) {
+            viewGlide.reset();
+            return;
+        }
+        static const auto curve = juce::Easings::createCubicBezier(.25f, .9f, .3f, 1.0f);
+        const auto t = std::clamp((motion::style::animationClock() - glideStart) / 170.0, 0.0, 1.0);
+        const auto eased = static_cast<double>(curve(static_cast<float>(t)));
+        for (std::size_t index = 0; index < glideLast.size(); ++index) { glideLast[index] = t >= 1.0 ? glideTo[index] : std::lerp(glideFrom[index], glideTo[index], eased); }
+        std::tie(viewStart, viewEnd, low, high) = std::tuple(glideLast[0], glideLast[1], glideLast[2], glideLast[3]);
+        repaint();
+        if (t >= 1.0) { viewGlide.reset(); }
+    });
+}
+
 void MotionCurveEditor::fit(bool primaryOnly) {
     const auto clip = motion::findPropertyTarget(processor.document.project(), targetId);
     const auto* curve = findCurve(clip, propertyName);
@@ -1442,6 +1576,12 @@ void MotionCurveEditor::fit(bool primaryOnly) {
         for (const auto& key : framed->keyframes()) {
             low = std::min(low, key.value);
             high = std::max(high, key.value);
+            // A quick spring's peak can fall between the samples.
+            if (key.interpolation == motion::Interpolation::spring) {
+                const auto peak = framed->evaluateBase(key.time + key.springPeak());
+                low = std::min(low, peak);
+                high = std::max(high, peak);
+            }
         }
         if (framed == curve) { continue; }
         for (int i = 0; i <= 128; ++i) {
@@ -1449,11 +1589,19 @@ void MotionCurveEditor::fit(bool primaryOnly) {
             if (std::isfinite(value)) { low = std::min(low, value); high = std::max(high, value); }
         }
     }
-    const auto minimumSpan = propertyName.starts_with("rotation.") ? 90.0 : 1.0;
+    // A flat curve shows on an axis sized to its property (a hundred of its
+    // steps: 10 dB for a gain, 100% for an opacity), kept within its range.
+    const auto spec = motion::specFor(processor.document.project(), clip->id, propertyName);
+    const auto minimumSpan = !spec.has_value() ? 1.0 : spec->turn > 0 && !spec->bounded() ? spec->turn / 4 : std::max(spec->step * 100, 1.0e-6);
     if (high - low < minimumSpan) {
         const auto middle = low * 0.5 + high * 0.5;
         low = middle - minimumSpan * 0.5;
         high = middle + minimumSpan * 0.5;
+        if (spec.has_value() && spec->maximum - spec->minimum >= minimumSpan) {
+            const auto shift = low < spec->minimum ? spec->minimum - low : high > spec->maximum ? spec->maximum - high : 0.0;
+            low += shift;
+            high += shift;
+        }
     }
     const auto margin = (high - low) * 0.15;
     low -= margin;
@@ -1551,8 +1699,8 @@ void MotionCurveEditor::showSpaceMenu(juce::Point<float> position) {
     motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [owner, position](int result) {
         if (owner == nullptr) { return; }
         if (result == 1) { owner->addKeyAt(position, {}); }
-        if (result == 2) { owner->fit(); }
-        if (result == 3) { owner->fit(true); }
+        if (result == 2) { owner->frame(); }
+        if (result == 3) { owner->frame(true); }
     });
 }
 
@@ -1569,13 +1717,15 @@ void MotionCurveEditor::showKeyMenu() {
     }
     const auto editable = !clip->locked;
     juce::PopupMenu menu;
-    const char* labels[] = { "Hold", "Linear", "Auto", "Bezier" };
-    for (int i = 0; i < 4; ++i) {
-        juce::PopupMenu::Item item(labels[i]);
-        item.itemID = i + 1;
+    const auto hops = keySelection().hops;
+    for (std::size_t index = 0; index < motion::interpolationCount; ++index) {
+        const auto interpolation = static_cast<motion::Interpolation>(index);
+        if (interpolation == motion::Interpolation::hop && !hops) { continue; }
+        juce::PopupMenu::Item item(motion::interpolationLabels[index]);
+        item.itemID = static_cast<int>(index) + 1;
         item.isEnabled = editable;
-        item.isTicked = static_cast<int>(key->interpolation) == i;
-        item.image = motion::ui::menu_icons::interpolation(static_cast<motion::Interpolation>(i));
+        item.isTicked = key->interpolation == interpolation;
+        item.image = motion::ui::menu_icons::interpolation(interpolation);
         menu.addItem(std::move(item));
     }
     menu.addSeparator();
@@ -1590,7 +1740,7 @@ void MotionCurveEditor::showKeyMenu() {
     motion::ui::showDocumentMenu(menu, *this, processor.document, juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this](int result) {
         if (result >= 11 && result <= 13) {
             easeSelected(result != 13, result != 12);
-        } else if (result >= 1 && result <= 4) {
+        } else if (result >= 1 && result <= static_cast<int>(motion::interpolationCount)) {
             setSelectedInterpolation(static_cast<motion::Interpolation>(result - 1));
         }
     });
@@ -1607,17 +1757,36 @@ void MotionCurveEditor::setSelectedInterpolation(motion::Interpolation next) {
     const auto needed = std::any_of(keys.begin(), keys.end(), [&current, next](const KeyRef& ref) {
         const auto* owner = findCurve(current, ref.property);
         const auto* found = owner != nullptr ? owner->findKey(ref.time) : nullptr;
-        return found != nullptr && found->interpolation != next;
+        return found != nullptr && found->interpolation != motion::keyedit::interpolationFor(ref.property, next).value_or(found->interpolation);
     });
     if (!needed) {
         return;
     }
     processor.document.edit("Change key interpolation", [id, keys, next](motion::Project& project) {
         for (const auto& ref : keys) {
-            auto* target = mutableCurve(project, id, ref.property);
-            if (target != nullptr) { motion::keyedit::setInterpolation(*target, ref.time, next); }
+            motion::setKeyInterpolation(project, id, ref.property, ref.time, next);
         }
     });
+    refresh();
+}
+
+void MotionCurveEditor::shapeSelected(motion::Interpolation shape, const char* setting, const std::function<void(motion::Keyframe&)>& change) {
+    const auto keys = selection();
+    const auto clip = motion::findPropertyTarget(processor.document.project(), targetId);
+    if (keys.empty() || !clip.has_value() || clip->locked || drag.has_value()) { return; }
+    const auto originals = groupCurves(*clip);
+    auto results = originals;
+    for (const auto& ref : keys) {
+        const auto found = results.find(ref.property);
+        const auto* key = found != results.end() ? found->second.findKey(ref.time) : nullptr;
+        if (key == nullptr || key->interpolation != shape) { continue; }
+        auto shaped = *key;
+        change(shaped);
+        if (shaped.valid()) { found->second.setKey(shaped); }
+    }
+    auto changed = changedCurves(originals, std::move(results));
+    if (changed.empty()) { return; }
+    writeCurves(keys.size() > 1 ? "Shape keys" : "Shape key", "graph.key." + juce::String(setting) + ":" + juce::String(keys.back().time, 9) + ":", std::move(changed));
     refresh();
 }
 

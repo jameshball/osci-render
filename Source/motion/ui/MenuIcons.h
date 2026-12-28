@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "MotionStyle.h"
 #include "InterpolationGlyph.h"
+#include "../model/Modulation.h"
 
 // Pictures beside menu items. Each is drawn in a 96-unit square that is the
 // whole icon, so every icon in a menu scales alike. Shrunk to the item's
@@ -138,6 +139,17 @@ inline juce::Path live() {
     }
     return fitted(path);
 }
+// A webcam on its foot.
+inline juce::Path webcam() {
+    juce::Path path;
+    path.addEllipse(16.2f, 7.8f, 63.6f, 63.6f);
+    path.addEllipse(36.6f, 28.2f, 22.8f, 22.8f);
+    path.startNewSubPath(48, 71.4f);
+    path.lineTo(48, 86.4f);
+    path.startNewSubPath(28.8f, 86.4f);
+    path.lineTo(67.2f, 86.4f);
+    return fitted(path);
+}
 // A screen: a picture another app shares.
 inline juce::Path screen() {
     juce::Path path;
@@ -229,6 +241,20 @@ inline juce::Path book() {
     path.lineTo(48, 82);
     return fitted(path);
 }
+}
+
+// A cycle or so of a modulator's wave.
+inline std::unique_ptr<juce::Drawable> wave(ModulationWaveform waveform) {
+    Modulation shape;
+    shape.waveform = waveform;
+    shape.seed = 3;
+    const auto cycles = waveform == ModulationWaveform::noiseSmooth ? 4.0 : 1.5;
+    juce::Path path;
+    for (int step = 0; step <= 48; ++step) {
+        const juce::Point<float> at(static_cast<float>(step) / 24 - 1, -.55f * static_cast<float>(shape.atCycles(cycles * step / 48)));
+        if (step == 0) { path.startNewSubPath(at); } else { path.lineTo(at); }
+    }
+    return unit(std::move(path), ink());
 }
 
 // An empty icon, which keeps an item's text in line with its neighbours'

@@ -8,7 +8,6 @@
 #include <map>
 #include <numbers>
 #include <optional>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -207,6 +206,11 @@ struct Mirror {
     std::optional<SphereMirror> sphere;
     std::vector<FlatMirror> flats;
 
+    // How finely planes are sorted before they are compared: a cell's size in
+    // their normals, and how near its edge, in cells, the next is looked in.
+    // Two planes taken as one are never further apart than that.
+    static constexpr double turnCell = 1.0e-3, cellMargin = .05;
+
     static Mirror of(const std::vector<std::optional<Vec3>>& corners, const std::vector<std::array<std::uint32_t, 3>>& faces) {
         Mirror mirror;
         mirror.sphere = sphereThrough(corners, faces);
@@ -219,12 +223,14 @@ struct Mirror {
             std::map<std::pair<std::uint32_t, std::uint32_t>, int> edges;
         };
         std::vector<Group> groups;
-        std::map<std::tuple<long long, long long, long long, long long>, std::vector<std::size_t>> byPlane;
+        using Cell = std::array<long long, 4>;
+        std::map<Cell, std::vector<std::size_t>> byPlane;
         double size = 0;
         for (const auto& corner : corners) {
             if (corner.has_value()) { size = std::max({size, std::abs(corner->x), std::abs(corner->y), std::abs(corner->z)}); }
         }
-        const auto slack = 1.0e-7 * std::max(1.0, size);
+        // How far apart two faces of one plane may be: corners are floats.
+        const auto slack = 1.0e-6 * std::max(1.0, size);
         for (const auto& face : faces) {
             const auto& a = corners[face[0]];
             const auto& b = corners[face[1]];
@@ -232,27 +238,38 @@ struct Mirror {
             if (!a.has_value() || !b.has_value() || !c.has_value()) { continue; }
             const auto normal = (*b - *a).cross(*c - *a).normalized(1.0e-12);
             if (!normal.has_value()) { continue; }
-            // Its plane's group, looked up by the plane rounded (its normal
-            // turned one way), then matched exactly.
-            auto unit = *normal;
-            auto offset = unit.dot(*a);
-            const auto flip = unit.x < 0 || (unit.x == 0 && (unit.y < 0 || (unit.y == 0 && unit.z < 0)));
-            if (flip) {
-                unit = unit * -1.0;
-                offset = -offset;
-            }
-            const std::tuple key {std::llround(unit.x * 1.0e6), std::llround(unit.y * 1.0e6), std::llround(unit.z * 1.0e6), std::llround(offset / (slack * 8))};
-            auto& candidates = byPlane[key];
-            const auto match = std::find_if(candidates.begin(), candidates.end(), [&](std::size_t index) {
-                const auto& group = groups[index];
-                return std::abs(group.normal.dot(*normal)) > 1 - 1.0e-9 && std::abs(group.offset - group.normal.dot(*a)) < slack;
-            });
-            Group* found = nullptr;
-            if (match != candidates.end()) {
-                found = &groups[*match];
-            } else {
-                candidates.push_back(groups.size());
-                found = &groups.emplace_back(Group {*normal, normal->dot(*a), {}});
+            // Its plane's group, looked up by the plane rounded (facing either
+            // way), then matched exactly. One near the edge of its cell is
+            // looked for past it too, as rounding can leave two halves of a
+            // face on either side.
+            const auto offset = normal->dot(*a);
+            const auto lookUp = [&](double facing) -> Group* {
+                const std::array<double, 4> plane {facing * normal->x / turnCell, facing * normal->y / turnCell, facing * normal->z / turnCell, facing * offset / (slack * 100)};
+                for (int past = 0; past < 16; ++past) {
+                    Cell cell {};
+                    bool apart = true;
+                    for (std::size_t axis = 0; axis < 4; ++axis) {
+                        const auto low = std::floor(plane[axis] - cellMargin), high = std::floor(plane[axis] + cellMargin);
+                        const auto second = (past >> axis & 1) != 0;
+                        apart = apart && (!second || low != high);
+                        cell[axis] = static_cast<long long>(second ? low : high);
+                    }
+                    if (!apart) { continue; }
+                    const auto there = byPlane.find(cell);
+                    if (there == byPlane.end()) { continue; }
+                    for (const auto index : there->second) {
+                        auto& group = groups[index];
+                        if (std::abs(group.normal.dot(*normal)) > 1 - 1.0e-9 && std::abs(group.offset - group.normal.dot(*a)) < slack) { return &group; }
+                    }
+                }
+                return nullptr;
+            };
+            auto* found = lookUp(1);
+            if (found == nullptr) { found = lookUp(-1); }
+            if (found == nullptr) {
+                const Cell own {static_cast<long long>(std::floor(normal->x / turnCell)), static_cast<long long>(std::floor(normal->y / turnCell)), static_cast<long long>(std::floor(normal->z / turnCell)), static_cast<long long>(std::floor(offset / (slack * 100)))};
+                byPlane[own].push_back(groups.size());
+                found = &groups.emplace_back(Group {*normal, offset, {}});
             }
             for (std::size_t side = 0; side < 3; ++side) {
                 const auto from = face[side], to = face[(side + 1) % 3];

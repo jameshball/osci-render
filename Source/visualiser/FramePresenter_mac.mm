@@ -95,6 +95,13 @@ public:
             [view removeFromSuperview];
             [parent addSubview:view positioned:NSWindowBelow relativeTo:native];
             peerView = native;
+            // JUCE clears a non-opaque window's background so this surface can show
+            // beneath it, which leaves a native title bar see-through on macOS 27.
+            auto* window = dynamic_cast<juce::DocumentWindow*>(&peer->getComponent());
+            if (window != nullptr && window->isUsingNativeTitleBar() && !window->isOpaque()) {
+                const auto fill = window->getBackgroundColour();
+                native.window.backgroundColor = [NSColor colorWithSRGBRed:fill.getFloatRed() green:fill.getFloatGreen() blue:fill.getFloatBlue() alpha:1.0];
+            }
         }
         const auto bounds = peer->getComponent().getLocalArea(&owner, area);
         const auto nativeBounds = native.bounds;

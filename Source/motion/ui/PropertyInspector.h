@@ -3,15 +3,17 @@
 #include <set>
 
 #include "MotionIcons.h"
-#include "PreviewGesture.h"
+#include "PropertyEditing.h"
 #include "Chip.h"
 #include "KeyframeButton.h"
 #include "TileGrid.h"
 #include "PropertyRow.h"
 
 #include "../MotionProcessor.h"
+#include "PropertyHelp.h"
 #include "ScrubField.h"
-#include "../model/PropertySchema.h"
+#include "../model/PropertyList.h"
+#include "../model/ColourSpace.h"
 #include "../model/SpatialMotion.h"
 #include "../model/Drawing.h"
 
@@ -23,10 +25,9 @@ class MotionPropertyInspector final : public juce::Component, public juce::DragA
 public:
     explicit MotionPropertyInspector(MotionProcessor& owner);
 
-    std::function<void(motion::Id, const std::string&)> onPropertySelected;
-    // Content time of a key selected elsewhere (e.g. a motion-path key), if any.
-    std::function<std::optional<double>(motion::Id)> selectedKeyTime;
-    std::function<void()> onKeyTimeEdited;
+    // How its rows edit, as effects' parameters and search do (its owner
+    // says what an edit selects and where a selected key is).
+    motion::ui::PropertyEditing editing;
     // The row's modulation chip: open the graph (oscillator, routes, link) for this property.
     std::function<void(motion::Id, const std::string&)> onModulate;
     // Opens a popover pointing at `anchor` (the colour picker).
@@ -59,6 +60,8 @@ public:
 
     // Modulators dragged from the library route to the field or row dropped on.
     std::function<void(motion::Id modulator, motion::Id target, std::vector<std::string> properties)> onRouteModulator;
+    // Bursts of particles are to follow the music, and there isn't any.
+    std::function<void(motion::Id particles)> onMusicWanted;
     // While a modulator hovers a field or row, the route it would make (none
     // when it leaves), so its effect shows before the drop.
     struct RouteRequest { motion::Id modulator = 0, target = 0; std::vector<std::string> properties; };
@@ -69,7 +72,16 @@ public:
     // its Beam; none when it isn't drawn there.
     std::function<std::optional<double>(motion::Id)> beamShare;
     void setModulatorDrag(bool active);
-    bool isInterestedInDragSource(const SourceDetails& details) override { return details.description.toString().startsWith("motion-modulator:"); }
+    // An effect from the library dropped on Properties outside its effects:
+    // added after them, when the selection takes effects.
+    std::function<bool()> acceptsEffects;
+    std::function<void(const std::string& type)> onEffectDropped;
+    std::function<void(bool)> onEffectHover;
+    bool isInterestedInDragSource(const SourceDetails& details) override {
+        const auto description = details.description.toString();
+        return description.startsWith("motion-modulator:") || (isEffect(details) && acceptsEffects && acceptsEffects());
+    }
+    static bool isEffect(const SourceDetails& details) { return details.description.toString().startsWith("motion-effect:"); }
     void itemDragMove(const SourceDetails& details) override;
     std::optional<RouteRequest> routeRequest(const SourceDetails& details, juce::Component* found) const;
     bool previewingRoute = false;
@@ -101,6 +113,8 @@ private:
         // script's sliders, a light's colour), so it comes first, above the
         // clip's timing.
         bool first = false;
+        // Whether it does anything as the clip is now (Particles' own rows).
+        bool applies = true;
         std::vector<std::unique_ptr<Field>> fields;
         std::unique_ptr<Swatch> swatch;
         // Position: one spatial path; Rotation: quaternion orientation.
@@ -109,7 +123,9 @@ private:
         juce::String note; // beside a single value: what it amounts to (Beam's share)
         // A single value sits on one line: its name, then the value in the
         // grid's last column, beside its keys.
-        bool compact() const { return fields.size() == 1 && mode == nullptr && swatch == nullptr; }
+        bool compact() const { return (fields.size() == 1 || pair()) && mode == nullptr && swatch == nullptr; }
+        // Two that are one thing (how far and how wide), side by side.
+        bool pair() const { return fields.size() == 2 && group == "Throw"; }
         int preferredHeight() const { return compact() ? motion::style::controlHeight : 17 + motion::style::controlHeight; }
         void paint(juce::Graphics& g) override;
         void resized() override;
@@ -124,6 +140,8 @@ private:
         };
         std::vector<Section> sections;
         void paint(juce::Graphics& g) override;
+        // Opening a fold (Advanced, an effect's card) slides what is below.
+        motion::style::Unfold unfold {*this};
     };
     static constexpr int sectionGap = 10, sectionHeading = 26;
     // How a surface draws itself, as tiles: its edges, outline and patterns,
@@ -133,6 +151,25 @@ private:
     std::unique_ptr<motion::ui::TileGrid> solidTiles;
     // A light's presets, as tiles: steady, or moving on its own.
     std::unique_ptr<motion::ui::TileGrid> presetTiles;
+    // How lyrics change from line to line.
+    std::unique_ptr<motion::ui::TileGrid> lineTiles;
+    // How particles come out; or, where they come out of others, where from.
+    std::unique_ptr<motion::ui::TileGrid> wayTiles, whenTiles, outTiles;
+    void burstWithMusic();
+    // A choice from a list, on a row like any other's.
+    struct ListRow : juce::Component {
+        ListRow(const juce::String& name, const juce::String& tooltip);
+        void paint(juce::Graphics& g) override;
+        void resized() override;
+        juce::ComboBox list;
+    };
+    std::unique_ptr<ListRow> lookList, sourceList;
+    std::vector<motion::Id> sources;
+    // The clips they can be drawn as, listed after the looks there always are.
+    std::vector<motion::Id> figures;
+    static constexpr int firstFigure = static_cast<int>(motion::particles::lookLabels.size());
+    void addParticleChoices();
+    bool refreshParticles(const motion::PropertyTarget& found, double time);
     // How a camera shades: by brightness, or by hatching.
     std::unique_ptr<motion::ui::TileGrid> shadingTiles;
     // Fills `slot` with two chips for a property that is off (0) or on (100),
@@ -140,54 +177,33 @@ private:
     void addChoiceTiles(std::unique_ptr<motion::ui::TileGrid>& slot, const juce::String& title, const char* property, std::vector<motion::ui::TileGrid::Choice> choices, std::array<juce::String, 2> undoLabels);
     // Under Surface's or Shading's tiles, the numbers behind them, folded
     // away until asked for; shown only when opening it would show some.
-    motion::style::Disclosure advanced {"Advanced settings", "Advanced", "Advanced"};
+    motion::style::Disclosure advanced {"More settings", "More", "More"};
     bool advancedAvailable = false;
-    // Advanced rows not in play now, and what would bring them in.
-    std::map<std::string, juce::String> outOfPlay;
     // A row of those numbers (Mirror is no style, and always shows).
-    static bool isAdvanced(const Row& row);
+    bool isAdvanced(const Row& row) const;
+    bool holdsModels() const;
     // Puts the tiles in step with the target at `time`, and shows the
     // Surface rows that are on; true when which show changed.
     bool refreshTiles(const motion::PropertyTarget& found, double time);
-    // Which heading a property group sits under.
-    juce::String sectionOf(const motion::PropertySpec& spec) const;
-    // A generator's own number.
-    bool isGeneratorSpec(const motion::PropertySpec& spec) const;
-    // What makes it, which opens the page with no heading of its own: a
-    // generator's numbers (and a light's colour), a fractal's depth, a
-    // script's sliders.
-    bool isMakingSpec(const motion::PropertySpec& spec) const;
-    // Whether the project has a light, so that being lit by lights means
-    // something.
-    bool projectHasLight() const;
 
-    // Driven by a link or a shared modulator route.
-    bool isModulated(const std::string& property) const;
-    // The properties the target's modulator routes drive, gathered once for
-    // a refresh, and whether one is driven (by them or a link).
-    std::vector<std::string> routedProperties() const;
-    static bool isDriven(const motion::PropertyTarget& found, const std::vector<std::string>& routed, const std::string& property);
-    void build(std::span<const motion::PropertySpec> specs);
+    // Whether a property is driven, by a modulator or a link.
+    bool isDriven(std::string_view property) const;
+    void build();
     void layoutContent();
 
-    // Keys land on frames so they align with the timeline grid and exports.
-    double keyTime(const motion::PropertyTarget& found) const;
     // A property's value at `time` before its drivers: its curve's, or its default.
     double baseValue(const motion::PropertyTarget& found, std::string_view property, double time) const;
-    void apply(motion::Project& project, const std::string& property, double value, double time) const;
     // A field's edit: with Scale linked, the other axes keep their proportions
     // to the edited one (all take its value when it was zero).
-    void applyEdit(motion::Project& project, const std::string& property, double value, double time) const;
+    motion::ui::PropertyEditing::Values edited(const std::string& property, double value) const;
     bool scaleLinked() const;
-    void beginGesture(const std::string& property);
-    void previewValue(const std::string& property, double value);
-    void endGesture(const juce::String& name = "Change property");
-    void cancelGesture();
+    // A row's properties, and each with its default (a fractal's depth is its source's).
+    static std::vector<std::string> propertiesOf(const Row& row);
+    static motion::ui::PropertyEditing::Values defaultsOf(const Row& row);
     // The row's red, green and blue as shown (0..1).
-    static osci::ColourPicker::Rgb colourOf(const Row& row);
+    static motion::Hsb colourOf(const Row& row);
     // The picker edits all three channels as one gesture and one undo step.
     void openColourPicker(Row& row);
-    void commitValue(const std::string& property, double value, const juce::String& label);
 public:
     // Alt+Shift+P/R/S/T, as in After Effects: key a group at the playhead.
     bool toggleGroupKeys(const juce::String& group);
@@ -201,6 +217,10 @@ public:
         bool advanced = false;
         // Why it isn't shown now (Noise phase while there is no noise).
         juce::String unavailable;
+        // Whose it is, and the properties whose values it shows and takes
+        // (none for a colour, which its picker sets).
+        motion::Id target = 0;
+        std::vector<std::string> properties;
     };
     std::vector<SearchableRow> searchableRows() const;
     // Scrolls to the row holding `property` and marks it, opening Advanced
@@ -210,23 +230,12 @@ public:
     // Whether what it shows has `group` (Position, Colour...) to key.
     bool showsGroup(const juce::String& group) const;
 private:
-    void toggleKeys(Row& row);
-    // Right-clicked, the diamond offers what toggling it doesn't: all its keys gone.
-    void showKeyMenu(Row& row, bool atPointer = false);
-    void jumpToKey(Row& row, bool forward);
 
     // What a clip shows, named by its source rather than "Object"; a
     // generator's by the generator (Sphere, Point light).
     juce::String sourceKind(motion::Id clip) const;
-    // Sliders a Lua clip's script reads (slider_a ...), plus any it already
-    // animates. Their curves are created on first edit.
-    std::vector<motion::PropertySpec> luaSliders() const;
-    // An L-system clip's depth, at the depth its source was imported at.
-    std::optional<motion::PropertySpec> fractalDepthSpec() const;
     // What generates the target clip, whose parameters open its page.
     const motion::GeneratorDefinition* targetGenerator() const;
-    // A Lua slider's or generator parameter's curve, made on first edit.
-    motion::Curve* createSlider(motion::Project& project, const std::string& property) const;
     // (spatial path, quaternion rotation) of the target clip or group.
     std::optional<std::pair<bool, bool>> currentModes() const;
     // Turning a mode on keys every axis wherever any axis has a key, so the
@@ -234,12 +243,22 @@ private:
     void setMotionMode(bool path, bool enabled);
 
     MotionProcessor& processor;
-    osci::ScrollFadeViewport viewport;
+    // Home and End go to the composition's start and end, as they do with the
+    // focus anywhere else, rather than scrolling the rows.
+    struct Viewport final : osci::ScrollFadeViewport {
+        bool keyPressed(const juce::KeyPress& key) override {
+            if (key == juce::KeyPress::homeKey || key == juce::KeyPress::endKey) { return false; }
+            return osci::ScrollFadeViewport::keyPressed(key);
+        }
+    };
+    Viewport viewport;
     // Scrolled, the rows slide under the heading: a rule marks where.
     Content content;
     // The panel's header: what is edited (renamed by double-click for a
     // camera), and its kind at the right; "Properties" with nothing to edit.
     juce::Label title, kind;
+    // Why a shape made from the soundtrack lies flat, when there is none.
+    juce::Label noSong;
     static constexpr int headerHeight = osci::PanelHeader::height;
     void layoutHeader();
     std::vector<std::unique_ptr<Row>> rows;
@@ -255,14 +274,13 @@ private:
     std::optional<std::pair<juce::String, juce::String>> heading;
     std::size_t selectionCount = 1;
     std::function<int()> leadHeight;
-    std::vector<motion::PropertySpec> specList;
+    // The target's properties as shown: those that do something here, and
+    // any others in use.
+    std::vector<motion::ListedProperty> listed;
     motion::Id target = 0;
     // Rows shown only while in use that have been shown for `keptFor`.
     std::set<std::string> keptRows;
     motion::Id keptFor = 0;
     juce::String layoutSignature = "none";
-    motion::ui::PreviewGesture gesture {processor.document};
-    motion::Id gestureTarget = 0;
-    double gestureTime = 0;
     bool empty = true, motionModes = false;
 };

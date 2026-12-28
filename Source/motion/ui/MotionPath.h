@@ -55,11 +55,20 @@ MotionPath buildMotionPath(const ProjectType& project, Id selection) {
             for (const auto& key : found->second.keyframes()) {
                 if (++keyCount > 2048) { return false; }
                 const auto time = own ? timing.projectTime(key.time) : key.time;
+                // A hop's arc and a spring's swing, however short beside the clip.
+                const auto springs = previous != nullptr && previous->interpolation == Interpolation::spring;
+                const auto bends = springs || (previous != nullptr && previous->interpolation == Interpolation::hop);
+                for (int step = 1; bends && step < 16; ++step) {
+                    const auto span = key.time - previous->time;
+                    const auto between = previous->time + (springs ? std::min(span, 2 * previous->settle) : span) * step / 16;
+                    const auto at = own ? timing.projectTime(between) : between;
+                    if (at > start && at < end) { times[at]; }
+                }
                 if (time >= start && time <= end) {
                     auto& flags = times[time];
                     flags.key = flags.key || own;
                     if (own) { flags.contentTime = key.time; }
-                    if (previous != nullptr && previous->interpolation == Interpolation::hold && previous->value != key.value) {
+                    if (previous != nullptr && waits(previous->interpolation) && key.interpolation != Interpolation::spring && previous->value != key.value) {
                         flags.jump = true;
                         if (time > start) { times[std::nextafter(time, start)]; }
                     }

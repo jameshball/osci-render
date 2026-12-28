@@ -3,9 +3,12 @@
 #include <JuceHeader.h>
 #include "../model/LightPresets.h"
 #include "../model/MirrorPresets.h"
+#include "../model/ParticleChoice.h"
+#include "../model/Timeline.h"
 #include "../render/HiddenLineHatching.h"
 #include "../render/SurfaceLines.h"
 #include "GeneratorIcons.h"
+#include "MotionStyle.h"
 
 // Pictures of how a surface can draw itself, of a light's presets and of
 // mirrors, for tiles and menus to choose them by. A surface's are a ball drawn that way by the same
@@ -15,6 +18,7 @@ namespace motion::ui::pictures {
 // What a surface tile shows: its lines, and faintly the ball they are on.
 struct Picture {
     juce::Path lines, context;
+    bool filled = false; // a chip's: an icon, rather than lines
 };
 
 enum class SurfaceLook { edges, outline, spiral, noise, slices, rings };
@@ -338,4 +342,99 @@ inline Picture flatMirror() {
 }
 // A mirror preset's picture: a ball for a round one, else a pane.
 inline Picture ofMirror(const MirrorPreset& preset) { return preset.generator == "sphere" ? mirrorBall() : flatMirror(); }
+
+// How one line of lyrics gives way to the next, as two letters: both there,
+// one typed, one half drawn, one on its way to being the other, one faint.
+inline Picture linePicture(LineChange change) {
+    juce::GlyphArrangement glyphs;
+    glyphs.addLineOfText(motion::style::body(), "ab", 0, 0);
+    juce::Path a, b;
+    glyphs.getGlyph(0).createPath(a);
+    glyphs.getGlyph(1).createPath(b);
+    // As wide as the square, a letter each side of the middle.
+    const auto whole = a.getBounds().getUnion(b.getBounds());
+    const auto size = 1.7f / std::max(whole.getWidth(), whole.getHeight());
+    const auto fit = juce::AffineTransform::translation(-whole.getCentreX(), -whole.getCentreY()).scaled(size);
+    a.applyTransform(fit);
+    b.applyTransform(fit);
+    Picture picture;
+    if (change == LineChange::cut) {
+        picture.lines = a;
+        picture.lines.addPath(b);
+    } else if (change == LineChange::type) {
+        picture.lines = a;
+        const auto x = (a.getBounds().getRight() + b.getBounds().getX()) / 2;
+        picture.lines.startNewSubPath(x, -1);
+        picture.lines.lineTo(x, 1);
+        picture.context = b;
+    } else if (change == LineChange::draw) {
+        picture.lines = a;
+        const auto length = b.getLength();
+        for (int step = 0; step <= 24; ++step) {
+            const auto point = b.getPointAlongPath(length * .42f * static_cast<float>(step) / 24);
+            if (step == 0) { picture.lines.startNewSubPath(point); } else { picture.lines.lineTo(point); }
+        }
+        picture.context = b;
+    } else if (change == LineChange::morph) {
+        // Part way from one letter to the other, in the middle.
+        constexpr int steps = 72;
+        const auto first = a.getBounds().getCentre(), second = b.getBounds().getCentre();
+        const auto outer = [](const juce::Path& letter) {
+            juce::Path longest, part;
+            for (juce::PathFlatteningIterator point(letter, {}, .01f); point.next();) {
+                if (point.subPathIndex > 0 && part.isEmpty() && point.x1 != point.x2) { part.startNewSubPath(point.x1, point.y1); }
+                if (part.isEmpty()) { part.startNewSubPath(point.x1, point.y1); }
+                part.lineTo(point.x2, point.y2);
+                if (point.isLastInSubpath() || point.closesSubPath) {
+                    if (part.getLength() > longest.getLength()) { longest = part; }
+                    part.clear();
+                }
+            }
+            return longest;
+        };
+        const auto from = outer(a), to = outer(b);
+        for (int step = 0; step <= steps; ++step) {
+            const auto along = static_cast<float>(step) / steps;
+            const auto start = from.getPointAlongPath(from.getLength() * along) - first, end = to.getPointAlongPath(to.getLength() * along) - second;
+            const auto point = (start + (end - start) * .5f) * 1.25f;
+            if (step == 0) { picture.lines.startNewSubPath(point); } else { picture.lines.lineTo(point); }
+        }
+        picture.context = b;
+        picture.context.applyTransform(juce::AffineTransform::translation(-second.x, -second.y).scaled(1.25f));
+    } else {
+        picture.context = a;
+        picture.lines = b;
+    }
+    return picture;
+}
+
+// How particles come out.
+inline Picture particlePicture(particles::Way way) {
+    juce::Path path;
+    const auto stroke = [&path](float ax, float ay, float bx, float by) {
+        path.startNewSubPath(ax, ay);
+        path.lineTo(bx, by);
+    };
+    if (way == particles::Way::burst) {
+        for (int spoke = 0; spoke < 10; ++spoke) {
+            const auto angle = juce::MathConstants<float>::twoPi * static_cast<float>(spoke) / 10;
+            stroke(.36f * std::sin(angle), -.36f * std::cos(angle), .92f * std::sin(angle), -.92f * std::cos(angle));
+        }
+    } else if (way == particles::Way::jet) {
+        stroke(0, .95f, 0, -.35f);
+        stroke(0, .95f, -.42f, -.35f);
+        stroke(0, .95f, .42f, -.35f);
+        for (const auto side : {-1.0f, 1.0f}) {
+            path.startNewSubPath(.47f * side, -.55f);
+            path.quadraticTo(.68f * side, -.95f, .95f * side, -.2f);
+        }
+        stroke(0, -.6f, 0, -.85f);
+    } else if (way == particles::Way::fall) {
+        for (int dash = 0; dash < 5; ++dash) { stroke(-.95f + .42f * static_cast<float>(dash), -.9f, -.73f + .42f * static_cast<float>(dash), -.9f); }
+        for (const auto& [x, y] : std::array<std::array<float, 2>, 8> {{{-.75f, -.5f}, {-.1f, -.3f}, {.5f, -.55f}, {.85f, -.05f}, {-.5f, .2f}, {.2f, .4f}, {-.85f, .7f}, {.65f, .65f}}}) { stroke(x, y, x, y + .24f); }
+    } else {
+        for (const auto& [x, y] : std::array<std::array<float, 2>, 11> {{{-.85f, -.5f}, {-.25f, -.8f}, {.4f, -.45f}, {.9f, -.75f}, {-.6f, .05f}, {.05f, -.1f}, {.7f, .15f}, {-.9f, .65f}, {-.3f, .6f}, {.35f, .6f}, {.9f, .75f}}}) { path.addEllipse(x - .045f, y - .045f, .09f, .09f); }
+    }
+    return {path, {}};
+}
 }

@@ -14,8 +14,10 @@ public:
     ~VisualiserRecordingController();
 
     [[nodiscard]] bool wantsVideo(RecordingSettings& settings) const;
-    LiveRecordingResult start(RecordingSettings& settings, double sampleRate);
-    LiveRecordingResult stopAndChooseExport(const juce::File& destinationDirectory, const juce::String& fileNamePrefix, ExportCompletion completion);
+    // `ffmpeg`: the one to record with, which may have been found or
+    // downloaded since this was made.
+    LiveRecordingResult start(RecordingSettings& settings, double sampleRate, const juce::File& ffmpeg);
+    LiveRecordingResult stopAndChooseExport(const juce::File& destinationDirectory, const juce::String& fileNamePrefix, juce::Component* dialogParent, ExportCompletion completion);
     void discard();
 
     LiveRecordingSession::VideoFrame acquireVideoFrame(VisualiserRenderSize renderedSize);
@@ -28,10 +30,16 @@ public:
     juce::String getFailureMessage() const { return session.getFailureMessage(); }
 
 private:
+    struct FinishedTake {
+        LiveRecordingArtifacts artifacts;
+        juce::String failure;
+    };
+
     std::unique_ptr<FFmpegEncoderManager> encoderManager;
     LiveRecordingSession session;
     RecordingExporter exporter;
     juce::ThreadPool exportThreadPool { juce::ThreadPool::Options().withNumberOfThreads(1).withThreadName("Recording Export") };
     VisualiserRenderSize renderSize;
     std::unique_ptr<juce::FileChooser> chooser;
+    std::atomic<bool> finishing { false };
 };

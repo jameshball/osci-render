@@ -61,7 +61,8 @@ struct Document::Change : juce::UndoableAction {
         owner.previewBase.reset();
         owner.previewOrigin.reset();
         owner.apply(after);
-        performed = true;
+        const auto redone = std::exchange(performed, true);
+        if (redone && owner.onHistoryStep) { owner.onHistoryStep(); }
         return true;
     }
     bool undo() override {
@@ -69,6 +70,7 @@ struct Document::Change : juce::UndoableAction {
         owner.previewBase.reset();
         owner.previewOrigin.reset();
         owner.apply(before);
+        if (owner.onHistoryStep) { owner.onHistoryStep(); }
         return true;
     }
     bool performed = false;
@@ -91,7 +93,8 @@ struct Document::Change : juce::UndoableAction {
             }
             return result;
         };
-        const auto bakeBytes = [](const LuaClipBake& bake) { return 3 * bake.archive.getSize(); };
+        // One too big to save has no archive, so its points are counted.
+        const auto bakeBytes = [](const LuaClipBake& bake) { return bake.archive.isEmpty() && bake.source != nullptr ? bake.source->pointBytes() : 3 * bake.archive.getSize(); };
         unique(bakes(before), bakes(after), bakeBytes);
         unique(bakes(after), bakes(before), bakeBytes);
         return static_cast<int>(std::clamp<std::size_t>(bytes / 1024, 1, static_cast<std::size_t>(std::numeric_limits<int>::max() / 4)));
@@ -291,10 +294,19 @@ void Document::apply(Project value, bool revises) {
 Project Document::finished(Project view) const {
     pruneReferences(view);
     view.clampLoop();
-    return mergeScope(std::move(view));
+    auto whole = mergeScope(std::move(view));
+    pruneListening(whole);
+    return whole;
+}
+
+void Document::asOneStep(const std::function<void()>& edits) {
+    const juce::ScopedValueSetter<bool> grouping(oneStep, true), started(stepStarted, false);
+    edits();
 }
 
 void Document::record(const juce::String& label, Project view, bool joinPrevious) {
+    joinPrevious = joinPrevious || (oneStep && stepStarted);
+    stepStarted = true;
     if (!joinPrevious) {
         undo.beginNewTransaction(label);
         if (onUndoStep) { onUndoStep(); }
@@ -336,6 +348,7 @@ void Document::editProject(juce::String label, std::function<void(Project&)> ope
     auto after = state;
     operation(after);
     after.clampLoop();
+    pruneListening(after);
     undo.beginNewTransaction(label);
     if (onUndoStep) { onUndoStep(); }
     auto from = previewBase.has_value() ? std::move(*previewBase) : state;
@@ -353,6 +366,7 @@ bool Document::tryEditCoalesced(juce::String label, const juce::String& control,
     const auto now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
     // Joins only while the newest undo step is still this control's: a
     // parameter changed since (it shares the undo manager) has its own.
+    if (held.has_value() && held->isEmpty()) { held = control; }
     const auto holding = held.has_value() && control == *held;
     const bool joins = control.isNotEmpty() && control == coalescingControl && revision() == coalescingRevision && (holding || now - coalescingTime < 1.0) && undo.getUndoDescription() == label;
     auto after = project();
@@ -474,7 +488,7 @@ static void keepBeats(Project& next, const Tempo& before, const Tempo& after, bo
     };
     next.duration = remap(next.duration);
     if (next.hasLoop()) { next.loopStart = remap(next.loopStart); next.loopEnd = remap(next.loopEnd); }
-    for (auto& marker : next.markers) { marker.time = std::min(remap(marker.time), next.duration); }
+    for (auto& marker : next.markers) { marker.time = remap(marker.time); }
     for (auto& cut : next.cameraCuts) {
         const auto end = remap(cut.end());
         cut.start = remap(cut.start);
@@ -544,8 +558,14 @@ static juce::Result retimed(const Project& state, double initialBpm, std::shared
     // position, like beat-anchored clips. Seconds projects keep seconds.
     if (state.timeDisplay == TimeDisplay::beats) { keepBeats(next, before, after, main); }
     for (std::size_t index = 0; index < next.tracks.size(); ++index) {
+        const auto blends = state.tracks[index].overlaps(before);
         const auto end = next.tracks.change(index).sortClips(after);
-        if (!end.has_value()) {
+        // Clips that blended still may; others must not start to.
+        const auto made = next.tracks[index].overlaps(after);
+        const auto began = std::any_of(made.begin(), made.end(), [&blends](const auto& overlap) {
+            return std::none_of(blends.begin(), blends.end(), [&overlap](const auto& blend) { return blend.from == overlap.from && blend.to == overlap.to; });
+        });
+        if (!end.has_value() || began) {
             return juce::Result::fail("That tempo would overlap clips on " + juce::String(next.tracks[index].name) + ". Move them apart or onto separate tracks first.");
         }
         next.duration = std::max(next.duration, *end);
@@ -579,7 +599,7 @@ juce::Result Document::setTempoFromAudio(Id clipId, double bpm, double downbeat,
     if (shift > 0.005 && bar - shift > 0.005) {
         moved = bar - shift;
         timing.moveTo(timing.start + moved);
-        if (!clip.setTiming(timing, tempo) || !track->canPlace(clip, clip.id, tempo)) {
+        if (!clip.setTiming(timing, tempo) || !track->canChange(clip, tempo)) {
             return juce::Result::fail("There is no room to move the audio onto the bar grid.");
         }
         *changeClip(next, clipId) = clip;

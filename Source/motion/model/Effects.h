@@ -17,18 +17,21 @@ struct EffectParameterDefinition {
     double defaultValue, min, max;
     // Places shown after the point; by default 1 for wide ranges, else 2.
     int decimals = -1;
-    std::string unit;
+    std::string unit {};
+    // How much brings it back round to where it was (see PropertySpec); 0 for
+    // what doesn't go round.
+    double turn = 0;
 };
 
 // What an effect does to each point; prepared effects switch on it.
 // Moving, turning and sizing are an object's own transform, perspective a
 // camera's and a wobble a modulator's, so none is an effect.
-// Kaleidoscope and Duplicator draw what they are on more than once: copies,
-// each placed differently (new kinds go at the end, as baked frames are
-// fingerprinted by them).
-enum class EffectKind { skew, swirl, bulge, ripple, vortex, colour, bitCrush, twist, polygon, spiralCrush, kaleidoscope, duplicator };
+// Kaleidoscope, Duplicator and Delay draw what they are on more than once:
+// copies, each placed differently, or for Delay as it was a moment before
+// (new kinds go at the end, as baked frames are fingerprinted by them).
+enum class EffectKind { skew, swirl, bulge, ripple, vortex, colour, bitCrush, twist, polygon, spiralCrush, kaleidoscope, duplicator, delay, glitch, jelly };
 
-inline bool makesCopies(EffectKind kind) { return kind == EffectKind::kaleidoscope || kind == EffectKind::duplicator; }
+inline bool makesCopies(EffectKind kind) { return kind == EffectKind::kaleidoscope || kind == EffectKind::duplicator || kind == EffectKind::delay; }
 
 // The most copies one of them makes (a parameter's top), and the most of one
 // clip all of them make together.
@@ -45,18 +48,31 @@ inline const std::vector<EffectDefinition>& effectCatalog() {
         { EffectKind::skew, "skew", "Skew", {{"strength", "Strength", 1, 0, 1}, {"skewX", "Skew X", 0, -1, 1}, {"skewY", "Skew Y", 0, -1, 1}, {"skewZ", "Skew Z", 0, -1, 1}} },
         { EffectKind::swirl, "swirl", "Swirl", {{"strength", "Strength", 1, 0, 1}, {"swirl", "Swirl", 0.4, -1, 1}} },
         { EffectKind::bulge, "bulge", "Bulge", {{"strength", "Strength", 1, 0, 1}, {"bulge", "Bulge", 0.5, 0, 1}} },
-        { EffectKind::ripple, "ripple", "Ripple", {{"strength", "Strength", 1, 0, 1}, {"rippleDepth", "Depth", 0.2, 0, 1}, {"ripplePhase", "Phase", 0, -1, 1}, {"rippleAmount", "Amount", 0.1, 0, 1}} },
-        { EffectKind::vortex, "vortex", "Vortex", {{"strength", "Strength", 0.6, 0, 1}, {"vortexAmount", "Amount", 2, 2, 6}, {"vortexRotation", "Rotation", 0.25, 0, 1}} },
-        { EffectKind::colour, "colour", "Colour", {{"strength", "Strength", 1, 0, 1}, {"hue", "Hue", 0, -180, 180, 0, "°"}, {"saturation", "Saturation", 1, 0, 2}, {"brightness", "Brightness", 1, 0, 2}} },
+        { EffectKind::ripple, "ripple", "Ripple", {{"strength", "Strength", 1, 0, 1}, {"rippleDepth", "Depth", 0.2, 0, 1}, {"ripplePhase", "Phase", 0, -1, 1, -1, "", 2}, {"rippleAmount", "Amount", 0.1, 0, 1}} },
+        { EffectKind::vortex, "vortex", "Vortex", {{"strength", "Strength", 0.6, 0, 1}, {"vortexAmount", "Amount", 2, 2, 6}, {"vortexRotation", "Rotation", 0.25, 0, 1, -1, "", 1}} },
+        { EffectKind::colour, "colour", "Colour", {{"strength", "Strength", 1, 0, 1}, {"hue", "Hue", 0, -180, 180, 0, "°", 360}, {"saturation", "Saturation", 1, 0, 2}, {"brightness", "Brightness", 1, 0, 1}} },
         { EffectKind::bitCrush, "bitCrush", "Bit crush", {{"strength", "Strength", 1, 0, 1}, {"crush", "Crush", 0.7, 0, 1}} },
         { EffectKind::twist, "twist", "Twist", {{"strength", "Strength", 1, 0, 1}, {"twist", "Twist", 0.5, -1, 1}} },
-        { EffectKind::polygon, "polygon", "Polygon", {{"strength", "Strength", 1, 0, 1}, {"sides", "Sides", 5, 2, 12}, {"stripes", "Stripe size", 0.5, 0, 1}, {"turn", "Rotation", 0, 0, 1}, {"stripePhase", "Stripe phase", 0, 0, 1}} },
-        { EffectKind::spiralCrush, "spiralCrush", "Spiral crush", {{"strength", "Strength", 1, 0, 1}, {"density", "Density", 13, 3, 30}, {"spiralTwist", "Twist", 0.6, -1, 1}, {"zoom", "Zoom", 0, 0, 1}, {"turn", "Rotation", 0, 0, 1}} },
+        { EffectKind::polygon, "polygon", "Polygon", {{"strength", "Strength", 1, 0, 1}, {"sides", "Sides", 5, 2, 12}, {"stripes", "Stripe size", 0.5, 0, 1}, {"turn", "Rotation", 0, 0, 1, -1, "", 1}, {"stripePhase", "Stripe phase", 0, 0, 1, -1, "", 1}} },
+        { EffectKind::spiralCrush, "spiralCrush", "Spiral crush", {{"strength", "Strength", 1, 0, 1}, {"density", "Density", 13, 3, 30}, {"spiralTwist", "Twist", 0.6, -1, 1}, {"zoom", "Zoom", 0, 0, 1}, {"turn", "Rotation", 0, 0, 1, -1, "", 1}} },
         // Segments of a circle, each the shape turned to stand on its
         // radius (every other mirrored), kept within its own wedge.
-        { EffectKind::kaleidoscope, "kaleidoscope", "Kaleidoscope", {{"strength", "Strength", 1, 0, 1}, {"segments", "Segments", 6, 1, 12, 0}, {"mirror", "Flip alternate", 1, 0, 1}, {"spread", "Spread", 0.4, 0, 1}, {"clip", "Crop to wedge", 1, 0, 1}, {"turn", "Rotation", 0, 0, 1}} },
+        { EffectKind::kaleidoscope, "kaleidoscope", "Kaleidoscope", {{"strength", "Strength", 1, 0, 1}, {"segments", "Segments", 6, 1, 12, 0}, {"mirror", "Flip alternate", 1, 0, 1}, {"spread", "Spread", 0.4, 0, 1}, {"clip", "Crop to wedge", 1, 0, 1}, {"turn", "Rotation", 0, 0, 1, -1, "", 1}} },
         // Copies around a circle, each smaller and pushed out towards it.
-        { EffectKind::duplicator, "duplicator", "Duplicator", {{"strength", "Strength", 1, 0, 1}, {"copies", "Copies", 3, 2, 12, 0}, {"spread", "Spread", 0.4, 0, 1}, {"turn", "Rotation", 0, 0, 1}} }
+        { EffectKind::duplicator, "duplicator", "Duplicator", {{"strength", "Strength", 1, 0, 1}, {"copies", "Copies", 3, 2, 12, 0}, {"spread", "Spread", 0.4, 0, 1}, {"turn", "Rotation", 0, 0, 1, -1, "", 1}} },
+        // Copies of the whole object as it was moments before, each further
+        // back by Spacing and fainter by Fade: a trail on the oscilloscope
+        // itself, where Persistence only lingers on the screen.
+        { EffectKind::delay, "delay", "Delay", {{"strength", "Strength", 1, 0, 1}, {"copies", "Copies", 4, 2, 12, 0}, {"spacing", "Spacing", 0.1, 0.01, 1, 2, "s"}, {"fade", "Fade", 0.3, 0, 1}} },
+        // Bands across the picture torn sideways, each by its own amount and
+        // differently Rate times a second, its lines parted into red, green
+        // and blue. Torn is how many of the bands go.
+        { EffectKind::glitch, "glitch", "Glitch", {{"strength", "Strength", 1, 0, 1}, {"slide", "Slide", 0.35, 0, 1}, {"torn", "Torn", 0.6, 0, 1}, {"split", "Colour split", 0.8, 0, 1}, {"bands", "Bands", 10, 2, 64, 0}, {"rate", "Rate", 12, 0, 60, 0, "/s"}} },
+        // What it's on is soft: flattened as it lands, stretched as it flies,
+        // leaning as it sets off and stops, wound as it turns. It answers how
+        // the object moves, so one that stays put stays as it is. Wobble and
+        // Settles in are a Spring key's.
+        { EffectKind::jelly, "jelly", "Jelly", {{"strength", "Strength", 1, 0, 1}, {"wobble", "Wobble", 65, 0, 90, 0, "%"}, {"settle", "Settles in", 1, 0.05, 5, 2, "s"}} }
     };
     return catalog;
 }
@@ -137,6 +153,17 @@ auto findEffectOwner(ProjectType& project, Id ownerId) -> std::conditional_t<std
         return candidate.id == ownerId ? &track.effects : &track.clips[static_cast<std::size_t>(clip - candidate.clips.begin())].effects;
     }
     return nullptr;
+}
+
+// Calls `visit` with each list of effects and what it is on (0: the whole composition).
+template <typename ProjectType, typename Visit>
+void forEachEffectOwner(const ProjectType& project, Visit&& visit) {
+    visit(Id(0), project.effects);
+    for (const auto& group : project.groups) { visit(group.id, group.effects); }
+    for (const auto& track : project.tracks) {
+        visit(track.id, track.effects);
+        for (const auto& clip : track.clips) { visit(clip.id, clip.effects); }
+    }
 }
 
 // The effect list holding effect `id`; null when none does.

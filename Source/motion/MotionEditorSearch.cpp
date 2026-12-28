@@ -36,14 +36,20 @@ juce::String titleIn(const juce::String& path, const juce::String& text) {
     if (path == addSource + "Generate" || path.startsWith(addSource + "Generate" + separator)) {
         return "Add " + text;
     }
-    if (path == addSource + "Light" || path == addSource + "Mirror") {
+    if (path == addSource + "Light" || path == addSource + "Mirror" || path == addSource + "Music" || (path == "Add source" && text == "Particles")) {
         return "Add " + text;
     }
     if (path == addSource + "Light" + separator + "Presets") {
         return "Add " + text + " light";
     }
-    if (path.startsWith(addSource + "Live")) {
-        return text == "Blender..." ? juce::String("Add Blender source...") : "Add " + text;
+    if (path == addSource + "Webcam") {
+        return "Add " + text + (text.containsIgnoreCase("cam") ? "" : " webcam");
+    }
+    if (path == addSource + motion::texture::technology()) {
+        return "Add " + text;
+    }
+    if (path == "Add source" && text == "Blender") {
+        return "Add Blender source";
     }
     if (path.startsWith(addSource + "Examples" + separator)) {
         return "Add example: " + capitalised(text) + " (" + exampleKind(submenu).toLowerCase() + ")";
@@ -63,14 +69,22 @@ juce::String titleIn(const juce::String& path, const juce::String& text) {
     if (submenu == "Easy ease") {
         return text == "In and out" ? submenu : submenu + " " + text.toLowerCase();
     }
-    if (submenu == "Export audio") {
-        return "Export " + text.substring(0, 1).toLowerCase() + text.substring(1);
-    }
     if (submenu == "Interface size" || submenu == "Beat grid") {
         return submenu + " " + text;
     }
     if (path == "Timing" && (text == "Seconds" || text == "Frames" || text.startsWith("Bars"))) {
         return "Show time in " + text.toLowerCase().replace(" / ", " and ");
+    }
+    // Right-click menus': a track's label and group, a light's preset, an
+    // effect's own moves, a source's name.
+    if (submenu == "Label colour" || submenu == "Move to group" || submenu == "Light preset") {
+        return submenu + ": " + text;
+    }
+    if (submenu.endsWith(" effect") && (text == "Remove effect" || text.startsWith("Move "))) {
+        return text == "Remove effect" ? "Remove " + submenu : "Move " + submenu + text.fromFirstOccurrenceOf("Move", false, false);
+    }
+    if (path.startsWith("Source" + separator) && text == "Rename...") {
+        return "Rename source...";
     }
     return text;
 }
@@ -87,8 +101,11 @@ juce::String familyIn(const juce::String& path, const juce::String& title) {
     if (path.endsWith("Presets")) {
         return "light preset";
     }
-    if (title.startsWith("Show time in") || title.startsWith("Beat grid") || title.startsWith("Interface size") || title.startsWith("View from") || title.startsWith("Export beam")) {
+    if (title.startsWith("Show time in") || title.startsWith("Beat grid") || title.startsWith("Interface size") || title.startsWith("View from")) {
         return title.upToLastOccurrenceOf(" ", false, false);
+    }
+    if (title.startsWith("Label colour:") || title.startsWith("Move to group:") || title.startsWith("Light preset:")) {
+        return title.upToFirstOccurrenceOf(":", false, false);
     }
     return {};
 }
@@ -97,7 +114,7 @@ juce::String familyIn(const juce::String& path, const juce::String& title) {
 // a switch (on or off).
 enum class Choosing { neither, choice, toggle };
 Choosing choosingOf(const juce::String& title, const juce::String& path) {
-    if (title.startsWith("Show time in") || title.startsWith("Beat grid") || title.startsWith("Interface size")) {
+    if (title.startsWith("Show time in") || title.startsWith("Beat grid") || title.startsWith("Interface size") || title.startsWith("Label colour:") || title.startsWith("Move to group:")) {
         return Choosing::choice;
     }
     static const juce::StringArray toggles {"Snap to grid", "Follow playhead", "Full screen", "Draw for screen capture (OBS)"};
@@ -141,7 +158,7 @@ juce::String stableName(const juce::String& title, const juce::String& text) {
 // An id worth remembering in another session: not an object's, which
 // another project numbers differently.
 bool lastsBetweenProjects(const juce::String& id) {
-    for (const auto* prefix : {"object:", "object property:", "tile:", "effect setting:", "track:"}) {
+    for (const auto* prefix : {"object:", "object property:", "tile:", "effect setting:", "track:", "context:", "effect instance:"}) {
         if (id.startsWith(prefix)) {
             return false;
         }
@@ -199,10 +216,62 @@ juce::String sectionOfGroup(const juce::String& group) {
     if (group == "Field of view") {
         return "Lens";
     }
-    if (group == "Solid" || group == "Mirror") {
+    if (group == "Solid" || group == "Mirror" || group == "Simplify") {
         return "Surface";
     }
     return "Appearance";
+}
+
+// A field's value as it shows it: an editable label (the tempo, a clip's
+// timing, the playhead's time), a scrub field, or a list's choice.
+juce::String textOf(juce::Component* field) {
+    auto* label = dynamic_cast<juce::Label*>(field);
+    if (label != nullptr) {
+        return label->getText();
+    }
+    auto* scrub = dynamic_cast<motion::ui::ScrubField*>(field);
+    if (scrub != nullptr) {
+        return scrub->text();
+    }
+    auto* combo = dynamic_cast<juce::ComboBox*>(field);
+    return combo != nullptr ? combo->getText() : juce::String();
+}
+
+// Types `text` into a field as the person would, Return and all; false when
+// it can't be typed into or doesn't take it.
+bool typeInto(juce::Component* field, const juce::String& text) {
+    auto* scrub = dynamic_cast<motion::ui::ScrubField*>(field);
+    if (scrub != nullptr) {
+        return scrub->type(text);
+    }
+    auto* label = dynamic_cast<juce::Label*>(field);
+    if (label == nullptr || !label->isEditable() || !label->isEnabled()) {
+        return false;
+    }
+    // What its editor does on opening and on Return, without taking the keys.
+    if (label->onEditorShow != nullptr) {
+        label->onEditorShow();
+    }
+    label->setText(text, juce::sendNotificationSync);
+    return true;
+}
+
+// An entry's value is the field's, and a value typed for it is typed there.
+void showsValueOf(Entry& entry, juce::Component* field, bool typed) {
+    if (field == nullptr) {
+        return;
+    }
+    const juce::Component::SafePointer<juce::Component> safe(field);
+    entry.value = [safe] { return safe != nullptr ? textOf(safe.getComponent()) : juce::String(); };
+    if (typed) {
+        entry.setTo = [safe](const juce::String& text) { return safe != nullptr && typeInto(safe.getComponent(), text); };
+    }
+    if (typed && dynamic_cast<motion::ui::ScrubField*>(field) != nullptr) {
+        entry.reading = [safe](const juce::String& text) {
+            const auto* scrub = dynamic_cast<motion::ui::ScrubField*>(safe.getComponent());
+            return scrub != nullptr ? scrub->reading(text) : juce::String();
+        };
+    }
 }
 
 // Whether `menu` (or a submenu) has the item `id` ticked.
@@ -282,6 +351,22 @@ void MotionEditor::setUpSearch() {
     addAndMakeVisible(searchField);
     searchIndex.recent = juce::StringArray::fromLines(processor.globalSettings.getString("motion.search.recent"));
     searchIndex.recent.removeEmptyStrings();
+    searchMisses.setFile(searchMissFile(processor));
+}
+
+juce::File MotionEditor::searchMissFile(MotionProcessor& owner) {
+    return owner.globalSettings.getFile().getSiblingFile("osci-motion search misses.jsonl");
+}
+
+void MotionEditor::followSearchMiss() {
+    const auto now = juce::Time::getCurrentTime();
+    if (!searchMisses.waiting(now) || processor.document.revision() == searchMissRevision) {
+        return;
+    }
+    const auto step = processor.getUndoManager().getUndoDescription();
+    if (step.isNotEmpty()) {
+        searchMisses.followed(step, "edit", now);
+    }
 }
 
 juce::String MotionEditor::searchBlocked() {
@@ -325,9 +410,13 @@ void MotionEditor::openSearch(const juce::String& query) {
         refreshSearch();
         return;
     }
-    searchPopupClosing.reset();
     buildSearchIndex();
-    searchPopup = std::make_unique<motion::ui::SearchPopup>(searchField);
+    // One still going turns back from where it has got to.
+    if (searchPopupClosing != nullptr) {
+        searchPopup = std::move(searchPopupClosing);
+    } else {
+        searchPopup = std::make_unique<motion::ui::SearchPopup>(searchField);
+    }
     searchPopup->results.onRun = [this](const motion::search::Result& result, bool byMouse) { runSearchResult(result, byMouse); };
     searchPopup->onClickedAway = [this] {
         // After the click has gone where it was meant to.
@@ -348,19 +437,44 @@ void MotionEditor::openSearch(const juce::String& query) {
 }
 
 void MotionEditor::closeSearch(bool byMouse) {
-    if (byMouse && searchPopup != nullptr) {
-        // The chosen row stays lit a moment, as a menu's does, so a second
+    if (searchPopup != nullptr) {
+        // It fades out where it is, kept until gone; closed by a click, the
+        // chosen row stays lit a moment first, as a menu's does, so a second
         // click of a double-click lands on it.
         searchPopupClosing = std::move(searchPopup);
         searchPopupClosing->onClickedAway = nullptr;
         searchPopupClosing->results.onRun = nullptr;
-        juce::Timer::callAfterDelay(300, [owner = juce::Component::SafePointer<MotionEditor>(this)] {
-            if (owner != nullptr) {
+        auto* closing = searchPopupClosing.get();
+        const auto owner = juce::Component::SafePointer<MotionEditor>(this);
+        const auto gone = [owner, closing] {
+            if (owner != nullptr && owner->searchPopupClosing.get() == closing) {
                 owner->searchPopupClosing.reset();
             }
-        });
+        };
+        if (byMouse) {
+            juce::Timer::callAfterDelay(200, [owner, closing, gone] {
+                if (owner != nullptr && owner->searchPopupClosing.get() == closing) {
+                    closing->hide(gone);
+                }
+            });
+        } else {
+            closing->hide(gone);
+        }
     }
-    searchPopup.reset();
+    // Closed with nothing run: the words that found nothing to run, and the
+    // words searched last.
+    if (!searchRan) {
+        const auto now = juce::Time::getCurrentTime();
+        if (searchDeadEnd.isNotEmpty() && searchDeadEnd != searchLastWords) {
+            searchMisses.missed(searchDeadEnd, searchDeadEndResults, 0, now);
+        }
+        if (searchLastWords.isNotEmpty()) {
+            searchMisses.missed(searchLastWords, searchLastResults, searchLastRunnable, now);
+        }
+        searchMissRevision = processor.document.revision();
+    }
+    searchRan = false;
+    searchDeadEnd = searchLastWords = {};
     if (searchField.text().isNotEmpty()) {
         searchField.setText({}, false);
     }
@@ -376,6 +490,7 @@ void MotionEditor::refreshSearch() {
     searchedText = query;
     std::vector<Group> groups;
     juce::String note;
+    bool nothingFound = false;
     if (motion::search::Index::wordsOf(query).isEmpty()) {
         // Browsing: the last few picked, what suits the selection, then what
         // can run, by kind: one of a family at most (they are found by
@@ -435,6 +550,7 @@ void MotionEditor::refreshSearch() {
         }
         if (found.results.empty()) {
             // Never a dead end: ways on.
+            nothingFound = true;
             Group ways {"Nothing matches " + quoted(query.trim()) + ". Try", {}};
             note = "Or say it another way: one word for what to change";
             for (const auto* id : {"place:library:Effects", "menu:File/Import source...", "place:library:Sources", "menu:Help/Keyboard shortcuts..."}) {
@@ -448,6 +564,24 @@ void MotionEditor::refreshSearch() {
             groups.push_back(std::move(ways));
         } else {
             groups.push_back({{}, std::move(found.results)});
+        }
+    }
+    // The words and what they found, for the miss log.
+    if (motion::search::Index::wordsOf(query).size() > 0) {
+        searchLastWords = query.trim();
+        searchLastResults = searchLastRunnable = 0;
+        for (const auto& group : groups) {
+            for (const auto& result : group.results) {
+                ++searchLastResults;
+                searchLastRunnable += result.unavailable.isEmpty() ? 1 : 0;
+            }
+        }
+        if (nothingFound) {
+            searchLastResults = searchLastRunnable = 0;
+        }
+        if (searchLastRunnable == 0) {
+            searchDeadEnd = searchLastWords;
+            searchDeadEndResults = searchLastResults;
         }
     }
     searchPopup->results.setGroups(std::move(groups), query, note);
@@ -470,13 +604,37 @@ void MotionEditor::runSearchResult(const motion::search::Result& result, bool by
         }
         return;
     }
+    // What was run after words that found nothing, or soon after a miss.
+    searchRan = true;
+    {
+        const auto now = juce::Time::getCurrentTime();
+        if (searchDeadEnd.isNotEmpty()) {
+            searchMisses.missed(searchDeadEnd, searchDeadEndResults, 0, now);
+        }
+        searchMisses.followed(entry->title, "search", now);
+    }
     if (lastsBetweenProjects(entry->id)) {
         searchIndex.used(entry->id);
         processor.globalSettings.set("motion.search.recent", searchIndex.recent.joinIntoString("\n"));
     }
     // The list closes, and the keys go back where they were, once whatever
     // chose it has returned; then it runs, on the window as the user left it.
-    juce::MessageManager::callAsync([owner = juce::Component::SafePointer<MotionEditor>(this), run = entry->run, title = entry->title, state = entry->state, shortcut = entry->shortcut, byMouse] {
+    // A value typed after its words is typed into its field instead.
+    auto run = entry->run;
+    if (result.typedValue.isNotEmpty() && entry->setTo != nullptr) {
+        run = [owner = juce::Component::SafePointer<MotionEditor>(this), setTo = entry->setTo, typed = result.typedValue, title = entry->title] {
+            const auto taken = setTo(typed);
+            if (owner == nullptr) {
+                return;
+            }
+            // A field typed into had the keys a moment: they go back.
+            owner->restoreFocusAfterSearch();
+            if (!taken) {
+                owner->sayAfterSearch(title + " doesn't take " + quoted(typed));
+            }
+        };
+    }
+    juce::MessageManager::callAsync([owner = juce::Component::SafePointer<MotionEditor>(this), run, title = entry->title, state = entry->state, shortcut = entry->shortcut, byMouse] {
         if (owner == nullptr) {
             return;
         }
@@ -570,6 +728,20 @@ void MotionEditor::globalFocusChanged(juce::Component* focused) {
     // Where work was: what to give the keys back to when search closes.
     if (focused != nullptr && isParentOf(focused) && focused != &searchField && !searchField.isParentOf(focused)) {
         lastWorkFocus = focused;
+    }
+    // The window gets the keys itself when what had them went while another
+    // window was in front (a sheet that closes once a file is chosen), and
+    // knows none of the editor's: they go to what is open here.
+    if (focused != nullptr && focused->isParentOf(this)) {
+        juce::MessageManager::callAsync([owner = juce::Component::SafePointer<MotionEditor>(this)] {
+            const auto* now = juce::Component::getCurrentlyFocusedComponent();
+            if (owner == nullptr || now == nullptr || !now->isParentOf(owner)) { return; }
+            if (auto* overlay = owner->findActiveOverlay<osci::OverlayComponent>()) {
+                overlay->grabKeyboardFocus();
+            } else {
+                owner->grabKeyboardFocus();
+            }
+        });
     }
 }
 
@@ -667,6 +839,8 @@ void MotionEditor::addMenuEntries(const juce::PopupMenu& menu, const juce::Strin
             entry.keywords.add(item.text);
         }
         entry.keywords.addArray(vocabulary::generatorKeywords(item.text));
+        // A camera's own name seldom says what it is.
+        if (where.endsWith(separator + "Webcam")) { entry.keywords.addArray(juce::StringArray {"webcam", "camera", "facecam", "selfie", "live video"}); }
         entry.relevance = vocabulary::relevanceFor(entry.title);
         entry.literal = entry.kind == Kind::place || where.contains("Examples");
         entry.family = familyIn(where, entry.title);
@@ -712,7 +886,7 @@ void MotionEditor::buildSearchIndex() {
     suggestedSearchIds.clear();
     const auto& project = processor.document.project();
     const auto target = motion::findPropertyTarget(project, selection);
-    selectedSearchName = target.has_value() ? juce::String(target->name.data(), target->name.size()) : juce::String();
+    selectedSearchName = target.has_value() ? juce::String::fromUTF8(target->name.data(), static_cast<int>(target->name.size())) : juce::String();
     for (const auto& track : project.tracks) {
         if (track.id == selection) {
             selectedSearchName = juce::String(track.name);
@@ -724,10 +898,11 @@ void MotionEditor::buildSearchIndex() {
     indexSettings();
     indexObjects();
     indexTools();
+    indexContext();
     indexGoals();
     // For a clip, what's done to it rather than the rows Properties shows
     // beside the list anyway.
-    const auto clipSelected = target.has_value() && !target->isGroup && !target->camera && !target->beam && motion::findClip(project, selection) != nullptr;
+    const auto clipSelected = target.has_value() && (target->kind == motion::TargetKind::clip || target->kind == motion::TargetKind::audio) && motion::findClip(project, selection) != nullptr;
     if (clipSelected) {
         suggestedSearchIds = {"menu:Clip/Split at playhead", "menu:Clip/Duplicate", "menu:Clip/Key/Position", "goal:fade-in", "goal:spin", "track:Rename", "menu:Clip/Show key lanes"};
     } else if (selectionIsCamera()) {
@@ -814,16 +989,24 @@ void MotionEditor::indexAdding() {
     for (const auto& kind : MotionModulatorLibrary::kinds()) {
         entries.push_back({
             .id = juce::String("modulator:") + kind.name,
-            .title = juce::String("Add ") + kind.name + " modulator",
+            // "Add music" is for importing a song.
+            .title = kind.waveform == motion::ModulationWaveform::soundtrack ? juce::String("Add modulator that follows the music") : juce::String("Add ") + kind.name + " modulator",
             .kind = Kind::add,
             .path = "Modulators",
             .keywords = vocabulary::modulatorKeywords(kind.name),
             .run = acting([waveform = kind.waveform](MotionEditor& editor) {
-                editor.libraryTabs.setSelectedIndex(2);
                 editor.modulatorLibrary.add(waveform);
             }),
         });
     }
+    entries.push_back({.id = "modulator:Music hits", .title = "Add modulator that jumps on the music's hits", .kind = Kind::add, .path = "Modulators", .keywords = vocabulary::modulatorKeywords("Music hits"),
+        .run = acting([](MotionEditor& editor) {
+            editor.modulatorLibrary.add(motion::ModulationWaveform::soundtrack, motion::MusicFollows::hits);
+        })});
+    entries.push_back({.id = "modulator:Music steps", .title = "Add modulator that steps on at each of the music's hits", .kind = Kind::add, .path = "Modulators", .keywords = vocabulary::modulatorKeywords("Music steps"),
+        .run = acting([](MotionEditor& editor) {
+            editor.modulatorLibrary.add(motion::ModulationWaveform::soundtrack, motion::MusicFollows::steps);
+        })});
     entries.push_back({.id = "add:track", .title = "Add track", .kind = Kind::add, .path = "Timeline", .keywords = {"new track", "layer", "lane"},
         .run = acting([](MotionEditor& editor) { editor.timeline.addNewTrack(); })});
 }
@@ -858,6 +1041,23 @@ void MotionEditor::indexSelection() {
         entry.keywords.addArray(vocabulary::propertyKeywords(row.group));
         if (row.unavailable.isNotEmpty()) {
             entry.unavailable = [reason = row.unavailable] { return reason; };
+        } else {
+            // Its values as its fields show them; a single one takes a typed value.
+            entry.value = [owner, id = row.target, properties = row.properties] {
+                juce::StringArray texts;
+                for (const auto& property : properties) {
+                    texts.add(owner != nullptr ? owner->propertyInspector.editing.text(id, property) : juce::String());
+                }
+                return texts.joinIntoString(", ");
+            };
+            if (row.properties.size() == 1) {
+                entry.setTo = [owner, id = row.target, property = row.properties.front()](const juce::String& text) {
+                    return owner != nullptr && owner->propertyInspector.editing.type(id, property, text);
+                };
+                entry.reading = [owner, id = row.target, property = row.properties.front()](const juce::String& text) {
+                    return owner != nullptr ? owner->propertyInspector.editing.reading(id, property, text) : juce::String();
+                };
+            }
         }
         if (suggestedSearchIds.size() < 5 && row.unavailable.isEmpty()) {
             suggestedSearchIds.add(entry.id);
@@ -866,7 +1066,7 @@ void MotionEditor::indexSelection() {
     }
 
     // Its timing: greyed, saying why, when it isn't a clip.
-    const auto isClip = target.has_value() && !target->isGroup && !target->camera && !target->beam && findNamed(clipTimingPanel, "Clip speed") != nullptr;
+    const auto isClip = target.has_value() && (target->kind == motion::TargetKind::clip || target->kind == motion::TargetKind::audio) && findNamed(clipTimingPanel, "Clip speed") != nullptr;
     for (const auto& [title, name, words] : std::initializer_list<std::tuple<const char*, const char*, juce::StringArray>> {
              {"Start", "Clip start", {"in point", "begin", "clip"}},
              {"Duration", "Clip duration", {"length", "how long", "trim", "clip"}},
@@ -894,6 +1094,8 @@ void MotionEditor::indexSelection() {
         };
         if (!isClip) {
             entry.unavailable = [] { return juce::String("Select a clip first"); };
+        } else {
+            showsValueOf(entry, findNamed(clipTimingPanel, name), true);
         }
         entries.push_back(std::move(entry));
     }
@@ -913,7 +1115,7 @@ void MotionEditor::indexSelection() {
                 continue;
             }
             const juce::Component::SafePointer<juce::Component> safe(field);
-            entries.push_back({
+            Entry setting {
                 .id = "effect setting:" + card + "/" + field->getTitle(),
                 .title = field->getTitle(),
                 .kind = Kind::property,
@@ -928,7 +1130,9 @@ void MotionEditor::indexSelection() {
                     editor.propertyInspector.reveal(*safe, std::move(options));
                 }),
                 .relevance = 12,
-            });
+            };
+            showsValueOf(setting, field, true);
+            entries.push_back(std::move(setting));
         }
     }
 
@@ -1052,6 +1256,8 @@ void MotionEditor::indexSelection() {
              {"Linear interpolation", motion::Interpolation::linear, {"straight"}},
              {"Auto interpolation", motion::Interpolation::smooth, {"smooth", "auto bezier"}},
              {"Bezier interpolation", motion::Interpolation::cubic, {"handles", "curve"}},
+             {"Spring interpolation", motion::Interpolation::spring, {"bounce", "bouncy", "elastic", "overshoot", "wobble", "settle"}},
+             {"Hop interpolation", motion::Interpolation::hop, {"bounce", "throw", "jump", "gravity", "arc", "fall"}},
          }) {
         Entry entry {
             .id = "keys:" + juce::String(title),
@@ -1070,6 +1276,8 @@ void MotionEditor::indexSelection() {
         };
         if (!keysSelected) {
             entry.unavailable = [] { return juce::String("Select keys first"); };
+        } else if (shape == motion::Interpolation::hop && !(graphShown() ? curveEditor.keySelection().hops : timeline.canHop())) {
+            entry.unavailable = [] { return juce::String("Only keys on Position Y hop"); };
         }
         entries.push_back(std::move(entry));
     }
@@ -1138,15 +1346,67 @@ void MotionEditor::indexSettings() {
     addChoices(compositionSettings, "Composition canvas", "Canvas", "Composition" + separator + "Format");
     addChoices(compositionSettings, "Composition frame rate", "Frame rate", "Composition" + separator + "Timing");
     addChoices(compositionSettings, "Composition sample rate", "Sample rate", "Composition" + separator + "Format");
-    addChoices(compositionSettings, "Composition beam frequency", "Beam frequency", "Composition" + separator + "Format");
     addChoices(compositionSettings, "Composition meter", "Meter", "Composition" + separator + "Timing");
     addChoices(scopePanel, "Scope overlay", "Scope overlay", "Scope" + separator + "Display");
+    addChoices(scopePanel, "Scope kind", "Scope", "Scope" + separator + "Display");
+    // What particles are drawn as, and what they come out of.
+    const auto* drawnAs = findNamed(propertyInspector, "Drawn as");
+    if (drawnAs != nullptr && drawnAs->isShowing()) {
+        for (const auto* name : {"Drawn as", "Come out of"}) { addChoices(propertyInspector, name, name, selectedPath + separator + "Particles"); }
+    }
     // A text clip's animation; greyed, saying why, for anything else.
     if (findNamed(propertyInspector, "Text animation") != nullptr && textAnimation.isShowing()) {
         addChoices(textAnimation, "Text animation", "Text animation", selectedPath + separator + "Text");
     } else {
         entries.push_back({.id = "setting:text animation", .title = "Text animation", .kind = Kind::setting, .path = "Text clip", .keywords = {"typewriter", "type on", "letters", "animate text"},
             .unavailable = [] { return juce::String("Select a text clip first"); }, .run = [] {}});
+    }
+    // An image or video's trace settings, where its clip shows them; greyed,
+    // saying why, for anything else.
+    {
+        const auto shown = sourceSettings.isShowing();
+        const auto section = selectedPath + separator + (shown ? findNamed(sourceSettings, "Video frame rate")->isVisible() ? "Video" : "Image" : "");
+        for (const auto& [title, name, words] : std::initializer_list<std::tuple<const char*, const char*, juce::StringArray>> {
+                 {"Trace", "Image trace mode", {"sketch", "outlines", "scanlines", "hilbert", "trace mode", "tracing", "vectorise", "vectorize"}},
+                 {"Lines", "Sketch lines", {"sketch detail", "how much", "strokes"}},
+                 {"Threshold", "Image threshold", {"dark", "cutoff", "trace threshold", "blank"}},
+                 {"Detail", "Image detail", {"resolution", "trace detail", "simplify"}},
+                 {"Points per frame", "Image points per frame", {"points", "samples", "complex", "trace points"}},
+                 {"Smooth", "Smooth outlines", {"smooth lines", "pixel steps", "jagged", "staircase", "anti-alias"}},
+                 {"Invert", "Invert image", {"dark artwork", "negative", "light background"}},
+                 {"Video frame rate", "Video frame rate", {"video fps", "trace rate", "frames traced"}},
+                 {"Shading", "Image shading", {"density", "brightness", "hilbert shading"}},
+             }) {
+            auto* field = shown ? findNamed(sourceSettings, name) : nullptr;
+            const auto video = juce::String(name).startsWith("Video");
+            Entry entry {.id = "source:" + juce::String(name), .title = title, .kind = Kind::setting, .path = shown ? section : video ? "Video clip" : "Image or video clip", .keywords = words, .run = [] {}};
+            if (field != nullptr && field->isVisible()) {
+                entry.run = acting(revealIn(sourceSettings, name, false));
+            } else if (shown && !video) {
+                entry.unavailable = [field = juce::String(name)] { return juce::String(field == "Image shading" ? "Choose Hilbert under Trace first" : field == "Smooth outlines" ? "Choose Outlines under Trace first" : field == "Sketch lines" ? "Choose Sketch under Trace first" : "Sketch works this out by itself; choose another Trace first"); };
+            } else {
+                entry.unavailable = [video] { return juce::String(video ? "Select a video clip first" : "Select an image or video clip first"); };
+            }
+            entries.push_back(std::move(entry));
+        }
+        if (shown) {
+            addChoices(sourceSettings, "Image detail", "Detail", section);
+            addChoices(sourceSettings, "Image points per frame", "Points per frame", section);
+            // Each trace, and each Hilbert shading, set where it is.
+            for (const auto& [name, label, index, text] : std::initializer_list<std::tuple<const char*, const char*, int, const char*>> {
+                     {"Image trace mode", "Trace", 0, "Sketch"}, {"Image trace mode", "Trace", 1, "Outlines"}, {"Image trace mode", "Trace", 2, "Scanlines"}, {"Image trace mode", "Trace", 3, "Hilbert"},
+                     {"Image shading", "Shading", 0, "Density"}, {"Image shading", "Shading", 1, "Brightness"}}) {
+                auto* control = dynamic_cast<motion::ui::SegmentedControl*>(findNamed(sourceSettings, name));
+                if (control == nullptr || !control->isVisible()) { continue; }
+                const juce::Component::SafePointer<motion::ui::SegmentedControl> safe(control);
+                entries.push_back({.id = "choice:" + juce::String(name) + "/" + juce::String(text), .title = juce::String(label) + ": " + juce::String(text), .kind = Kind::setting, .path = section, .keywords = {name},
+                    .state = [safe, index] { return safe != nullptr && safe->getSelected() == index ? State::chosen : State::other; },
+                    .run = [safe, index] {
+                        if (safe != nullptr) { safe->setSelected(index, juce::sendNotificationSync); }
+                    },
+                    .relevance = -10, .family = label});
+            }
+        }
     }
 
     // The Scope's settings: its picture, then how it shows and jumps.
@@ -1156,10 +1416,6 @@ void MotionEditor::indexSettings() {
     if (selection != beam) {
         for (const auto& spec : motion::beamPropertySpecs) {
             const auto label = juce::String(spec.label.data(), spec.label.size());
-            // The beam's frequency is the composition's (Beam frequency).
-            if (label == "Frequency") {
-                continue;
-            }
             entries.push_back({
                 .id = "scope:" + juce::String(spec.id.data(), spec.id.size()),
                 .title = label,
@@ -1167,18 +1423,29 @@ void MotionEditor::indexSettings() {
                 .path = "Scope" + separator + "Picture",
                 .keywords = vocabulary::scopeKeywords(label),
                 .run = inScope([property = std::string(spec.id), label](MotionEditor& editor) { editor.revealForSearch(property, label.toLowerCase()); }),
+                // Its value, and a typed one set as its field would take it,
+                // without leaving what is selected.
+                .value = [owner, beam, property = std::string(spec.id)] { return owner != nullptr ? owner->propertyInspector.editing.text(beam, property) : juce::String(); },
+                .setTo = [owner, beam, property = std::string(spec.id)](const juce::String& text) { return owner != nullptr && owner->propertyInspector.editing.type(beam, property, text); },
+                .reading = [owner, beam, property = std::string(spec.id)](const juce::String& text) { return owner != nullptr ? owner->propertyInspector.editing.reading(beam, property, text) : juce::String(); },
             });
         }
     }
     for (const auto& [title, name, section, words] : std::initializer_list<std::tuple<const char*, const char*, const char*, juce::StringArray>> {
              {"Upsample", "Upsample audio", "Display", {"resample", "smoother"}},
-             {"XY only", "Scope XY only", "Jumps", {"z input", "blanking", "two channels"}},
-             {"Dwell", "Scope dwell", "Jumps", {"blank", "wait"}},
-             {"Travel per unit", "Scope travel per unit", "Jumps", {"jump", "slew"}},
-             {"Settle", "Scope settle", "Jumps", {"jump"}},
-             {"Scope presets", "Scope presets", "Jumps", {"analog", "laser", "galvo", "vector"}},
+             {"Scope", "Scope kind", "Display", {"analog", "laser", "galvo", "vector", "xy only", "z input", "blanking", "two channels", "presets"}},
          }) {
         entries.push_back({.id = "scope:" + juce::String(name), .title = title, .kind = Kind::setting, .path = "Scope" + separator + section, .keywords = words, .run = inScope(revealIn(scopePanel, name, false))});
+    }
+    // Custom's timings: revealing one shows them.
+    for (const auto& [title, name, words] : std::initializer_list<std::tuple<const char*, const char*, juce::StringArray>> {
+             {"Dwell", "Scope dwell", {"blank", "wait", "jump"}},
+             {"Travel per unit", "Scope travel per unit", {"jump", "slew"}},
+             {"Settle", "Scope settle", {"jump"}},
+         }) {
+        const auto reveal = revealIn(scopePanel, name, false);
+        entries.push_back({.id = "scope:" + juce::String(name), .title = title, .kind = Kind::setting, .path = "Scope" + separator + "Display", .keywords = words,
+            .run = inScope([reveal](MotionEditor& editor) { editor.scopePanel.showTimings(); reveal(editor); })});
     }
     entries.push_back({.id = "place:scope", .title = "Scope settings", .kind = Kind::place, .path = "Scope", .keywords = {"oscilloscope settings", "monitor"},
         .run = acting([beam](MotionEditor& editor) { editor.goToForSearch(beam, "the Scope's settings", {}); })});
@@ -1190,23 +1457,74 @@ void MotionEditor::indexSettings() {
              {"Meter", "Composition meter", "Timing", {"time signature", "beats per bar"}},
              {"Canvas", "Composition canvas", "Format", {"size", "aspect", "square", "landscape", "portrait", "resolution", "vertical", "9:16", "16:9", "instagram", "reels"}},
              {"Sample rate", "Composition sample rate", "Format", {"samples", "khz", "flicker", "detail"}},
-             {"Beam frequency", "Composition beam frequency", "Format", {"frequency", "hz", "refresh rate", "flicker", "flickering", "redraw"}},
          }) {
-        entries.push_back({.id = "composition:" + juce::String(name), .title = title, .kind = Kind::setting, .path = "Composition" + separator + section, .keywords = words,
-            .run = acting([reveal = revealIn(compositionSettings, name, false)](MotionEditor& editor) { editor.goToForSearch(0, "the composition", reveal); })});
+        Entry entry {.id = "composition:" + juce::String(name), .title = title, .kind = Kind::setting, .path = "Composition" + separator + section, .keywords = words,
+            .run = acting([reveal = revealIn(compositionSettings, name, false)](MotionEditor& editor) { editor.goToForSearch(0, "the composition", reveal); })};
+        // Its value; Duration, a typed field, takes one typed.
+        showsValueOf(entry, findNamed(compositionSettings, name), juce::String(name) == "Composition duration");
+        entries.push_back(std::move(entry));
     }
     entries.push_back({.id = "composition:Project description", .title = "Description", .kind = Kind::setting, .path = "Composition" + separator + "About", .keywords = {"about", "notes", "start screen"},
         .run = acting([reveal = revealIn(propertyInspector, "Project description", false)](MotionEditor& editor) { editor.goToForSearch(0, "the composition", reveal); })});
     entries.push_back({.id = "place:composition", .title = "Composition settings", .kind = Kind::place, .path = "Composition", .keywords = {"project settings", "format", "timing"},
         .run = acting([](MotionEditor& editor) { editor.goToForSearch(0, "the composition", {}); })});
-    entries.push_back({.id = "setting:output", .title = "Output", .kind = Kind::setting, .path = "Status bar",
-        .keywords = {"routing", "channels", "device", "sound outputs", "beam outputs", "beam form", "xy mode", "xyz", "xyrgb", "z input", "laser", "speakers", "stereo",
-                      "flip x", "flip y", "invert", "invert x", "invert y", "swap x and y", "swap channels", "polarity", "upside down", "mirrored", "wiring"},
+    entries.push_back({.id = "setting:output", .title = "Output", .kind = Kind::setting, .path = "Top bar",
+        .keywords = {"routing", "channels", "device", "sound outputs", "beam outputs", "beam form", "audio tracks", "scope signal", "output channels", "channel mapping", "xy mode", "xyz", "xyrgb", "z input", "laser", "speakers", "stereo",
+                      "flip x", "flip y", "invert", "invert x", "invert y", "swap x and y", "swap channels", "polarity", "upside down", "mirrored", "wiring", "invert z", "z delay", "rgb delay", "brightness delay", "silent when paused", "stop when paused", "buzz", "no sound"},
         .run = acting([](MotionEditor& editor) { editor.showOutputPanel(); })});
-    entries.push_back({.id = "setting:tempo", .title = "Tempo", .kind = Kind::setting, .path = "Transport", .keywords = {"bpm", "beats per minute"},
-        .run = acting([](MotionEditor& editor) { editor.tempoValue.showEditor(); }), .relevance = 6});
+    {
+        Entry tempo {.id = "setting:tempo", .title = "Tempo", .kind = Kind::setting, .path = "Transport", .keywords = {"bpm", "beats per minute"},
+            .run = acting([](MotionEditor& editor) { editor.tempoValue.showEditor(); }), .relevance = 6};
+        showsValueOf(tempo, &tempoValue, true);
+        tempo.reading = [](const juce::String& text) {
+            const auto typed = motion::ui::parseNumber(text, "BPM");
+            return typed.has_value() && *typed >= 1 && *typed <= 1000 ? motion::style::bpm(*typed) : juce::String();
+        };
+        entries.push_back(std::move(tempo));
+    }
+    // Where the playhead is, and a time typed (alone too) to go to: as the
+    // ruler shows it, or minutes and seconds with a colon.
+    {
+        Entry seek {.id = "action:go to time", .title = "Go to time", .kind = Kind::action, .path = "Transport", .keywords = {"seek", "jump to", "playhead", "time", "position"},
+            .run = acting([](MotionEditor& editor) { editor.timeLabel.showEditor(); })};
+        showsValueOf(seek, &timeLabel, true);
+        // Minutes and seconds with a colon are seconds.
+        const auto asTyped = [](const juce::String& text) {
+            auto typed = text.trim();
+            if (typed.containsChar(':') && !typed.endsWithIgnoreCase("s")) {
+                typed += "s";
+            }
+            return typed;
+        };
+        seek.setTo = [owner, asTyped](const juce::String& text) { return owner != nullptr && typeInto(&owner->timeLabel, asTyped(text)); };
+        seek.reading = [owner, asTyped](const juce::String& text) {
+            if (owner == nullptr) {
+                return juce::String();
+            }
+            const auto& project = owner->processor.document.project();
+            const auto grid = project.timeGrid();
+            const auto time = grid.parsePosition(asTyped(text).toStdString());
+            return time.has_value() && *time <= project.duration ? juce::String(grid.positionLabel(*time)) : juce::String();
+        };
+        seek.takesBareValue = true;
+        entries.push_back(std::move(seek));
+    }
     entries.push_back({.id = "action:tap tempo", .title = "Tap tempo", .kind = Kind::action, .path = "Transport", .keywords = {"tap", "bpm", "beat"},
         .run = acting([](MotionEditor& editor) { editor.sayAfterSearch("Press Tap, beside the tempo, on the beat four times or more"); })});
+    // A cut to the selected camera, as the Cameras row's menu makes one.
+    {
+        Entry cut {.id = "action:cut to camera", .title = "Cut to camera at the playhead", .kind = Kind::action, .path = "Timeline" + separator + "Cameras", .keywords = {"switch camera", "camera cut", "change camera", "show camera"},
+            .run = acting([](MotionEditor& editor) {
+                auto& document = editor.processor.document;
+                motion::Id made = 0;
+                const auto result = document.cutToCamera(editor.selection, document.project().frameTime(editor.processor.position.load()), made);
+                if (result.failed()) { editor.sayAfterSearch(result.getErrorMessage()); }
+            })};
+        if (!selectionIsCamera()) {
+            cut.unavailable = [] { return juce::String("Select a camera first (the Cameras row)"); };
+        }
+        entries.push_back(std::move(cut));
+    }
     entries.push_back({.id = "action:auto-key", .title = "Auto-key", .kind = Kind::action, .path = "Transport", .keywords = {"record keys", "auto keyframe", "animate mode", "record"},
         .state = [owner] { return owner != nullptr && owner->autoKeyButton.getToggleState() ? State::on : State::off; },
         .run = acting([](MotionEditor& editor) { editor.setAutoKey(!editor.autoKeyButton.getToggleState()); })});
@@ -1270,12 +1588,11 @@ void MotionEditor::indexObjects() {
             if (clip.id == selection || track.kind != motion::TrackKind::visual) {
                 continue;
             }
-            const auto* generator = motion::generatorFor(project, clip.id);
             std::set<juce::String> done;
-            for (const auto& spec : motion::objectInspectorSpecs) {
+            for (const auto& [spec, section, makes, relevant] : motion::propertiesOf(project, clip.id, true)) {
                 const auto group = juce::String(spec.group.data(), spec.group.size());
-                const auto wanted = group == "Position" || group == "Rotation" || group == "Scale" || group == "Anchor" || group == "Colour" || group == "Opacity";
-                if (!wanted || done.contains(group) || !motion::hasProperty(generator, spec.id)) {
+                const auto wanted = section == "Transform" || group == "Colour" || group == "Opacity";
+                if (!wanted || !relevant || done.contains(group)) {
                     continue;
                 }
                 done.insert(group);
@@ -1290,7 +1607,7 @@ void MotionEditor::indexObjects() {
         if (camera.id == selection) {
             continue;
         }
-        for (const auto& [group, property] : std::initializer_list<std::pair<const char*, const char*>> {{"Position", "position.x"}, {"Rotation", "rotation.x"}, {"Field of view", "fov"}}) {
+        for (const auto& [group, property] : std::initializer_list<std::pair<const char*, const char*>> {{"Position", "position.x"}, {"Rotation", "rotation.x"}, {"Orbit", "orbit"}, {"Field of view", "fov"}}) {
             addProperty(camera.id, name, group, property);
         }
     }
@@ -1302,7 +1619,7 @@ void MotionEditor::indexObjects() {
         entries.push_back({.id = "object:" + juce::String(modulator.id), .title = juce::String(modulator.name), .kind = Kind::object, .path = "Modulator", .keywords = {"modulator"},
             .run = acting([id = modulator.id](MotionEditor& editor) {
                 editor.libraryTabs.setSelectedIndex(2);
-                editor.modulatorLibrary.select(id);
+                editor.modulatorLibrary.reveal(id);
             }),
             .literal = true});
     }
@@ -1316,6 +1633,34 @@ void MotionEditor::indexObjects() {
                 editor.assetLibrary.revealAsset(id);
             }),
             .literal = true});
+    }
+    // Every effect in the project, by what it is on: going to one selects
+    // that and shows the effect in Properties.
+    const auto addEffects = [&](const std::vector<motion::EffectInstance>& effects, motion::Id on, const juce::String& onName) {
+        for (const auto& effect : effects) {
+            const auto name = juce::String(effect.name) + " effect";
+            auto keywords = vocabulary::effectAliases(juce::String(effect.type));
+            keywords.add("effect");
+            entries.push_back({.id = "effect instance:" + juce::String(effect.id), .title = name, .kind = Kind::object, .path = "On " + onName, .keywords = keywords,
+                .run = acting([on, id = effect.id, what = onName + "'s " + name.toLowerCase()](MotionEditor& editor) {
+                    editor.goToForSearch(on, what, [id, what](MotionEditor& shown) {
+                        if (!shown.effectStack.revealEffect(id)) {
+                            shown.sayAfterSearch("Properties doesn't show " + what);
+                        }
+                    });
+                }),
+                .literal = true, .family = "effect instance"});
+        }
+    };
+    addEffects(project.effects, 0, "the composition");
+    for (const auto& group : project.groups) {
+        addEffects(group.effects, group.id, juce::String(group.name));
+    }
+    for (const auto& track : project.tracks) {
+        addEffects(track.effects, track.id, juce::String(track.name));
+        for (const auto& clip : track.clips) {
+            addEffects(clip.effects, clip.id, juce::String(clip.name));
+        }
     }
     // Properties nothing in the project has: found, with what to do.
     for (const auto* group : {"Position", "Rotation", "Scale", "Colour", "Opacity"}) {
@@ -1369,12 +1714,7 @@ void MotionEditor::indexTools() {
     // The Scene's tools, as its strip has them (its menu has the rest).
     for (auto* tool : std::initializer_list<juce::Button*> {&sceneTools.move, &sceneTools.rotate, &sceneTools.scale, &sceneTools.anchor, &sceneTools.path, &sceneTools.faces, &sceneTools.fly}) {
         Entry entry {.id = "scene:" + tool->getName(), .title = tool->getName(), .kind = Kind::action, .path = "Scene", .state = toggled(*tool), .run = click(*tool)};
-        // The tooltip's key, "(G)", is the shortcut.
-        const auto tip = tool->getTooltip();
-        const auto open = tip.lastIndexOfChar('('), close = tip.lastIndexOfChar(')');
-        if (open >= 0 && close == open + 2) {
-            entry.shortcut = tip.substring(open + 1, close);
-        }
+        entry.shortcut = sceneTools.keyFor(*tool);
         if (!tool->isEnabled()) {
             const auto reason = selectionIsCamera() ? juce::String("A camera has no scale or anchor") : juce::String("Not for the selection");
             entry.unavailable = [reason] { return reason; };
@@ -1393,11 +1733,91 @@ void MotionEditor::indexTools() {
             .state = [owner, tool] { return owner != nullptr && owner->timeline.currentTool() == tool ? State::chosen : State::other; },
             .run = acting([tool](MotionEditor& editor) { editor.timeline.setTool(tool); })});
     }
-    // The Scope's own controls.
-    entries.push_back({.id = "scope:" + scopeTools.textureOutput.getName(), .title = scopeTools.textureOutput.getName(), .kind = Kind::action, .path = "Scope",
+    // The Preview's own controls.
+    entries.push_back({.id = "scope:" + scopeTools.textureOutput.getName(), .title = scopeTools.textureOutput.getName(), .kind = Kind::action, .path = "Preview",
         .keywords = {"syphon", "spout", "stream", "obs", "send"}, .state = toggled(scopeTools.textureOutput), .run = click(scopeTools.textureOutput)});
     for (auto* tool : std::initializer_list<juce::Button*> {&scopeTools.popout, &scopeTools.fullScreen}) {
-        entries.push_back({.id = "scope:" + tool->getName(), .title = tool->getName(), .kind = Kind::action, .path = "Scope", .run = click(*tool)});
+        entries.push_back({.id = "scope:" + tool->getName(), .title = tool->getName(), .kind = Kind::action, .path = "Preview", .keywords = {"scope"}, .run = click(*tool)});
+    }
+}
+
+void MotionEditor::addContextEntries(const juce::PopupMenu& menu, const juce::String& path, std::function<void(int)> choose, std::function<bool(int)> ticked) {
+    auto& entries = searchIndex.entries;
+    const auto before = static_cast<std::ptrdiff_t>(entries.size());
+    std::set<juce::String> titles, keys;
+    for (const auto& entry : entries) {
+        titles.insert(entry.title.toLowerCase());
+        if (entry.shortcut.isNotEmpty()) {
+            keys.insert(entry.shortcut);
+        }
+    }
+    addMenuEntries(menu, path, std::move(choose), std::move(ticked));
+    // What the menus or keys already give is found there.
+    entries.erase(std::remove_if(entries.begin() + before, entries.end(), [&](const Entry& entry) {
+        return titles.contains(entry.title.toLowerCase()) || (entry.shortcut.isNotEmpty() && keys.contains(entry.shortcut));
+    }), entries.end());
+    for (auto entry = entries.begin() + before; entry != entries.end(); ++entry) {
+        entry->id = "context:" + entry->id.fromFirstOccurrenceOf("menu:", false, false);
+        entry->keywords.add("right-click");
+        entry->relevance += 8;
+    }
+}
+
+void MotionEditor::indexContext() {
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    const auto& project = processor.document.project();
+    // The selected clip's menu, as a right-click on it shows it.
+    const auto* clip = motion::findClip(project, selection);
+    if (clip != nullptr) {
+        addContextEntries(timeline.clipMenu(selection), "Clip" + separator + juce::String(clip->name), [owner, id = selection](int result) {
+            if (owner != nullptr) {
+                owner->timeline.clipMenuChosen(id, result);
+            }
+        });
+    }
+    // Its track's, or the selected track's or group's.
+    for (const auto& track : project.tracks) {
+        const auto holds = std::any_of(track.clips.begin(), track.clips.end(), [this](const auto& candidate) { return candidate.id == selection; });
+        if (track.id != selection && !holds) {
+            continue;
+        }
+        addContextEntries(timeline.trackMenu(track.id), "Track" + separator + juce::String(track.name), [owner, id = track.id](int result) {
+            if (owner != nullptr) {
+                owner->timeline.trackMenuChosen(id, result);
+            }
+        }, [owner, id = track.id](int item) { return owner != nullptr && tickedIn(owner->timeline.trackMenu(id), item); });
+    }
+    const auto* group = motion::findGroup(project, selection);
+    if (group != nullptr) {
+        addContextEntries(timeline.groupMenu(group->id), "Group" + separator + juce::String(group->name), [owner, id = group->id](int result) {
+            if (owner != nullptr) {
+                owner->timeline.groupMenuChosen(id, result);
+            }
+        });
+    }
+    // The selected clip's source, or the one picked in Sources, shown there
+    // as it is acted on.
+    const auto source = clip != nullptr ? clip->asset : assetLibrary.selectedSource();
+    for (const auto& asset : project.assets) {
+        if (asset == nullptr || asset->id != source || source == 0) {
+            continue;
+        }
+        addContextEntries(assetLibrary.sourceMenu(source), "Source" + separator + asset->name, [owner, source](int result) {
+            if (owner != nullptr) {
+                owner->libraryTabs.setSelectedIndex(0);
+                owner->assetLibrary.revealAsset(source);
+                owner->assetLibrary.sourceMenuChosen(source, result);
+            }
+        });
+    }
+    // Each effect Properties shows: its moves and removal.
+    const auto on = selectedSearchName.isNotEmpty() ? selectedSearchName : juce::String("Composition");
+    for (const auto& [id, name] : effectStack.listedEffects()) {
+        addContextEntries(effectStack.effectMenu(id), on + separator + name, [owner, id](int result) {
+            if (owner != nullptr) {
+                owner->effectStack.effectMenuChosen(id, result);
+            }
+        });
     }
 }
 
@@ -1412,8 +1832,8 @@ void MotionEditor::indexGoals() {
     };
     const auto& project = processor.document.project();
     const auto target = motion::findPropertyTarget(project, selection);
-    const auto visual = target.has_value() && !target->isGroup && !target->camera && !target->beam && !target->isAudio && !target->isEffect;
-    const auto hasSoundtrack = std::any_of(project.tracks.begin(), project.tracks.end(), [](const auto& track) { return track.kind == motion::TrackKind::audio && !track.clips.empty(); });
+    const auto visual = target.has_value() && target->kind == motion::TargetKind::clip;
+    const auto hasSoundtrack = motion::hasSound(project);
     auto& entries = searchIndex.entries;
     // Goals lead the rows they go to; one for a clip waits, greyed, for one.
     const auto goal = [&](juce::String id, juce::String title, juce::String path, juce::StringArray words, std::function<void()> run, juce::String needs = {}) {
@@ -1503,24 +1923,29 @@ void MotionEditor::indexGoals() {
     };
     // Modulated goals: a modulator (named for the goal, numbered after the
     // first) driving `drives`, as one undo step, its curve in the Graph.
-    const auto drive = [acting, noted](juce::String name, motion::Modulation shape, std::vector<Drive> drives, juce::String done, bool camera) {
-        return acting([name, shape, drives, done, camera, noted](MotionEditor& editor) {
-            const auto id = editor.selection;
+    // With `whole`, nothing selected drives the Scope's picture instead.
+    const auto drive = [acting, noted](juce::String name, motion::Modulation shape, std::vector<Drive> drivesOnClip, juce::String doneOnClip, bool camera, std::vector<Drive> whole = {}, juce::String doneWhole = {}) {
+        return acting([name, shape, drivesOnClip, doneOnClip, camera, whole, doneWhole, noted](MotionEditor& editor) {
+            auto id = editor.selection;
             auto& document = editor.processor.document;
-            for (const auto& each : drives) {
-                if (!motion::drivableProperty(document.project(), id, each.property)) {
-                    editor.sayAfterSearch(camera ? "Select a camera first" : "Select a clip first");
-                    return;
-                }
+            const auto drivable = [&document](motion::Id target, const std::vector<Drive>& drives) {
+                return std::all_of(drives.begin(), drives.end(), [&](const Drive& each) { return motion::drivableProperty(document.project(), target, each.property); });
+            };
+            auto drives = drivesOnClip;
+            auto done = doneOnClip;
+            const auto beam = document.project().beam.id;
+            if (!drivable(id, drives) && !whole.empty() && (id == 0 || id == beam) && drivable(beam, whole)) {
+                id = beam;
+                drives = whole;
+                done = doneWhole;
+            }
+            if (!drivable(id, drives)) {
+                editor.sayAfterSearch(camera ? "Select a camera first" : "Select a clip first");
+                return;
             }
             motion::Modulator modulator;
             modulator.id = document.newId();
-            const auto& existing = document.project().modulators;
-            auto unique = name;
-            for (int number = 2; std::any_of(existing.begin(), existing.end(), [&unique](const auto& item) { return juce::String(item.name) == unique; }); ++number) {
-                unique = name + " " + juce::String(number);
-            }
-            modulator.name = unique.toStdString();
+            modulator.name = motion::numberedName(document.project(), name.toStdString(), false);
             modulator.shape = shape;
             std::vector<motion::ModulationRoute> routes;
             for (const auto& each : drives) {
@@ -1544,6 +1969,8 @@ void MotionEditor::indexGoals() {
     };
     motion::Modulation loudness;
     loudness.waveform = Waveform::soundtrack;
+    auto kick = loudness;
+    kick.band = motion::ModulationBand::bass;
     motion::Modulation jitter;
     jitter.waveform = Waveform::noiseSmooth;
     jitter.rateHz = 4;
@@ -1606,9 +2033,26 @@ void MotionEditor::indexGoals() {
         drive("Flash", synced(Waveform::square, 1), {{"opacity", 1, Mode::multiply}}, "Flashes on every beat", false), clipNeeded);
     goal("pulse-beat", "Pulse on the beat", "Music", {"pulse", "beat", "throb", "pump", "on the beat"},
         drive("Beat pulse", synced(Waveform::sine, 1), {{"scale.x", .1, Mode::multiply}, {"scale.y", .1, Mode::multiply}}, "Pulses with every beat", false), clipNeeded);
+    // With nothing selected, the whole picture brightens with the music.
+    const auto wholePicture = selection == 0 || selection == project.beam.id;
+    const auto pulseNeeds = !hasSoundtrack ? juce::String("Add a song first") : !visual && !wholePicture ? clipNeeded : juce::String();
     goal("pulse", "Pulse to the music", "Music", {"audio reactive", "react to music", "bounce to the music", "sidechain", "loudness"},
-        drive("Pulse", loudness, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the soundtrack's loudness", false),
-        !visual ? clipNeeded : !hasSoundtrack ? juce::String("Add a soundtrack first") : juce::String());
+        drive("Pulse", loudness, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the music's loudness", false,
+            {{"intensity", 1, Mode::multiply}}, "The whole picture brightens with the music's loudness"), pulseNeeds);
+    goal("pulse-kick", "Pulse to the kick", "Music", {"kick", "kick drum", "bass drum", "pulse to the bass", "react to the kick", "thump"},
+        drive("Kick pulse", kick, {{"scale.x", .3, Mode::multiply}, {"scale.y", .3, Mode::multiply}}, "Grows with the music's bass", false,
+            {{"intensity", 1, Mode::multiply}}, "The whole picture brightens with the music's bass"), pulseNeeds);
+    const auto* made = motion::generatorFor(project, selection);
+    goal("particles-hits", "Burst on the music's hits", "Music", {"fireworks to the music", "burst on the beat", "explode on the kick", "sparks on the drums", "on every hit", "set off"},
+        acting([noted](MotionEditor& editor) {
+            const auto set = motion::ui::burstWithMusic(editor.processor.document, editor.selection, 0);
+            if (set.failed()) {
+                editor.sayAfterSearch(set.getErrorMessage());
+                return;
+            }
+            noted(editor, "Bursts at each of the music's hits");
+        }),
+        made == nullptr || made->kind != motion::GeneratorKind::particles ? juce::String("Select some particles first") : !hasSoundtrack ? juce::String("Add a song first") : juce::String());
     // A colour cycle needs a Colour effect to turn: both go in, one step.
     goal("colour-cycle", "Colour cycle", "Look", {"rainbow", "cycle colours", "hue cycle", "colour shift", "color cycle"},
         acting([noted](MotionEditor& editor) {
@@ -1626,7 +2070,7 @@ void MotionEditor::indexGoals() {
             modulator.shape.waveform = Waveform::saw;
             modulator.shape.tempoSync = true;
             modulator.shape.beatsPerCycle = 8;
-            const motion::ModulationRoute route {document.newId(), modulator.id, effect.id, "hue", 180, Mode::add};
+            const motion::ModulationRoute route {document.newId(), modulator.id, effect.id, "hue", 180, Mode::add}; // All the way round.
             const auto made = document.tryEdit("Colour cycle", [&](motion::Project& updated) {
                 auto* clip = motion::changeClip(updated, id);
                 if (clip == nullptr) {
@@ -1694,7 +2138,7 @@ void MotionEditor::indexGoals() {
         }));
     goal("oscilloscope", "Set up my oscilloscope", "Scope", {"connect scope", "oscilloscope", "hardware", "real scope", "xy mode", "wiring", "audio interface"},
         acting([](MotionEditor& editor) {
-            editor.showOutputPanel();
-            editor.sayAfterSearch("Set Beam to XY, then connect X to the scope's horizontal input and Y to its vertical one, with the scope in XY mode");
+            // Said in the panel, where it is done, rather than over it.
+            editor.showOutputPanel("Set Scope signal to XY, then connect X to your scope's horizontal input and Y to its vertical one, in XY mode.");
         }));
 }

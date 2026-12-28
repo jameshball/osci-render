@@ -17,6 +17,14 @@ const motion::PreparedDrawing* MotionCompositionView::partDrawing(const motion::
     return clip.source->drawingAt(0);
 }
 
+const motion::PreparedDrawing* MotionCompositionView::partDrawingOf(motion::Id id) const {
+    if (prepared == nullptr) { return nullptr; }
+    for (const auto& clip : prepared->clips) {
+        if (clip.editorId() == id) { return partDrawing(clip); }
+    }
+    return nullptr;
+}
+
 juce::String MotionCompositionView::partBlocker(motion::Id id) const {
     const auto& project = processor.document.project();
     const auto* clip = motion::findClip(project, id);

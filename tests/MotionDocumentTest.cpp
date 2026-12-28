@@ -134,6 +134,10 @@ public:
         motion::Document loaded(loadedUndo);
         expect(loaded.load(document.save()).wasOk());
         expectEquals(loaded.project().markers.front().time, 4.125);
+        // One past the end, after the composition was made shorter, stays.
+        auto shorter = document.save();
+        shorter.setAttribute("duration", 3.0);
+        expect(loaded.load(shorter).wasOk() && loaded.project().markers.size() == 1, "a marker past the end is kept");
         auto invalid = document.save();
         invalid.getChildByName("marker")->setAttribute("time", "nan");
         expect(opensLeavingOut(loaded, invalid), "a marker that isn't valid is left out");
@@ -143,7 +147,7 @@ public:
         auto endless = document.save();
         endless.setAttribute("duration", 1.0e30);
         expect(opensLeavingOut(loaded, endless), "a composition 1e30 s long is reset");
-        expectEquals(loaded.project().duration, 180.0);
+        expectEquals(loaded.project().duration, motion::Composition {}.duration);
         expect(loaded.load(document.save()).wasOk());
         // An identity so high that new ones would run into the Scope's is refused.
         auto crowded = document.save();
@@ -388,8 +392,8 @@ public:
         const auto valid = restored.save().toString();
         auto invalid = xml;
         invalid.getChildByName("asset")->setAttribute("fractalDepth", 16);
-        expect(opensLeavingOut(restored, invalid), "a fractal too deep to prepare is left out");
-        expect(restored.project().assets.empty());
+        expect(opensLeavingOut(restored, invalid), "a fractal too deep to prepare draws nothing");
+        expect(restored.project().assets.size() == 1 && restored.project().assets.front()->unprepared.isNotEmpty(), "but is kept");
         const auto original = asset->source;
         asset->fractalDepth = 16;
         expect(motion::decodeAsset(*asset).failed());
@@ -468,6 +472,35 @@ public:
     }
 
     void runTest() override {
+        beginTest("A new still or generated clip runs to the composition's end, or the next clip on its track");
+        {
+            auto box = std::make_shared<motion::Asset>();
+            box->id = 7; box->name = "Rectangle"; box->extension = ".generator";
+            box->data.append("rectangle", 9);
+            expect(motion::decodeAsset(*box).wasOk());
+            expect(!motion::Document::hasOwnLength(*box));
+            motion::Project project;
+            expectEquals(project.duration, 30.0, "a new composition is 30 s");
+            project.duration = 12;
+            expectEquals(motion::Document::makeClip(1, *box, 2, project.openUntil(2, 0)).duration, 10.0);
+            expectEquals(motion::Document::makeClip(1, *box, 2).duration, 5.0, "without a span, 5 s as before");
+            motion::Track track; track.id = 10;
+            expect(track.insert(motion::Document::makeClip(11, *box, 8, project.openUntil(8, 0)), project.tempo()));
+            project.tracks.push_back(track);
+            expectEquals(project.openUntil(1, 10), 8.0, "it stops where the track's next clip starts");
+            expectEquals(project.openUntil(1, 99), 12.0, "a track that isn't there is a new one");
+            expectEquals(project.openUntil(12, 0), 0.0, "at the end there is nothing left to run to");
+            expectEquals(motion::Document::makeClip(1, *box, 12, project.openUntil(12, 0)).duration, 5.0, "so it is 5 s and the composition grows");
+        }
+        beginTest("End goes to the last frame, which shows the picture, as in After Effects");
+        {
+            motion::Composition composition;
+            composition.duration = 2; composition.frameRate = 50;
+            expectWithinAbsoluteError(composition.lastFrame(), 1.98, 1.0e-12);
+            composition.duration = .01;
+            expectEquals(composition.lastFrame(), 0.0, "never before the start");
+        }
+
         testFractal();
         testMotionPath();
         testMarkers();
@@ -537,8 +570,8 @@ public:
         const auto savedTypography = typographyRestored.save().toString();
         auto badTypography = typographyXml;
         badTypography.getChildByName("asset")->getChildByName("typography")->setAttribute("tracking", "nan");
-        expect(opensLeavingOut(typographyRestored, badTypography), "text that can't be set is left out");
-        expect(typographyRestored.project().assets.empty());
+        expect(opensLeavingOut(typographyRestored, badTypography), "text whose settings aren't valid has the usual ones");
+        expect(typographyRestored.project().assets.size() == 1 && typographyRestored.project().assets.front()->textSettings == motion::TextSettings() && typographyRestored.project().assets.front()->unprepared.isEmpty());
 
         motion::Asset oversizedTitle;
         oversizedTitle.extension = ".txt";
@@ -621,9 +654,10 @@ public:
         beginTest("RGB is carried by the sampled signal and opacity dims it without leaving gaps");
         auto project = document.project();
         auto& properties = project.tracks.change(0).clips[0].properties;
-        properties["red"] = motion::Curve(0.8);
-        properties["green"] = motion::Curve(0.2);
-        properties["blue"] = motion::Curve(0.4);
+        const auto colour = motion::rgbToHsb({0.8, 0.2, 0.4});
+        properties["colour.hue"] = motion::Curve(colour.hue);
+        properties["colour.saturation"] = motion::Curve(colour.saturation);
+        properties["colour.brightness"] = motion::Curve(colour.brightness);
         properties["opacity"] = motion::Curve(25);
         motion::PreparedComposition prepared(project);
         const auto lit = prepared.sample(0, 0.1);
@@ -690,12 +724,66 @@ public:
             expect(!both.hasCompositionEffects(), "the composition's effects go with each clip");
         }
 
+        beginTest("Delay draws a clip as it was moments before, each copy further back and fainter");
+        {
+            auto delayed = document.project();
+            auto& clip = delayed.tracks.change(0).clips[0];
+            clip.properties = motion::defaultProperties(motion::objectPropertySpecs);
+            clip.properties["position.x"].setKeyValue(0, -0.5);
+            clip.properties["position.x"].setKeyValue(1, 0.5);
+            auto delay = motion::makeEffect(710, *motion::effectDefinition("delay"));
+            delay.properties["copies"] = motion::Curve(3);
+            delay.properties["spacing"] = motion::Curve(0.2);
+            delay.properties["fade"] = motion::Curve(0.5);
+            clip.effects = {delay};
+            motion::PreparedComposition trail(delayed);
+            expectEquals(static_cast<int>(trail.clips.size()), 3);
+            const auto& now = trail.clips[0];
+            const auto start = now.start;
+            const osci::Point origin(0, 0, 0, 1, 1, 1);
+            const auto at = start + 0.6;
+            for (int copy = 0; copy < 3; ++copy) {
+                const auto& made = trail.clips[static_cast<std::size_t>(copy)];
+                expect(made.active(at) && made.visible(at), "each copy draws once the clip has played for longer than it is behind");
+                const auto drawn = made.processPoint(origin, at);
+                const auto then = now.processPoint(origin, at - 0.2 * copy);
+                expectWithinAbsoluteError(drawn.x, then.x, 1.0e-5f, "copy " + juce::String(copy) + " is where the clip was " + juce::String(0.2 * copy) + " s before");
+                expectWithinAbsoluteError(drawn.r, then.r * std::pow(0.5f, static_cast<float>(copy)), 1.0e-5f, "each copy is half as bright as the one before");
+            }
+            expect(trail.clips[1].processPoint(origin, at).x < now.processPoint(origin, at).x, "the copies trail behind where it moves");
+            expect(!trail.clips[1].active(start + 0.1), "a copy draws nothing before the clip has played for as long as it is behind");
+            expect(trail.clips[2].active(now.end + 0.3) && !now.active(now.end + 0.3), "the trail lingers after the clip ends");
+            // At no strength, or fading out completely, only the clip itself draws.
+            delay.properties["strength"] = motion::Curve(0);
+            clip.effects = {delay};
+            motion::PreparedComposition off(delayed);
+            expect(off.clips[0].visible(at) && !off.clips[1].visible(at));
+            delay.properties["strength"] = motion::Curve(1);
+            delay.properties["fade"] = motion::Curve(1);
+            clip.effects = {delay};
+            motion::PreparedComposition faded(delayed);
+            expect(faded.clips[0].visible(at) && !faded.clips[1].visible(at));
+            // A clip's own effects are keyed in its own time: on a clip that
+            // starts 2 s in, copies keyed to grow from 2 to 3 over its first
+            // second are 2 at its start, whatever the main time.
+            clip.start += 2;
+            delay.properties["fade"] = motion::Curve(0.5);
+            delay.properties["copies"] = motion::Curve(2);
+            delay.properties["copies"].setKeyValue(0, 2);
+            delay.properties["copies"].setKeyValue(1, 3);
+            clip.effects = {delay};
+            motion::PreparedComposition keyed(delayed);
+            const auto later = keyed.clips[0].start;
+            expectWithinAbsoluteError(later, start + 2, 1.0e-9);
+            expect(!keyed.clips[2].visible(later + 0.1) && keyed.clips[2].visible(later + 0.99), "the third copy draws once the clip's own keys reach it");
+        }
+
         beginTest("A damaged project opens with what can be used, and says what was left out");
         auto invalid = std::make_unique<juce::XmlElement>(xml);
         invalid->setAttribute("duration", -1);
         expect(opensLeavingOut(restored, *invalid));
         expectEquals(static_cast<int>(restored.project().tracks.size()), 1);
-        expectEquals(restored.project().duration, 180.0);
+        expectEquals(restored.project().duration, motion::Composition {}.duration);
         auto duplicate = std::make_unique<juce::XmlElement>(xml);
         duplicate->addChildElement(new juce::XmlElement(*duplicate->getChildByName("asset")));
         expect(opensLeavingOut(restored, *duplicate), "a second source with the same identity is left out");
@@ -737,11 +825,11 @@ public:
             motion::Document exported(exportUndo);
             expect(exported.load(xml).wasOk());
             expect(exported.project().exportSettings == motion::ExportSettings {});
-            const motion::ExportSettings wide {1920, 1080, 3, 0, false};
+            const motion::ExportSettings wide {1920, 1080, 3, 0, false, true};
             exported.edit("Export", [wide](motion::Project& project) { project.exportSettings = wide; });
             motion::Project reopened;
             expect(motion::Document::prepareLoad(exported.save(), reopened).wasOk());
-            expect(reopened.exportSettings == wide, "the frame, codec, quality and soundtrack come back");
+            expect(reopened.exportSettings == wide, "the frame, codec, quality, soundtrack and transparency come back");
             auto broken = std::make_unique<juce::XmlElement>(exported.save());
             broken->getChildByName("export")->setAttribute("codec", 99);
             expect(opensLeavingOut(exported, *broken));
@@ -780,7 +868,7 @@ public:
             const auto [notProject, notProjectWhy] = problemOf(juce::MemoryBlock(text.toRawUTF8(), text.getNumBytesAsUTF8()));
             expect(notProject == Problem::notProject && notProjectWhy.contains("Add source"), notProjectWhy);
             auto later = whole;
-            later.setAttribute("schema", 2);
+            later.setAttribute("schema", motion::upgrade::currentSchema + 1);
             const auto [newer, newerWhy] = problemOf(saved(later));
             expect(newer == Problem::newer && newerWhy.contains("Update osci-motion"), newerWhy);
             auto truncated = bytes;
@@ -799,6 +887,136 @@ public:
             expect(nested == Problem::damaged && nestedWhy.contains("nested"), nestedWhy);
             motion::ProjectFile missing;
             expect(motion::ProjectFile::read(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("no such project.osci-motion"), missing).failed() && missing.problem == Problem::unreadable);
+        }
+
+        beginTest("Text in an older encoding, or damaged, is still text that can be drawn");
+        {
+            const auto readable = [](const juce::String& text) { return juce::CharPointer_UTF8::isValidString(text.toRawUTF8(), static_cast<int>(text.getNumBytesAsUTF8())); };
+            // A word with an accent as Windows used to write it, one cut short
+            // in the middle of a letter, and one in UTF-16.
+            const char accented[] = "caf\xe9", cut[] = "caf\xc3", wide[] = "\xff\xfe" "c\0a\0f\0\xe9";
+            expectEquals(motion::plainText(accented, 4), juce::String::fromUTF8("caf\xc3\xa9"));
+            expect(readable(motion::plainText(cut, 4)) && motion::plainText(cut, 4).startsWith("caf"));
+            expectEquals(motion::plainText(wide, 10), juce::String::fromUTF8("caf\xc3\xa9"));
+            expect(motion::plainText("\xef\xbb\xbf", 3).isEmpty() && motion::plainText("", 0).isEmpty());
+            expectEquals(motion::plainText("caf\xc3\xa9", 5), juce::String::fromUTF8("caf\xc3\xa9"));
+            for (const auto* const extension : {".txt", ".lua"}) {
+                motion::Asset asset;
+                asset.id = 1;
+                asset.name = "Old";
+                asset.extension = extension;
+                const std::string words = extension == std::string_view(".lua") ? "-- caf\xe9 \xf0\nreturn {math.cos(phase), math.sin(phase)}" : "caf\xe9 \xf0";
+                asset.data = {words.data(), words.size()};
+                const auto decoded = motion::decodeAsset(asset);
+                expect(decoded.wasOk() || readable(decoded.getErrorMessage()), decoded.getErrorMessage());
+                if (extension == std::string_view(".txt")) { expect(decoded.wasOk() && asset.source != nullptr, "drawn"); }
+            }
+            juce::XmlElement whole("motion-project");
+            whole.setAttribute("schema", 1);
+            whole.addChildElement(new juce::XmlElement(xml));
+            whole.getChildByName("composition")->setAttribute("name", "Cafe");
+            juce::MemoryBlock bytes;
+            juce::AudioProcessor::copyXmlToBinary(whole, bytes);
+            const std::string_view saved(static_cast<const char*>(bytes.getData()), bytes.getSize());
+            const auto letter = saved.find("Cafe");
+            expect(letter != std::string_view::npos);
+            bytes[letter + 3] = static_cast<char>(0xe9);
+            motion::ProjectFile file;
+            expect(motion::ProjectFile::read(bytes.getData(), bytes.getSize(), file).wasOk());
+            expectEquals(file.project.name, juce::String::fromUTF8("Caf\xc3\xa9"));
+        }
+
+        beginTest("A project saved with Red, Green and Blue opens in Hue, Saturation and Brightness");
+        {
+            // The project as schema 1 wrote it: the clip's colour in 0..1 gains.
+            const auto schemaOne = [&](const std::function<void(juce::XmlElement& clip, juce::XmlElement& composition)>& colour) {
+                juce::XmlElement whole("motion-project");
+                whole.setAttribute("schema", 1);
+                auto* composition = new juce::XmlElement(xml);
+                whole.addChildElement(composition);
+                juce::XmlElement* clip = nullptr;
+                std::function<void(juce::XmlElement&)> find = [&](juce::XmlElement& item) {
+                    for (auto* child : item.getChildIterator()) {
+                        if (clip == nullptr && child->hasTagName("clip")) { clip = child; }
+                        find(*child);
+                    }
+                };
+                find(*composition);
+                if (clip == nullptr) { return motion::ProjectFile {}; }
+                for (const auto* name : {"colour.hue", "colour.saturation", "colour.brightness"}) {
+                    if (auto* stale = clip->getChildByAttribute("name", name)) { clip->removeChildElement(stale, true); }
+                }
+                colour(*clip, *composition);
+                juce::MemoryBlock bytes;
+                juce::AudioProcessor::copyXmlToBinary(whole, bytes);
+                motion::ProjectFile file;
+                expect(motion::ProjectFile::read(bytes.getData(), bytes.getSize(), file).wasOk());
+                return file;
+            };
+            const auto channel = [](juce::XmlElement& clip, const char* name, double base) {
+                if (auto* stale = clip.getChildByAttribute("name", name)) { clip.removeChildElement(stale, true); }
+                auto* property = clip.createNewChildElement("property");
+                property->setAttribute("name", name);
+                property->setAttribute("base", base);
+                return property;
+            };
+            const auto colourOf = [](const motion::ProjectFile& file, double time) {
+                const auto& properties = file.project.tracks[0].clips[0].properties;
+                const auto at = [&](const char* name, double fallback) { return properties.contains(name) ? properties.at(name).evaluate(time) : fallback; };
+                return motion::hsbToRgb({at("colour.hue", 0), at("colour.saturation", 0), at("colour.brightness", 100)});
+            };
+            // A still colour converts exactly, and quietly.
+            const auto still = schemaOne([&](juce::XmlElement& clip, juce::XmlElement&) {
+                channel(clip, "red", .2);
+                channel(clip, "green", 1);
+                channel(clip, "blue", .35);
+            });
+            expect(!still.project.tracks.empty() && still.notes.empty(), still.notes.lines().joinIntoString("; "));
+            if (!still.project.tracks.empty()) {
+                const auto rgb = colourOf(still, 0);
+                expectWithinAbsoluteError(rgb[0], .2, 1.0e-9);
+                expectWithinAbsoluteError(rgb[1], 1.0, 1.0e-9);
+                expectWithinAbsoluteError(rgb[2], .35, 1.0e-9);
+                expect(!still.project.tracks[0].clips[0].properties.contains("red"));
+            }
+            // Keys keep their colours, the hue going the short way across red; a
+            // route to a channel and a link on one are left out, each said.
+            const auto keyed = schemaOne([&](juce::XmlElement& clip, juce::XmlElement& composition) {
+                const auto key = [](juce::XmlElement* property, double time, double value) {
+                    auto* point = property->createNewChildElement("key");
+                    point->setAttribute("time", time);
+                    point->setAttribute("value", value);
+                    point->setAttribute("interpolation", 1);
+                };
+                auto* red = channel(clip, "red", 1);
+                auto* blue = channel(clip, "blue", 0);
+                channel(clip, "green", 0);
+                key(red, 0, 1);
+                key(red, 1, 1);
+                key(red, 2, .5);
+                key(blue, 0, .1);
+                key(blue, 1, 0);
+                key(blue, 2, .5);
+                auto* link = channel(clip, "opacity", 100)->createNewChildElement("link");
+                link->setAttribute("source", clip.getStringAttribute("id"));
+                link->setAttribute("property", "green");
+                auto* route = composition.createNewChildElement("route");
+                route->setAttribute("id", 99999);
+                route->setAttribute("property", "red");
+            });
+            if (!keyed.project.tracks.empty()) {
+                for (const auto [time, r, g, b] : {std::tuple {0.0, 1.0, 0.0, .1}, std::tuple {1.0, 1.0, 0.0, 0.0}, std::tuple {2.0, .5, 0.0, .5}}) {
+                    const auto rgb = colourOf(keyed, time);
+                    expectWithinAbsoluteError(rgb[0], r, 1.0e-9);
+                    expectWithinAbsoluteError(rgb[1], g, 1.0e-9);
+                    expectWithinAbsoluteError(rgb[2], b, 1.0e-9);
+                }
+                const auto& hue = keyed.project.tracks[0].clips[0].properties.at("colour.hue");
+                expect(std::abs(hue.evaluate(0) - hue.evaluate(1)) < 10, "from just under red to red is a few degrees, not most of a turn");
+                const auto said = keyed.notes.lines().joinIntoString("; ");
+                expect(said.contains("Colour keys") && said.contains("Link from") && said.contains("route to"), said);
+                expect(keyed.project.routes.empty());
+            }
         }
 
         beginTest("A project's picture and description come first in its file, read from its start alone");
@@ -973,7 +1191,7 @@ private:
         track.id = 9901;
         track.kind = motion::TrackKind::audio;
         auto clip = motion::Document::makeClip(9902, *asset, 2 / rate);
-        clip.properties["gain"] = motion::Curve(0.5);
+        clip.properties["gain"] = motion::Curve(20 * std::log10(0.5));
         clip.properties["pan"] = motion::Curve(0.5);
         track.clips.push_back(clip);
         project.tracks.push_back(track);
@@ -1021,6 +1239,23 @@ private:
         juce::MemoryBlock repeated;
         expect(repeatedFile.loadFileAsData(repeated));
         expect(original == repeated);
+
+        beginTest("A range exports only its stretch, from its start");
+        {
+            const auto rangedFile = directory.getFile().getChildFile("ranged.wav");
+            const motion::Stretches range {{{3 / rate, 8 / rate}}};
+            expect(motion::SoundtrackExporter::write(prepared, rangedFile, rate, cancel, nullptr, &range).wasOk());
+            auto ranged = read(rangedFile);
+            expect(ranged != nullptr);
+            if (ranged != nullptr) {
+                expectEquals(ranged->lengthInSamples, static_cast<juce::int64>(5));
+                juce::AudioBuffer<float> part(2, 5);
+                expect(ranged->read(part.getArrayOfWritePointers(), 2, 0, 5));
+                for (int index = 0; index < 5; ++index) {
+                    expectWithinAbsoluteError(part.getSample(0, index), samples.getSample(0, index + 3), 0.000001f);
+                }
+            }
+        }
 
         beginTest("Projects without audio tracks export stereo silence for the whole duration");
         project.tracks.erase(project.tracks.end() - 1);
@@ -1199,10 +1434,10 @@ private:
         auto clip = motion::Document::makeClip(9002, *audio, 1);
         expectEquals(clip.duration, audio->audio->duration());
         expectEquals(static_cast<int>(clip.properties.size()), 2);
-        expectEquals(clip.properties.at("gain").base, 1.0);
+        expectEquals(clip.properties.at("gain").base, 0.0);
         expectEquals(clip.properties.at("pan").base, 0.0);
-        clip.properties["gain"].setKey({ 0, 0.5, motion::Interpolation::linear });
-        clip.properties["gain"].setKey({ clip.duration, 1 });
+        clip.properties["gain"].setKey({ 0, -6, motion::Interpolation::linear });
+        clip.properties["gain"].setKey({ clip.duration, 0 });
         clip.properties["pan"] = motion::Curve(-0.25);
         clip.offset = 0.0001;
         clip.rate = 1.5;
@@ -1254,7 +1489,7 @@ private:
         auto badGain = xml;
         for (auto* row : badGain.getChildWithTagNameIterator("track")) {
             if (row->getStringAttribute("kind") == "audio") {
-                row->getChildByName("clip")->getChildByName("property")->setAttribute("base", 5);
+                row->getChildByName("clip")->getChildByName("property")->setAttribute("base", 20);
             }
         }
         leftOut(badGain);
@@ -1338,8 +1573,9 @@ private:
         auto bounded = project;
         auto& boundedClip = bounded.tracks.change(0).clips[0];
         boundedClip.properties["opacity"] = motion::Curve(50);
-        boundedClip.properties["red"] = motion::Curve(0.5);
-        for (const auto* property : {"opacity", "red"}) {
+        boundedClip.properties["colour.saturation"] = motion::Curve(0);
+        boundedClip.properties["colour.brightness"] = motion::Curve(50);
+        for (const auto* property : {"opacity", "colour.brightness"}) {
             motion::ModulationRoute value;
             value.id = routeId++; value.modulator = lfo.id; value.target = boundedClip.id; value.property = property; value.amount = 1000000;
             bounded.routes.push_back(value);
@@ -1361,12 +1597,13 @@ private:
         clip.offset = 4;
         clip.rate = 2;
         clip.properties["position.x"] = motion::Curve(0);
-        clip.properties["red"] = motion::Curve(1);
+        clip.properties["colour.saturation"] = motion::Curve(0);
+        clip.properties["colour.brightness"] = motion::Curve(100);
         motion::Group outer;
         outer.id = 700;
         outer.name = "Outer";
         outer.properties["scale.x"] = motion::Curve(2);
-        outer.properties["red"] = motion::Curve(0.5);
+        outer.properties["colour.brightness"] = motion::Curve(50);
         outer.properties["opacity"] = motion::Curve(50);
         motion::Group inner;
         inner.id = 701;
@@ -1374,7 +1611,7 @@ private:
         inner.properties["position.x"].setKey({ 0, 0, motion::Interpolation::linear });
         inner.properties["position.x"].setKey({ 10, 1 });
         inner.properties["position.y"] = motion::Curve(1);
-        inner.properties["red"] = motion::Curve(0.5);
+        inner.properties["colour.brightness"] = motion::Curve(50);
         inner.properties["opacity"] = motion::Curve(50);
         auto innerEffect = motion::makeEffect(702, *motion::effectDefinition("skew"));
         innerEffect.properties["skewX"] = motion::Curve(0.1);
@@ -1425,12 +1662,12 @@ private:
         }
         expectEquals(lit, 1000);
         const auto target = motion::findPropertyTarget(project, inner.id);
-        expect(target.has_value() && target->isGroup && !target->isEffect && !target->camera);
+        expect(target.has_value() && target->kind == motion::TargetKind::group);
         if (target.has_value()) {
             expectEquals(target->localTime(3), 3.0);
         }
         const auto effectTarget = motion::findPropertyTarget(project, innerEffect.id);
-        expect(effectTarget.has_value() && effectTarget->isEffect && effectTarget->localTime(3) == 3);
+        expect(effectTarget.has_value() && effectTarget->kind == motion::TargetKind::effect && effectTarget->localTime(3) == 3);
         expect(motion::findEffectOwner(project, inner.id) == &project.groups[1].effects);
         expect(motion::findEffect(project, innerEffect.id) == &project.groups[1].effects[0]);
 
@@ -1618,15 +1855,13 @@ private:
         beginTest("Mute and solo exclude tracks from signal and drawing allocation");
         auto project = sourceProject;
         auto& original = project.tracks.change(0).clips[0];
-        original.properties["red"] = motion::Curve(1);
-        original.properties["green"] = motion::Curve(0);
-        original.properties["blue"] = motion::Curve(0);
+        original.properties["colour.hue"] = motion::Curve(0);
+        original.properties["colour.saturation"] = motion::Curve(100);
         auto secondTrack = project.tracks[0];
         secondTrack.id = 500;
         secondTrack.name = "Second";
         secondTrack.clips[0].id = 501;
-        secondTrack.clips[0].properties["red"] = motion::Curve(0);
-        secondTrack.clips[0].properties["green"] = motion::Curve(1);
+        secondTrack.clips[0].properties["colour.hue"] = motion::Curve(120);
         project.tracks.push_back(secondTrack);
         const motion::PreparedComposition both(project);
         expectEquals(static_cast<int>(both.clips.size()), 2);
@@ -2026,14 +2261,46 @@ private:
             const auto repeated = prepared.apply(input, 0.4);
             expect(std::isfinite(output.x) && std::isfinite(output.y) && std::isfinite(output.z));
             expectEquals(output.x, repeated.x);
-            expectEquals(output.r, input.r);
-            expectEquals(output.g, input.g);
-            expectEquals(output.b, input.b);
+            // All but the glitch, which parts them.
+            if (definition.kind != motion::EffectKind::glitch) {
+                expectEquals(output.r, input.r);
+                expectEquals(output.g, input.g);
+                expectEquals(output.b, input.b);
+            }
             effect.properties["strength"] = motion::Curve(0);
             expectEquals(motion::PreparedEffect(effect).apply(input, 0.4).x, input.x);
             effect.enabled = false;
             effect.properties["strength"] = motion::Curve(1);
             expectEquals(motion::PreparedEffect(effect).apply(input, 0.4).x, input.x);
+        }
+        beginTest("A glitch tears bands sideways, parts the colours, and is the same each time a moment is drawn");
+        {
+            auto glitch = motion::makeEffect(191, *motion::effectDefinition("glitch"));
+            glitch.properties["rate"] = motion::Curve(10);
+            const auto at = [&](float y, double time, float r = 1, float g = 1, float b = 1) { return motion::PreparedEffect(glitch).apply(osci::Point(.1f, y, .3f, r, g, b), time); };
+            bool moved = false, changed = false, held = true, parted = false;
+            for (int step = -20; step <= 20; ++step) {
+                const auto y = static_cast<float>(step) / 20;
+                const auto now = at(y, .42), later = at(y, .48), next = at(y, .52);
+                expectEquals(now.y, y, "it only slides sideways");
+                expectEquals(now.z, .3f);
+                expect(std::abs(now.x - .1f) <= .35f + .16f * .8f + 1.0e-5f, "never further than Slide and the colours' split");
+                moved = moved || std::abs(now.x - .1f) > .1f;
+                held = held && now.x == later.x;
+                changed = changed || std::abs(now.x - next.x) > .05f;
+                parted = parted || std::abs(now.r - now.g) > .3f || std::abs(now.b - now.r) > .3f;
+                expectEquals(at(y, .42).x, now.x, "a moment drawn again is the same");
+            }
+            expect(moved && parted, "bands slide and their colours part");
+            expect(held && changed, "a tear holds until the next, ten a second");
+            const auto unknown = at(.2f, .42, -1, -1, -1);
+            expect(unknown.r == -1 && unknown.g == -1 && unknown.b == -1, "a point with no colour of its own keeps none");
+            glitch.properties["rate"] = motion::Curve(0);
+            expectEquals(at(.35f, .1).x, at(.35f, 7.3).x, "at a Rate of 0 it stays torn as it is");
+            glitch.properties["slide"] = motion::Curve(0);
+            glitch.properties["split"] = motion::Curve(0);
+            const auto still = at(.35f, .42, .2f, .5f, .9f);
+            expect(still.x == .1f && still.r == .2f && still.g == .5f && still.b == .9f, "with no Slide or Colour split nothing changes");
         }
         beginTest("Colour effects change signal RGB without changing geometry or illuminating blanking");
         auto colour = motion::makeEffect(190, *motion::effectDefinition("colour"));
@@ -2064,13 +2331,15 @@ private:
         colour.properties["hue"].setKey({2, 120, motion::Interpolation::linear});
         const auto yellow = motion::PreparedEffect(colour).apply(red, 1);
         expectWithinAbsoluteError(yellow.r, 1.0f, 1e-6f); expectWithinAbsoluteError(yellow.g, 1.0f, 1e-6f);
+        // Brightness only dims: above 1, what is already at full brightness wouldn't change.
+        const auto* colourDefinition = motion::effectDefinition("colour");
+        expect(colourDefinition != nullptr && colourDefinition->parameters[3].id == "brightness" && colourDefinition->parameters[3].max == 1.0);
         beginTest("Clip colour is resolved before colour effects and saved animated stacks reopen");
         auto colouredProject = sourceProject;
         auto& colouredClip = colouredProject.tracks.change(0).clips[0];
         colouredClip.start = 0; colouredClip.offset = 0; colouredClip.rate = 1;
-        colouredClip.properties["red"] = motion::Curve(1);
-        colouredClip.properties["green"] = motion::Curve(0);
-        colouredClip.properties["blue"] = motion::Curve(0);
+        colouredClip.properties["colour.hue"] = motion::Curve(0);
+        colouredClip.properties["colour.saturation"] = motion::Curve(100);
         colouredClip.effects = {colour};
         const motion::PreparedComposition coloured(colouredProject);
         const auto signal = coloured.clips[0].processPoint(red.withColour(-1, -1, -1), 2);
@@ -2157,12 +2426,12 @@ private:
         const auto output = composition.projectPoint(world, 3);
         expectWithinAbsoluteError(output.x, static_cast<float>((expectedWorldX + 0.1 * clipY) * 4 / (4 - world.z)), 0.00001f);
         const auto clipTarget = motion::findPropertyTarget(project, skew.id);
-        expect(clipTarget.has_value() && clipTarget->isEffect && !clipTarget->camera);
+        expect(clipTarget.has_value() && clipTarget->kind == motion::TargetKind::effect);
         if (clipTarget.has_value()) {
             expectEquals(clipTarget->localTime(3), local);
         }
         const auto trackTarget = motion::findPropertyTarget(project, trackSkew.id);
-        expect(trackTarget.has_value() && trackTarget->isEffect);
+        expect(trackTarget.has_value() && trackTarget->kind == motion::TargetKind::effect);
         if (trackTarget.has_value()) {
             expectEquals(trackTarget->localTime(3), 3.0);
         }
@@ -2606,8 +2875,14 @@ public:
             invalid = document.save();
             invalid.getChildByName("asset")->removeChildElement(invalid.getChildByName("asset")->getChildByName("video-cache"), true);
             motion::LoadNotes missingNotes;
-            expect(loaded.load(invalid, &missingNotes).wasOk() && !missingNotes.empty());
-            expect(loaded.project().assets.empty());
+            expect(loaded.load(invalid, &missingNotes).wasOk());
+            // Without them, or with an empty place for them (it was traced again
+            // once its file had gone), it's made again: never left out.
+            expect(loaded.project().assets.size() == 1 && loaded.project().assets.front()->source != nullptr && loaded.project().assets.front()->source->frameCount() == 48 && loaded.project().assets.front()->bakeKey == asset->bakeKey);
+            auto* emptied = new juce::XmlElement("video-cache");
+            emptied->setAttribute("key", "");
+            invalid.getChildByName("asset")->addChildElement(emptied);
+            expect(loaded.load(invalid, &missingNotes).wasOk() && loaded.project().assets.size() == 1);
             if (juce::String(name) == "motion.mp4") {
                 reference = asset;
                 juce::TemporaryFile exported(".wav"); std::atomic<bool> cancel {false};
@@ -2636,6 +2911,12 @@ public:
             }
         }
         if (reference == nullptr) { return; }
+        beginTest("A video too long for its points per frame is drawn with fewer, so all of it fits");
+        expectEquals(motion::VideoSourcePreparer::fittedPoints(1800, 4096), static_cast<std::size_t>(4096));
+        expectEquals(motion::VideoSourcePreparer::fittedPoints(3600, 4096), static_cast<std::size_t>(2048));
+        expectEquals(motion::VideoSourcePreparer::fittedPoints(3600, 16384), static_cast<std::size_t>(2048));
+        expectEquals(motion::VideoSourcePreparer::fittedPoints(100000, 4096), motion::VideoSourcePreparer::fewestPoints);
+        expectEquals(motion::VideoSourcePreparer::fittedPoints(100000, 64), static_cast<std::size_t>(64));
         beginTest("A one-frame video retains its authored clip duration");
         motion::Asset single; single.id = 4; single.name = "single-frame.mp4"; single.extension = ".mp4";
         single.rasterSettings = reference->rasterSettings;
@@ -2670,7 +2951,9 @@ public:
         std::thread canceller([&] { juce::Thread::sleep(20); cancel.store(true); });
         const auto cancelled = motion::VideoSourcePreparer::prepare(reference->data, decoder, reference->rasterSettings, &cancel);
         canceller.join();
-        expect(!cancelled && juce::String(cancelled.error).contains("cancelled"));
+        // It finishes, if quicker than the cancel, or stops saying so: never
+        // another failure. (A cancel set beforehand, above, always stops it.)
+        expect(static_cast<bool>(cancelled) || juce::String(cancelled.error).contains("cancelled"), "Cancelled while decoding: " + juce::String(cancelled.error));
         expect(juce::Time::getMillisecondCounterHiRes() - start < 2000, "Decoder cancellation returns promptly");
     }
 };
