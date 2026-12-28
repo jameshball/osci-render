@@ -162,6 +162,21 @@ public:
     }
     std::function<void(juce::Component&)> onPace;
 
+    // What is wrong now, for full screen, which covers this: the problem the
+    // message tells of, with its action, or else that live pictures can't keep
+    // up.
+    struct Problem {
+        juce::String text, action;
+        bool error = false, slow = false;
+        bool operator==(const Problem&) const = default;
+    };
+    std::optional<Problem> problem() const {
+        if (current != Kind::notice && message.getText().isNotEmpty()) { return Problem {message.getText(), action.isVisible() ? action.getButtonText() : juce::String(), current == Kind::error, false}; }
+        if (livePace > 0) { return Problem {"Too much to work out live, so it looks choppy.", "Go to Record", false, true}; }
+        return std::nullopt;
+    }
+    void act() { action.onClick(); }
+
     // `actionLabel` and `act`, when given: a button after the message that
     // does what it suggests, and clears it. `stays`: a notice that waits to
     // be dismissed or replaced, for news that may arrive unwatched.

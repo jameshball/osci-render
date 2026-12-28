@@ -395,6 +395,10 @@ std::vector<motion::Id> MotionEditor::recordedWith(motion::Id id) {
     return result;
 }
 
+void MotionEditor::goToRecord() {
+    if (const auto on = processor.soundInputs().on(); !on.empty()) { showLiveSettings(on.front()); }
+}
+
 juce::Result MotionEditor::recordLiveCapture(motion::Id id) {
     if (liveCapturing(id)) {
         for (const auto each : take.has_value() ? take->recording : std::vector<motion::Id> {id}) {
@@ -716,7 +720,8 @@ void MotionEditor::tookOne(motion::Id live, motion::Id capture, const juce::Stri
         });
         return;
     }
-    statusBar.show(first + "Recorded " + name, MotionStatusBar::Kind::notice, used.size() == 1 ? "Use in its clips" : "Use in their clips", [owner, used] {
+    // One that stopped by itself is a problem, for full screen to tell of too.
+    statusBar.show(first + "Recorded " + name, done.why.isEmpty() ? MotionStatusBar::Kind::notice : MotionStatusBar::Kind::warning, used.size() == 1 ? "Use in its clips" : "Use in their clips", [owner, used] {
         if (owner == nullptr) { return; }
         owner->useRecordings(used, {});
     });

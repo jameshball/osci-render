@@ -2,6 +2,7 @@
 
 #include "MotionIcons.h"
 #include "MotionStyle.h"
+#include "StatusBar.h"
 #include <functional>
 
 // The playback speed as a chip, as a video player shows it: 1×, or lit as
@@ -35,6 +36,85 @@ public:
 
 private:
     bool normal = true;
+};
+
+// What is wrong, in one line above the full-screen transport, where the status
+// bar can't be seen. It comes and goes with the transport, so nobody watching
+// the picture sees it unless the pointer moves.
+class MotionScopeNote final : public juce::Component {
+public:
+    MotionScopeNote() {
+        setName("Full-screen problem");
+        action.setName("Full-screen problem action");
+        action.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+        action.setColour(juce::TextButton::textColourOffId, motion::style::accent());
+        action.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        action.setWantsKeyboardFocus(false);
+        action.onClick = [this] { if (onAct && problem.has_value()) { onAct(*problem); } };
+        addChildComponent(action);
+        setInterceptsMouseClicks(false, false);
+    }
+    std::function<void(const MotionStatusBar::Problem&)> onAct;
+
+    void setProblem(const std::optional<MotionStatusBar::Problem>& next) {
+        if (next == problem) { return; }
+        problem = next;
+        if (problem.has_value()) {
+            setTitle(problem->text);
+            action.setButtonText(problem->action);
+            action.setTitle(problem->action);
+        }
+        action.setVisible(problem.has_value() && problem->action.isNotEmpty());
+        place();
+        present(getAlpha(), interactive);
+    }
+    // Above `foot`, in its middle, no wider than `most`.
+    void sitOn(juce::Rectangle<int> foot, int most) {
+        below = foot;
+        widest = most;
+        place();
+    }
+    void present(float alpha, bool clickable) {
+        interactive = clickable;
+        setAlpha(alpha);
+        setVisible(problem.has_value() && alpha > 0);
+        setInterceptsMouseClicks(false, clickable);
+    }
+    void paint(juce::Graphics& g) override {
+        if (!problem.has_value()) { return; }
+        motion::style::fillFloatingPanel(g, getLocalBounds().toFloat(), osci::Colours::veryDark());
+        g.setColour(problem->error ? osci::Colours::danger() : osci::Colours::warning());
+        g.fillEllipse(juce::Rectangle<float>(6, 6).withCentre({static_cast<float>(left) + 3.0f, static_cast<float>(getHeight()) * .5f}));
+        g.setFont(motion::style::body());
+        g.setColour(osci::Colours::text());
+        g.drawText(problem->text, words, juce::Justification::centredLeft, true);
+    }
+    void resized() override {
+        auto area = getLocalBounds().withTrimmedLeft(left + 6 + 8).withTrimmedRight(right);
+        if (action.isVisible()) {
+            // A button keeps its words this far in, and would squeeze them.
+            action.setBounds(area.removeFromRight(actionWidth()).expanded(8, 0).reduced(0, 4));
+            area.removeFromRight(actionGap);
+        }
+        words = area;
+    }
+
+private:
+    static constexpr int height = 32, left = 12, right = 12, actionGap = 12;
+    static int widthOf(const juce::String& text) { return juce::roundToInt(std::ceil(juce::TextLayout::getStringWidth(motion::style::body(), text))) + 1; }
+    int actionWidth() const { return widthOf(action.getButtonText()); }
+    void place() {
+        if (!problem.has_value()) { return; }
+        const auto wanted = left + 6 + 8 + widthOf(problem->text) + (action.isVisible() ? actionGap + actionWidth() : 0) + right;
+        setBounds(juce::Rectangle<int>(std::min(widest, wanted), height).withCentre(below.getCentre()).withY(below.getY() - 8 - height));
+        resized();
+        repaint();
+    }
+    std::optional<MotionStatusBar::Problem> problem;
+    juce::TextButton action;
+    juce::Rectangle<int> below, words;
+    int widest = 0;
+    bool interactive = false;
 };
 
 // The full-screen Scope's transport, along its foot as a video player's is:
@@ -109,6 +189,9 @@ public:
         hovered = false;
     }
 
+    // What is wrong, above it: a sibling, there while this is.
+    MotionScopeNote note;
+
     static constexpr int preferredHeight = 40;
     void paint(juce::Graphics& g) override {
         const auto bounds = getLocalBounds().toFloat();
@@ -176,7 +259,7 @@ public:
 private:
     void timerCallback() override {
         // Held up while the pointer is on it or seeking; otherwise two seconds.
-        if (hovered || scrubbing) { lastActivity = juce::Time::getMillisecondCounterHiRes(); }
+        if (hovered || scrubbing || (note.isVisible() && note.isMouseOver(true))) { lastActivity = juce::Time::getMillisecondCounterHiRes(); }
         const auto idle = juce::Time::getMillisecondCounterHiRes() - lastActivity;
         const auto target = idle < 2000 ? 1.0f : 0.0f;
         const auto alpha = getAlpha();
@@ -188,6 +271,7 @@ private:
     void show(float alpha, bool interactive) {
         setAlpha(alpha);
         setInterceptsMouseClicks(interactive, interactive);
+        note.present(alpha, interactive);
     }
     // Where the bar runs: between the buttons and the time, the length and the speed.
     juce::Rectangle<float> trackArea() const {

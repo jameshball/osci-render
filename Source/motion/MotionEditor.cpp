@@ -71,6 +71,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     // picture when they float (full screen, or a header too narrow).
     addAndMakeVisible(scopeTools);
     visualiser.addChildComponent(scopeTransport);
+    visualiser.addChildComponent(scopeTransport.note);
     scopeTransport.watch(visualiser);
     scopeTransport.onStart = [this] { seekAndReveal(0); };
     scopeTransport.onEnd = [this] { seekAndReveal(processor.document.project().lastFrame()); };
@@ -79,6 +80,11 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     scopeTransport.onSpeedMenu = [this](juce::Component& anchor) { showSpeedMenu(anchor); };
     // Full screen, the transport is the only bar; it ends with the way out.
     scopeTransport.onExit = [this] { setScopeFullScreen(false); };
+    // What a problem suggests is done in the editor, so back to it first.
+    scopeTransport.note.onAct = [this](const MotionStatusBar::Problem& problem) {
+        setScopeFullScreen(false);
+        if (problem.slow) { goToRecord(); } else { statusBar.act(); }
+    };
     addAndMakeVisible(outputButton);
     addAndMakeVisible(loopButton);
     addAndMakeVisible(speedButton);
@@ -152,7 +158,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
         auto popover = std::make_unique<motion::ui::LivePacePopover>();
         auto* raw = popover.get();
         raw->onChoose = [this, raw] {
-            if (const auto on = processor.soundInputs().on(); !on.empty()) { showLiveSettings(on.front()); }
+            goToRecord();
             dismissPopover(raw);
         };
         showPopover(std::move(popover), getLocalArea(&statusBar, mark.getBounds()));
@@ -629,6 +635,7 @@ void MotionEditor::displayFrame() {
         state.time = juce::String(grid.positionLabel(state.position));
         state.length = juce::String(grid.positionLabel(project.duration));
         scopeTransport.setState(state);
+        scopeTransport.note.setProblem(statusBar.problem());
     }
 }
 

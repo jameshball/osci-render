@@ -299,6 +299,24 @@ with app:
     add_live()
     expect("It should say how fast it goes", lambda: shown("Live pace"), 20)
     save("heavy", 2)
+    # In full screen, the bar that comes with the pointer says so, and nothing does without it.
+    note = lambda: any(node.get("visible") for node in find(componentName="Full-screen problem"))
+    step("full screen", "click", "--name", "Full screen Preview", "--exact")
+    time.sleep(4)
+    if note():
+        raise RuntimeError("Full screen shows only the picture until the pointer moves")
+    save("full-bare", 2)
+    step("move", "hover", 700, 400)
+    step("move on", "hover", 730, 430)
+    expect("It should say what's wrong", note, 2)
+    save("full-note", 2)
+    # It fades while a picture is taken, so again.
+    step("back", "hover", 700, 400)
+    step("onto it", "hover", 720, 820)
+    step("to record from there", "click", "--component-name", "Full-screen problem action")
+    expect("Out of full screen, at Record", lambda: any(node.get("name") == "Record live source" and node.get("visible") for node in find()))
+    if note():
+        raise RuntimeError("It goes with full screen")
     step("why", "click", "--component-name", "Live pace")
     expect("It should say why", lambda: any(node.get("name") == "Go to Record" and node.get("visible") for node in find()))
     step("to record", "click", "--name", "Go to Record", "--exact")

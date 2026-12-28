@@ -242,6 +242,8 @@ private:
     // A live source's settings, of either kind: its clips selected, so
     // Properties shows them.
     void showLiveSettings(motion::Id id);
+    // Where a live sound that is on can be recorded.
+    void goToRecord();
     void chooseSourceFile();
     bool importSourceFile(const juce::File& file, motion::Id relink, std::optional<std::pair<double, motion::Id>> placement = std::nullopt);
     // A song for particles to burst with.

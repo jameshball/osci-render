@@ -216,6 +216,8 @@ void MotionEditor::resized() {
         const auto transportWidth = std::min(720, getWidth() - 32);
         scopeTransport.setBounds((getWidth() - transportWidth) / 2, getHeight() - 16 - MotionScopeTransport::preferredHeight, transportWidth, MotionScopeTransport::preferredHeight);
         scopeTransport.toFront(false);
+        scopeTransport.note.sitOn(scopeTransport.getBounds(), getWidth() - 32);
+        scopeTransport.note.toFront(false);
         if (visualiserControls != nullptr && visualiserControls->getParentComponent() == this) {
             const auto width = visualiser.controlsPreferredWidth();
             visualiserControls->setBounds(getWidth() - 8 - width, 8, width, 24);
