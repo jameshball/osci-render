@@ -24,6 +24,7 @@
 #include "../../parser/lottie/LottieParser.h"
 #include "../../parser/lottie/DotLottieArchive.h"
 #include "SvgSequence.h"
+#include "../live/SoundSource.h"
 #include "../live/TextureSource.h"
 
 namespace motion {
@@ -157,7 +158,7 @@ juce::Result prepareBaked(Asset& asset, const juce::String& key, const std::func
 void drawNothing(Asset& asset) {
     asset.source.reset();
     asset.audio.reset();
-    if (osci::files::isAudio(asset.extension)) {
+    if (osci::files::isAudio(asset.extension) || livesound::isSource(asset.extension)) {
         const auto silence = PreparedAudio::create(48000, 1, 1, [](float* const* destination, std::size_t, std::size_t, std::size_t frames) {
             std::fill(destination[0], destination[0] + frames, 0.0f);
             return true;
@@ -610,6 +611,15 @@ juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel, std::ato
         asset.audio.reset();
         if (progress != nullptr) { progress->store(1); }
         return juce::Result::ok();
+    }
+    if (livesound::isSource(asset.extension)) {
+        // Heard as it comes in, never ahead, nor played back: a sound with
+        // nothing in it.
+        if (!livesound::decode(asset.data).has_value()) { return juce::Result::fail("This live sound's settings are damaged."); }
+        asset.liveIdentity = std::make_shared<const LiveSourceIdentity>();
+        drawNothing(asset);
+        if (progress != nullptr) { progress->store(1); }
+        return asset.audio != nullptr ? juce::Result::ok() : juce::Result::fail("Not enough memory for a live sound.");
     }
     asset.missing = false;
     asset.unprepared.clear();

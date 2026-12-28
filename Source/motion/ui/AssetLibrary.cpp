@@ -341,6 +341,8 @@ std::pair<juce::String, juce::Colour> MotionAssetLibrary::captionFor(int row) co
         // Which camera a webcam draws.
         const auto sender = motion::texture::isWebcam(asset.extension) ? motion::texture::decode(asset.data) : std::nullopt;
         if (sender.has_value()) { detail.add(sender->name); }
+        const auto input = motion::livesound::isSource(asset.extension) ? motion::livesound::decode(asset.data) : std::nullopt;
+        if (input.has_value()) { detail.add(input->name); }
         // A model kept at its file's size says so (its settings say how
         // much fitting it would scale it).
         if (asset.originalSize && modelRow(row)) { detail.add("unscaled"); }
@@ -404,7 +406,7 @@ void MotionAssetLibrary::paintThumbnail(juce::Graphics& graphics, int row, juce:
         return;
     }
     const auto& asset = *assets[static_cast<std::size_t>(row)];
-    if (asset.audio != nullptr) {
+    if (asset.audio != nullptr && asset.liveIdentity == nullptr) {
         graphics.setColour(motion::style::waveform().withAlpha(.6f));
         const auto columns = static_cast<int>(area.getWidth());
         for (int x = 0; x < columns; ++x) {
@@ -418,7 +420,7 @@ void MotionAssetLibrary::paintThumbnail(juce::Graphics& graphics, int row, juce:
     // A live source has no frames of its own to picture: what kind it is.
     if (asset.liveIdentity != nullptr) {
         namespace icons = motion::ui::menu_icons;
-        const auto glyph = motion::texture::isWebcam(asset.extension) ? icons::glyph::webcam() : motion::texture::isSource(asset.extension) ? icons::glyph::screen() : icons::glyph::live();
+        const auto glyph = motion::texture::isWebcam(asset.extension) ? icons::glyph::webcam() : motion::livesound::isSource(asset.extension) ? icons::glyph::microphone() : motion::texture::isSource(asset.extension) ? icons::glyph::screen() : icons::glyph::live();
         graphics.setColour(motion::style::key().withAlpha(.85f));
         graphics.strokePath(glyph, juce::PathStrokeType(1.4f), glyph.getTransformToScaleToFit(area.reduced(5), true));
         return;

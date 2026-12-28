@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Add a live sound and use it: on once added, a picture that follows it moving with the timeline stopped, turned off
+and on, another input chosen (one the system is blocking), off when its clip goes and when its project is opened
+again. The inputs are made up, so nobody is asked anything."""
+import math
+import sys
+import time
+from jucewright_osci_browser.driver import Driver, write_tone
+
+app = Driver()
+session, command, step, find, expect, save = app.session, app.command, app.step, app.find_all, app.expect, app.save
+
+# A kick drum twice a second.
+heard = session.artifact_dir / "heard.wav"
+heard.parent.mkdir(parents=True, exist_ok=True)
+write_tone(heard, lambda i: 26000 * math.exp(-(i % 12000) / 24000 * 16) * math.sin(2 * math.pi * 55 * (i % 12000) / 24000), 10)
+ENV = {"OSCI_MOTION_AUTOMATION_SOUND": str(heard)}
+app.launch("motion-live-sound", env=ENV)
+
+
+def shown(name):
+    return any(node.get("visible") for node in find(componentName=name))
+
+
+def line():
+    """What the live sound's line in Properties says."""
+    found = [node for node in find(componentName="Live picture") if node.get("visible")]
+    return (found[0].get("title") or found[0].get("name") or "") if found else ""
+
+
+def widths(count=14):
+    """How wide the Preview's picture is, a few times over."""
+    result = []
+    for index in range(count):
+        box = save("wide").crop((690, 80, 1120, 570)).convert("L").point(lambda value: 255 if value > 90 else 0).getbbox()
+        result.append(box[2] - box[0] if box else 0)
+        time.sleep(.07)
+    return result
+
+
+with app:
+    command("wait-for-locator", "--class", "MotionEditor", "--exact")
+    step("resize workspace", "resize-window", "--w", 1440, "--h", 900)
+    project = app.make({"name": "Live", "duration": 10, "objects": [{"name": "Square", "generator": "rectangle", "properties": {"scale.x": .4, "scale.y": .4}}],
+                        "modulators": [{"name": "Music", "waveform": "soundtrack", "band": "bass", "hits": True, "fall": .3, "routes": [{"to": "Square", "property": "scale.x", "amount": .5}]}]}, "live")
+    step("open", "drop-files", "--file", project, "--class", "MotionEditor", "--exact")
+    expect("The project should open", lambda: any("Square" in str(node.get("name")) for node in find()))
+    time.sleep(2)
+    still = widths(4)
+    step("open source menu", "click", "--name", "Add source", "--exact")
+    expect("The menu should open", lambda: any(node.get("name") == "Live sound" for node in find()))
+    step("open live sounds", "click", "--name", "Live sound", "--role", "menuItem", "--exact")
+    time.sleep(.4)
+    save("menu", 2)
+    step("add the desk microphone", "click", "--name", "Desk Microphone", "--role", "menuItem", "--exact")
+    expect("Its line should name the input", lambda: line().startswith("Desk Microphone") and shown("Live sound level"))
+    expect("It should be said at the foot of the window", lambda: shown("Inputs on"))
+    time.sleep(1.5)
+    save("live", 2)
+    moving = widths()
+    print("still", still, "live", moving)
+    if max(moving) < max(still) * 1.4 or min(moving) > max(still) * 1.2:
+        raise RuntimeError("The square should jump with the drums, the timeline stopped")
+    if any(shown(name) for name in ("Clip source offset", "Clip speed")):
+        raise RuntimeError("A live sound has nothing to slip or speed up")
+    # What is coming in, and what Music gives from it, going by.
+    step("modulators", "click", "--name", "Modulators", "--exact")
+    step("the music", "click", "--name", "Music modulator", "--exact")
+    time.sleep(1.5)
+    lively = save("music-live", 2)
+    picture = next(node for node in find(componentName="Sound picture") if node.get("visible"))["bounds"]
+    box = [round(2 * value) for value in (picture["x"], picture["y"], picture["x"] + picture["w"], picture["y"] + picture["h"])]
+    drawn = lambda image: sum(1 for value in image.crop(box).convert("L").getdata() if value > 60)
+    if drawn(lively) < 800:
+        raise RuntimeError("The Music panel should picture what's coming in")
+    step("turn it off", "click", "--component-name", "Turn live source on or off")
+    expect("It should no longer be said", lambda: not shown("Inputs on") and not shown("Live sound level"))
+    time.sleep(.8)
+    off = widths(6)
+    quiet = save("off", 2)
+    if drawn(quiet) > drawn(lively) * .8 and drawn(quiet) > 6000:
+        raise RuntimeError("Off, there's nothing to picture")
+    print("off", off)
+    if max(off) > max(still) + 3:
+        raise RuntimeError("Off, it should move nothing")
+    step("turn it on", "click", "--component-name", "Turn live source on or off")
+    expect("Back on", lambda: shown("Inputs on"))
+    step("choose another input", "click", "--component-name", "Live picture")
+    time.sleep(.4)
+    save("choosing", 2)
+    step("choose the side input", "click", "--name", "Side Input", "--role", "menuItem", "--exact")
+    expect("The system blocks the side input", lambda: "permission to use the input" in line() if sys.platform == "linux" else "blocking the microphone" in line() and not shown("Inputs on"))
+    save("blocked", 2)
+    session.wait_for_undo("Choose input", 5.0)
+    step("undo", "click", "--name", "Undo", "--exact")
+    expect("Back to the desk microphone, still on", lambda: line().startswith("Desk Microphone") and shown("Inputs on"))
+    step("take its clip away", "press", "backspace", "--class", "MotionTimelineView")
+    expect("Nothing uses it, so it goes off", lambda: not shown("Inputs on"))
+    step("undo", "click", "--name", "Undo", "--exact")
+    time.sleep(1)
+    if shown("Inputs on"):
+        raise RuntimeError("It should only come on because someone turned it on")
+    print("Motion live sound smoke passed")

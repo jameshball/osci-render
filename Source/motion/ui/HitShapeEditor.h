@@ -109,7 +109,7 @@ private:
             setTitle(nameOf(which));
             setWantsKeyboardFocus(true);
             setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
-            setTooltip(which == Part::rise ? "Rise: drag left to start before the hit and land on it"
+            setTooltip(which == Part::rise ? "Rise: drag left to start before the hit and land on it. Live sound has none: its hits aren't known before they happen"
                 : which == Part::hold ? "Hold: drag right to stay at the top"
                 : which == Part::fall ? "Fall: how long each hit takes to fall away"
                                       : "Settles in: how long each step takes. At the line it's straight there");

@@ -136,7 +136,9 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
         goToForSearch(processor.document.project().beam.id, "the Scope's settings", [](MotionEditor& editor) { editor.revealForSearch(std::string(motion::beamPropertySpecs[motion::beamFrequencyIndex].id), "frequency"); });
     };
     statusBar.onWebcam = [this] {
-        const auto on = processor.textureInputs().webcamsOn();
+        auto on = processor.textureInputs().webcamsOn();
+        const auto sounds = processor.soundInputs().on();
+        on.insert(on.end(), sounds.begin(), sounds.end());
         if (!on.empty()) { showLiveSettings(on.front()); }
     };
     statusBar.onOverload = [this](juce::Component& mark) {
@@ -705,7 +707,7 @@ void MotionEditor::timerCallback() {
                 details.add((bake != nullptr && bake->full() ? "The frames around the playhead are baked: " : "Every frame baked: ") + baked.joinIntoString(", "));
             }
         }
-        statusBar.setWebcamsOn(static_cast<int>(processor.textureInputs().webcamsOn().size()));
+        statusBar.setInputsOn(static_cast<int>(processor.textureInputs().webcamsOn().size()), static_cast<int>(processor.soundInputs().on().size()));
         statusBar.setOverloaded(overloadMark.update(overloading, prepared, juce::Time::getMillisecondCounterHiRes()));
         statusBar.setStatistics(line.joinIntoString(dot), details.joinIntoString("\n"));
     }

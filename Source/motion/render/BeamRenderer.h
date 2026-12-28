@@ -324,6 +324,8 @@ private:
     void plan(const PreparedComposition& composition, double time, std::int64_t first, std::int64_t end, double rate, const LiveSourceFrames* liveFrames) {
         planned = true; planFirst = first; planEnd = end; planRate = rate; planTime = time; planSimplified = false;
         ++planCount;
+        // What follows a sound coming in is as it is now, all through the plan.
+        liveMoment() = realtime && composition.hearsLive ? LiveMoment {time, planCount} : LiveMoment {};
         segmentCount = 0; layerCount = 0; lastSegment = 0;
         const auto* baked = composition.hiddenLines != nullptr ? composition.hiddenLines->readFrame(time) : nullptr;
         for (const auto& clip : composition.clips) {

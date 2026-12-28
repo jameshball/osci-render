@@ -74,8 +74,7 @@ public:
         overload.setMouseCursor(juce::MouseCursor::PointingHandCursor);
         overload.onClick = [this] { if (onOverload) { onOverload(overload); } };
         addChildComponent(overload);
-        webcam.setName("Webcam on");
-        webcam.setTooltip("osci-motion is using a camera. Click for its settings.");
+        webcam.setName("Inputs on");
         webcam.getProperties().set(motion::style::captionButton, true);
         webcam.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
         webcam.setColour(juce::TextButton::textColourOffId, osci::Colours::text());
@@ -84,14 +83,18 @@ public:
         addChildComponent(webcam);
     }
 
-    // How many webcams are on: said for as long as one is, whatever is
-    // selected. A click calls `onWebcam`.
-    void setWebcamsOn(int count) {
-        if (count == webcamsOn) { return; }
-        webcamsOn = count;
-        webcam.setButtonText(count > 1 ? juce::String(count) + " webcams on" : juce::String("Webcam on"));
+    // How many webcams and live sounds are on: said for as long as one is,
+    // whatever is selected. A click calls `onWebcam`.
+    void setInputsOn(int webcams, int sounds) {
+        if (webcams == webcamsOn && sounds == soundsOn) { return; }
+        webcamsOn = webcams;
+        soundsOn = sounds;
+        const auto camera = webcams > 1 ? juce::String(webcams) + " webcams" : juce::String("Webcam");
+        const auto sound = sounds > 1 ? juce::String(sounds) + " live sounds" : juce::String("Live sound");
+        webcam.setButtonText((sounds == 0 ? camera : webcams == 0 ? sound : camera + " and " + sound.toLowerCase()) + " on");
+        webcam.setTooltip("osci-motion is " + juce::String(sounds == 0 ? "using a camera" : webcams == 0 ? "listening to an input" : "using a camera and listening to an input") + ". Click for its settings.");
         webcam.setTitle(webcam.getButtonText());
-        webcam.setVisible(count > 0);
+        webcam.setVisible(webcams + sounds > 0);
         resized();
         repaint();
     }
@@ -406,7 +409,7 @@ private:
     juce::Label message, stats;
     juce::String statsDetails;
     juce::TextButton action, overload, webcam;
-    int webcamsOn = 0;
+    int webcamsOn = 0, soundsOn = 0;
     std::function<void()> onAction;
     juce::Rectangle<int> pill;
     osci::CloseButton dismiss {"Dismiss message"};

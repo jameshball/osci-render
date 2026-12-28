@@ -14,6 +14,7 @@
 #include "render/PreparedState.h"
 #include "live/LiveSourceExchange.h"
 #include "live/LiveBlenderController.h"
+#include "live/LiveSoundController.h"
 #include "live/LiveTextureController.h"
 #include "ScopeBeam.h"
 #include "BeamOutput.h"
@@ -97,6 +98,7 @@ public:
     std::shared_ptr<const motion::LiveSourceFrames> liveSourcePreview() const { return liveSources.previewSnapshot(); }
     motion::LiveBlenderController& blenderInputs() { return *blender; }
     motion::LiveTextureController& textureInputs() { return *textures; }
+    motion::LiveSoundController& soundInputs() { return *sounds; }
     bool isPreparingComposition() const { return acceptedPreparationRevision != preparationRevision; }
     juce::String getPreparationError() const { return preparationError; }
     // Message thread: the soundtrack's loudness by band as the last prepared
@@ -150,6 +152,7 @@ private:
     motion::LiveSourceExchange liveSources;
     std::unique_ptr<motion::LiveBlenderController> blender;
     std::unique_ptr<motion::LiveTextureController> textures;
+    std::unique_ptr<motion::LiveSoundController> sounds;
     std::vector<motion::LiveSourceFrames::Entry> blenderEntries, textureEntries;
     std::uint64_t previousLiveRevision = 0;
 public:

@@ -1,11 +1,16 @@
 #pragma once
 
 #include "Id.h"
+#include "LiveLevels.h"
 #include "Modulation.h"
 #include "Tempo.h"
+#include <algorithm>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace motion {
 // What separates the parts of a name or a line of facts: "Lamp · Fire".
@@ -56,12 +61,31 @@ struct PreparedModulator {
     double bpm = 120;
     std::optional<Tempo> tempo; // set when the composition has tempo changes
     std::shared_ptr<const SoundtrackEnvelope> soundtrack; // project time
+    // What it gives from sound that's coming in, and when that is on the
+    // timeline.
+    struct Live {
+        std::shared_ptr<const LiveLevels> levels;
+        std::vector<std::pair<double, double>> spans;
+        double at(double projectTime) const {
+            const auto on = std::any_of(spans.begin(), spans.end(), [projectTime](const auto& span) { return projectTime >= span.first && projectTime < span.second; });
+            return on && levels != nullptr ? levels->at(projectTime) : 0;
+        }
+    };
+    std::vector<Live> live;
 
     // `time` is the owning composition's time; `projectTime` reaches the
     // soundtrack, which always runs on the main timeline.
     double value(double time, double projectTime) const {
         if (!std::isfinite(time)) { return 0; }
-        if (shape.waveform == ModulationWaveform::soundtrack) { return soundtrack != nullptr ? soundtrack->at(projectTime) : 0.0; }
+        if (shape.waveform == ModulationWaveform::soundtrack) {
+            // Whichever is higher just then; steps count the hits of both.
+            auto heard = soundtrack != nullptr ? soundtrack->at(projectTime) : 0.0;
+            for (const auto& each : live) {
+                const auto now = each.at(projectTime);
+                heard = shape.follows == MusicFollows::steps ? heard + now : std::max(heard, now);
+            }
+            return heard;
+        }
         return shape.tempoSync && tempo.has_value() ? shape.valueAtBeats(tempo->beats(time)) : shape.value(time, bpm);
     }
 };

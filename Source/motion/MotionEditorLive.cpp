@@ -66,7 +66,73 @@ void MotionEditor::addTextureSource(const motion::texture::Sender& sender) {
     statusBar.show(motion::findAsset(processor.document.mainProject().assets, id)->name + " added. Its settings are in Properties.", MotionStatusBar::Kind::notice);
 }
 
+void MotionEditor::addLiveSound(const motion::livesound::Input& input) {
+    motion::Id id = 0;
+    const auto added = processor.document.addLiveSound(motion::livesound::encode(input), "Live sound", id);
+    if (added.failed()) {
+        statusBar.show(added.getErrorMessage());
+        return;
+    }
+    assetLibrary.refresh();
+    assetLibrary.selectAsset(id);
+    libraryTabs.setSelectedIndex(0);
+    timeline.insertAsset(id, -1, -1);
+    processor.soundInputs().turn(id, true);
+    statusBar.show(motion::findAsset(processor.document.mainProject().assets, id)->name + " added. Music modulators follow it while the playhead is over its clip.", MotionStatusBar::Kind::notice);
+}
+
+// How a live sound is, in the words a webcam has.
+MotionLiveSourcePanel::Picture MotionEditor::liveSoundPicture(const motion::LiveSoundController::Sound& sound) {
+    using Picture = MotionLiveSourcePanel::Picture;
+    using State = motion::soundinput::State;
+    Picture picture;
+    picture.name = sound.name;
+    if (!sound.on) {
+        picture.turnsOn = sound.connected;
+        if (!sound.connected) { picture.detail = "not connected"; }
+        return picture;
+    }
+    picture.turnsOff = true;
+    picture.is = Picture::Is::waiting;
+    switch (sound.state) {
+        case State::running:
+            picture.is = Picture::Is::live;
+            picture.hears = true;
+            break;
+        case State::starting: picture.detail = "starting"; break;
+        case State::asking:
+            picture.name = "Waiting for you to allow the microphone";
+            picture.chooses = false;
+            break;
+        case State::refused:
+#if JUCE_MAC
+            picture.name = "macOS is blocking the microphone";
+#elif JUCE_WINDOWS
+            picture.name = "Windows is blocking the microphone";
+#else
+            picture.name = "You don't have permission to use the input";
+#endif
+            picture.is = Picture::Is::problem;
+            picture.chooses = false;
+#if !JUCE_LINUX
+            picture.turnsOff = false;
+            picture.allows = true;
+#endif
+            break;
+        case State::unplugged: picture.detail = "unplugged"; break;
+        case State::busy: picture.detail = "in use by another app"; break;
+        case State::asleep:
+        case State::failed:
+            picture.is = Picture::Is::problem;
+            picture.detail = "couldn't be opened";
+            break;
+    }
+    return picture;
+}
+
 MotionLiveSourcePanel::Picture MotionEditor::livePicture(motion::Id id) {
+    const auto sound = processor.soundInputs().sound(id);
+    if (sound.has_value()) { return liveSoundPicture(*sound); }
     using Picture = MotionLiveSourcePanel::Picture;
     using State = motion::camera::State;
     auto& inputs = processor.textureInputs();
@@ -136,6 +202,20 @@ std::vector<MotionLiveSourcePanel::Choice> MotionEditor::livePictureChoices(moti
     std::vector<MotionLiveSourcePanel::Choice> choices;
     const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
     if (asset == nullptr) { return choices; }
+    if (motion::livesound::isSource(asset->extension)) {
+        const juce::Component::SafePointer<MotionEditor> editor(this);
+        const auto chosen = motion::livesound::decode(asset->data);
+        for (const auto& input : processor.soundInputs().inputs()) {
+            choices.push_back({input.name, chosen.has_value() && chosen->id == input.id, [editor, id, input] {
+                if (editor == nullptr) { return; }
+                const auto changed = editor->processor.document.setLiveSoundInput(id, motion::livesound::encode({input.name, input.id}));
+                if (changed.failed()) { editor->statusBar.show(changed.getErrorMessage()); }
+                editor->processor.soundInputs().follow();
+                editor->liveSource.refresh();
+            }});
+        }
+        return choices;
+    }
     const auto current = motion::texture::decode(asset->data);
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const auto add = [&](const motion::texture::Sender& sender) {

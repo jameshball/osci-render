@@ -15,6 +15,7 @@
 #include "LightState.h"
 #include "../../../modules/osci_gui/visualiser/osci_VisualiserGeometry.h"
 #include "../model/PropertySchema.h"
+#include "../model/LiveSounds.h"
 #include "../model/LuaClipBake.h"
 #include "SampleClock.h"
 #include "TimeCache.h"
@@ -86,14 +87,15 @@ inline hidden::Reach squareScope() { return scopeReach(); }
 struct PreparedComposition {
     // `sharedLoudness`: the project's soundtrack loudness by band, as far as
     // already built (a bake's, for its workers), so it is not built again.
-    explicit PreparedComposition(const Project& project, double destinationSampleRate = 48000, const std::atomic<bool>* cancel = nullptr, CompositionPurpose purpose = CompositionPurpose::signal, hidden::Reach reach = squareScope(), SoundtrackEnvelopes sharedLoudness = {}) : duration(project.duration), sampleRate(destinationSampleRate), scope(project.scope), soundtrack(project, cancel), hiddenLineReach(reach), loudness(std::move(sharedLoudness)), effects(prepareEffects(project.effects)) {
+    // `liveSounds`: those coming in, where it is drawn as they do.
+    explicit PreparedComposition(const Project& project, double destinationSampleRate = 48000, const std::atomic<bool>* cancel = nullptr, CompositionPurpose purpose = CompositionPurpose::signal, hidden::Reach reach = squareScope(), SoundtrackEnvelopes sharedLoudness = {}, LiveSounds* liveSounds = nullptr) : duration(project.duration), sampleRate(destinationSampleRate), scope(project.scope), soundtrack(project, cancel), hiddenLineReach(reach), loudness(std::move(sharedLoudness)), effects(prepareEffects(project.effects)) {
         if (!soundtrack.preparationError.empty()) { preparationError = soundtrack.preparationError; return; }
         // Editor geometry is rebuilt during drags; loudness modulation only
         // matters to the signal (and what bakes it), so the envelope is built
         // there alone.
         PreparedDrivers drivers([this, &project, cancel, purpose](const Modulation& shape) -> std::shared_ptr<const SoundtrackEnvelope> {
             return purpose != CompositionPurpose::editorGeometry ? musicFor(shape, project, cancel) : nullptr;
-        });
+        }, [this, &project, cancel, liveSounds](const Modulation& shape) { return liveFor(shape, project, cancel, liveSounds); });
         const ClipTiming mainClock(0, project.duration);
         drivers.driveEffects(effects, project.effects, project, mainClock);
         // An effect on the composition that makes copies makes them of every
@@ -684,6 +686,8 @@ public:
 
     double duration;
     double sampleRate = 48000;
+    // Something in it follows a sound that's coming in.
+    bool hearsLive = false;
     // How many times a second the beam draws the picture: the Scope's
     // Frequency, at the start (`beamRate`) or at `time` when it is keyed or
     // modulated.
@@ -721,6 +725,28 @@ private:
             heard[band] = Heard::all().loudness(sound, duration, shape.band, cancel);
         }
         return musicEnvelope(heard, shape);
+    }
+    // What a modulator of this shape gives from the sounds coming in on what
+    // it listens to: each once, with all the times it is there.
+    std::vector<PreparedModulator::Live> liveFor(const Modulation& shape, const Project& project, const std::atomic<bool>* cancel, LiveSounds* sounds) {
+        std::vector<PreparedModulator::Live> result;
+        const auto any = std::any_of(project.assets.begin(), project.assets.end(), [](const auto& asset) { return asset != nullptr && asset->liveIdentity != nullptr && asset->audio != nullptr; });
+        if (sounds == nullptr || !any) { return result; }
+        std::vector<std::shared_ptr<const LiveSourceIdentity>> found;
+        expandComposition(project, [&](const auto&, const std::vector<CompositionStage>& stages) {
+            const auto& leaf = stages.back();
+            if (leaf.track->kind != TrackKind::audio) { return; }
+            const auto asset = findAsset(project.assets, leaf.clip->asset);
+            if (asset == nullptr || asset->liveIdentity == nullptr) { return; }
+            const auto at = static_cast<std::size_t>(std::find(found.begin(), found.end(), asset->liveIdentity) - found.begin());
+            if (at == found.size()) {
+                found.push_back(asset->liveIdentity);
+                result.push_back({sounds->levels(asset->liveIdentity, shape), {}});
+            }
+            result[at].spans.emplace_back(leaf.clipClock.start, leaf.clipClock.end());
+        }, cancel, shape.track);
+        hearsLive = hearsLive || !result.empty();
+        return result;
     }
     // All that plays, or one track by itself, and what has been heard of it.
     struct Listening {

@@ -45,6 +45,7 @@ juce::String titleIn(const juce::String& path, const juce::String& text) {
     if (path == addSource + "Webcam") {
         return "Add " + text + (text.containsIgnoreCase("cam") ? "" : " webcam");
     }
+    if (path == addSource + "Live sound") { return "Add " + text + " as live sound"; }
     if (path == addSource + motion::texture::technology()) {
         return "Add " + text;
     }
@@ -841,6 +842,7 @@ void MotionEditor::addMenuEntries(const juce::PopupMenu& menu, const juce::Strin
         entry.keywords.addArray(vocabulary::generatorKeywords(item.text));
         // A camera's own name seldom says what it is.
         if (where.endsWith(separator + "Webcam")) { entry.keywords.addArray(juce::StringArray {"webcam", "camera", "facecam", "selfie", "live video"}); }
+        if (where.endsWith(separator + "Live sound")) { entry.keywords.addArray(juce::StringArray {"live sound", "live music", "microphone", "mic", "line in", "audio input", "sound card", "listen"}); }
         entry.relevance = vocabulary::relevanceFor(entry.title);
         entry.literal = entry.kind == Kind::place || where.contains("Examples");
         entry.family = familyIn(where, entry.title);

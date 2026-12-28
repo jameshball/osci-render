@@ -5,6 +5,7 @@
 #include "../model/Drawing.h"
 #include "../model/SourceParts.h"
 #include "../../parser/FileFormatRegistry.h"
+#include "../live/SoundSource.h"
 #include "../live/TextureSource.h"
 #include <string_view>
 
@@ -21,6 +22,7 @@ inline juce::String sourceKind(const Asset& asset) {
     const auto extension = asset.extension.toLowerCase();
     if (texture::isWebcam(extension)) { return "Webcam"; }
     if (texture::isSource(extension)) { return texture::technology(); }
+    if (livesound::isSource(extension)) { return "Live sound"; }
     if (asset.liveIdentity != nullptr) { return "Blender source"; }
     if (extension == ".blender-capture" || extension == texture::captureExtension) { return "Capture"; }
     const auto* generator = generatorOf(asset);
@@ -43,7 +45,7 @@ inline juce::String sourceKind(const Asset& asset) {
 // Blender, Syphon) or an acronym (SVG) keeps its capitals.
 inline juce::String sourceKindInSentence(const Asset& asset) {
     const auto kind = sourceKind(asset);
-    const auto named = asset.extension.equalsIgnoreCase(".lua") || kind == "Lottie" || asset.liveIdentity != nullptr || texture::isSource(asset.extension.toLowerCase());
+    const auto named = asset.extension.equalsIgnoreCase(".lua") || kind == "Lottie" || (asset.liveIdentity != nullptr && !livesound::isSource(asset.extension)) || texture::isSource(asset.extension.toLowerCase());
     const auto acronym = kind.length() > 1 && juce::CharacterFunctions::isUpperCase(kind[1]);
     return named || acronym ? kind : kind.substring(0, 1).toLowerCase() + kind.substring(1);
 }

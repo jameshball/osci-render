@@ -80,8 +80,8 @@ const GeneratorDefinition* generatorFor(const ProjectType& project, Id target) {
     return nullptr;
 }
 
-// Whether a clip draws a live source (Blender, a shared picture): drawn as it
-// arrives, so no lights or surfaces of its own.
+// Whether a clip's source is live (Blender, a shared picture, a sound coming
+// in): drawn as it arrives, so no lights or surfaces of its own.
 template <typename ProjectType>
 bool drawsLive(const ProjectType& project, Id target) {
     if constexpr (requires { project.assets; }) {

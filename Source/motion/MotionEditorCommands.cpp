@@ -1016,11 +1016,13 @@ void MotionEditor::tap() {
     tapCommit->startTimer(1600);
 }
 
-// The first clip on an audio track: the piece the picture is cut to.
+// The first clip on an audio track that isn't live: the piece the picture is cut to.
 motion::Id MotionEditor::soundtrackClip() const {
     for (const auto& track : processor.document.mainProject().tracks) {
         if (track.kind != motion::TrackKind::audio) { continue; }
-        for (const auto& clip : track.clips) { return clip.id; }
+        for (const auto& clip : track.clips) {
+            if (!motion::drawsLive(processor.document.mainProject(), clip.id)) { return clip.id; }
+        }
     }
     return 0;
 }

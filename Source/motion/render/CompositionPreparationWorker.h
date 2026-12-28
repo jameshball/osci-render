@@ -15,7 +15,8 @@ public:
         std::unique_ptr<PreparedComposition> composition;
         juce::String error;
     };
-    explicit CompositionPreparationWorker(std::function<void()> ready) : juce::Thread("Motion preparation"), ready(std::move(ready)) { startThread(); }
+    // `liveSounds`: those coming in, which outlive this.
+    explicit CompositionPreparationWorker(std::function<void()> ready, LiveSounds* liveSounds = nullptr) : juce::Thread("Motion preparation"), ready(std::move(ready)), liveSounds(liveSounds) { startThread(); }
     ~CompositionPreparationWorker() override {
         signalThreadShouldExit();
         {
@@ -65,7 +66,7 @@ private:
             auto result = std::make_unique<Result>();
             result->revision = job->revision;
             try {
-                result->composition = std::make_unique<PreparedComposition>(job->project, job->rate, &job->cancel, CompositionPurpose::signal, job->reach);
+                result->composition = std::make_unique<PreparedComposition>(job->project, job->rate, &job->cancel, CompositionPurpose::signal, job->reach, SoundtrackEnvelopes {}, liveSounds);
                 result->error = result->composition->preparationError;
             } catch (...) {
                 result->error = "Couldn't prepare the composition for playback.";
@@ -85,6 +86,7 @@ private:
         }
     }
     std::function<void()> ready;
+    LiveSounds* const liveSounds;
     juce::SpinLock queueLock;
     juce::WaitableEvent wake;
     std::shared_ptr<Request> pending, running;

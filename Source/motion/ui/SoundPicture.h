@@ -8,7 +8,8 @@
 namespace motion::ui {
 // The soundtrack about the playhead, low notes at the foot and high ones at
 // the top, with the part a Music modulator listens to lit; and under it what
-// the modulator gives.
+// the modulator gives. While a live sound is on under the playhead it is that,
+// going by: now is at the right.
 class SoundPicture final : public juce::Component, private juce::Timer {
 public:
     explicit SoundPicture(MotionProcessor& owner) : processor(owner) {
@@ -50,8 +51,17 @@ public:
             g.setFont(motion::style::caption());
             g.drawFittedText(text, getLocalBounds().reduced(12, 8), juce::Justification::centred, 3, 1.0f);
         };
+        const auto live = processor.soundInputs().heardAt(processor.position.load(), shape.track);
+        if (live.has_value()) {
+            paintLive(g, area, *live);
+            return;
+        }
         if (heard == nullptr) {
             if (listening) { return; }
+            if (processor.soundInputs().anyOn(shape.track)) {
+                words("This shows live sound while it's on, and the playhead is over its clip.");
+                return;
+            }
             words(hasSound(processor.document.project()) ? "Nothing to hear: it's muted, or there's nothing on its track."
                 : hasSound(processor.document.mainProject()) ? "The song is outside this composition, so what follows it only moves in the main one."
                                                               : "No song in this project yet. Add one to see it here.");
@@ -84,20 +94,7 @@ public:
         g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
         g.setOpacity(1);
         g.drawImage(picture, area);
-        if (shape.band != ModulationBand::all) {
-            // Its part, between two lines.
-            std::size_t lowest = sound::bandCount, highest = 0;
-            for (std::size_t band = 0; band < sound::bandCount; ++band) {
-                if (range.holds(band)) {
-                    lowest = std::min(lowest, band);
-                    highest = band;
-                }
-            }
-            const auto row = [&](std::size_t band) { return area.getBottom() - area.getHeight() * static_cast<float>(band) / static_cast<float>(sound::bandCount); };
-            g.setColour(motion::style::key().withAlpha(.9f));
-            g.fillRect(area.withTop(std::round(row(highest + 1))).withHeight(1));
-            g.fillRect(area.withTop(std::round(row(lowest)) - 1).withHeight(1));
-        }
+        paintPart(g, area, range);
         g.setColour(juce::Colours::black.withAlpha(.35f));
         g.fillRect(line);
         const auto values = traced();
@@ -135,10 +132,69 @@ public:
 private:
     static constexpr double seconds = 4;
 
+    void paintLive(juce::Graphics& g, juce::Rectangle<float> area, const LiveSoundController::Heard& live) {
+        auto line = area.removeFromBottom(26);
+        const auto range = soundRange(shape.band);
+        const auto across = std::max(1, getWidth());
+        const auto ink = motion::style::motionPath();
+        const auto top = live.bands->loudest();
+        const auto agoAt = [across](float x) { return seconds * (across - x) / across; };
+        juce::Image picture(juce::Image::ARGB, across, static_cast<int>(sound::bandCount), true);
+        {
+            juce::Image::BitmapData pixels(picture, juce::Image::BitmapData::readWrite);
+            for (int x = 0; x < across; ++x) {
+                const auto steps = static_cast<std::size_t>(agoAt(static_cast<float>(x)) * sound::rate);
+                for (std::size_t band = 0; band < sound::bandCount; ++band) {
+                    const auto heardThen = live.bands->at(steps, band);
+                    if (!heardThen.has_value()) { break; }
+                    const auto level = std::clamp((*heardThen - top + 40) / 40, 0.0f, 1.0f);
+                    pixels.setPixelColour(x, static_cast<int>(sound::bandCount - 1 - band), ink.withAlpha(std::pow(level, 1.5f) * (range.holds(band) ? 1.0f : .34f)));
+                }
+            }
+        }
+        g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+        g.setOpacity(1);
+        g.drawImage(picture, area);
+        paintPart(g, area, range);
+        g.setColour(juce::Colours::black.withAlpha(.35f));
+        g.fillRect(line);
+        const auto levels = live.ears->levels(shape);
+        const auto foot = shape.follows == MusicFollows::steps ? levels->ago(seconds) : 0.0;
+        const auto climb = shape.follows == MusicFollows::steps ? std::max(1.0, levels->ago(0) - foot) : 1.0;
+        juce::Path path;
+        for (int x = 0; x <= across; ++x) {
+            auto value = 0.0;
+            // A hit can come and go between two pixels.
+            for (int part = 0; part < 4; ++part) { value = std::max(value, (levels->ago(agoAt(static_cast<float>(x) - static_cast<float>(part) / 4)) - foot) / climb); }
+            const juce::Point<float> at(static_cast<float>(x), line.getBottom() - 3 - static_cast<float>(value) * (line.getHeight() - 6));
+            if (x == 0) { path.startNewSubPath(at); } else { path.lineTo(at); }
+        }
+        g.setColour(motion::style::key());
+        g.strokePath(path, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved));
+    }
+    // The part it listens to, between two lines.
+    void paintPart(juce::Graphics& g, juce::Rectangle<float> area, const sound::Range& range) const {
+        if (shape.band == ModulationBand::all) { return; }
+        std::size_t lowest = sound::bandCount, highest = 0;
+        for (std::size_t band = 0; band < sound::bandCount; ++band) {
+            if (range.holds(band)) {
+                lowest = std::min(lowest, band);
+                highest = band;
+            }
+        }
+        const auto row = [&](std::size_t band) { return area.getBottom() - area.getHeight() * static_cast<float>(band) / static_cast<float>(sound::bandCount); };
+        g.setColour(motion::style::key().withAlpha(.9f));
+        g.fillRect(area.withTop(std::round(row(highest + 1))).withHeight(1));
+        g.fillRect(area.withTop(std::round(row(lowest)) - 1).withHeight(1));
+    }
+
     void timerCallback() override {
         listen();
         const auto now = processor.position.load();
-        if (now == shownAt) { return; }
+        const auto live = processor.soundInputs().heardAt(now, shape.track).has_value();
+        // Once more as it stops, to go back to the song.
+        if (now == shownAt && !live && !wasLive) { return; }
+        wasLive = live;
         shownAt = now;
         repaint();
     }
@@ -181,12 +237,15 @@ private:
                 auto levels = made->spectrum->levels;
                 const auto at = levels.begin() + static_cast<std::ptrdiff_t>(levels.size() * 99 / 100);
                 std::nth_element(levels.begin(), at, levels.end());
-                loud = *at * (sound::Spectrum::span / 65535);
+                // Nearly all of it silent: its loudest moment, then.
+                const auto level = *at > 0 ? *at : *std::max_element(levels.begin(), levels.end());
+                loud = level * (sound::Spectrum::span / 65535);
             }
             juce::MessageManager::callAsync([owner, stop, made, loud] {
                 if (*stop || owner == nullptr) { return; }
                 owner->listening = false;
-                owner->heard = made->spectrum != nullptr && !made->spectrum->empty() ? made : nullptr;
+                // Silence has no loud parts for the rest to be beside.
+                owner->heard = made->spectrum != nullptr && !made->spectrum->empty() && loud > 0 ? made : nullptr;
                 owner->trace.reset();
                 owner->loudest = loud;
                 owner->repaint();
@@ -203,7 +262,7 @@ private:
     std::shared_ptr<const SoundtrackEnvelope> trace;
     static constexpr std::pair<std::uint64_t, std::uint64_t> notHeard {~std::uint64_t {0}, 0};
     std::pair<std::uint64_t, std::uint64_t> heardRevision = notHeard;
-    bool listening = false, nothingHits = false;
+    bool listening = false, nothingHits = false, wasLive = false;
     float loudest = 0;
     double shownAt = -1;
 };

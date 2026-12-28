@@ -521,9 +521,10 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
     // row.
     // An audio clip's name is a caption on a narrower band, leaving the
     // waveform room below it.
-    const auto nameBand = std::min(bounds.getHeight() - 6.0f, audio ? 15.0f : 20.0f);
+    const auto waves = audio && !motion::drawsLive(project, clip.id);
+    const auto nameBand = std::min(bounds.getHeight() - 6.0f, waves ? 15.0f : 20.0f);
     const auto keyTimes = clipKeyTimes(clip);
-    if (audio) {
+    if (waves) {
         // The waveform fills the clip below its name, as in a DAW's
         // regions; a clip too short for both draws it behind the name.
         const auto asset = motion::findAsset(project.assets, clip.asset);
@@ -570,7 +571,7 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
         juce::Graphics::ScopedSaveState clipLabel(g);
         // Cut at the clip's sides only: a band shorter than the font would cut its descenders.
         g.reduceClipRegion(labelBounds.withY(bounds.getY()).withHeight(bounds.getHeight()).toNearestInt());
-        g.setFont(audio ? motion::style::caption() : motion::style::body());
+        g.setFont(waves ? motion::style::caption() : motion::style::body());
         const auto font = g.getCurrentFont();
         const auto textWidth = juce::TextLayout::getStringWidth(font, label);
         const auto fill = (hovered ? base.brighter(.1f) : base).withAlpha(opacity);

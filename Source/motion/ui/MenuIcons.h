@@ -139,6 +139,18 @@ inline juce::Path live() {
     }
     return fitted(path);
 }
+// A microphone on its stand.
+inline juce::Path microphone() {
+    juce::Path path;
+    path.addRoundedRectangle(35, 8, 26, 46, 13);
+    path.startNewSubPath(21, 42);
+    path.cubicTo(21, 78, 75, 78, 75, 42);
+    path.startNewSubPath(48, 69);
+    path.lineTo(48, 86.4f);
+    path.startNewSubPath(32, 86.4f);
+    path.lineTo(64, 86.4f);
+    return fitted(path);
+}
 // A webcam on its foot.
 inline juce::Path webcam() {
     juce::Path path;

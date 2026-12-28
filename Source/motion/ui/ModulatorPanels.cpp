@@ -173,7 +173,7 @@ MotionModulatorLibrary::MotionModulatorLibrary(MotionProcessor& owner) : process
     for (auto* child : listensTo.getChildren()) {
         if (auto* shown = dynamic_cast<juce::Label*>(child)) { shown->setMinimumHorizontalScale(1.0f); }
     }
-    listensTo.setTooltip("Everything you hear, or one track by itself. A track you've muted still counts");
+    listensTo.setTooltip("Everything you hear, or one track by itself. A track you've muted still counts. With a live sound on, headphones keep it from hearing your song too");
     listensTo.onChange = [this] {
         const auto index = listensTo.getSelectedId() - 2;
         const auto track = index >= 0 && index < static_cast<int>(listed.size()) ? listed[static_cast<std::size_t>(index)].first : motion::Id(0);

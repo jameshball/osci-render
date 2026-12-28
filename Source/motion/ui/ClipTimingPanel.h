@@ -103,14 +103,14 @@ public:
         return text;
     }
 private:
-    // A live picture has no other moment to slip or speed to, so those stay
+    // A live picture or sound has no other moment to slip or speed to, so those stay
     // out of the way unless they have been changed (they still move its keys).
     bool slips() const {
         const auto* clip = findClip();
         if (clip == nullptr) { return true; }
         const auto asset = motion::findAsset(processor.document.mainProject().assets, clip->asset);
         const auto timing = clip->timing(processor.document.project().tempo());
-        return asset == nullptr || asset->liveIdentity == nullptr || !motion::texture::isSource(asset->extension) || timing.offset != 0 || timing.rate != 1;
+        return asset == nullptr || asset->liveIdentity == nullptr || (!motion::texture::isSource(asset->extension) && !motion::livesound::isSource(asset->extension)) || timing.offset != 0 || timing.rate != 1;
     }
     const motion::Clip* findClip() const { return motion::findClip(processor.document.project(), selected); }
     bool isLocked() const {

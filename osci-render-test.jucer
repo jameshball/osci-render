@@ -80,6 +80,8 @@
             resource="0" file="tests/MotionMusicShapeTest.cpp"/>
       <FILE id="MotionSoundHits" name="MotionSoundHitsTest.cpp" compile="1"
             resource="0" file="tests/MotionSoundHitsTest.cpp"/>
+      <FILE id="MotLiveSnd" name="MotionLiveSoundTest.cpp" compile="1" resource="0"
+            file="tests/MotionLiveSoundTest.cpp"/>
       <FILE id="MotionTimedText" name="MotionTimedTextTest.cpp" compile="1"
             resource="0" file="tests/MotionTimedTextTest.cpp"/>
       <FILE id="MotionHiddenLines" name="MotionHiddenLinesTest.cpp" compile="1"
@@ -136,6 +138,10 @@
             file="Source/motion/model/DocumentClips.cpp"/>
       <FILE id="MotionDocParticles" name="DocumentParticles.cpp" compile="1"
             resource="0" file="Source/motion/model/DocumentParticles.cpp"/>
+      <FILE id="TLvSndInC" name="SoundInput.cpp" compile="1" resource="0"
+            file="Source/motion/live/SoundInput.cpp"/>
+      <FILE id="TLvSndInM" name="SoundInput_mac.mm" compile="1" resource="0"
+            file="Source/motion/live/SoundInput_mac.mm"/>
       <FILE id="MotionDocSources" name="DocumentSources.cpp" compile="1"
             resource="0" file="Source/motion/model/DocumentSources.cpp"/>
       <FILE id="MotionDocRig" name="DocumentRig.cpp" compile="1" resource="0"
@@ -444,7 +450,8 @@
         <MODULEPATH id="melatonin_blur" path="modules"/>
       </MODULEPATHS>
     </VS2022>
-    <XCODE_MAC targetFolder="Builds/Test/MacOSX" externalLibraries="luajit">
+    <XCODE_MAC targetFolder="Builds/Test/MacOSX" externalLibraries="luajit"
+               extraFrameworks="AVFoundation">
       <CONFIGURATIONS>
         <CONFIGURATION isDebug="1" name="Debug" targetName="osci-render-test" headerPath="../../../modules/osci_scripting/third_party/LuaJIT/src&#10;../../../Source/thorvg-config&#10;../../../modules/thorvg/inc&#10;../../../modules/thorvg/src&#10;../../../modules/thorvg/src/common&#10;../../../modules/thorvg/src/renderer&#10;../../../modules/thorvg/src/loaders&#10;../../../modules/thorvg/src/loaders/lottie&#10;../../../modules/thorvg/src/loaders/lottie/rapidjson&#10;../../../modules/thorvg/src/loaders/raw&#10;../../../modules/Clipper2/CPP/Clipper2Lib/include"
                        libraryPath="../../../modules/osci_scripting/third_party/LuaJIT/src"/>

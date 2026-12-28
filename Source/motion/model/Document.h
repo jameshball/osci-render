@@ -359,6 +359,9 @@ public:
     juce::Result addTextureSource(const juce::MemoryBlock& sender, const juce::String& name, RasterSettings settings, Id& id);
     // The same source drawing another app's picture, or another camera's.
     juce::Result setTextureSender(Id id, const juce::MemoryBlock& sender);
+    // An input to listen to live (see live/SoundSource.h), and another in its place.
+    juce::Result addLiveSound(const juce::MemoryBlock& input, const juce::String& name, Id& id);
+    juce::Result setLiveSoundInput(Id id, const juce::MemoryBlock& input);
     // How it's traced, as one undo step for a run of changes to it.
     juce::Result setTextureSettings(Id id, RasterSettings settings);
     juce::Result setBlenderSource(Id id, juce::String name, BlenderSourceSettings settings);

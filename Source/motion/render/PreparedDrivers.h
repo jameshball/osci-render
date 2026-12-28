@@ -17,7 +17,9 @@ class PreparedDrivers {
 public:
     // What a modulator that follows the soundtrack gives, built when first asked for.
     using Loudness = std::function<std::shared_ptr<const SoundtrackEnvelope>(const Modulation&)>;
-    explicit PreparedDrivers(Loudness loudness) : loudness(std::move(loudness)) {}
+    // And from what's coming in live.
+    using Live = std::function<std::vector<PreparedModulator::Live>(const Modulation&)>;
+    explicit PreparedDrivers(Loudness loudness, Live live = {}) : loudness(std::move(loudness)), live(std::move(live)) {}
 
     // `scopeClock` maps project seconds to the scope's own seconds. `spec`
     // says what the property is, for driving to keep to; without it, it isn't
@@ -138,12 +140,14 @@ private:
         prepared->bpm = scope.bpm;
         if (scope.tempoChanges != nullptr) { prepared->tempo = scope.tempo(); }
         if (modulator->shape.waveform == ModulationWaveform::soundtrack && loudness) { prepared->soundtrack = loudness(modulator->shape); }
+        if (modulator->shape.waveform == ModulationWaveform::soundtrack && live) { prepared->live = live(modulator->shape); }
         std::shared_ptr<const PreparedModulator> result = std::move(prepared);
         cache.emplace(id, result);
         return result;
     }
 
     Loudness loudness;
+    Live live;
     std::map<ScopeKey, ScopeState> scopes;
     std::map<const Composition*, RouteIndex> routeIndexes;
 };

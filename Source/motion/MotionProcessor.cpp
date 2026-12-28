@@ -3,6 +3,7 @@
 #include "VisualiserState.h"
 #include "import/VideoSourcePreparer.h"
 #include "live/CameraForAutomation.h"
+#include "live/SoundInputForAutomation.h"
 
 MotionProcessor::MotionProcessor()
     : CommonAudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
@@ -23,7 +24,11 @@ MotionProcessor::MotionProcessor()
     // Undo snapshots share media and every track a step did not change. Bound
     // the history to about 256 MiB, always keeping the last 5 steps.
     getUndoManager().setMaxNumberOfStoredUnits(256 * 1024, 5);
-    preparationWorker = std::make_unique<motion::CompositionPreparationWorker>([this] { triggerAsyncUpdate(); });
+#if JUCEWRIGHT_ENABLE_AUTOMATION
+    motion::soundinput::AutomationInputs::useIfAsked();
+#endif
+    sounds = std::make_unique<motion::LiveSoundController>(document);
+    preparationWorker = std::make_unique<motion::CompositionPreparationWorker>([this] { triggerAsyncUpdate(); }, sounds.get());
     recordingParameters.canvasWidth.addListener(this);
     recordingParameters.canvasHeight.addListener(this);
     blender = std::make_unique<motion::LiveBlenderController>(document, [this](auto entries) {
@@ -103,6 +108,7 @@ MotionProcessor::~MotionProcessor() {
     blender.reset();
     textures.reset();
     preparationWorker.reset();
+    sounds.reset();
     cancelPendingUpdate();
     document.onChanged = nullptr;
     getUndoManager().clearUndoHistory();

@@ -41,6 +41,10 @@ public:
             }
             if (found == nullptr || (*found)->audio == nullptr) { return; }
             const auto& asset = *found;
+            // A live sound is followed as it comes in, never played.
+            if constexpr (requires { asset->liveIdentity; }) {
+                if (asset->liveIdentity != nullptr) { return; }
+            }
             ClipSource source {leaf.clipClock, asset->audio, {}, {}};
             // Overlapping clips crossfade, at every placement holding it.
             for (const auto& blend : stageBlends(stages)) { source.fades.push_back(blend.edge); }

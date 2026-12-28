@@ -184,7 +184,7 @@ void MotionPropertyInspector::refresh() {
     if (!title.isBeingEdited()) { title.setText(editable ? juce::String::fromUTF8(found->name.data(), static_cast<int>(found->name.size())) : heading.has_value() ? heading->first : juce::String("Properties"), juce::dontSendNotification); }
     // With several clips selected the header says so; edits apply to the
     // one named.
-    auto kindText = !editable ? (heading.has_value() ? heading->second : juce::String()) : found->kind == motion::TargetKind::scope ? juce::String() : found->kind == motion::TargetKind::clip ? sourceKind(target)
+    auto kindText = !editable ? (heading.has_value() ? heading->second : juce::String()) : found->kind == motion::TargetKind::scope ? juce::String() : found->kind == motion::TargetKind::clip || motion::drawsLive(processor.document.project(), target) ? sourceKind(target)
         : found->kind == motion::TargetKind::group && holdsModels() ? juce::String("3D scene") : juce::String(motion::kindName(found->kind));
     // Never the same word twice: a camera named Camera is just Camera.
     if (kindText.equalsIgnoreCase(title.getText().trim())) { kindText.clear(); }

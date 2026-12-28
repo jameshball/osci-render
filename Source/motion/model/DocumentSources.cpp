@@ -10,6 +10,7 @@
 #include "Particles.h"
 #include "PropertyList.h"
 #include "../import/SourceDecoding.h"
+#include "../live/SoundSource.h"
 #include "../live/TextureSource.h"
 #include <numbers>
 #include <set>
@@ -253,6 +254,32 @@ juce::Result Document::addTextureSource(const juce::MemoryBlock& sender, const j
     return juce::Result::ok();
 }
 
+juce::Result Document::addLiveSound(const juce::MemoryBlock& input, const juce::String& name, Id& id) {
+    auto asset = std::make_shared<Asset>();
+    asset->id = newId();
+    asset->name = uniqueAssetName(mainProject(), name.trim().isEmpty() ? juce::String("Live sound") : name.trim());
+    asset->extension = livesound::extension;
+    asset->data = input;
+    const auto result = decodeAsset(*asset);
+    if (result.failed()) { return result; }
+    edit("Add live sound", [asset](Project& project) { project.assets.push_back(asset); });
+    id = asset->id;
+    return juce::Result::ok();
+}
+
+juce::Result Document::setLiveSoundInput(Id id, const juce::MemoryBlock& input) {
+    const auto found = findAsset(state.assets, id);
+    if (found == nullptr || found->liveIdentity == nullptr || !livesound::isSource(found->extension)) { return juce::Result::fail("The live sound no longer exists."); }
+    if (!livesound::decode(input).has_value()) { return juce::Result::fail("That can't be listened to here."); }
+    if (found->data == input) { return juce::Result::ok(); }
+    auto replacement = std::make_shared<Asset>(*found);
+    replacement->data = input;
+    edit("Choose input", [id, replacement](Project& project) {
+        for (auto& asset : project.assets) { if (asset->id == id) { asset = replacement; break; } }
+    });
+    return juce::Result::ok();
+}
+
 juce::Result Document::setTextureSettings(Id id, RasterSettings settings) {
     const auto found = findAsset(state.assets, id);
     if (found == nullptr || found->liveIdentity == nullptr || !texture::isSource(found->extension)) { return juce::Result::fail("The live picture no longer exists."); }
@@ -297,6 +324,7 @@ juce::Result Document::setBlenderSource(Id id, juce::String name, BlenderSourceS
 }
 
 bool Document::hasOwnLength(const Asset& asset) {
+    if (asset.liveIdentity != nullptr) { return false; }
     return asset.audio != nullptr || (asset.source != nullptr && (asset.source->frameCount() > 1 || asset.extension.equalsIgnoreCase(".lua") || asset.extension.equalsIgnoreCase(".blender-capture") || asset.extension.equalsIgnoreCase(texture::captureExtension) || osci::files::isVideo(asset.extension)));
 }
 
@@ -307,7 +335,8 @@ Clip Document::makeClip(Id id, const Asset& asset, double time, double until) {
     clip.name = asset.name.toStdString();
     clip.start = time;
     if (asset.audio != nullptr) {
-        clip.duration = asset.audio->duration();
+        // A live sound is as long as there's room for.
+        if (hasOwnLength(asset)) { clip.duration = asset.audio->duration(); } else if (until > time) { clip.duration = spanUntil(time, until); }
         clip.properties = defaultProperties(audioPropertySpecs);
         return clip;
     }

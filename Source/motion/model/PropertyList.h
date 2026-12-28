@@ -73,6 +73,8 @@ inline std::vector<ListedProperty> propertiesOf(const Project& project, Id id, b
         for (const auto& spec : beamPropertySpecs) { listed.push_back({spec, "Picture"}); }
         return listed;
     }
+    // A live sound is never played back, so there's no loudness of its to set.
+    if (target->kind == TargetKind::audio && drawsLive(project, id)) { return listed; }
     const auto* clip = target->kind == TargetKind::clip ? findClip(project, id) : nullptr;
     const auto asset = clip != nullptr && clip->composition == 0 ? findAsset(project.assets, clip->asset) : nullptr;
     const auto* generator = asset != nullptr ? generatorOf(*asset) : nullptr;

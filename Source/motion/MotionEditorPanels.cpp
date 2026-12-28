@@ -273,7 +273,7 @@ void MotionEditor::setUpLibrary() {
     assetLibrary.onInsert = [this](motion::Id id) { timeline.insertAsset(id, -1, -1); };
     assetLibrary.liveStatus = [this](motion::Id id) {
         const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
-        return asset != nullptr && motion::texture::isSource(asset->extension) ? processor.textureInputs().statusText(id) : processor.blenderInputs().statusText(id);
+        return asset != nullptr && motion::texture::isSource(asset->extension) ? processor.textureInputs().statusText(id) : asset != nullptr && motion::livesound::isSource(asset->extension) ? processor.soundInputs().statusText(id) : processor.blenderInputs().statusText(id);
     };
     assetLibrary.onBake = [this](motion::Id id) {
         for (const auto& asset : processor.document.mainProject().assets) {
@@ -398,6 +398,19 @@ juce::PopupMenu MotionEditor::addSourceMenu() {
         }
         menu.addSubMenu("Webcam", webcams, true, icons::stroked(icons::glyph::webcam(), icons::ink()));
     }
+    {
+        juce::PopupMenu sounds;
+        const auto& inputs = processor.soundInputs().inputs();
+        for (std::size_t index = 0; index < inputs.size(); ++index) {
+            sounds.addItem(item(AddMenuId::firstSound + static_cast<int>(index), inputs[index].name, icons::glyph::microphone(), [input = inputs[index]](MotionEditor& editor) { editor.addLiveSound({input.name, input.id}); }));
+        }
+        if (inputs.empty()) {
+            juce::PopupMenu::Item none("No sound input is connected");
+            none.isEnabled = false;
+            sounds.addItem(std::move(none));
+        }
+        menu.addSubMenu("Live sound", sounds, true, icons::stroked(icons::glyph::microphone(), icons::ink()));
+    }
     if (motion::LiveTextureController::available()) {
         juce::PopupMenu pictures;
         const auto senders = motion::LiveTextureController::senders();
@@ -518,6 +531,11 @@ void MotionEditor::setUpProperties() {
         const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
         return asset != nullptr && motion::texture::isSource(asset->extension);
     };
+    const auto isSound = [this](motion::Id id) {
+        const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
+        return asset != nullptr && motion::livesound::isSource(asset->extension);
+    };
+    liveSource.levelOf = [this](motion::Id id) { return processor.soundInputs().loudest(id); };
     liveSource.statusOf = [this, isTexture](motion::Id id) { return isTexture(id) ? processor.textureInputs().statusText(id) : processor.blenderInputs().connectionText(id); };
     liveSource.captureErrorOf = [this, isTexture](motion::Id id) { return isTexture(id) ? juce::String() : processor.blenderInputs().captureError(id); };
     liveSource.listening = [this](motion::Id id) { return processor.blenderInputs().listening(id); };
@@ -533,8 +551,13 @@ void MotionEditor::setUpProperties() {
     liveSource.onDiscard = [this](motion::Id id) { cancelLiveCapture(id); };
     liveSource.pictureOf = [this](motion::Id id) { return livePicture(id); };
     liveSource.choicesOf = [this](motion::Id id) { return livePictureChoices(id); };
-    liveSource.onTurn = [this](motion::Id id, bool on) { processor.textureInputs().turn(id, on); };
-    liveSource.onAllow = [] { motion::camera::System::current().showPermissionSettings(); };
+    liveSource.onTurn = [this](motion::Id id, bool on) {
+        processor.textureInputs().turn(id, on);
+        processor.soundInputs().turn(id, on);
+    };
+    liveSource.onAllow = [isSound](motion::Id id) {
+        if (isSound(id)) { motion::soundinput::System::current().showPermissionSettings(); } else { motion::camera::System::current().showPermissionSettings(); }
+    };
     // A new port listens again if the old one did.
     liveSource.onBlenderSettings = [this](motion::Id id, motion::BlenderSourceSettings settings) {
         const auto asset = motion::findAsset(processor.document.mainProject().assets, id);

@@ -51,21 +51,21 @@ with app:
     save("menu")
     step("add the desk camera", "click", "--name", "Desk Camera", "--role", "menuItem", "--exact")
     expect("The webcam's line should name its camera", lambda: line().startswith("Desk Camera") and shown("Record live source"))
-    expect("Webcam on should show at the foot of the window", lambda: shown("Webcam on"))
+    expect("Webcam on should show at the foot of the window", lambda: shown("Inputs on"))
     time.sleep(1.2)
     live = save("live")
     if lit(live) < 1500:
         raise RuntimeError("The webcam's picture isn't drawn")
     if any(shown(name) for name in ("Clip source offset", "Clip speed", "Image threshold", "Image points per frame")):
         raise RuntimeError("A webcam has nothing to slip, speed up or cut off")
-    step("turn it off", "click", "--component-name", "Turn webcam on or off")
-    expect("Webcam on should go", lambda: not shown("Webcam on") and not shown("Record live source"))
+    step("turn it off", "click", "--component-name", "Turn live source on or off")
+    expect("Webcam on should go", lambda: not shown("Inputs on") and not shown("Record live source"))
     time.sleep(.8)
     off = save("off")
     if lit(off) > 100:
         raise RuntimeError("A webcam that's off still draws")
-    step("turn it on", "click", "--component-name", "Turn webcam on or off")
-    expect("Back on", lambda: shown("Webcam on") and shown("Record live source"))
+    step("turn it on", "click", "--component-name", "Turn live source on or off")
+    expect("Back on", lambda: shown("Inputs on") and shown("Record live source"))
     step("record", "click", "--name", "Record live source", "--exact")
     time.sleep(1.6)
     if not line().startswith("Recording"):
@@ -79,7 +79,7 @@ with app:
     session.wait_for_undo("Add Webcam recording", 60)
     step("use it", "click", "--name", "Use in its clips", "--exact")
     session.wait_for_undo("Use Webcam recording", 5)
-    expect("The camera goes off once nothing draws it", lambda: not shown("Webcam on"))
+    expect("The camera goes off once nothing draws it", lambda: not shown("Inputs on"))
     # It began part way through the clip, so it is black until then.
     step("back to the start", "click", "--name", "Go to start", "--exact")
     time.sleep(1.5)
@@ -92,18 +92,18 @@ with app:
     if not shown("Video frame rate"):
         raise RuntimeError("A recording is traced as a video is")
     step("undo using it", "click", "--name", "Undo", "--exact")
-    expect("The webcam's clip is back, its camera off", lambda: line().startswith("Desk Camera") and not shown("Webcam on"))
-    step("turn it on again", "click", "--component-name", "Turn webcam on or off")
-    expect("On once more", lambda: shown("Webcam on"))
+    expect("The webcam's clip is back, its camera off", lambda: line().startswith("Desk Camera") and not shown("Inputs on"))
+    step("turn it on again", "click", "--component-name", "Turn live source on or off")
+    expect("On once more", lambda: shown("Inputs on"))
     step("choose another camera", "click", "--component-name", "Live picture")
     time.sleep(.4)
     save("choosing")
     step("choose the side camera", "click", "--name", "Side Camera", "--role", "menuItem", "--exact")
-    expect("The system blocks the side camera", lambda: ("permission to use the camera" in line() if sys.platform == "linux" else "blocking the camera" in line() and not shown("Webcam on")) and not shown("Record live source"))
+    expect("The system blocks the side camera", lambda: ("permission to use the camera" in line() if sys.platform == "linux" else "blocking the camera" in line() and not shown("Inputs on")) and not shown("Record live source"))
     save("blocked")
     session.wait_for_undo("Choose camera", 5.0)
     step("undo", "click", "--name", "Undo", "--exact")
-    expect("Back to the desk camera, still on", lambda: line().startswith("Desk Camera") and shown("Webcam on"))
+    expect("Back to the desk camera, still on", lambda: line().startswith("Desk Camera") and shown("Inputs on"))
     # Quitting while it records asks first, once however often it's asked.
     if sys.platform == "darwin":
         question = "You're still recording Webcam"

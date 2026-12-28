@@ -68,6 +68,39 @@ private:
     motion::style::Fade fade {*this};
 };
 
+// How loud a live sound is now, as a thin bar that falls slowly from its
+// loudest: enough to see that it hears you.
+class MotionLiveLevel final : public juce::Component, private juce::Timer {
+public:
+    MotionLiveLevel() {
+        setName("Live sound level");
+        setInterceptsMouseClicks(false, false);
+    }
+    std::function<float()> level;
+    void visibilityChanged() override {
+        if (isVisible()) { startTimerHz(30); } else { stopTimer(); }
+    }
+    void paint(juce::Graphics& g) override {
+        const auto area = getLocalBounds().toFloat().withSizeKeepingCentre(static_cast<float>(getWidth()), 4);
+        g.setColour(osci::Colours::textMuted().withAlpha(.25f));
+        g.fillRoundedRectangle(area, 2);
+        if (shown <= 0) { return; }
+        g.setColour(motion::style::accent());
+        g.fillRoundedRectangle(area.withWidth(std::max(4.0f, area.getWidth() * shown)), 2);
+    }
+
+private:
+    void timerCallback() override {
+        // From -54 dB to as loud as it can be, evenly by ear.
+        const auto now = level ? juce::jlimit(0.0f, 1.0f, 1 + juce::Decibels::gainToDecibels(level(), -54.0f) / 54) : 0.0f;
+        const auto next = std::max(now, shown - .04f);
+        if (std::abs(next - shown) < .002f) { return; }
+        shown = std::max(0.0f, next);
+        repaint();
+    }
+    float shown = 0;
+};
+
 // A selected clip's live source, under its timing in Properties: how it is
 // arriving, and capture to a portable recording, which export needs. A
 // Blender source also has the port it listens on, what it shows when
@@ -86,6 +119,8 @@ public:
         // Turned off or on (a webcam); recorded; or allowed, in the
         // system's settings.
         bool turnsOff = false, turnsOn = false, records = false, allows = false;
+        // A sound that is coming in: its line shows how loud.
+        bool hears = false;
     };
     // Another it could draw.
     struct Choice {
@@ -154,11 +189,16 @@ public:
         picture.setName("Live picture");
         picture.onClick = [this] { choosePicture(); };
         addChildComponent(picture);
-        turn.setName("Turn webcam on or off");
+        level.level = [this] {
+            const auto* asset = liveAsset();
+            return asset != nullptr && levelOf ? levelOf(asset->id) : 0.0f;
+        };
+        addChildComponent(level);
+        turn.setName("Turn live source on or off");
         turn.onClick = [this] {
             const auto* asset = liveAsset();
             if (asset != nullptr && shown.allows && onAllow) {
-                onAllow();
+                onAllow(asset->id);
             } else if (asset != nullptr && onTurn) {
                 onTurn(asset->id, shown.turnsOn);
             }
@@ -180,7 +220,9 @@ public:
     std::function<Picture(motion::Id)> pictureOf;
     std::function<std::vector<Choice>(motion::Id)> choicesOf;
     std::function<void(motion::Id, bool)> onTurn;
-    std::function<void()> onAllow;
+    std::function<void(motion::Id)> onAllow;
+    // How loud a live sound has been since last asked.
+    std::function<float(motion::Id)> levelOf;
 
     void setSelection(motion::Id clip) {
         selected = clip;
@@ -198,7 +240,7 @@ public:
         const auto* asset = liveAsset();
         if (asset != nullptr) {
             const auto isBlender = blender(*asset);
-            title.setText(motion::texture::isWebcam(asset->extension) ? juce::String("Webcam") : isBlender ? juce::String("Blender") : motion::texture::technology(), juce::dontSendNotification);
+            title.setText(motion::texture::isWebcam(asset->extension) ? juce::String("Webcam") : motion::livesound::isSource(asset->extension) ? juce::String("Live sound") : isBlender ? juce::String("Blender") : motion::texture::technology(), juce::dontSendNotification);
             const auto recording = capturing && capturing(asset->id);
             const auto problem = recording && captureErrorOf ? captureErrorOf(asset->id) : juce::String();
             const auto text = problem.isNotEmpty() ? problem
@@ -235,6 +277,7 @@ public:
         const auto isBlender = asset != nullptr && blender(*asset);
         for (auto* component : std::initializer_list<juce::Component*> {&status, &captureCaption}) { component->setVisible(isBlender); }
         picture.setVisible(asset != nullptr && !isBlender);
+        level.setVisible(asset != nullptr && !isBlender && shown.hears);
         turn.setVisible(false);
         discard.setColour(juce::TextButton::buttonColourId, isBlender ? juce::Colours::transparentBlack : osci::Colours::surfaceRaised());
         if (asset != nullptr && !isBlender) {
@@ -307,7 +350,7 @@ public:
 private:
     static constexpr int statusHeight = 22;
     static constexpr motion::PropertySpec portSpec {"blender.port", "Port", "Blender", "", 51600, 51699, 51677, 1, 0, ""};
-    static bool blender(const motion::Asset& asset) { return !motion::texture::isSource(asset.extension); }
+    static bool blender(const motion::Asset& asset) { return !motion::texture::isSource(asset.extension) && !motion::livesound::isSource(asset.extension); }
     // Anything to press under a picture's line: a button that would do
     // nothing isn't there.
     bool hasActions() const { return recordingSince > 0 || shown.turnsOff || shown.turnsOn || shown.records || shown.allows; }
@@ -331,6 +374,7 @@ private:
     void layoutPicture(juce::Rectangle<int> area) {
         area.removeFromTop(motion::style::gap);
         picture.setBounds(area.removeFromTop(motion::style::inspector::row).reduced(0, 3));
+        level.setBounds(picture.getBounds().withTrimmedRight(26).removeFromRight(56));
         const auto recording = recordingSince > 0;
         record.setVisible(!recording && shown.records);
         keep.setVisible(recording);
@@ -353,7 +397,7 @@ private:
         juce::PopupMenu menu;
         const auto choices = choicesOf(asset->id);
         for (const auto& choice : choices) { menu.addItem(choice.name, true, choice.chosen, choice.choose); }
-        if (choices.empty()) { menu.addItem(motion::texture::isWebcam(asset->extension) ? "No camera is connected" : "No app is sharing a picture", false, false, nullptr); }
+        if (choices.empty()) { menu.addItem(motion::livesound::isSource(asset->extension) ? "No sound input is connected" : motion::texture::isWebcam(asset->extension) ? "No camera is connected" : "No app is sharing a picture", false, false, nullptr); }
         menu.setLookAndFeel(&getLookAndFeel());
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&picture).withMinimumWidth(picture.getWidth()));
     }
@@ -392,5 +436,6 @@ private:
     MotionRecordButton record;
     juce::TextButton keep, discard, turn;
     MotionLivePictureButton picture;
+    MotionLiveLevel level;
     Picture shown;
 };

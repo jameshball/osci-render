@@ -1,0 +1,153 @@
+#pragma once
+
+#include "../model/LiveHits.h"
+#include "../model/LiveLevels.h"
+#include "../model/Modulation.h"
+#include "../render/PreparedSoundtrack.h"
+#include <array>
+#include <cmath>
+#include <memory>
+#include <vector>
+
+namespace motion {
+// Works out what each modulator that listens to one sound gives, as it comes in.
+// All on the listening thread.
+class LiveListener {
+public:
+    // Only what makes a difference to it while it's live: not a hit's rise, as
+    // it would have to start before the hit.
+    static Modulation heardAs(const Modulation& shape) {
+        Modulation heard;
+        heard.waveform = ModulationWaveform::soundtrack;
+        heard.band = shape.band;
+        heard.follows = shape.follows;
+        if (shape.follows != MusicFollows::steps) { heard.fall = shape.fall; }
+        if (shape.follows != MusicFollows::loudness) { heard.sensitivity = shape.sensitivity; }
+        if (shape.follows == MusicFollows::steps) { heard.settle = shape.settle; }
+        if (shape.follows == MusicFollows::hits) {
+            heard.hold = shape.hold;
+            heard.even = shape.even;
+        }
+        return heard;
+    }
+
+    struct Follower {
+        explicit Follower(const Modulation& wanted) : shape(heardAs(wanted)), hits(soundRange(shape.band), shape.sensitivity) {}
+        const Modulation shape;
+        const std::shared_ptr<LiveLevels> levels = std::make_shared<LiveLevels>();
+        // When someone last had its levels, for whoever keeps it.
+        double heldAt = 0;
+
+    private:
+        friend class LiveListener;
+        struct Struck {
+            double since, strength;
+        };
+        sound::LiveHits hits;
+        std::vector<Struck> struck;
+        double level = 0, steps = 0;
+    };
+
+    // `hop` more samples, mono at analysisRate, for each of `followers`.
+    void take(const float* samples, const std::vector<std::shared_ptr<Follower>>& followers) {
+        spectrum.take(samples);
+        for (std::size_t index = 0; index < sound::hop; ++index) { bands.take(samples[index]); }
+        bands.settle();
+        for (const auto& follower : followers) { follower->levels->add(valueOf(*follower)); }
+    }
+
+    // What it has just heard.
+    const sound::LiveSpectrum& heard() const { return spectrum; }
+
+private:
+    static constexpr double step = 1 / sound::rate;
+
+    double valueOf(Follower& follower) {
+        const auto& shape = follower.shape;
+        if (shape.follows == MusicFollows::loudness) {
+            const auto keeps = std::exp(-4.6 / (std::max(.02, shape.fall) * sound::rate));
+            follower.level = std::max(bands.level(shape.band), follower.level * keeps);
+            return follower.level;
+        }
+        for (auto& each : follower.struck) { each.since += step; }
+        const auto hit = follower.hits.listen(spectrum);
+        if (shape.follows == MusicFollows::steps) {
+            // Those that have arrived are counted, and let go of.
+            const auto arrived = std::partition(follower.struck.begin(), follower.struck.end(), [&](const auto& each) { return each.since < shape.settle; });
+            follower.steps += static_cast<double>(follower.struck.end() - arrived);
+            follower.struck.erase(arrived, follower.struck.end());
+            if (hit.has_value() && !hit->more) {
+                if (shape.settle > 0) { follower.struck.push_back({0, 1}); } else { follower.steps += 1; }
+            }
+            auto value = follower.steps;
+            for (const auto& each : follower.struck) { value += sound::stepAt(each.since, shape.settle); }
+            return value;
+        }
+        if (hit.has_value() && !shape.even) {
+            if (!hit->more) { follower.struck.push_back({0, hit->strength}); } else if (!follower.struck.empty()) { follower.struck.back().strength = hit->strength; }
+        } else if (hit.has_value() && !hit->more) {
+            follower.struck.push_back({0, 1});
+        }
+        const sound::HitShape drawn {0, shape.hold, shape.fall, shape.even};
+        std::erase_if(follower.struck, [&](const auto& each) { return each.since > shape.hold + shape.fall; });
+        double value = 0;
+        for (const auto& each : follower.struck) { value = std::max(value, drawn.at(each.since, each.strength)); }
+        return value;
+    }
+
+    // How loud it is and each of its bands are, beside their loudest lately:
+    // what a song's loudness is beside its loudest of all.
+    class Bands {
+    public:
+        void take(float sample) {
+            const auto value = static_cast<double>(sample);
+            std::array<double, 4> parts {value, value, value, value};
+            for (std::size_t band = 1; band < parts.size(); ++band) {
+                for (auto& filter : filters[band - 1]) { parts[band] = filter.process(parts[band]); }
+            }
+            for (std::size_t band = 0; band < parts.size(); ++band) { peak[band] = std::max(peak[band], std::abs(parts[band])); }
+        }
+        // At the end of each step.
+        void settle() {
+            static const auto fades = std::exp(-1 / (sound::rate * 20));
+            for (std::size_t band = 0; band < peak.size(); ++band) {
+                smooth[band] = peak[band] > smooth[band] ? smooth[band] + (peak[band] - smooth[band]) * .6 : peak[band];
+                // Never so quiet that the room itself is the loudest thing.
+                loudest[band] = std::max({smooth[band], loudest[band] * fades, quietest});
+                peak[band] = 0;
+            }
+        }
+        double level(ModulationBand band) const {
+            const auto index = static_cast<std::size_t>(band);
+            return smooth[index] / loudest[index];
+        }
+
+    private:
+        static constexpr double quietest = .01;
+        struct Filter {
+            double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+            Filter(double frequency, bool high) {
+                const auto turn = 2 * std::numbers::pi * frequency / sound::analysisRate;
+                const auto cosine = std::cos(turn), alpha = std::sin(turn) / std::numbers::sqrt2, a0 = 1 + alpha;
+                b0 = (high ? 1 + cosine : 1 - cosine) / 2 / a0;
+                b1 = (high ? -(1 + cosine) : 1 - cosine) / a0;
+                b2 = b0;
+                a1 = -2 * cosine / a0;
+                a2 = (1 - alpha) / a0;
+            }
+            double process(double input) {
+                const auto output = b0 * input + z1;
+                z1 = b1 * input - a1 * output + z2;
+                z2 = b2 * input - a2 * output;
+                return output;
+            }
+        };
+        // The same edges as a song's bands (soundtrackBandEnvelopes).
+        std::array<std::array<Filter, 2>, 3> filters {{{Filter(150, false), Filter(150, false)}, {Filter(300, true), Filter(2500, false)}, {Filter(5000, true), Filter(5000, true)}}};
+        std::array<double, 4> peak {}, smooth {}, loudest {quietest, quietest, quietest, quietest};
+    };
+
+    sound::LiveSpectrum spectrum;
+    Bands bands;
+};
+}
