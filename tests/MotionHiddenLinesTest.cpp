@@ -898,10 +898,10 @@ public:
         }
 
         beginTest("A curve partly hidden is still a curve: its short pieces are joined only while every one is within a pixel");
-        {
-            // A disc of 360 sides, its edge partly inside a cube. A mesh is
+        for (const auto sides : {360, 1440}) {
+            // A disc, its edge partly inside a cube. The finer one's sides are
+            // each shorter than the slivers trimmed from the ends of a line. A mesh is
             // sized to fit, so the disc's radius is 5/6 of its scale.
-            constexpr int sides = 360;
             juce::String obj, face("f");
             for (int side = 0; side < sides; ++side) {
                 const auto angle = juce::MathConstants<double>::twoPi * side / sides;
@@ -934,7 +934,7 @@ public:
             const auto frame = motion::hidden::cull(prepared, 1, discSolver);
             const auto* drawn = frame != nullptr ? frame->drawing(1) : nullptr;
             const auto* whole = prepared.clips[1].source->drawingAt(0);
-            expect(drawn != nullptr && whole != nullptr && drawn->length() < whole->length() * .97, "some of the disc's edge is hidden");
+            expect(drawn != nullptr && whole != nullptr && drawn->length() < whole->length() * .97 && drawn->length() > whole->length() * .8, "only some of the disc's edge is hidden");
             if (drawn != nullptr && whole != nullptr) {
                 double furthest = 0;
                 for (std::size_t index = 0; index < drawn->shapeCount(); ++index) {

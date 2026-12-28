@@ -1193,8 +1193,11 @@ private:
                 continue;
             }
             auto first = found.first, last = found.last;
-            while (last - first > 1 && lengthOf(probes[first]) < sliver) { ++first; }
-            while (last - first > 1 && lengthOf(probes[last - 1]) < sliver) { --last; }
+            // No more than a sliver from each end: a fine curve is all pieces
+            // that short.
+            double fromStart = 0, fromEnd = 0;
+            while (last - first > 1 && (fromStart += lengthOf(probes[first])) < sliver) { ++first; }
+            while (last - first > 1 && (fromEnd += lengthOf(probes[last - 1])) < sliver) { --last; }
             // Joined pieces keep where they start and end on the frame, and
             // every point they were joined at; a joined line, whose middle
             // is new, is measured again.
