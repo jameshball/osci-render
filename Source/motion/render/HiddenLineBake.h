@@ -33,6 +33,8 @@ struct Frame {
         double shown = 1;
         // For a blend: its share of the beam.
         double share = 1;
+        // For particles a live sound sets off: what they want of the beam.
+        std::optional<double> particles {};
     };
     std::vector<Entry> drawings;
     // What each reflecting clip shows of the scene: its drawing's points are

@@ -92,8 +92,9 @@ private:
             if (without != nullptr && (*without)[index] != 0) { continue; }
             const auto& clip = composition.clips[index];
             if (!clip.active(time) || !clip.visible(time)) { continue; }
-            auto drawing = clip.exactDrawing(time);
-            if (drawing != nullptr) { exact.push_back({index, std::move(drawing)}); }
+            std::optional<double> share;
+            auto drawing = clip.exactDrawing(time, &share);
+            if (drawing != nullptr) { exact.push_back({.clip = index, .drawing = std::move(drawing), .particles = share}); }
         }
     }
     std::shared_ptr<const PreparedDrawing> exactOf(std::size_t clip) const {
@@ -103,7 +104,11 @@ private:
     // Those that lost no lines are whole in the frame.
     std::unique_ptr<Frame> withExact(std::unique_ptr<Frame> frame) {
         for (auto& entry : exact) {
-            if (frame->entry(entry.clip) != nullptr) { continue; }
+            const auto lost = std::find_if(frame->drawings.begin(), frame->drawings.end(), [&](const auto& item) { return item.clip == entry.clip; });
+            if (lost != frame->drawings.end()) {
+                lost->particles = entry.particles;
+                continue;
+            }
             const auto after = std::lower_bound(frame->drawings.begin(), frame->drawings.end(), entry.clip, [](const auto& item, std::size_t clip) { return item.clip < clip; });
             frame->drawings.insert(after, std::move(entry));
         }
@@ -1414,7 +1419,7 @@ std::unique_ptr<Frame> cull(const PreparedComposition& composition, double time,
             double most = 0;
             for (const auto index : clips) {
                 const auto& clip = composition.clips[index];
-                if (clip.active(time) && clip.visible(time)) { most = std::max(most, clip.beam(time) * (composition.scope.xyOnly ? clip.opacity(time) : 1.0)); }
+                if (clip.active(time) && clip.visible(time)) { most = std::max(most, clip.beam(time, frame->entry(index) != nullptr ? frame->entry(index)->particles : std::nullopt) * (composition.scope.xyOnly ? clip.opacity(time) : 1.0)); }
             }
             return most;
         };

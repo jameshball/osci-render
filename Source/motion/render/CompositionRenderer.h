@@ -212,7 +212,8 @@ struct PreparedComposition {
             }
             return musicFor(shape, project, cancel);
         };
-        PreparedParticles swarms(project, drivers, hitsOf, [this, &project, cancel](Id track) { return listeningTo(track, project, cancel).sound.silent(); });
+        PreparedParticles swarms(project, drivers, hitsOf, [this, &project, cancel](Id track) { return listeningTo(track, project, cancel).sound.silent(); },
+            liveSounds != nullptr ? PreparedDrivers::Live([this, &project, cancel, liveSounds](const Modulation& shape) { return liveFor(shape, project, cancel, liveSounds); }) : PreparedDrivers::Live());
         std::map<std::vector<Id>, PreparedBlend> blendsByKey;
         const auto expanded = expandComposition(project, [&](const auto&, const auto& stages) {
             if (preparationError.isNotEmpty()) { return; }
@@ -240,7 +241,8 @@ struct PreparedComposition {
                     const auto& scope = scopeOf(stages, stages.size() - 1);
                     const auto timing = clip.timing(scope.tempo());
                     // Slowed down, as many of each second as are shown.
-                    item.particles = particles::drawnFrom(swarms.swarmOf(scope, leaf.scopeClock, clip), timing.localTime(timing.end()), project.frameRate / std::clamp(std::abs(leaf.clipClock.rate), .1, 1.0), purpose == CompositionPurpose::editorGeometry);
+                    item.liveParticles = swarms.liveOf(scope, leaf.scopeClock, clip);
+                    item.particles = particles::drawnFrom(swarms.swarmOf(scope, leaf.scopeClock, clip), timing.localTime(timing.end()), project.frameRate / std::clamp(std::abs(leaf.clipClock.rate), .1, 1.0), purpose == CompositionPurpose::editorGeometry, item.liveParticles != nullptr);
                     item.source = item.particles->source;
                     bool heard = true;
                     swarms.burstsOf(scope, leaf.scopeClock, clip, &heard);

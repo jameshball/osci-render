@@ -91,10 +91,38 @@ public:
         values[written.load(std::memory_order_relaxed) % kept].store(static_cast<float>(value), std::memory_order_relaxed);
         stepped(clock);
     }
+    // The listening thread, before it adds the step a hit came in.
+    void strike() {
+        const auto number = struck.load(std::memory_order_relaxed);
+        strikes[number % strikesKept].store(written.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        struck.store(number + 1, std::memory_order_release);
+    }
+    void clear() {
+        struck.store(0, std::memory_order_release);
+        LiveSteps::clear();
+    }
+    // Each hit that came between two moments by the clock, in order: which it
+    // was of all of them, and when.
+    template <typename Visit>
+    void eachHit(double from, double to, Visit&& visit) const {
+        const auto count = struck.load(std::memory_order_acquire);
+        const auto newest = written.load(std::memory_order_acquire);
+        if (newest == 0) { return; }
+        const auto now = latest();
+        // The oldest may be being written over.
+        for (auto number = count > strikesKept - 2 ? count - (strikesKept - 2) : 0; number < count; ++number) {
+            const auto step = strikes[number % strikesKept].load(std::memory_order_relaxed);
+            const auto clock = now - (static_cast<double>(newest) - 1 - static_cast<double>(step)) / rate;
+            if (clock >= from && clock <= to) { visit(number, clock); }
+        }
+    }
 
 private:
+    static constexpr std::size_t strikesKept = 512;
     double read(std::uint64_t index) const { return values[index % kept].load(std::memory_order_relaxed); }
     std::array<std::atomic<float>, kept> values {};
+    std::array<std::atomic<std::uint64_t>, strikesKept> strikes {};
+    std::atomic<std::uint64_t> struck {0};
 };
 
 // How high each pitch stands, for shapes made of the music, as music::Heights

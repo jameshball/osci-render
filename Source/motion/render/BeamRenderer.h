@@ -301,14 +301,15 @@ private:
     // A clip's share of the beam at `time`, none when it isn't drawn. Lights
     // are drawn only where the editor shows them (its geometry keeps them
     // among the clips); a signal's composition has moved them aside.
-    static double shareOf(const PreparedComposition& composition, const PreparedClip& clip, double time) {
+    static double shareOf(const PreparedComposition& composition, const PreparedClip& clip, double time, const hidden::Frame* baked = nullptr) {
         if (clip.light || !clip.active(time) || !clip.visible(time)) { return 0; }
         // With no brightness to dim, opacity takes beam time instead.
-        const auto share = clip.beam(time) * (composition.scope.xyOnly ? clip.opacity(time) : 1.0);
+        const auto* entry = baked != nullptr && clip.liveParticles != nullptr ? baked->entry(static_cast<std::size_t>(&clip - composition.clips.data())) : nullptr;
+        const auto share = clip.beam(time, entry != nullptr ? entry->particles : std::nullopt) * (composition.scope.xyOnly ? clip.opacity(time) : 1.0);
         return share > 0 ? share : 0.0;
     }
     static std::optional<Visible> visible(const PreparedComposition& composition, const hidden::Frame* baked, const PreparedClip& clip, double time, const LiveSourceFrames* liveFrames) {
-        const auto share = shareOf(composition, clip, time);
+        const auto share = shareOf(composition, clip, time, baked);
         if (!(share > 0)) { return std::nullopt; }
         const auto* source = clip.resolveSource(liveFrames);
         if (source == nullptr || source->frameCount() == 0) { return std::nullopt; }
@@ -367,7 +368,7 @@ private:
             for (std::size_t index = 0; entries != nullptr && index < entries->size() && layerCount < maximumLayers; ++index) {
                 const auto& entry = (*entries)[index];
                 if (entry.clip >= composition.clips.size() || entry.drawing == nullptr || entry.drawing->empty()) { continue; }
-                const auto share = shareOf(composition, composition.clips[entry.clip], time);
+                const auto share = shareOf(composition, composition.clips[entry.clip], time, baked);
                 if (!(share > 0)) { continue; }
                 const auto& clip = composition.clips[entry.clip];
                 const auto& drawing = *entry.drawing;

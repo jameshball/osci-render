@@ -333,6 +333,8 @@ struct Emitter {
     // When a burst goes off, in order, where something other than its start
     // sets it off: the music's hits.
     std::optional<std::vector<double>> bursts;
+    // Which of all there are the first of those is.
+    double firstBurst = 0;
     // A place on the lines they come off at one of its own times, `along` 0 to
     // 1 of the way over them, where they come off some.
     std::function<Vec3(double time, double along)> lines;
@@ -369,6 +371,19 @@ struct Swarm {
         }
         const auto began = flights.front().birth;
         for (auto round = std::max(0.0, std::floor((from - began) / period)); began + round * period <= to; ++round) { within(from - round * period, to - round * period, round * period); }
+    }
+    // Another's too, which doesn't come round again.
+    void add(const Swarm& other) {
+        const auto from = numbers.size();
+        numbers.insert(numbers.end(), other.numbers.begin(), other.numbers.end());
+        const auto before = static_cast<std::ptrdiff_t>(flights.size());
+        for (auto flight : other.flights) {
+            flight.numbers += from;
+            flights.push_back(std::move(flight));
+        }
+        std::inplace_merge(flights.begin(), flights.begin() + before, flights.end(), [](const Flight& a, const Flight& b) { return a.birth < b.birth; });
+        longest = std::max(longest, other.longest);
+        falls = falls || other.falls;
     }
     // As many as are born by `until`, coming round again included.
     double bornBy(double until) const {
@@ -541,7 +556,7 @@ inline Swarm Swarm::made(const Emitter& emitter) {
             if (flying.empty()) { continue; }
             const auto each = std::floor(numbersAt(birth + settled).burst + .5);
             for (double number = 1; number <= each; ++number) {
-                const auto id = 5000 + number + 4099.0 * static_cast<double>(burst);
+                const auto id = 5000 + number + 4099.0 * (emitter.firstBurst + static_cast<double>(burst));
                 const auto& [source, age] = flying[std::min(flying.size() - 1, static_cast<std::size_t>(chance(id, 17 + emitter.seed) * static_cast<double>(flying.size())))];
                 const auto& parent = *source;
                 launch(id, birth, parent.where(age), (number - .5) / each, number * 2.39996 + parent.id, wayOf(parent, age));
@@ -600,8 +615,8 @@ inline Swarm Swarm::made(const Emitter& emitter) {
             const auto numbers = numbersAt(times[burst] + settled);
             const auto count = std::floor(numbers.burst + .5);
             for (double number = 1; number <= count; ++number) {
-                const auto id = 5000 + number + 4099.0 * static_cast<double>(burst);
-                auto turn = numbers.hollow == 100 ? number / numbers.burst * tau : number * 2.39996 + emitter.seed + static_cast<double>(burst);
+                const auto id = 5000 + number + 4099.0 * (emitter.firstBurst + static_cast<double>(burst));
+                auto turn = numbers.hollow == 100 ? number / numbers.burst * tau : number * 2.39996 + emitter.seed + emitter.firstBurst + static_cast<double>(burst);
                 turn += .008 * numbers.variation * (chance(id, 2) - .5) * (numbers.hollow == 100 ? .3 : 1);
                 launch(id, times[burst], std::nullopt, (number - .5) / numbers.burst, turn, std::nullopt);
             }

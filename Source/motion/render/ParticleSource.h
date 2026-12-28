@@ -233,6 +233,9 @@ inline constexpr double enough = .59;
 // clip would fill the memory: then `source` holds only some of them, to stand
 // in for the rest until each is made (see PreparedClip::exactDrawing).
 struct Drawn {
+    // The share of the beam a frame of these wants, beside an ordinary object's:
+    // a firework just as it is added takes about what any other object does.
+    static float shareFor(double beam) { return static_cast<float>(std::clamp(beam / 600, 0.0, 8.0)); }
     std::shared_ptr<const PreparedSource> source;
     // How much of the beam's time each frame wants beside an ordinary
     // object's; none in the editor's shapes, which the beam doesn't draw.
@@ -284,10 +287,11 @@ inline std::uint64_t fingerprint(const Swarm& swarm, double until, double frameR
 // isn't made again. Not for the audio thread.
 // `inScene`: as lines to be seen in the editor, where a dot has to have a size
 // and each frame is made as it is looked at.
-inline std::shared_ptr<const Drawn> drawnFrom(Swarm swarm, double until, double frameRate, bool inScene = false) {
+// `whole`: with every one of them kept, for others to be drawn with them.
+inline std::shared_ptr<const Drawn> drawnFrom(Swarm swarm, double until, double frameRate, bool inScene = false, bool whole = false) {
     static juce::SpinLock guard;
     static std::map<std::uint64_t, std::weak_ptr<const Drawn>> known;
-    const auto key = fingerprint(swarm, until, frameRate) ^ (inScene ? 1 : 0);
+    const auto key = fingerprint(swarm, until, frameRate) ^ (inScene ? 1 : 0) ^ (whole ? 2 : 0);
     {
         const juce::SpinLock::ScopedLockType lock(guard);
         const auto found = known.find(key);
@@ -303,8 +307,6 @@ inline std::shared_ptr<const Drawn> drawnFrom(Swarm swarm, double until, double 
     std::size_t kept = std::min<std::size_t>(drawn->count, 2);
     if (!inScene) {
         drawn->shares.resize(drawn->count);
-        // A firework just as it is added takes about what any other object does.
-        constexpr double usual = 600;
         std::atomic<std::size_t> bytes {0};
         constexpr std::size_t inARow = 64;
         ParallelWork(1 + static_cast<int>(std::min<std::size_t>(5, drawn->count / 1000))).forEach((drawn->count + inARow - 1) / inARow, [&](std::size_t row) {
@@ -316,14 +318,14 @@ inline std::shared_ptr<const Drawn> drawnFrom(Swarm swarm, double until, double 
                     // A shape for each side or tail, with what goes with it in its drawing.
                     found += stroke.shape ? 300 * stroke.points.size() : 320 + 24 * stroke.points.size();
                 }
-                drawn->shares[frame] = static_cast<float>(std::clamp(beam / usual, 0.0, 8.0));
+                drawn->shares[frame] = Drawn::shareFor(beam);
             }
             bytes += found;
         });
         // About what they would all take, and as many as there is room for.
         constexpr double room = 128 << 20;
-        const auto whole = static_cast<double>(bytes.load());
-        const auto most = whole > room ? static_cast<double>(drawn->count) * room / whole : static_cast<double>(drawn->count);
+        const auto taken = static_cast<double>(bytes.load());
+        const auto most = taken > room ? static_cast<double>(drawn->count) * room / taken : static_cast<double>(drawn->count);
         kept = std::clamp<std::size_t>(static_cast<std::size_t>(most), std::min<std::size_t>(drawn->count, 60), std::min(drawn->count, maximumSourceFrames));
     }
     const auto all = kept == drawn->count && !inScene;
@@ -332,7 +334,7 @@ inline std::shared_ptr<const Drawn> drawnFrom(Swarm swarm, double until, double 
     frames.reserve(kept);
     for (std::size_t frame = 0; frame < kept; ++frame) { frames.push_back(drawn->drawingAt((static_cast<double>(frame) + 1.0e-3) / rate)); }
     drawn->source = std::make_shared<const PreparedSource>(std::move(frames), rate);
-    if (all) { drawn->swarm.reset(); }
+    if (all && !whole) { drawn->swarm.reset(); }
     const juce::SpinLock::ScopedLockType lock(guard);
     std::erase_if(known, [](const auto& entry) { return entry.second.expired(); });
     known[key] = drawn;

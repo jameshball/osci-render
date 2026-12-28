@@ -7,6 +7,7 @@
 #include "../live/LiveSourceFrames.h"
 #include "ClipBlends.h"
 #include "MusicShape.h"
+#include "LiveParticles.h"
 #include "ParticleSource.h"
 #include "PreparedEffects.h"
 #include "TimeCache.h"
@@ -357,6 +358,8 @@ struct PreparedClip : PreparedClipStage {
 
     // Particles' frames, and how much of the beam each wants.
     std::shared_ptr<const particles::Drawn> particles;
+    // Those a sound coming in sets off, drawn with them (see LiveParticles).
+    std::shared_ptr<LiveParticles> liveParticles;
     // They are set off by the music, which hasn't been listened to yet.
     bool awaitsSound = false;
     // It starts as another turns into it, so it isn't drawn until a frame of
@@ -464,8 +467,17 @@ struct PreparedClip : PreparedClipStage {
     }
     // Its drawing now, where its source has only one near it (see
     // particles::Drawn); null for any other. Not for the audio thread.
-    std::shared_ptr<const PreparedDrawing> exactDrawing(double time) const {
-        return particles != nullptr && particles->swarm != nullptr ? particles->drawingAt(particlesAt(time)) : nullptr;
+    // `share`: what it wants of the beam, when that isn't what `particles` says.
+    std::shared_ptr<const PreparedDrawing> exactDrawing(double time, std::optional<double>* share = nullptr) const {
+        if (particles == nullptr || particles->swarm == nullptr) { return nullptr; }
+        if (liveParticles == nullptr || liveMoment().count == 0) { return particles->drawingAt(particlesAt(time)); }
+        auto strokes = particles::strokesAt(*particles->swarm, (static_cast<double>(particles->frameAt(particlesAt(time))) + .5) / particles->rate);
+        auto coming = liveParticles->strokes();
+        strokes.insert(strokes.end(), std::make_move_iterator(coming.begin()), std::make_move_iterator(coming.end()));
+        double beam = 0;
+        for (const auto& stroke : strokes) { beam += stroke.beam; }
+        if (share != nullptr) { *share = particles::Drawn::shareFor(beam); }
+        return particles::drawingOf(strokes, particles->dot);
     }
     // Whether the beam draws it at all: opacity dims a clip through its
     // colour, and only a fully transparent one gives up its beam time.
@@ -476,10 +488,12 @@ struct PreparedClip : PreparedClipStage {
     }
     // The scale on its share of the beam's time: its own Beam times its
     // groups' and its nested placements'.
-    double beam(double time) const {
+    // `ofParticles`: what its particles want, when it isn't what was worked out
+    // for them ahead.
+    double beam(double time, const std::optional<double>& ofParticles = std::nullopt) const {
         double value = 1;
         eachLayer(drawnAt(time), [&](const auto& layer, double at) { value *= TransformPose::beamAt(layer, at); });
-        if (particles != nullptr) { value *= particles->shareAt(particlesAt(time)); }
+        if (particles != nullptr) { value *= ofParticles.value_or(particles->shareAt(particlesAt(time))); }
         return std::isfinite(value) ? value : 0.0;
     }
     // How opaque it is: its own Opacity times its groups' and its nested

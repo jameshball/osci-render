@@ -579,6 +579,104 @@ public:
                 expect(std::string_view(kind) == "bars" || std::abs(later.second - playing.second) > 1.0e-3, "it should roll");
             }
         }
+
+        beginTest("Particles burst at each hit as it comes, as they would at a song's, with the timeline stopped");
+        {
+            struct Heard final : motion::LiveSounds {
+                std::shared_ptr<motion::LiveLevels> given = std::make_shared<motion::LiveLevels>();
+                std::shared_ptr<const motion::LiveLevels> levels(const std::shared_ptr<const motion::LiveSourceIdentity>&, const Modulation&) override { return given; }
+            };
+            // A burst set off by a microphone or once, and sparks out of where each of it ends.
+            const auto scene = [&](bool follows, double louder, bool sparks) {
+                motion::Project project;
+                project.duration = 12;
+                auto microphone = std::make_shared<motion::Asset>();
+                microphone->id = 2;
+                microphone->extension = motion::livesound::extension;
+                microphone->data = motion::livesound::encode({"Desk", "desk"});
+                expect(motion::decodeAsset(*microphone).wasOk());
+                project.assets = {motion::test::generatorAsset(1, "particles"), microphone};
+                project.tracks.push_back(motion::test::trackOf(3, 4, *project.assets[0], 12));
+                project.tracks.push_back(motion::test::trackOf(5, 6, *microphone, 12));
+                auto& burst = project.tracks.change(0).clips[0];
+                burst.properties["particles.many"] = motion::Curve(20);
+                if (sparks) {
+                    project.tracks.push_back(motion::test::trackOf(7, 8, *project.assets[0], 12));
+                    auto& out = project.tracks.change(2).clips[0];
+                    out.particles.from = 4;
+                    out.properties["particles.many"] = motion::Curve(5);
+                }
+                if (follows) {
+                    motion::Modulator music;
+                    music.id = 10;
+                    music.name = "Music";
+                    music.shape = shaped(MusicFollows::hits);
+                    project.modulators.push_back(music);
+                    project.routes.push_back({11, 10, 4, "particles.many", louder, motion::ModulationMode::add});
+                }
+                return project;
+            };
+            std::uint64_t count = 0;
+            // What a clip draws at a moment by the clock, the timeline stopped at 3 seconds.
+            const auto drawn = [&](const motion::PreparedComposition& composition, double wall, std::size_t clip = 0) {
+                motion::liveMoment() = {3, ++count, wall, true};
+                std::optional<double> share;
+                const auto drawing = composition.clips[clip].exactDrawing(3, &share);
+                motion::liveMoment() = {};
+                return std::pair(drawing, share);
+            };
+            const auto apart = [](const motion::PreparedDrawing& one, const motion::PreparedDrawing& other) {
+                double furthest = 0;
+                for (int point = 0; point < 400; ++point) {
+                    const auto a = one.sample(point / 400.0), b = other.sample(point / 400.0);
+                    furthest = std::max({furthest, std::abs(static_cast<double>(a.x) - b.x), std::abs(static_cast<double>(a.y) - b.y), std::abs(static_cast<double>(a.r) - b.r)});
+                }
+                return furthest;
+            };
+            Heard heard;
+            auto hear = [&heard, step = 0, level = 0.0](double until, bool strikes = false) mutable {
+                for (; step < static_cast<int>(until * sound::rate); ++step) {
+                    const auto last = step + 1 >= static_cast<int>(until * sound::rate);
+                    if (strikes && last) { heard.given->strike(); }
+                    level = strikes && last ? 1 : std::max(0.0, level - .01);
+                    heard.given->add(level, 500 + (step + 1) / sound::rate);
+                }
+            };
+            const auto project = scene(true, 0, false);
+            const motion::PreparedComposition live(project, 48000, nullptr, motion::CompositionPurpose::signal, motion::squareScope(), {}, &heard);
+            expect(live.hiddenLines != nullptr && !live.live.empty() && live.clips[0].liveParticles != nullptr, "worked out as it comes");
+            const motion::PreparedComposition once(scene(false, 0, false), 48000);
+            hear(1);
+            expect(drawn(live, 501).first->shapeCount() == 0, "nothing until something is heard");
+            hear(2, true);
+            hear(4);
+            // Half a second later it is as one that burst as its clip started is at half a second.
+            const auto half = drawn(live, 502 + 30.5 / 60);
+            const auto drawing = once.clips[0].exactDrawing(.5) != nullptr ? once.clips[0].exactDrawing(.5) : once.clips[0].source->sharedDrawingAt(once.clips[0].source->frameIndex(.5));
+            expect(half.first->shapeCount() == 20 && drawing->shapeCount() == 20);
+            expectWithinAbsoluteError(apart(*half.first, *drawing), 0.0, 1.0e-3);
+            expectWithinAbsoluteError(half.second.value_or(0), once.clips[0].particles->shareAt(.5), 1.0e-4);
+            // Another leaves those of the first as they were.
+            hear(4.1, true);
+            hear(5);
+            expectWithinAbsoluteError(apart(*drawn(live, 502 + 30.5 / 60).first, *drawing), 0.0, 1.0e-3);
+            expectEquals(static_cast<int>(drawn(live, 504.2).first->shapeCount()), 20, "the first has burnt out");
+            hear(5.1, true);
+            hear(5.5);
+            expectEquals(static_cast<int>(drawn(live, 505.4).first->shapeCount()), 40, "two at once");
+            expect(drawn(live, 530).first->shapeCount() == 0, "and all burn out");
+            motion::liveMoment() = {};
+            expect(live.clips[0].exactDrawing(3)->shapeCount() == 0, "none of it is for an export");
+            // A louder one has more, where that is what the modulator is for.
+            const motion::PreparedComposition more(scene(true, 10, false), 48000, nullptr, motion::CompositionPurpose::signal, motion::squareScope(), {}, &heard);
+            expect(drawn(more, 505.4).first->shapeCount() > 40);
+            // What comes out of them does too.
+            const motion::PreparedComposition both(scene(true, 0, true), 48000, nullptr, motion::CompositionPurpose::signal, motion::squareScope(), {}, &heard);
+            const auto lasts = .7 * both.clips[0].particles->rate / 60 * 3;
+            int sparks = 0;
+            for (double wall = 505.1; wall < 505.1 + 4 + lasts; wall += .1) { sparks = std::max(sparks, static_cast<int>(drawn(both, wall, 1).first->shapeCount())); }
+            expect(sparks >= 20, "sparks: " + juce::String(sparks));
+        }
     }
 };
 

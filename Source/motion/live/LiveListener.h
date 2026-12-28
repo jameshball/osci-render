@@ -89,6 +89,7 @@ private:
         }
         for (auto& each : follower.struck) { each.since += step; }
         const auto hit = follower.hits.listen(spectrum);
+        if (hit.has_value() && !hit->more) { follower.levels->strike(); }
         if (shape.follows == MusicFollows::steps) {
             // Those that have arrived are counted, and let go of.
             const auto arrived = std::partition(follower.struck.begin(), follower.struck.end(), [&](const auto& each) { return each.since < shape.settle; });

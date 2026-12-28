@@ -140,28 +140,6 @@ std::vector<std::pair<Id, std::string>> audioTracks(const ProjectType& project) 
 template <typename ProjectType>
 bool hasSound(const ProjectType& project) { return !audioTracks(project).empty(); }
 
-// Whether all there is to hear on a track (0: on all of them) is coming in
-// live: what needs the whole song first, particles say, has nothing to go by.
-template <typename ProjectType>
-bool onlyLiveSound(const ProjectType& project, Id track) {
-    bool any = false, all = true;
-    const auto look = [&](const auto& composition) {
-        for (const auto& each : composition.tracks) {
-            if (each.kind != TrackKind::audio || (track != 0 && each.id != track)) { continue; }
-            for (const auto& clip : each.clips) {
-                const auto asset = findAsset(project.assets, clip.asset);
-                any = true;
-                all = all && asset != nullptr && asset->liveIdentity != nullptr;
-            }
-        }
-    };
-    look(project);
-    for (const auto& definition : project.definitions) {
-        if (definition != nullptr) { look(*definition); }
-    }
-    return any && all;
-}
-
 // What a new modulator is called: `base`, with a number after it when others
 // have the name ("Orbit 2"), or from the first of them ("LFO 1") when `counted`.
 // `itself` is one already here that doesn't count.

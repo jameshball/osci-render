@@ -137,7 +137,8 @@ with app:
     step("turn it on for the bars", "click", "--component-name", "Turn live source on or off")
     time.sleep(2.5)
     save("bars-live", 2)
-    loud = tops()
+    # Long enough to catch a drum near its loudest on a busy computer.
+    loud = tops(36)
     print("bars quiet", quiet, "live", loud)
     if min(loud) > min(quiet) - 25:
         raise RuntimeError("The bars should move with the drums")
@@ -278,15 +279,21 @@ with app:
     step("undo", "click", "--name", "Undo", "--exact")
     session.wait_for_undo("Add Webcam recording" if any("Undo Add Webcam recording" in str(node.get("name")) for node in find()) else "Add Live sound recording", 5)
 
-    # Particles can't follow it as it comes, and say so.
+    # Particles burst at its hits as they come, with the timeline stopped.
     opening(app.make({"name": "Parts", "duration": 10, "objects": [{"name": "Dots", "generator": "particles"}]}, "parts"))
     add_live()
     step("the particles", "click-xy", 300, 690)
     step("burst with it", "click", "--name", "Bursts: With the music", "--exact")
-    expect("They should say they wait", lambda: any(node.get("name") == "Go to Record" for node in find() if node.get("visible")))
-    save("particles", 2)
-    step("go to record", "click", "--name", "Go to Record", "--exact")
-    expect("Its line and Record", lambda: line().startswith("Desk Microphone") and any(node.get("name") == "Record live source" and node.get("visible") for node in find()))
+    expect("It should say what they follow", lambda: any(str(node.get("name")).startswith("Bursts: With ") and node.get("toggled", True) for node in find() if node.get("visible")))
+    time.sleep(2)
+    bursts = []
+    for index in range(16):
+        picture = save("particles", 2)
+        bursts.append(sum(1 for value in picture.crop((1360, 140, 2260, 1160)).convert("L").resize((225, 255)).getdata() if value > 40))
+        time.sleep(.09)
+    print("particles lit", bursts)
+    if max(bursts) < 60 or min(bursts) == max(bursts):
+        raise RuntimeError(f"Particles should burst with the kick: {bursts}")
 
     # Too much to work out as it comes says so, and leads to Record.
     balls = 72

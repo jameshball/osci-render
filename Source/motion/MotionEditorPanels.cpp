@@ -487,15 +487,6 @@ void MotionEditor::setUpProperties() {
     effectStack.onModulate = [this](motion::Id id, const std::string& property) { modulate(id, property, false); };
     effectStack.onShowOwner = [this](motion::Id id) { select(id); };
     propertyInspector.onMusicWanted = [this](motion::Id particles) { chooseMusicFor(particles); };
-    propertyInspector.onBurstsWait = [this] {
-        const juce::Component::SafePointer<MotionEditor> owner(this);
-        statusBar.show("Particles can't burst with live sound as it comes in. Record it, and they burst at its hits.", MotionStatusBar::Kind::notice, "Go to Record", [owner] {
-            if (owner == nullptr) { return; }
-            for (const auto& asset : owner->processor.document.mainProject().assets) {
-                if (asset->liveIdentity != nullptr && motion::livesound::isSource(asset->extension)) { return owner->showLiveSettings(asset->id); }
-            }
-        }, true);
-    };
     propertyInspector.onRouteModulator = [this](motion::Id modulator, motion::Id target, std::vector<std::string> properties) {
         const auto result = processor.document.routeModulator(modulator, target, properties);
         if (result.failed()) { statusBar.show(result.getErrorMessage()); return; }
