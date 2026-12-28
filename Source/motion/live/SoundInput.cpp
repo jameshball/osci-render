@@ -1,4 +1,4 @@
-#include "SoundInput.h"
+#include "AppSound.h"
 
 namespace motion::soundinput {
 namespace {
@@ -123,8 +123,15 @@ public:
         }
         return {};
     }
-    std::unique_ptr<Stream> open(const juce::String& id, Receive receive) override { return std::make_unique<DeviceStream>(id, std::move(receive)); }
-    void showPermissionSettings() override { showListeningSettings(); }
+    bool hearsApps() override { return apps::available(); }
+    std::vector<Device> apps() override { return apps::playing(); }
+    std::unique_ptr<Stream> open(const juce::String& id, Receive receive) override {
+        if (apps::isOne(id)) { return apps::open(id, std::move(receive)); }
+        return std::make_unique<DeviceStream>(id, std::move(receive));
+    }
+    void showPermissionSettings(const juce::String& id) override {
+        if (apps::isOne(id)) { apps::showPermissionSettings(); } else { showListeningSettings(); }
+    }
 };
 }
 

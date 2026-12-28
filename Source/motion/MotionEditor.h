@@ -200,6 +200,9 @@ private:
     static MotionLiveSourcePanel::Picture liveSoundPicture(const motion::LiveSoundController::Sound& sound);
     MotionLiveSourcePanel::Picture livePicture(motion::Id id);
     juce::Result recordLivePicture(motion::Id id);
+    juce::Result recordLiveSound(motion::Id id);
+    // Where a recording of a live source begun now starts, against its clip.
+    motion::LiveRecording::Place recordingPlace(motion::Id id) const;
     void sayMissingLetters(const motion::Asset& asset);
     std::optional<std::pair<juce::String, double>> firstSound() const;
     juce::String saidMissing;

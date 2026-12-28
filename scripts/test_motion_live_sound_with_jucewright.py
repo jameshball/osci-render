@@ -52,6 +52,9 @@ with app:
     step("open live sounds", "click", "--name", "Live sound", "--role", "menuItem", "--exact")
     time.sleep(.4)
     save("menu", 2)
+    listed = [node.get("name") for node in find(role="menuItem")]
+    if not all(name in listed for name in ("Desk Microphone", "Side Input", "Music Player", "Everything playing")):
+        raise RuntimeError(f"Inputs and what other apps play should be listed: {listed}")
     step("add the desk microphone", "click", "--name", "Desk Microphone", "--role", "menuItem", "--exact")
     expect("Its line should name the input", lambda: line().startswith("Desk Microphone") and shown("Live sound level"))
     expect("It should be said at the foot of the window", lambda: shown("Inputs on"))
@@ -129,4 +132,30 @@ with app:
     print("bars quiet", quiet, "live", loud)
     if min(loud) > min(quiet) - 25:
         raise RuntimeError("The bars should move with the drums")
+    # Recorded, it is a song like any other, which the picture follows in its place.
+    step("take the bars away", "click-xy", 300, 752)
+    step("no bars", "press", "backspace", "--class", "MotionTimelineView")
+    step("back to the live sound", "click-xy", 300, 720)
+    step("record", "click", "--name", "Record live source", "--exact")
+    time.sleep(4)
+    if not line().startswith("Recording"):
+        raise RuntimeError(f"It should say it's recording, not {line()!r}")
+    save("recording", 2)
+    step("stop and keep", "click", "--name", "Stop and keep", "--exact")
+    session.wait_for_undo("Add Live sound recording", 30)
+    step("use it", "click", "--name", "Use in its clips", "--exact")
+    session.wait_for_undo("Use Live sound recording", 5)
+    expect("The input goes off once nothing uses it", lambda: not shown("Inputs on"))
+    time.sleep(1)
+    save("recorded", 2)
+    step("modulators once more", "click", "--name", "Modulators", "--exact")
+    step("to a second in", "click-xy", 257, 635)
+    time.sleep(1.5)
+    save("recorded-music", 2)
+    step("play", "click", "--name", "Play", "--exact")
+    time.sleep(.3)
+    recorded = widths()
+    print("recorded", recorded)
+    if max(recorded) < max(still) * 1.4:
+        raise RuntimeError("The square should jump with the recording")
     print("Motion live sound smoke passed")

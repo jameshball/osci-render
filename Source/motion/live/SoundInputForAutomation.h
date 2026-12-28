@@ -25,6 +25,8 @@ public:
     }
     std::vector<Device> devices() override { return {{"Desk Microphone", "desk"}, {"Side Input", "side"}}; }
     juce::String usual() override { return "desk"; }
+    bool hearsApps() override { return true; }
+    std::vector<Device> apps() override { return {{"Music Player", "app|player"}}; }
     std::unique_ptr<Stream> open(const juce::String& id, Receive receive) override { return std::make_unique<Played>(heard, rate, id == "side", std::move(receive)); }
 
 private:

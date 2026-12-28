@@ -98,15 +98,16 @@ MotionLiveSourcePanel::Picture MotionEditor::liveSoundPicture(const motion::Live
         case State::running:
             picture.is = Picture::Is::live;
             picture.hears = true;
+            picture.records = true;
             break;
         case State::starting: picture.detail = "starting"; break;
         case State::asking:
-            picture.name = "Waiting for you to allow the microphone";
+            picture.name = sound.app ? "Waiting for you to allow this" : "Waiting for you to allow the microphone";
             picture.chooses = false;
             break;
         case State::refused:
 #if JUCE_MAC
-            picture.name = "macOS is blocking the microphone";
+            picture.name = sound.app ? "macOS is blocking other apps' sound" : "macOS is blocking the microphone";
 #elif JUCE_WINDOWS
             picture.name = "Windows is blocking the microphone";
 #else
@@ -119,12 +120,12 @@ MotionLiveSourcePanel::Picture MotionEditor::liveSoundPicture(const motion::Live
             picture.allows = true;
 #endif
             break;
-        case State::unplugged: picture.detail = "unplugged"; break;
+        case State::unplugged: picture.detail = sound.app ? "not open" : "unplugged"; break;
         case State::busy: picture.detail = "in use by another app"; break;
         case State::asleep:
         case State::failed:
             picture.is = Picture::Is::problem;
-            picture.detail = "couldn't be opened";
+            picture.detail = sound.app ? "couldn't be listened to" : "couldn't be opened";
             break;
     }
     return picture;
@@ -205,7 +206,14 @@ std::vector<MotionLiveSourcePanel::Choice> MotionEditor::livePictureChoices(moti
     if (motion::livesound::isSource(asset->extension)) {
         const juce::Component::SafePointer<MotionEditor> editor(this);
         const auto chosen = motion::livesound::decode(asset->data);
-        for (const auto& input : processor.soundInputs().inputs()) {
+        auto inputs = processor.soundInputs().inputs();
+        if (motion::soundinput::System::current().hearsApps()) {
+            for (auto& app : motion::soundinput::System::current().apps()) { inputs.push_back(std::move(app)); }
+            inputs.push_back({"Everything playing", motion::soundinput::apps::everything});
+            // The one it has, though it isn't playing now.
+            if (chosen.has_value() && motion::soundinput::apps::isOne(chosen->id) && std::none_of(inputs.begin(), inputs.end(), [&](const auto& each) { return each.id == chosen->id; })) { inputs.push_back({chosen->name, chosen->id}); }
+        }
+        for (const auto& input : inputs) {
             choices.push_back({input.name, chosen.has_value() && chosen->id == input.id, [editor, id, input] {
                 if (editor == nullptr) { return; }
                 const auto changed = editor->processor.document.setLiveSoundInput(id, motion::livesound::encode({input.name, input.id}));
@@ -235,7 +243,7 @@ std::vector<MotionLiveSourcePanel::Choice> MotionEditor::livePictureChoices(moti
 }
 
 bool MotionEditor::liveCapturing(motion::Id id) {
-    return processor.blenderInputs().capturing(id) || processor.textureInputs().capturing(id);
+    return processor.blenderInputs().capturing(id) || processor.textureInputs().capturing(id) || processor.soundInputs().capturing(id);
 }
 
 juce::Result MotionEditor::recordLiveCapture(motion::Id id) {
@@ -245,7 +253,7 @@ juce::Result MotionEditor::recordLiveCapture(motion::Id id) {
     }
     const auto source = motion::findAsset(processor.document.mainProject().assets, id);
     if (source == nullptr || source->liveIdentity == nullptr) { return juce::Result::fail("The source changed. Reopen its settings."); }
-    return motion::texture::isSource(source->extension) ? recordLivePicture(id) : processor.blenderInputs().beginCapture(id);
+    return motion::livesound::isSource(source->extension) ? recordLiveSound(id) : motion::texture::isSource(source->extension) ? recordLivePicture(id) : processor.blenderInputs().beginCapture(id);
 }
 
 // A webcam or shared picture, recorded along with the timeline: played from
@@ -258,6 +266,26 @@ juce::Result MotionEditor::recordLivePicture(motion::Id id) {
             const auto begun = owner->recordLivePicture(id);
             if (begun.failed()) { owner->statusBar.show(begun.getErrorMessage()); }
         })) { return juce::Result::ok(); }
+    const auto begun = processor.textureInputs().beginCapture(id, processor.getFFmpegFile(), recordingPlace(id));
+    if (begun.wasOk() && !processor.playing.load()) {
+        togglePlayback();
+        recordingPlays = true;
+    }
+    return begun;
+}
+
+// Likewise a live sound, which needs no FFmpeg.
+juce::Result MotionEditor::recordLiveSound(motion::Id id) {
+    const auto place = recordingPlace(id);
+    const auto begun = processor.soundInputs().beginCapture(id, place.blank, place.skip);
+    if (begun.wasOk() && !processor.playing.load()) {
+        togglePlayback();
+        recordingPlays = true;
+    }
+    return begun;
+}
+
+motion::LiveRecording::Place MotionEditor::recordingPlace(motion::Id id) const {
     const auto& project = processor.document.project();
     const auto time = processor.position.load();
     // Its clip at the playhead, or else the next one.
@@ -275,12 +303,7 @@ juce::Result MotionEditor::recordLivePicture(motion::Id id) {
         where.blank = std::max(0.0, time - place->start);
         where.skip = std::max(0.0, place->start - time);
     }
-    const auto begun = processor.textureInputs().beginCapture(id, processor.getFFmpegFile(), where);
-    if (begun.wasOk() && !processor.playing.load()) {
-        togglePlayback();
-        recordingPlays = true;
-    }
-    return begun;
+    return where;
 }
 
 void MotionEditor::stopPlayingWithRecording() {
@@ -330,6 +353,7 @@ void MotionEditor::withRecordings(std::function<void()> then) {
 void MotionEditor::cancelLiveCapture(motion::Id id) {
     processor.blenderInputs().cancelCapture(id);
     processor.textureInputs().cancelCapture(id);
+    processor.soundInputs().cancelCapture(id);
     stopPlayingWithRecording();
 }
 
@@ -341,7 +365,16 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
     std::function<juce::Result(motion::Asset&, const std::atomic<bool>&)> make;
     juce::String extension;
     auto ending = motion::CaptureEnding::none;
-    if (motion::texture::isSource(source->extension)) {
+    if (motion::livesound::isSource(source->extension)) {
+        auto recording = processor.soundInputs().finishCapture(id);
+        stopPlayingWithRecording();
+        if (recording == nullptr) { return juce::Result::fail("There is no recording to keep."); }
+        if (recording->empty()) { return juce::Result::fail("Nothing arrived while recording."); }
+        ending = recording->ending();
+        // A song like any other from here on.
+        extension = ".flac";
+        make = [recording](motion::Asset& asset, const std::atomic<bool>&) { return recording->finish(asset.data); };
+    } else if (motion::texture::isSource(source->extension)) {
         auto recording = processor.textureInputs().finishCapture(id);
         stopPlayingWithRecording();
         if (recording == nullptr) { return juce::Result::fail("There is no recording to keep."); }
@@ -414,7 +447,7 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
 void MotionEditor::keepEndedCaptures() {
     std::vector<motion::Id> ended;
     for (const auto& asset : processor.document.mainProject().assets) {
-        if (asset->liveIdentity != nullptr && (processor.blenderInputs().captureEnded(asset->id) || processor.textureInputs().captureEnded(asset->id))) { ended.push_back(asset->id); }
+        if (asset->liveIdentity != nullptr && (processor.blenderInputs().captureEnded(asset->id) || processor.textureInputs().captureEnded(asset->id) || processor.soundInputs().captureEnded(asset->id))) { ended.push_back(asset->id); }
     }
     for (const auto id : ended) {
         const auto kept = keepLiveCapture(id);
@@ -441,7 +474,7 @@ void MotionEditor::captured(motion::Id live, motion::Id capture, const juce::Str
         const auto video = captureForVideo;
         const auto mode = captureForSignal;
         const auto stretches = captureForSignalStretches;
-        statusBar.show(first + "The recording now draws in place of " + name, MotionStatusBar::Kind::notice, video ? "Export video" : "Export audio", [owner, video, mode, stretches] {
+        statusBar.show(first + "The recording is now used in place of " + name, MotionStatusBar::Kind::notice, video ? "Export video" : "Export audio", [owner, video, mode, stretches] {
             if (owner == nullptr) { return; }
             if (video) { owner->exportVideo(); } else { owner->exportSignal(mode, false, stretches); }
         });

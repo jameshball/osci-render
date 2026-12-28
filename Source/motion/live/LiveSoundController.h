@@ -1,7 +1,8 @@
 #pragma once
 
 #include "LiveListener.h"
-#include "SoundInput.h"
+#include "AppSound.h"
+#include "SoundRecording.h"
 #include "SoundSource.h"
 #include "../model/Document.h"
 #include "../model/LiveSounds.h"
@@ -119,6 +120,11 @@ public:
     float loudest() { return peak.exchange(0); }
     // The last few seconds of it.
     const std::shared_ptr<LiveBands>& bands() const { return heard; }
+    // Records what comes in from now on, or no longer does.
+    void record(std::shared_ptr<SoundRecording> next) {
+        const juce::SpinLock::ScopedLockType lock(recordingLock);
+        std::swap(recording, next);
+    }
 
 private:
     static constexpr int room = 1 << 16;
@@ -126,6 +132,12 @@ private:
     // The input's thread.
     void receive(const float* const* channels, int count, int frames, double rate) {
         sampleRate.store(rate, std::memory_order_relaxed);
+        {
+            // Held elsewhere only to be changed: then this block goes without,
+            // rather than wait.
+            const juce::SpinLock::ScopedTryLockType lock(recordingLock);
+            if (lock.isLocked() && recording != nullptr) { recording->take(channels, count, frames, rate); }
+        }
         const auto space = queue.write(std::min(frames, queue.getFreeSpace()));
         auto most = 0.0f;
         const auto fill = [&](int start, int size, int from) {
@@ -210,7 +222,8 @@ private:
     LiveListener listener;
     const std::shared_ptr<LiveBands> heard = std::make_shared<LiveBands>();
     juce::CriticalSection stepping;
-    juce::SpinLock guard;
+    juce::SpinLock guard, recordingLock;
+    std::shared_ptr<SoundRecording> recording;
     std::vector<std::shared_ptr<LiveEars>> listening;
     std::unique_ptr<soundinput::Stream> stream;
     std::optional<soundinput::State> retrying;
@@ -230,7 +243,8 @@ public:
     // One as it is now.
     struct Sound {
         juce::String name;
-        bool on = false, connected = false;
+        // Another app's, not an input's.
+        bool on = false, connected = false, app = false;
         soundinput::State state = soundinput::State::starting;
     };
     std::optional<Sound> sound(Id id) {
@@ -239,6 +253,9 @@ public:
         if (!input.has_value()) { return std::nullopt; }
         const auto& devices = inputs();
         Sound result {input->name, false, std::any_of(devices.begin(), devices.end(), [&](const auto& device) { return device.id == input->id; })};
+        // One that isn't playing now may yet.
+        result.app = soundinput::apps::isOne(input->id);
+        result.connected = result.connected || (result.app && soundinput::System::current().hearsApps());
         const auto found = sessions.find(asset->liveIdentity);
         if (found != sessions.end() && found->second.input != nullptr) {
             result.on = true;
@@ -255,6 +272,11 @@ public:
         }
         return known;
     }
+    void showPermissionSettings(Id id) {
+        const auto asset = liveAsset(id);
+        const auto input = asset != nullptr ? livesound::decode(asset->data) : std::nullopt;
+        if (input.has_value()) { soundinput::System::current().showPermissionSettings(input->id); }
+    }
     void turn(Id id, bool on) {
         const auto asset = liveAsset(id);
         const auto input = asset != nullptr ? livesound::decode(asset->data) : std::nullopt;
@@ -263,8 +285,38 @@ public:
         session.device = input->id;
         if (on) { connect(asset->liveIdentity, session); } else { disconnect(asset->liveIdentity, session); }
     }
+    // `blank` and `skip`: where on the timeline it starts (see SoundRecording).
+    juce::Result beginCapture(Id id, double blank, double skip) {
+        auto* session = sessionOf(id);
+        if (session == nullptr || session->input == nullptr || session->input->state() != soundinput::State::running) { return juce::Result::fail("No sound is arriving yet, so there's nothing to record."); }
+        for (const auto& [identity, each] : sessions) {
+            if (each.recording != nullptr) { return juce::Result::fail("Finish or discard the recording under way first."); }
+        }
+        session->recording = std::make_shared<SoundRecording>(blank, skip);
+        session->input->record(session->recording);
+        return juce::Result::ok();
+    }
+    // The recording, stopped now, for its caller to save or let go.
+    std::shared_ptr<SoundRecording> finishCapture(Id id) {
+        auto* session = sessionOf(id);
+        if (session == nullptr || session->recording == nullptr) { return nullptr; }
+        session->recording->stop();
+        if (session->input != nullptr) { session->input->record(nullptr); }
+        return std::exchange(session->recording, nullptr);
+    }
+    void cancelCapture(Id id) { finishCapture(id); }
+    void cancelAllCaptures() {
+        for (const auto& asset : document.mainProject().assets) { finishCapture(asset->id); }
+    }
+    bool capturing(Id id) { return captureOf(id) != nullptr; }
+    bool captureEnded(Id id) {
+        const auto* recording = captureOf(id);
+        return recording != nullptr && recording->ending() != CaptureEnding::none;
+    }
     // For the library: only where it says more than that it is one.
     juce::String statusText(Id id) {
+        const auto* recording = captureOf(id);
+        if (recording != nullptr) { return "Recording" + juce::String::fromUTF8(" \xc2\xb7 ") + juce::String(recordedFor(recording->seconds())); }
         const auto now = sound(id);
         return !now.has_value() ? juce::String("Source unavailable") : !now->on ? juce::String("Off. Turn it on in Properties") : juce::String();
     }
@@ -308,11 +360,13 @@ public:
             const auto found = std::find_if(project.assets.begin(), project.assets.end(), [&](const auto& asset) { return asset->liveIdentity == each->first; });
             const auto input = found != project.assets.end() ? livesound::decode((*found)->data) : std::nullopt;
             auto& session = each->second;
-            if (!input.has_value() || document.assetUses((*found)->id) == 0) {
+            if (!input.has_value() || (document.assetUses((*found)->id) == 0 && session.recording == nullptr)) {
                 disconnect(each->first, session);
                 each = sessions.erase(each);
                 continue;
             }
+            // Gone, its recording ends with what it had.
+            if (session.recording != nullptr && (session.input == nullptr || session.input->state() == soundinput::State::unplugged || session.device != input->id)) { session.recording->end(CaptureEnding::disconnected); }
             // Another input chosen carries on, if it was on.
             if (session.device != input->id) {
                 session.device = input->id;
@@ -329,7 +383,17 @@ private:
     struct Session {
         juce::String device;
         std::shared_ptr<LiveSoundInput> input;
+        std::shared_ptr<SoundRecording> recording;
     };
+    Session* sessionOf(Id id) {
+        const auto asset = liveAsset(id);
+        const auto found = asset != nullptr ? sessions.find(asset->liveIdentity) : sessions.end();
+        return found != sessions.end() ? &found->second : nullptr;
+    }
+    SoundRecording* captureOf(Id id) {
+        const auto* session = sessionOf(id);
+        return session != nullptr ? session->recording.get() : nullptr;
+    }
 
     // The live sounds on a track, or on all of them, and when each is.
     std::vector<std::pair<std::shared_ptr<const Asset>, std::function<bool(double)>>> placed(Id track) const {
@@ -369,6 +433,10 @@ private:
     }
     void disconnect(const std::shared_ptr<const LiveSourceIdentity>& sound, Session& session) {
         if (session.input == nullptr) { return; }
+        if (session.recording != nullptr) {
+            session.input->record(nullptr);
+            session.recording->end(CaptureEnding::disconnected);
+        }
         session.input->remove(earsOf(sound));
         session.input = nullptr;
     }

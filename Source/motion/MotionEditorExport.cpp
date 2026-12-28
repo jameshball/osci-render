@@ -87,8 +87,10 @@ bool MotionEditor::waitsForCapture(bool video, std::function<void()> exportWitho
     for (const auto& source : live) { names.add(source->name); }
     const auto many = live.size() > 1;
     // Blender's sources play in Blender; a shared picture plays in its app.
-    const auto blender = std::all_of(live.begin(), live.end(), [](const auto& source) { return !motion::texture::isSource(source->extension); });
-    const auto message = blender
+    const auto blender = std::all_of(live.begin(), live.end(), [](const auto& source) { return source->extension.equalsIgnoreCase(".blender"); });
+    const auto sounds = std::all_of(live.begin(), live.end(), [](const auto& source) { return motion::livesound::isSource(source->extension); });
+    const auto message = sounds ? "Export can't hear live sound. Record " + (many ? "each of them" : names[0]) + " while it plays: what follows it then follows the recording, and you can export."
+        : blender
         ? "Export draws every frame offline, so it can't wait for Blender to send them. Record " + (many ? "each of them" : names[0]) + " while it plays in Blender: its clips then draw the recording, and you can export."
         : "Export draws every frame offline, so it can't wait for live sources. Record " + (many ? "each of them" : names[0]) + " while it plays: its clips then draw the recording, and you can export.";
     const juce::Component::SafePointer<MotionEditor> owner(this);

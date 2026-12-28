@@ -26,11 +26,15 @@ public:
     virtual std::vector<Device> devices() = 0;
     // The one people have chosen for the whole computer, if it says.
     virtual juce::String usual() { return {}; }
+    // Other apps that are playing something, and whether what they play can be
+    // listened to here (see AppSound.h).
+    virtual bool hearsApps() { return false; }
+    virtual std::vector<Device> apps() { return {}; }
     // The stream says how it gets on. Asks for permission first where the
     // system wants it, and is only opened once that's given.
     virtual std::unique_ptr<Stream> open(const juce::String& id, Receive receive) = 0;
-    // Where people allow what they had refused.
-    virtual void showPermissionSettings() {}
+    // Where people allow what they had refused, for one of these.
+    virtual void showPermissionSettings(const juce::String&) {}
 
     static System& current() { return replacement() != nullptr ? *replacement() : native(); }
     // Tests' own, instead of the computer's.

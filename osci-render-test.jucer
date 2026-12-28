@@ -138,6 +138,10 @@
             file="Source/motion/model/DocumentClips.cpp"/>
       <FILE id="MotionDocParticles" name="DocumentParticles.cpp" compile="1"
             resource="0" file="Source/motion/model/DocumentParticles.cpp"/>
+      <FILE id="TLvAppSndM" name="AppSound_mac.mm" compile="1" resource="0"
+            file="Source/motion/live/AppSound_mac.mm"/>
+      <FILE id="TLvAppSndW" name="AppSound_windows.cpp" compile="1" resource="0"
+            file="Source/motion/live/AppSound_windows.cpp"/>
       <FILE id="TLvSndInC" name="SoundInput.cpp" compile="1" resource="0"
             file="Source/motion/live/SoundInput.cpp"/>
       <FILE id="TLvSndInM" name="SoundInput_mac.mm" compile="1" resource="0"

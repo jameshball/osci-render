@@ -415,6 +415,7 @@ MotionEditor::~MotionEditor() {
     menuBar.setLookAndFeel(nullptr);
     processor.blenderInputs().cancelAllCaptures();
     processor.textureInputs().cancelAllCaptures();
+    processor.soundInputs().cancelAllCaptures();
     stopTimer();
     visualiser.openSettings = {};
     visualiser.closeSettings = {};

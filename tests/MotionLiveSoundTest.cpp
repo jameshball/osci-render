@@ -214,6 +214,31 @@ public:
                 expect(sounds.loudest(id) > .1f && sounds.loudest(id) == 0);
                 // Asked for again, it's the same one, still counting.
                 expect(sounds.levels(identity(), counting) == counted);
+                // Recorded, it's what was played, in stereo, after as much silence as its clip was already under way for.
+                expect(sounds.beginCapture(id, .5, 0).wasOk() && sounds.capturing(id) && !sounds.beginCapture(id, 0, 0).wasOk());
+                const auto played = drums(4);
+                pretend.play(played);
+                const auto recording = sounds.finishCapture(id);
+                expect(recording != nullptr && !sounds.capturing(id) && recording->ending() == motion::CaptureEnding::none);
+                juce::MemoryBlock data;
+                const auto kept = recording->finish(data);
+                expect(kept.wasOk(), kept.getErrorMessage());
+                juce::FlacAudioFormat flac;
+                const std::unique_ptr<juce::AudioFormatReader> reader(flac.createReaderFor(new juce::MemoryInputStream(data, false), true));
+                expect(reader != nullptr && reader->numChannels == 2 && reader->sampleRate == 48000);
+                if (reader != nullptr) {
+                    juce::AudioBuffer<float> read(2, static_cast<int>(reader->lengthInSamples));
+                    reader->read(&read, 0, read.getNumSamples(), 0, true, true);
+                    int first = 0;
+                    while (first < read.getNumSamples() && read.getSample(0, first) == 0) { ++first; }
+                    // From when its first block came, which is a few hundredths after it was asked for.
+                    expect(first >= 23990 && first < 24000 + 2400, "begins at " + juce::String(first));
+                    auto furthest = 0.0f;
+                    const auto whole = static_cast<int>(played.size() * 2 / 512 * 512);
+                    expect(read.getNumSamples() - first >= whole - 512 && read.getNumSamples() - first <= whole + 512, juce::String(read.getNumSamples() - first) + " of " + juce::String(whole));
+                    for (int sample = 0; sample + 1 < whole - 512 && first + sample < read.getNumSamples(); sample += 2) { furthest = std::max(furthest, std::abs(read.getSample(1, first + sample) - played[static_cast<std::size_t>(sample / 2)])); }
+                    expect(furthest < 1.0f / 8000, juce::String(furthest));
+                }
                 // Another input chosen carries on, on that one.
                 expect(document.setLiveSoundInput(id, motion::livesound::encode({"Side", "side"})).wasOk());
                 sounds.follow();

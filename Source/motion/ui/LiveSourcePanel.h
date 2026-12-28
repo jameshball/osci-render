@@ -277,7 +277,7 @@ public:
         const auto isBlender = asset != nullptr && blender(*asset);
         for (auto* component : std::initializer_list<juce::Component*> {&status, &captureCaption}) { component->setVisible(isBlender); }
         picture.setVisible(asset != nullptr && !isBlender);
-        level.setVisible(asset != nullptr && !isBlender && shown.hears);
+        level.setVisible(asset != nullptr && !isBlender && shown.hears && recordingSince == 0);
         turn.setVisible(false);
         discard.setColour(juce::TextButton::buttonColourId, isBlender ? juce::Colours::transparentBlack : osci::Colours::surfaceRaised());
         if (asset != nullptr && !isBlender) {
@@ -367,7 +367,8 @@ private:
         turn.setButtonText(shown.allows ? "Open System Settings" : shown.turnsOn ? "Turn on" : "Turn off");
         turn.setTitle(turn.getButtonText());
         record.setEnabled(true);
-        record.setTooltip("Records a video, without sound, into this project, along with the timeline");
+        const auto* asset = liveAsset();
+        record.setTooltip(asset != nullptr && motion::livesound::isSource(asset->extension) ? "Records what it hears into this project, along with the timeline" : "Records a video, without sound, into this project, along with the timeline");
     }
     // Its line across the full width (nothing here can be keyed), then one
     // button, or two sharing it.

@@ -37,6 +37,7 @@ MotionProcessor::MotionProcessor()
         publishLiveSources();
     });
     motion::LiveRecording::sweep();
+    motion::SoundRecording::sweep();
 #if JUCEWRIGHT_ENABLE_AUTOMATION
     motion::camera::AutomationCameras::useIfAsked();
 #endif

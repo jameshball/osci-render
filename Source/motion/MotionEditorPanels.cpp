@@ -409,6 +409,15 @@ juce::PopupMenu MotionEditor::addSourceMenu() {
             none.isEnabled = false;
             sounds.addItem(std::move(none));
         }
+        // And what other apps play.
+        if (motion::soundinput::System::current().hearsApps()) {
+            sounds.addSeparator();
+            auto apps = motion::soundinput::System::current().apps();
+            apps.push_back({"Everything playing", motion::soundinput::apps::everything});
+            for (std::size_t index = 0; index < apps.size(); ++index) {
+                sounds.addItem(item(AddMenuId::firstSound + 500 + static_cast<int>(index), apps[index].name, icons::glyph::screen(), [app = apps[index]](MotionEditor& editor) { editor.addLiveSound({app.name, app.id}); }));
+            }
+        }
         menu.addSubMenu("Live sound", sounds, true, icons::stroked(icons::glyph::microphone(), icons::ink()));
     }
     if (motion::LiveTextureController::available()) {
@@ -555,8 +564,8 @@ void MotionEditor::setUpProperties() {
         processor.textureInputs().turn(id, on);
         processor.soundInputs().turn(id, on);
     };
-    liveSource.onAllow = [isSound](motion::Id id) {
-        if (isSound(id)) { motion::soundinput::System::current().showPermissionSettings(); } else { motion::camera::System::current().showPermissionSettings(); }
+    liveSource.onAllow = [this, isSound](motion::Id id) {
+        if (isSound(id)) { processor.soundInputs().showPermissionSettings(id); } else { motion::camera::System::current().showPermissionSettings(); }
     };
     // A new port listens again if the old one did.
     liveSource.onBlenderSettings = [this](motion::Id id, motion::BlenderSourceSettings settings) {
