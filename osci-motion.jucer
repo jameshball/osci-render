@@ -931,6 +931,8 @@
               file="Source/motion/live/AppSound_mac.mm"/>
         <FILE id="MotLvAppSndW" name="AppSound_windows.cpp" compile="1" resource="0"
               file="Source/motion/live/AppSound_windows.cpp"/>
+        <FILE id="MotLvLoopCap" name="LoopbackCapture_windows.h" compile="0"
+              resource="0" file="Source/motion/live/LoopbackCapture_windows.h"/>
         <FILE id="MotLvSndSrc" name="SoundSource.h" compile="0" resource="0"
               file="Source/motion/live/SoundSource.h"/>
         <FILE id="MotLvSndLis" name="LiveListener.h" compile="0" resource="0"

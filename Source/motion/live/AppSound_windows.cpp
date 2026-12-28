@@ -1,45 +1,15 @@
 #include "AppSound.h"
 
-#if JUCE_WINDOWS && JUCE_MODULE_AVAILABLE_osci_audio_devices
-#include "../../../modules/osci_audio_devices/third_party/miniaudio/miniaudio.h"
+#if JUCE_WINDOWS
+#include "LoopbackCapture_windows.h"
 #include <audiopolicy.h>
-#include <mmdeviceapi.h>
 #include <tlhelp32.h>
 #include <map>
 
 // Reads what the computer plays, less osci-motion's own or all but one app's,
-// as Windows can from build 20348 (Windows 11 and Server 2022). The library's
-// own code is built in osci_audio_devices.
+// as Windows can from build 20348 (Windows 11 and Server 2022).
 namespace motion::soundinput::apps {
 namespace {
-template <typename Held>
-class Com {
-public:
-    Com() = default;
-    Com(const Com&) = delete;
-    Com& operator=(const Com&) = delete;
-    ~Com() { if (held != nullptr) { held->Release(); } }
-    Held* operator->() const { return held; }
-    Held** out() { return &held; }
-    void** any() { return reinterpret_cast<void**>(&held); }
-
-private:
-    Held* held = nullptr;
-};
-
-// COM, for as long as this is held. A thread that has it already, in whichever
-// way, goes on with that.
-class ComHeld {
-public:
-    ComHeld() = default;
-    ComHeld(const ComHeld&) = delete;
-    ComHeld& operator=(const ComHeld&) = delete;
-    ~ComHeld() { if (SUCCEEDED(began)) { CoUninitialize(); } }
-
-private:
-    const HRESULT began = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-};
-
 struct Process {
     DWORD id = 0, parent = 0;
     juce::String file;
@@ -92,67 +62,31 @@ juce::String nameOf(const Process& process) {
 
 class LoopbackStream final : public Stream {
 public:
-    LoopbackStream(const juce::String& id, Receive receiver) : receive(std::move(receiver)) {
-        auto wanted = GetCurrentProcessId();
+    LoopbackStream(const juce::String& id, Receive receive) {
+        auto process = GetCurrentProcessId();
         if (id != everything) {
             const auto file = id.fromFirstOccurrenceOf("|", false, false);
             const auto all = processes();
             const auto found = std::find_if(all.begin(), all.end(), [&](const auto& each) { return each.second.file.equalsIgnoreCase(file); });
-            if (found == all.end()) {
-                now.store(State::unplugged);
-                return;
-            }
-            wanted = firstOf(all, found->first);
+            if (found == all.end()) { return; }
+            process = firstOf(all, found->first);
         }
-        auto config = ma_device_config_init(ma_device_type_loopback);
-        config.capture.format = ma_format_f32;
-        config.capture.channels = 2;
-        config.sampleRate = 48000;
-        config.wasapi.loopbackProcessID = wanted;
-        config.wasapi.loopbackProcessExclude = id == everything ? MA_TRUE : MA_FALSE;
-        config.pUserData = this;
-        config.dataCallback = [](ma_device* from, void*, const void* input, ma_uint32 frames) { static_cast<LoopbackStream*>(from->pUserData)->take(static_cast<const float*>(input), static_cast<int>(frames)); };
-        config.notificationCallback = [](const ma_device_notification* what) {
-            if (what->type == ma_device_notification_type_stopped) { static_cast<LoopbackStream*>(what->pDevice->pUserData)->stopped(); }
-        };
-        const ma_backend backends[] = {ma_backend_wasapi};
-        if (ma_device_init_ex(backends, 1, nullptr, &config, &device) != MA_SUCCESS) {
-            now.store(State::failed);
-            return;
+        capture.emplace(process, id == everything, [receive = std::move(receive)](const float* const* sides, int frames) { receive(sides, 2, frames, LoopbackCapture::rate); });
+    }
+    State state() const override {
+        // Without one, the app isn't there.
+        const auto stage = capture.has_value() ? capture->stage() : LoopbackCapture::Stage::ended;
+        switch (stage) {
+            case LoopbackCapture::Stage::starting: return State::starting;
+            case LoopbackCapture::Stage::running: return State::running;
+            case LoopbackCapture::Stage::failed: return State::failed;
+            case LoopbackCapture::Stage::ended: break;
         }
-        made = true;
-        // Nothing comes until something plays, but it is listening.
-        now.store(ma_device_start(&device) == MA_SUCCESS ? State::running : State::failed);
+        return State::unplugged;
     }
-    ~LoopbackStream() override {
-        closing.store(true);
-        if (made) { ma_device_uninit(&device); }
-    }
-    State state() const override { return now.load(); }
 
 private:
-    void stopped() {
-        if (!closing.load()) { now.store(State::unplugged); }
-    }
-    void take(const float* samples, int frames) {
-        if (samples == nullptr) { return; }
-        for (int from = 0; from < frames; from += most) {
-            const auto count = std::min(most, frames - from);
-            for (int frame = 0; frame < count; ++frame) {
-                for (std::size_t side = 0; side < 2; ++side) { apart[side][static_cast<std::size_t>(frame)] = samples[static_cast<std::size_t>(from + frame) * 2 + side]; }
-            }
-            const std::array<const float*, 2> sides {apart[0].data(), apart[1].data()};
-            receive(sides.data(), 2, count, 48000);
-        }
-    }
-
-    static constexpr int most = 4096;
-    const Receive receive;
-    std::array<std::array<float, most>, 2> apart {};
-    std::atomic<State> now {State::starting};
-    std::atomic<bool> closing {false};
-    ma_device device {};
-    bool made = false;
+    std::optional<LoopbackCapture> capture;
 };
 }
 
@@ -170,7 +104,7 @@ bool available() {
 std::vector<Device> playing() {
     std::vector<Device> result;
     if (!available()) { return result; }
-    const ComHeld com;
+    const ComHeld com(COINIT_APARTMENTTHREADED);
     Com<IMMDeviceEnumerator> outputs;
     Com<IMMDevice> output;
     Com<IAudioSessionManager2> manager;
