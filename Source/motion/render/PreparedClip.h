@@ -227,18 +227,28 @@ struct TransformPose {
     }
     // Scale and rotation turn about the anchor, which lands on the translation.
     osci::Point apply(osci::Point point, bool applyColour) const {
-        const auto x = (point.x - anchor[0]) * scale[0], y = (point.y - anchor[1]) * scale[1], z = (point.z - anchor[2]) * scale[2];
-        point.x = rotation[0][0] * x + rotation[0][1] * y + rotation[0][2] * z + translation[0];
-        point.y = rotation[1][0] * x + rotation[1][1] * y + rotation[1][2] * z + translation[1];
-        point.z = rotation[2][0] * x + rotation[2][1] * y + rotation[2][2] * z + translation[2];
+        const auto at = moved({point.x, point.y, point.z});
+        point.x = at.x;
+        point.y = at.y;
+        point.z = at.z;
         if (applyColour) { point = colourOf(point); }
         if (!point.isFinite()) {
             return { 0, 0, 0, 0, 0, 0 };
         }
         return point;
     }
+    // Where it goes alone.
+    PlainPoint place(PlainPoint point) const {
+        const auto at = moved(point);
+        return at.finite() ? at : PlainPoint {};
+    }
 
 private:
+    PlainPoint moved(PlainPoint point) const {
+        const auto x = (point.x - anchor[0]) * scale[0], y = (point.y - anchor[1]) * scale[1], z = (point.z - anchor[2]) * scale[2];
+        return {rotation[0][0] * x + rotation[0][1] * y + rotation[0][2] * z + translation[0], rotation[1][0] * x + rotation[1][1] * y + rotation[1][2] * z + translation[1],
+            rotation[2][0] * x + rotation[2][1] * y + rotation[2][2] * z + translation[2]};
+    }
     // Rotation about X, then Y, then Z, as osci::Point::rotate.
     static Matrix euler(double x, double y, double z) {
         const auto cx = static_cast<float>(std::cos(x)), sx = static_cast<float>(std::sin(x));
@@ -313,12 +323,16 @@ struct PreparedClipStage {
         turn += TransformPose::noiseTurnAt(curves, flow, localTime(time));
         for (const auto& group : groups) { turn += TransformPose::noiseTurnAt(group.curves, group.flow, scopeTime(time)); }
     }
+    // At its content's time.
+    const TransformPose& pose(double local) const {
+        return poses.at(local, [&] { return TransformPose::at(curves, local, spatial.get()); });
+    }
     osci::Point processStage(osci::Point point, double time) const {
         const auto local = localTime(time);
-        const auto& pose = poses.at(local, [&] { return TransformPose::at(curves, local, spatial.get()); });
-        point = pose.colourOf(point);
+        const auto& placed = pose(local);
+        point = placed.colourOf(point);
         point = applyEffects(effects, point, local);
-        point = pose.apply(point, false);
+        point = placed.apply(point, false);
         point = applyEffects(trackEffects, point, scopeTime(time));
         for (const auto& group : groups) { point = group.apply(point, scopeTime(time)); }
         return applyEffects(compositionEffects, point, scopeTime(time));

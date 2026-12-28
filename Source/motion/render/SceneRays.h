@@ -29,10 +29,15 @@ public:
     };
 
     // Takes the scene's faces, replacing any it had; the same faces again
-    // (a still scene) keep the tree already built.
+    // (a still scene) keep the tree already built, and the same surfaces moved
+    // keep its shape while it still suits them. What is between two points is
+    // found by the faces themselves, so is the same whatever the tree.
     void build(std::vector<Triangle> faces) {
         if (!nodes.empty() && faces == triangles) { return; }
+        const auto moved = !nodes.empty() && std::equal(faces.begin(), faces.end(), triangles.begin(), triangles.end(), [](const auto& one, const auto& other) { return one.surface == other.surface; });
         triangles = std::move(faces);
+        lastBlocked = 0;
+        if (moved && refit() < builtArea * 1.3) { return; }
         nodes.clear();
         order.resize(triangles.size());
         for (std::uint32_t index = 0; index < order.size(); ++index) { order[index] = index; }
@@ -44,6 +49,8 @@ public:
         if (triangles.empty()) { return; }
         nodes.emplace_back();
         fill(0, 0, static_cast<std::uint32_t>(triangles.size()), 0);
+        builtArea = 0;
+        for (const auto& node : nodes) { builtArea += areaOf(node.low, node.high); }
     }
     bool empty() const { return triangles.empty(); }
 
@@ -57,6 +64,13 @@ public:
         if (!(length > nearFrom + nearTo)) { return false; }
         const auto first = nearFrom / length, last = 1 - nearTo / length;
         const auto nearFirst = nearby.within / length, nearLast = 1 - nearby.within / length;
+        const auto blocks = [&](const Triangle& face) {
+            if (face.surface == ignored) { return false; }
+            const auto along = hit(face, from, span);
+            return along > first && along < last && (face.surface != nearby.surface || (along > nearFirst && along < nearLast));
+        };
+        // What was in the way last time often still is.
+        if (blocks(triangles[lastBlocked])) { return true; }
         const Vec3 inverse {1 / span.x, 1 / span.y, 1 / span.z};
         // Deep enough for any tree fill() builds (see deepest).
         std::array<std::uint32_t, deepest + 34> stack {};
@@ -67,11 +81,10 @@ public:
             if (!crosses(node, from, inverse, first, last)) { continue; }
             if (node.count > 0) {
                 for (auto index = node.start; index < node.start + node.count; ++index) {
-                    const auto& face = triangles[order[index]];
-                    if (face.surface == ignored) { continue; }
-                    const auto along = hit(face, from, span);
-                    if (!(along > first && along < last)) { continue; }
-                    if (face.surface != nearby.surface || (along > nearFirst && along < nearLast)) { return true; }
+                    if (blocks(triangles[order[index]])) {
+                        lastBlocked = order[index];
+                        return true;
+                    }
                 }
                 continue;
             }
@@ -94,6 +107,37 @@ private:
     // Below this depth nodes are halved at their middle triangle, so no
     // branch is more than 32 deeper (a node holds under 2^32 triangles).
     static constexpr std::size_t deepest = 48;
+
+    static double areaOf(Vec3 low, Vec3 high) {
+        const auto size = high - low;
+        return size.x < 0 ? 0.0 : size.x * size.y + size.y * size.z + size.z * size.x;
+    }
+    // Finds every box again for faces that moved, and how much there is of them
+    // in all: a node's halves always come after it.
+    double refit() {
+        constexpr auto largest = std::numeric_limits<double>::max();
+        double total = 0;
+        for (auto at = nodes.size(); at-- > 0;) {
+            auto& node = nodes[at];
+            Vec3 low {largest, largest, largest}, high {-largest, -largest, -largest};
+            const auto include = [&](Vec3 least, Vec3 most) {
+                low = {std::min(low.x, least.x), std::min(low.y, least.y), std::min(low.z, least.z)};
+                high = {std::max(high.x, most.x), std::max(high.y, most.y), std::max(high.z, most.z)};
+            };
+            if (node.count > 0) {
+                for (auto index = node.start; index < node.start + node.count; ++index) {
+                    const auto& face = triangles[order[index]];
+                    for (const auto& corner : {face.a, face.b, face.c}) { include(corner, corner); }
+                }
+            } else {
+                for (const auto half : {node.start, node.start + 1}) { include(nodes[half].low, nodes[half].high); }
+            }
+            node.low = low;
+            node.high = high;
+            total += areaOf(low, high);
+        }
+        return total;
+    }
 
     // Fills the node at `at`, `level` deep, with the triangles from `begin`
     // to `end` in `order`, splitting them while there are more than a leaf
@@ -145,10 +189,6 @@ private:
                 bin.high = {std::max(bin.high.x, corner.x), std::max(bin.high.y, corner.y), std::max(bin.high.z, corner.z)};
             }
         }
-        const auto area = [](Vec3 a, Vec3 b) {
-            const auto size = b - a;
-            return size.x < 0 ? 0.0 : size.x * size.y + size.y * size.z + size.z * size.x;
-        };
         double best = largest;
         int cut = bins / 2;
         for (int split = 1; split < bins; ++split) {
@@ -162,7 +202,7 @@ private:
                 side.high = {std::max(side.high.x, bin.high.x), std::max(side.high.y, bin.high.y), std::max(side.high.z, bin.high.z)};
             }
             if (left.count == 0 || right.count == 0) { continue; }
-            const auto cost = area(left.low, left.high) * left.count + area(right.low, right.high) * right.count;
+            const auto cost = areaOf(left.low, left.high) * left.count + areaOf(right.low, right.high) * right.count;
             if (cost < best) {
                 best = cost;
                 cut = split;
@@ -224,5 +264,9 @@ private:
     std::vector<Vec3> centres;
     std::vector<std::uint32_t> order;
     std::vector<Node> nodes;
+    // How much there was of its boxes when it was built.
+    double builtArea = 0;
+    // What was last found in the way. A scene is asked about by one thread.
+    mutable std::size_t lastBlocked = 0;
 };
 }

@@ -164,7 +164,7 @@ public:
         // short for finding spans to pay. Every pixel visited is tested exactly.
         const Edge edges[3] {Edge::of(ax, ay, bx, by, sign), Edge::of(bx, by, cx, cy, sign), Edge::of(cx, cy, ax, ay, sign)};
         const auto index = static_cast<std::int32_t>(planes.size());
-        planes.push_back({a.w - dwdx * ax - dwdy * ay - push, dwdx, dwdy, slopePush * slope, {edges[0].normalised(), edges[1].normalised(), edges[2].normalised()}, nextTag});
+        auto nearest = false;
         const auto narrow = right - left < 6;
         const auto spans = narrow ? std::optional<Spans>() : std::optional<Spans>(Spans(edges));
         for (auto y = bottom; y <= top; ++y) {
@@ -193,9 +193,14 @@ public:
             auto* cell = pixels.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(first);
             for (auto step = start; step <= end; ++step) {
                 const auto here = static_cast<float>(w + dwdx * step);
-                if (here > cell[step].w) { cell[step] = {here, index}; }
+                if (here > cell[step].w) {
+                    cell[step] = {here, index};
+                    nearest = true;
+                }
             }
         }
+        // Only what is nearest somewhere is ever asked about.
+        if (nearest) { planes.push_back({a.w - dwdx * ax - dwdy * ay - push, dwdx, dwdy, slopePush * slope, {edges[0].normalised(), edges[1].normalised(), edges[2].normalised()}, nextTag}); }
         drawnLeft = std::min(drawnLeft, left);
         drawnRight = std::max(drawnRight, right);
         drawnBottom = std::min(drawnBottom, bottom);

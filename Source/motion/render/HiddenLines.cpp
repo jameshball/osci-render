@@ -1,3 +1,4 @@
+#include "PlacingChain.h"
 #include "HiddenLines.h"
 #include "BlendDrawing.h"
 
@@ -135,11 +136,32 @@ private:
     }
 
     // A clip's point in the camera's eye space, through its whole chain.
-    std::optional<Vec3> eye(const PreparedClip& clip, osci::Point point) const { return composition.eyePoint(clip.processPoint(point, time), time); }
+    std::optional<Vec3> eye(const PreparedClip& clip, const osci::Point& point) const {
+        const auto* chain = chainOf(clip);
+        if (chain == nullptr) { return composition.eyePoint(clip.processPoint(point, time), time); }
+        const auto at = (*chain)({point.x, point.y, point.z});
+        if (!view.has_value() || !at.finite()) { return std::nullopt; }
+        const auto offset = Vec3 {at.x, at.y, at.z} - view->position;
+        return Vec3 {offset.dot(view->right), offset.dot(view->up), offset.dot(view->forward)};
+    }
     // Where a point in the camera's eye space lands on its screen.
     std::optional<Screen> screen(const std::optional<Vec3>& point) const { return cameraProjection(point); }
     // A clip's point in the scene.
-    std::optional<Vec3> place(const SceneItem& item, const osci::Point& point) const { return composition.worldPoint(*item.clip, point, time); }
+    std::optional<Vec3> place(const SceneItem& item, const osci::Point& point) const {
+        const auto* chain = chainOf(*item.clip);
+        if (chain == nullptr) { return composition.worldPoint(*item.clip, point, time); }
+        const auto at = (*chain)({point.x, point.y, point.z});
+        return at.finite() ? std::optional(Vec3 {at.x, at.y, at.z}) : std::nullopt;
+    }
+    // What places a clip's points this frame, worked out once; none for one it
+    // can't stand for.
+    const PlacingChain* chainOf(const PreparedClip& clip) const {
+        if (!PlacingChain::suits(clip)) { return nullptr; }
+        if (chains.empty()) { chains.resize(composition.clips.size()); }
+        auto& chain = chains[static_cast<std::size_t>(&clip - composition.clips.data())];
+        if (chain == nullptr) { chain = std::make_unique<PlacingChain>(clip, composition.compositionEffects(), time); }
+        return chain.get();
+    }
     // `place`, for what is told how to place points.
     auto placing() const {
         return [this](const SceneItem& item, const osci::Point& point) { return place(item, point); };
@@ -1273,6 +1295,7 @@ private:
     // What is seen, and what the frame needs done.
     const PreparedCamera* camera = nullptr;
     std::optional<PreparedCamera::Frame> view;
+    mutable std::vector<std::unique_ptr<PlacingChain>> chains;
     bool hides = false, lit = false, xyOnly = false, reflecting = false, restyling = false;
     // Whether the lights' shadows are kept from the frame before (see sameShadows).
     bool keepShadows = false;

@@ -241,6 +241,10 @@ struct PreparedEffect {
         return output;
     }
 
+    // Whether it does anything at a time.
+    bool acts(double time) const {
+        return cached.at(time, [&] { return parametersAt(time); }).active;
+    }
     // What Jelly makes of what it's on at a time.
     jelly::Shape jellyAt(double time) const {
         const auto parameters = parametersAt(time);

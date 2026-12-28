@@ -11,6 +11,14 @@
 #include <optional>
 #include <vector>
 
+namespace motion {
+// A point's place alone, as osci::Point keeps it.
+struct PlainPoint {
+    float x = 0, y = 0, z = 0;
+    bool finite() const { return std::isfinite(x) && std::isfinite(y) && std::isfinite(z); }
+};
+}
+
 // Jelly: an object that's flattened as it lands, stretches as it flies, leans
 // as it sets off and stops, and winds as it turns. All of it is worked out
 // from how the object moved up to a moment, with nothing carried from one
@@ -84,6 +92,10 @@ struct Shape {
     Matrix undo;
 
     osci::Point apply(osci::Point input) const {
+        const auto at = place({input.x, input.y, input.z});
+        return osci::Point(at.x, at.y, at.z).withColour(input.r, input.g, input.b);
+    }
+    PlainPoint place(PlainPoint input) const {
         if (!active) { return input; }
         Vec3 point {input.x, input.y, input.z};
         if (outside) { point = undo * (point - own.at) + own.anchor; }
@@ -100,7 +112,7 @@ struct Shape {
         point = (turn[layer] * from) * (1 - share) + (turn[layer + 1] * from) * share + anchor + drop + between(lean) * std::pow(up, 1.4);
         if (outside) { point = own.axes * (point - own.anchor) + own.at; }
         if (!point.finite()) { return input; }
-        return osci::Point(static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z)).withColour(input.r, input.g, input.b);
+        return {static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z)};
     }
 };
 

@@ -1150,15 +1150,19 @@ inline std::vector<Piece> outline(const std::vector<Vec3>& corners, const std::v
     }
     // How far along a face's side, from one corner to another, the smooth
     // surface (see smoothAt) turns edge on to the eye: between where the
-    // corners' facings say, found by halving.
+    // corners' facings say, found by halving. Along a side the flat face and
+    // its normal are straight, so how far it faces the eye is a cubic of how
+    // far along it is.
     const auto edgeOn = [&](std::uint32_t face, std::size_t from, std::size_t to, double facingFrom) {
+        const auto start = corners[faces[face][from]], along = corners[faces[face][to]] - start, away = eye - start;
+        const auto first = smooth.corners[face][from], last = smooth.corners[face][to];
+        const auto rises = along.dot(first), falls = along.dot(last), between = first.dot(last), firstSquared = first.dot(first), lastSquared = last.dot(last);
         double low = 0, high = 1;
         for (int step = 0; step < 24; ++step) {
-            const auto middle = (low + high) * .5;
-            Weights weights {};
-            weights[from] = 1 - middle;
-            weights[to] = middle;
-            const auto facing = smooth.at(face, weights).dot(eye - smoothAt(corners, faces, smooth, face, weights));
+            const auto middle = (low + high) * .5, rest = 1 - middle;
+            // How far the smooth surface is off the flat face there (see smoothAt).
+            const auto lift = rest * middle * (falls * (between * rest + lastSquared * middle) - rises * (firstSquared * rest + between * middle));
+            const auto facing = (first * rest + last * middle).dot(away - along * middle) - lift * .5;
             ((facing < 0) == (facingFrom < 0) ? low : high) = middle;
         }
         return (low + high) * .5;

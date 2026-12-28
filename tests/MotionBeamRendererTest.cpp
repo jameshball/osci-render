@@ -842,15 +842,17 @@ public:
                 for (const bool improving : {false, true}) {
                     motion::BeamRenderer beam;
                     beam.setOrderImprovement(improving);
-                    double checksum = 0;
-                    const auto start = std::chrono::steady_clock::now();
+                    double checksum = 0, least = 1;
                     for (int plan = 0; plan < plans; ++plan) {
+                        // The quickest of them: whatever else the computer is doing only slows some.
+                        const auto start = std::chrono::steady_clock::now();
                         // A reset forces a full plan: span search, measurement, ordering and budgets.
                         beam.reset();
                         const auto first = motion::BeamRenderer::cycleStart(plan, rate, composition.beamRate);
                         checksum += beam.sample(composition, first / rate, first, rate, true, 1).x;
+                        least = std::min(least, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
                     }
-                    perPlan[improving ? 1 : 0] = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() / plans;
+                    perPlan[improving ? 1 : 0] = least;
                     expect(std::isfinite(checksum));
                 }
                 logMessage(juce::String(static_cast<int>(count)) + " layers, one plan: greedy " + juce::String(perPlan[0] * 1.0e6, 1) + " us, improved "

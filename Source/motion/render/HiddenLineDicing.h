@@ -224,6 +224,9 @@ private:
     };
     static constexpr std::array<Probe, 7> probes {{{.5, 0, 0, 1}, {.5, .5, 1, 2}, {0, .5, 2, 0}, {1.0 / 3, 1.0 / 3, -1, -1}, {1.0 / 6, 1.0 / 6, -1, -1}, {2.0 / 3, 1.0 / 6, -1, -1}, {1.0 / 6, 2.0 / 3, -1, -1}}};
 
+    static constexpr std::size_t sideProbes = 3;
+    static constexpr double flatAlongSides = .25;
+
     // How far the bend takes a piece off the flat triangle between its
     // corners, at a few points of it (see probes, kept bent for the grid
     // after: where one of its points is a probe, the probe is that point),
@@ -237,13 +240,21 @@ private:
     // how much the plane's depth changes across a pixel. A point on an edge is
     // also measured from the edge's line, as it shapes the outline the surface
     // hides with. A view that sees the piece partly behind its eye measures
-    // nothing (the piece is cut where it comes into view).
+    // nothing (the piece is cut where it comes into view). One the bend leaves
+    // flat along all three of its sides isn't asked about further in.
     template <typename Bend>
     double curving(const DiceCorner& p, const DiceCorner& q, const DiceCorner& r, std::uint64_t seenBy, Bend& bend) {
         constexpr auto endless = std::numeric_limits<double>::infinity();
         probesBent = 0;
+        const auto sides = off(p, q, r, seenBy, 0, sideProbes, bend);
+        return sides < flatAlongSides ? sides : std::max(sides, off(p, q, r, seenBy, sideProbes, probes.size(), bend));
+    }
+    // The same at some of the probes.
+    template <typename Bend>
+    double off(const DiceCorner& p, const DiceCorner& q, const DiceCorner& r, std::uint64_t seenBy, std::size_t firstProbe, std::size_t lastProbe, Bend& bend) {
+        constexpr auto endless = std::numeric_limits<double>::infinity();
         auto& bent = probed;
-        for (std::size_t index = 0; index < probes.size(); ++index) {
+        for (auto index = firstProbe; index < lastProbe; ++index) {
             const auto point = bend(mix(p.source, q.source, r.source, probes[index].s, probes[index].t));
             if (!point.has_value()) { return endless; }
             bent[index] = *point;
@@ -267,7 +278,7 @@ private:
             const auto dwdx = ((b.w - a.w) * vy - (c.w - a.w) * uy) / area;
             const auto dwdy = ((c.w - a.w) * ux - (b.w - a.w) * vx) / area;
             const auto slope = (std::abs(dwdx) + std::abs(dwdy)) * view.pixel;
-            for (std::size_t probe = 0; probe < probes.size(); ++probe) {
+            for (auto probe = firstProbe; probe < lastProbe; ++probe) {
                 const auto point = projection(view.eye.see(bent[probe]));
                 if (!point.has_value()) { return endless; }
                 const auto plane = a.w + dwdx * (point->x - a.x) + dwdy * (point->y - a.y);
