@@ -210,6 +210,16 @@ with app:
     save("reopened", 2)
     step("turn it on from there", "click", "--name", "Turn it on", "--exact")
     expect("On again", lambda: shown("Inputs on"))
+    # Turned on from Properties instead, it no longer says it's off.
+    opening(str(session.artifact_dir / "plain.osci-motion"))
+    offered = lambda: any(node.get("name") == "Turn it on" and node.get("visible") for node in find())
+    expect("It should offer to turn it on", offered)
+    save("offered", 2)
+    step("the live sound", "click-xy", 300, 720)
+    step("turn it on in Properties", "click", "--component-name", "Turn live source on or off")
+    expect("On from there", lambda: shown("Inputs on"))
+    expect("It shouldn't still say it's off", lambda: not offered())
+    save("offer-gone", 2)
 
     # A sound card with more inputs than two: which has something in it can be seen, and clicked.
     opening(app.make({"name": "Card", "duration": 10, "objects": [{"name": "Square", "generator": "rectangle"}]}, "card"))

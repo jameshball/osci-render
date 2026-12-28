@@ -738,6 +738,7 @@ void MotionEditor::timerCallback() {
         const auto recording = std::any_of(sources.begin(), sources.end(), [this](const auto& source) { return source->liveIdentity != nullptr && liveCapturing(source->id); });
         statusBar.setInputsOn(static_cast<int>(processor.textureInputs().webcamsOn().size()), static_cast<int>(processor.soundInputs().on().size()), recording);
         if (!awaitedInputs.empty()) { offerAwaitedInputs(); }
+        if (!offeredInputs.empty()) { keepOfferTrue(); }
         statusBar.setLivePace(livePace.update(processor.livePicturesWorkedOut(), juce::Time::getMillisecondCounterHiRes()));
         statusBar.setOverloaded(overloadMark.update(overloading, prepared, juce::Time::getMillisecondCounterHiRes()));
         statusBar.setStatistics(line.joinIntoString(dot), details.joinIntoString("\n"));

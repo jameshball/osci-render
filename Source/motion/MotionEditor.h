@@ -201,6 +201,7 @@ private:
     void chooseInputs(motion::Id id, juce::Component& anchor);
     void offerInputs();
     void offerAwaitedInputs();
+    void keepOfferTrue();
     void useRecordings(const motion::Document::Replacements& recordings, std::function<void()> then);
     // What is being recorded together, from Record until the last of it is in
     // the library: those still recording, those being prepared, and those
@@ -816,6 +817,9 @@ private:
     MotionLivePace livePace;
     // Those the project uses that weren't connected when it opened.
     std::vector<motion::Id> awaitedInputs;
+    // Those the status bar offers to turn on, and what it says of them.
+    std::vector<motion::Id> offeredInputs;
+    juce::String offeredText;
     motion::Id selection = 0;
     motion::Id curveTarget = 0;
     std::string curvePropertyName = "position.x";

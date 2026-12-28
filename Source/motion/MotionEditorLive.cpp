@@ -122,6 +122,7 @@ static juce::String listed(const juce::StringArray& names) { return names.size()
 // plugged in, and then again once it is.
 void MotionEditor::offerInputs() {
     awaitedInputs.clear();
+    offeredInputs.clear();
     std::vector<motion::Id> off;
     juce::StringArray names, missing;
     for (const auto& asset : processor.document.mainProject().assets) {
@@ -148,7 +149,9 @@ void MotionEditor::offerInputs() {
     const auto one = names.size() == 1;
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const auto generation = processor.document.generation();
-    statusBar.show("This project uses " + listed(names) + (one ? ", which is off." : ", which are off."), MotionStatusBar::Kind::notice, one ? "Turn it on" : "Turn them on", [owner, off, generation] {
+    offeredInputs = off;
+    offeredText = "This project uses " + listed(names) + (one ? ", which is off." : ", which are off.");
+    statusBar.show(offeredText, MotionStatusBar::Kind::notice, one ? "Turn it on" : "Turn them on", [owner, off, generation] {
         if (owner == nullptr || owner->processor.document.generation() != generation) { return; }
         for (const auto id : off) {
             if (owner->processor.soundInputs().sound(id).has_value()) { owner->processor.soundInputs().turn(id, true); } else { owner->processor.textureInputs().turn(id, true); }
@@ -164,6 +167,26 @@ void MotionEditor::offerAwaitedInputs() {
         return webcam.has_value() && webcam->connected && !webcam->on;
     });
     if (arrived) { offerInputs(); }
+}
+
+// One turned on elsewhere, or no longer used, isn't off any more: it says only
+// what is still so.
+void MotionEditor::keepOfferTrue() {
+    // Dismissed, or something else has been said since.
+    if (statusBar.text() != offeredText) {
+        offeredInputs.clear();
+        return;
+    }
+    const auto off = [this](const auto id) {
+        if (processor.document.assetUses(id) == 0) { return false; }
+        const auto sound = processor.soundInputs().sound(id);
+        if (sound.has_value()) { return !sound->on; }
+        const auto webcam = processor.textureInputs().webcam(id);
+        return webcam.has_value() && !webcam->on;
+    };
+    if (std::all_of(offeredInputs.begin(), offeredInputs.end(), off)) { return; }
+    statusBar.clear();
+    offerInputs();
 }
 
 // One that stops by itself, whatever is selected: nothing else would say why
