@@ -256,7 +256,8 @@ struct PreparedComposition {
                     const auto fall = generator->kind == GeneratorKind::bars ? generator_specs::bar_index::fall : generator_specs::ridge_index::fall;
                     bool exact = true;
                     auto heights = music::heightsOf(loudness.spectrum, parameters[fall], generator->parameters[fall], item.clock, wait, &exact);
-                    played = std::make_shared<const music::Shape>(music::Shape {generator->kind, generator->parameters, parameters, item.clock, std::move(heights), !exact || loudness.spectrum == nullptr});
+                    played = std::make_shared<const music::Shape>(music::Shape {generator->kind, generator->parameters, parameters, item.clock, std::move(heights), !exact || loudness.spectrum == nullptr, music::mostBars,
+                        liveHeights(generator->parameters[fall].clamp(parameters[fall].evaluate(0)), project, cancel, liveSounds)});
                     item.source = generator->kind == GeneratorKind::bars ? music::block() : music::ridge();
                 } else {
                     item.source = generatedBy(project, *generator, parameters, contentEnd);
@@ -686,8 +687,18 @@ public:
 
     double duration;
     double sampleRate = 48000;
-    // Something in it follows a sound that's coming in.
-    bool hearsLive = false;
+    // What in it follows sounds that are coming in.
+    std::vector<PreparedModulator::Live> live;
+    // The moment to draw at a time while one is heard there: as late as every
+    // one of them has got to, by their clock. Any thread.
+    std::optional<double> liveNow(double time) const {
+        std::optional<double> now;
+        for (const auto& each : live) {
+            if (each.levels == nullptr || !each.levels->heard() || !each.on(time)) { continue; }
+            now = std::min(now.value_or(std::numeric_limits<double>::infinity()), each.levels->latest());
+        }
+        return now;
+    }
     // How many times a second the beam draws the picture: the Scope's
     // Frequency, at the start (`beamRate`) or at `time` when it is keyed or
     // modulated.
@@ -730,23 +741,37 @@ private:
     // it listens to: each once, with all the times it is there.
     std::vector<PreparedModulator::Live> liveFor(const Modulation& shape, const Project& project, const std::atomic<bool>* cancel, LiveSounds* sounds) {
         std::vector<PreparedModulator::Live> result;
+        for (auto& [sound, spans] : liveOn(shape.track, project, cancel, sounds)) { result.push_back({sounds->levels(sound, shape), std::move(spans)}); }
+        live.insert(live.end(), result.begin(), result.end());
+        return result;
+    }
+    // And a shape made of the music.
+    std::vector<music::Shape::Coming> liveHeights(double fall, const Project& project, const std::atomic<bool>* cancel, LiveSounds* sounds) {
+        std::vector<music::Shape::Coming> result;
+        Modulation loud;
+        loud.waveform = ModulationWaveform::soundtrack;
+        for (const auto& [sound, spans] : liveOn(0, project, cancel, sounds)) {
+            result.push_back({sounds->heights(sound, fall), spans});
+            // Which also says when there's something to draw.
+            live.push_back({sounds->levels(sound, loud), spans});
+        }
+        return result;
+    }
+    // The sounds coming in on a track, or on any at 0, each with when it's there.
+    static std::vector<std::pair<std::shared_ptr<const LiveSourceIdentity>, std::vector<std::pair<double, double>>>> liveOn(Id track, const Project& project, const std::atomic<bool>* cancel, LiveSounds* sounds) {
+        std::vector<std::pair<std::shared_ptr<const LiveSourceIdentity>, std::vector<std::pair<double, double>>>> found;
         const auto any = std::any_of(project.assets.begin(), project.assets.end(), [](const auto& asset) { return asset != nullptr && asset->liveIdentity != nullptr && asset->audio != nullptr; });
-        if (sounds == nullptr || !any) { return result; }
-        std::vector<std::shared_ptr<const LiveSourceIdentity>> found;
+        if (sounds == nullptr || !any) { return found; }
         expandComposition(project, [&](const auto&, const std::vector<CompositionStage>& stages) {
             const auto& leaf = stages.back();
             if (leaf.track->kind != TrackKind::audio) { return; }
             const auto asset = findAsset(project.assets, leaf.clip->asset);
             if (asset == nullptr || asset->liveIdentity == nullptr) { return; }
-            const auto at = static_cast<std::size_t>(std::find(found.begin(), found.end(), asset->liveIdentity) - found.begin());
-            if (at == found.size()) {
-                found.push_back(asset->liveIdentity);
-                result.push_back({sounds->levels(asset->liveIdentity, shape), {}});
-            }
-            result[at].spans.emplace_back(leaf.clipClock.start, leaf.clipClock.end());
-        }, cancel, shape.track);
-        hearsLive = hearsLive || !result.empty();
-        return result;
+            auto at = std::find_if(found.begin(), found.end(), [&](const auto& each) { return each.first == asset->liveIdentity; });
+            if (at == found.end()) { at = found.insert(found.end(), {asset->liveIdentity, {}}); }
+            at->second.emplace_back(leaf.clipClock.start, leaf.clipClock.end());
+        }, cancel, track);
+        return found;
     }
     // All that plays, or one track by itself, and what has been heard of it.
     struct Listening {

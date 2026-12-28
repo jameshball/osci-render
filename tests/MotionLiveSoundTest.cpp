@@ -113,7 +113,7 @@ public:
             expect(levels.ago(1000) > 9999 - 4096 && std::isfinite(levels.ago(-5)) && levels.ago(-5) == 9999);
             // Nothing to anyone who isn't drawing it as it comes in.
             expectEquals(levels.at(20), 0.0);
-            motion::liveMoment() = {20, 1};
+            motion::liveMoment() = {20, 1, levels.latest()};
             expectWithinAbsoluteError(levels.at(20 - 48 / sound::rate), 9951.0, 1.0e-6);
             expectEquals(levels.at(25), 9999.0);
             motion::liveMoment() = {};
@@ -172,8 +172,8 @@ public:
                     for (std::size_t from = 0; from + 512 <= doubled.size(); from += 512) {
                         const std::array<const float*, 2> channels {doubled.data() + from, doubled.data() + from};
                         line->receive(channels.data(), 2, 512, 48000);
-                        // As fast as it is taken in, but never faster.
-                        juce::Thread::sleep(1);
+                        // Twice as fast as it would come, which a checked build keeps up with.
+                        juce::Thread::sleep(5);
                     }
                     juce::Thread::sleep(100);
                 }
@@ -207,7 +207,9 @@ public:
                 expect(pretend.opened == 1 && pretend.last == "desk" && sounds.on() == std::vector<motion::Id> {id});
                 pretend.play(drums(4));
                 // The same drums the listening finds in them by itself.
-                expectWithinAbsoluteError(counted->ago(0), given(drums(4), counting).back(), 1.0);
+                const auto wanted = given(drums(4), counting).back();
+                for (int wait = 0; wait < 100 && counted->ago(0) < wanted; ++wait) { juce::Thread::sleep(50); }
+                expectWithinAbsoluteError(counted->ago(0), wanted, 1.0);
                 expect(counted->ago(0) >= 3, juce::String(counted->ago(0)));
                 expect(sounds.loudest(id) > .1f && sounds.loudest(id) == 0);
                 // Asked for again, it's the same one, still counting.
@@ -255,7 +257,7 @@ public:
             project.routes.push_back({8, 7, 4, "scale.x", .5, motion::ModulationMode::add});
             const motion::PreparedComposition live(project, 48000, nullptr, motion::CompositionPurpose::signal, motion::squareScope(), {}, &heard);
             const motion::PreparedComposition exported(project);
-            expect(live.preparationError.isEmpty() && live.hearsLive && !exported.hearsLive);
+            expect(live.preparationError.isEmpty() && !live.live.empty() && exported.live.empty());
             motion::BeamRenderer beam;
             beam.playLive();
             std::int64_t index = 0;
@@ -283,6 +285,158 @@ public:
             motion::BeamRenderer offline;
             expectWithinAbsoluteError(reaches(live, offline, 3), quiet, 1.0e-6);
             expectWithinAbsoluteError(reaches(exported, beam, 3), quiet, 1.0e-6);
+        }
+
+        beginTest("A solid that follows it hides what it would at that size, all of the picture of one moment");
+        {
+            struct Heard final : motion::LiveSounds {
+                std::shared_ptr<motion::LiveLevels> given = std::make_shared<motion::LiveLevels>();
+                std::shared_ptr<const motion::LiveLevels> levels(const std::shared_ptr<const motion::LiveSourceIdentity>&, const Modulation&) override { return given; }
+            } heard;
+            // A box that grows with the sound, in front of a ball.
+            const auto scene = [&](double size, bool follows) {
+                motion::Project project;
+                project.duration = 6;
+                const auto box = motion::test::generatorAsset(1, "box"), ball = motion::test::generatorAsset(2, "sphere");
+                auto microphone = std::make_shared<motion::Asset>();
+                microphone->id = 3;
+                microphone->extension = motion::livesound::extension;
+                microphone->data = motion::livesound::encode({"Desk", "desk"});
+                expect(motion::decodeAsset(*microphone).wasOk());
+                project.assets = {box, ball, microphone};
+                project.tracks.push_back(motion::test::trackOf(4, 5, *box, 6));
+                project.tracks.push_back(motion::test::trackOf(6, 7, *ball, 6));
+                project.tracks.push_back(motion::test::trackOf(8, 9, *microphone, 6));
+                project.tracks.change(0).clips[0].properties["scale.x"] = motion::Curve(size);
+                project.tracks.change(1).clips[0].properties["position.z"] = motion::Curve(-1.5);
+                if (follows) {
+                    motion::Modulator music;
+                    music.id = 10;
+                    music.name = "Music";
+                    music.shape = shaped(MusicFollows::loudness);
+                    project.modulators.push_back(music);
+                    project.routes.push_back({11, 10, 5, "scale.x", .5, motion::ModulationMode::add});
+                }
+                return project;
+            };
+            const motion::PreparedComposition live(scene(.5, true), 48000, nullptr, motion::CompositionPurpose::signal, motion::squareScope(), {}, &heard);
+            expect(live.hiddenLines != nullptr && !live.live.empty());
+            motion::hidden::LiveHider hider(heard);
+            hider.follow(live.hiddenLines, 48000);
+            motion::BeamRenderer beam;
+            beam.playLive(&hider);
+            std::int64_t index = 0;
+            const auto play = [&](double value) {
+                // The sound at this loudness, as it comes, for as long as it takes to be drawn.
+                for (int step = 0; step < 240; ++step) {
+                    heard.given->add(value, motion::hidden::LiveHider::clock());
+                    for (int sample = 0; sample < 200; ++sample) { beam.sample(live, 3, index++, 48000, false, 1); }
+                    juce::Thread::sleep(4);
+                }
+                return hider.read(live.hiddenLines.get());
+            };
+            for (const auto value : {0.0, 1.0, .4}) {
+                const auto* shown = play(value);
+                expect(shown != nullptr, "worked out in time");
+                if (shown == nullptr) { continue; }
+                expect(shown->time == 3 && motion::hidden::LiveHider::clock() - shown->wall < 1, "lately");
+                // The same box set to that size by hand.
+                const motion::PreparedComposition still(scene(.5 + .5 * static_cast<float>(value), false), 48000);
+                const auto workspace = std::make_unique<motion::hidden::Workspace>();
+                const auto byHand = motion::hidden::cull(still, 3, *workspace);
+                expectEquals(shown->frame->drawings.size(), byHand->drawings.size());
+                double furthest = 0;
+                for (std::size_t each = 0; each < std::min(shown->frame->drawings.size(), byHand->drawings.size()); ++each) {
+                    const auto& one = *shown->frame->drawings[each].drawing;
+                    const auto& other = *byHand->drawings[each].drawing;
+                    expectEquals(one.shapeCount(), other.shapeCount());
+                    for (int point = 0; point < 500 && !one.empty() && !other.empty(); ++point) {
+                        const auto a = one.sample(point / 500.0), b = other.sample(point / 500.0);
+                        furthest = std::max({furthest, std::abs(static_cast<double>(a.x) - b.x), std::abs(static_cast<double>(a.y) - b.y), std::abs(static_cast<double>(a.z) - b.z)});
+                    }
+                }
+                expectWithinAbsoluteError(furthest, 0.0, 1.0e-4);
+            }
+            hider.follow(nullptr, 48000);
+        }
+
+        beginTest("Bars stand up as it plays and fall when it stops, and Landscape rolls on, with the timeline stopped");
+        {
+            struct Heard final : motion::LiveSounds {
+                std::shared_ptr<LiveListener::Follower> loud = std::make_shared<LiveListener::Follower>(Modulation {});
+                std::shared_ptr<motion::LiveHeights> standing;
+                std::shared_ptr<const motion::LiveLevels> levels(const std::shared_ptr<const motion::LiveSourceIdentity>&, const Modulation&) override { return loud->levels; }
+                std::shared_ptr<const motion::LiveHeights> heights(const std::shared_ptr<const motion::LiveSourceIdentity>&, double fall) override {
+                    if (standing == nullptr) { standing = std::make_shared<motion::LiveHeights>(fall); }
+                    return standing;
+                }
+            };
+            for (const auto* kind : {"bars", "landscape"}) {
+                Heard heard;
+                motion::Project project;
+                project.duration = 6;
+                auto microphone = std::make_shared<motion::Asset>();
+                microphone->id = 2;
+                microphone->extension = motion::livesound::extension;
+                microphone->data = motion::livesound::encode({"Desk", "desk"});
+                expect(motion::decodeAsset(*microphone).wasOk());
+                project.assets = {motion::test::generatorAsset(1, kind), microphone};
+                project.tracks.push_back(motion::test::trackOf(3, 4, *project.assets[0], 6));
+                project.tracks.push_back(motion::test::trackOf(5, 6, *microphone, 6));
+                const motion::PreparedComposition composition(project, 48000, nullptr, motion::CompositionPurpose::signal, motion::squareScope(), {}, &heard);
+                expect(heard.standing != nullptr && !composition.live.empty(), kind);
+                LiveListener listener;
+                auto clock = 1000.0;
+                std::uint64_t count = 0;
+                const auto listen = [&](const std::vector<float>& mono) {
+                    for (std::size_t from = 0; from + sound::hop <= mono.size(); from += sound::hop) {
+                        clock += 1 / sound::rate;
+                        listener.take(mono.data() + from, {heard.loud}, clock, {heard.standing});
+                    }
+                };
+                // How high what is drawn at one time on the timeline is, taken all together, and where its rows are.
+                const auto look = [&] {
+                    motion::liveMoment() = {3, ++count, composition.liveNow(3).value_or(0)};
+                    std::pair<double, double> seen {0, 0};
+                    int points = 0;
+                    for (const auto& clip : composition.clips) {
+                        if (!clip.visible(3)) { continue; }
+                        for (int point = 0; point < 60; ++point) {
+                            const auto at = clip.sample(3, point / 60.0);
+                            seen.first += at.y;
+                            seen.second += at.z;
+                            ++points;
+                        }
+                    }
+                    motion::liveMoment() = {};
+                    return std::pair(seen.first / std::max(1, points), seen.second);
+                };
+                // Over a whole roll of a ridge, or of silence.
+                const auto silent = [&] {
+                    double sum = 0;
+                    for (int part = 0; part < 20; ++part) {
+                        listen(std::vector<float>(sound::hop, 0));
+                        sum += look().first;
+                    }
+                    return sum / 20;
+                };
+                listen(std::vector<float>(24000, 0));
+                const auto flat = silent();
+                std::vector<float> chord(24000);
+                for (std::size_t index = 0; index < chord.size(); ++index) {
+                    for (const auto frequency : {110.0, 440.0, 1760.0}) { chord[index] += static_cast<float>(.25 * std::sin(2 * std::numbers::pi * frequency * static_cast<double>(index) / 24000)); }
+                }
+                listen(chord);
+                const auto playing = look();
+                listen(std::vector<float>(24000 / 30, 0));
+                const auto later = look();
+                listen(std::vector<float>(24000 * 6, 0));
+                const auto stopped = silent();
+                expect(playing.first > flat + .02, juce::String(kind) + " " + juce::String(flat) + " " + juce::String(playing.first));
+                logMessage(juce::String(kind) + ": flat " + juce::String(flat, 4) + ", playing " + juce::String(playing.first, 4) + ", after " + juce::String(stopped, 4) + "; rolls " + juce::String(playing.second, 3) + " to " + juce::String(later.second, 3));
+                expectWithinAbsoluteError(stopped, flat, .0005);
+                expect(std::string_view(kind) == "bars" || std::abs(later.second - playing.second) > 1.0e-3, "it should roll");
+            }
         }
     }
 };

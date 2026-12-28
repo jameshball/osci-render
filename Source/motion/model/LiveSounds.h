@@ -13,5 +13,7 @@ public:
     // What a modulator of this shape gives from one, for as long as it's
     // held: the same again for another that would give the same.
     virtual std::shared_ptr<const LiveLevels> levels(const std::shared_ptr<const LiveSourceIdentity>& sound, const Modulation& shape) = 0;
+    // How high its pitches stand, for shapes made of it, likewise.
+    virtual std::shared_ptr<const LiveHeights> heights(const std::shared_ptr<const LiveSourceIdentity>&, double) { return nullptr; }
 };
 }

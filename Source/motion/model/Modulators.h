@@ -66,10 +66,10 @@ struct PreparedModulator {
     struct Live {
         std::shared_ptr<const LiveLevels> levels;
         std::vector<std::pair<double, double>> spans;
-        double at(double projectTime) const {
-            const auto on = std::any_of(spans.begin(), spans.end(), [projectTime](const auto& span) { return projectTime >= span.first && projectTime < span.second; });
-            return on && levels != nullptr ? levels->at(projectTime) : 0;
+        bool on(double projectTime) const {
+            return std::any_of(spans.begin(), spans.end(), [projectTime](const auto& span) { return projectTime >= span.first && projectTime < span.second; });
         }
+        double at(double projectTime) const { return levels != nullptr && on(projectTime) ? levels->at(projectTime) : 0; }
     };
     std::vector<Live> live;
 

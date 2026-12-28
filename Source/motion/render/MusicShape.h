@@ -4,6 +4,7 @@
 #include "../model/ClipTiming.h"
 #include "../model/Digest.h"
 #include "../model/GeneratorDrawing.h"
+#include "../model/LiveLevels.h"
 #include "../model/PreparedSource.h"
 #include "../model/SoundHits.h"
 #include "../model/Vec3.h"
@@ -141,8 +142,10 @@ struct Place {
     Vec3 at;
     double turn = 0;
     Vec3 size;
-    // A ridge: when it was heard, how far back it is, and how bright.
+    // A ridge: when it was heard, how far back it is, and how bright; and what
+    // it was heard in, by its clock, when that is a sound coming in.
     double heard = 0, back = 0, gain = 1;
+    const LiveHeights* coming = nullptr;
     // How tall it is beside the tallest it could be.
     double tall = 1;
     // What a row is bent round: see Bend.
@@ -164,7 +167,27 @@ struct Shape {
     int across = mostBars;
 
     double value(std::size_t index, double local) const { return specs[index].clamp(parameters[index].evaluate(local)); }
-    double height(double time, double pitch) const { return heights != nullptr ? heights->at(time, pitch) : 0.0; }
+    // Those of sounds that are coming in, and when they are on the timeline.
+    struct Coming {
+        std::shared_ptr<const LiveHeights> heights;
+        std::vector<std::pair<double, double>> spans;
+        bool on(double time) const {
+            return liveMoment().count != 0 && heights != nullptr && heights->heard() && std::any_of(spans.begin(), spans.end(), [time](const auto& span) { return time >= span.first && time < span.second; });
+        }
+    };
+    std::vector<Coming> live;
+    // One that is being heard at a time.
+    const LiveHeights* comingIn(double time) const {
+        const auto found = std::find_if(live.begin(), live.end(), [time](const auto& each) { return each.on(time); });
+        return found != live.end() ? found->heights.get() : nullptr;
+    }
+    double height(double time, double pitch) const {
+        auto tallest = heights != nullptr ? heights->at(time, pitch) : 0.0;
+        for (const auto& each : live) {
+            if (each.on(time)) { tallest = std::max(tallest, each.heights->at(time, pitch)); }
+        }
+        return tallest;
+    }
 };
 
 // Each row is this much older than the one in front of it.
@@ -225,9 +248,12 @@ inline Place placeOf(const Shape& shape, int index, int row, double time) {
     }
     namespace ridge = generator_specs::ridge_index;
     const auto lines = shape.value(ridge::count, local), depth = shape.value(ridge::depth, local);
-    const auto newest = std::floor(time * ridgesPerSecond);
+    // Rolling on with a sound that's coming in, though the timeline be stopped.
+    place.coming = shape.comingIn(time);
+    const auto clock = place.coming != nullptr ? liveMoment().wall : time;
+    const auto newest = std::floor(clock * ridgesPerSecond);
     const auto number = newest - row;
-    const auto age = time * ridgesPerSecond - number;
+    const auto age = clock * ridgesPerSecond - number;
     if (age >= lines) { return place; }
     const auto width = shape.value(ridge::width, local), tall = shape.value(ridge::height, local);
     const auto bend = Bend::of(width, shape.value(ridge::bend, local));
@@ -265,7 +291,7 @@ public:
         }
         // Low notes in the middle, high ones out at both sides, and nothing at its ends.
         const auto pitch = std::abs(static_cast<double>(point.x)) * 2 * 1.16;
-        const auto heightBy = [&](double beside) { return shape->height(place.heard, std::abs(pitch + beside)); };
+        const auto heightBy = [&](double beside) { return place.coming != nullptr ? place.coming->atClock(place.heard, std::abs(pitch + beside)) : shape->height(place.heard, std::abs(pitch + beside)); };
         const auto up = pitch >= 1 ? 0.0 : (heightBy(-.025) + 2 * heightBy(0) + heightBy(.025)) / 4 * std::min(1.0, (1 - pitch) * 3.4);
         // Once it goes all the way round, its ends lie a little over each other, so no seam shows.
         const auto over = std::abs(place.angle) > 6.28 ? 1.003 : 1.0;

@@ -9,6 +9,9 @@ namespace curve = motion::ui::curve;
 // Too narrow for a dot at either end and room between them.
 static constexpr int narrowestWithDots = 40;
 
+// A live sound is never played, so there's nothing of it to fade.
+static bool fades(const motion::Project& project, const motion::Track& track, const motion::Clip& clip) { return track.kind != motion::TrackKind::audio || !motion::drawsLive(project, clip.id); }
+
 // Whether that end of a clip is free, and the other leaves some of it over.
 bool MotionTimelineView::hasRoom(const BlendEnds& ends, juce::Rectangle<int> bounds, bool in) {
     if (in) { return !ends.in.has_value() && (!ends.out.has_value() || ends.out->getX() > static_cast<float>(bounds.getX()) + 4); }
@@ -54,7 +57,7 @@ std::optional<MotionTimelineView::FadeSpot> MotionTimelineView::fadeAt(juce::Poi
     if (!held || track.locked) { return std::nullopt; }
     for (const auto& clip : track.clips) {
         const auto bounds = clipBounds(clip, row);
-        if (bounds.getWidth() < narrowestWithDots || !bounds.contains(position)) { continue; }
+        if (bounds.getWidth() < narrowestWithDots || !bounds.contains(position) || !::fades(project, track, clip)) { continue; }
         const auto in = position.x < bounds.getX() + 8;
         if (!in && position.x < bounds.getRight() - 8) { continue; }
         const auto ends = blendEnds(clip.id, row, track.overlaps(project.tempo()), fades);
@@ -140,7 +143,7 @@ bool MotionTimelineView::canFadeSelection(bool in) const {
         const auto fades = track.fades(project.tempo());
         return std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip) {
             const auto ends = blendEnds(clip.id, 0, overlaps, fades);
-            return selectedClips.contains(clip.id) && !(in ? ends.in : ends.out).has_value();
+            return selectedClips.contains(clip.id) && ::fades(project, track, clip) && !(in ? ends.in : ends.out).has_value();
         });
     });
 }
@@ -203,7 +206,7 @@ void MotionTimelineView::paintFade(juce::Graphics& g, const motion::Track::Fade&
 // The clip under the pointer has a dot in each top corner it could come in, or
 // go out, by.
 void MotionTimelineView::paintFadeDots(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int row, const BlendEnds& ends) const {
-    if (tool != Tool::move || track.locked || clip.id != hoveredClip || dragging() || clipBounds(clip, row).getWidth() < narrowestWithDots) { return; }
+    if (tool != Tool::move || track.locked || clip.id != hoveredClip || dragging() || clipBounds(clip, row).getWidth() < narrowestWithDots || !::fades(processor.document.project(), track, clip)) { return; }
     const auto bounds = curve::drawnIn(clipBounds(clip, row)).reduced(1.5f);
     g.setColour(juce::Colours::white);
     if (hasRoom(ends, clipBounds(clip, row), true)) { curve::paintHandle(g, bounds.getTopLeft()); }

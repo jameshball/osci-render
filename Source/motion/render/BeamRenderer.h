@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CompositionRenderer.h"
+#include "LiveHiding.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -99,8 +100,10 @@ public:
     void reset() { visitedCount = 0; planned = false; }
     // Before the render thread uses it: a streamed frame that isn't in memory
     // is never waited for, nor memory for one asked for.
-    void playLive() {
+    // `hider`: what works out hidden lines while something follows a live sound.
+    void playLive(hidden::LiveHider* hider = nullptr) {
         realtime = true;
+        liveHider = hider;
         for (auto& copy : copies) { copy.reserve(); }
     }
     // Diagnostic: plans keep the greedy travel order when disabled.
@@ -263,15 +266,15 @@ private:
     // display.
     std::array<float, 3> hueOf(const PreparedComposition& composition, const PreparedClip* clip) const {
         if (clip == nullptr) { return {1, 1, 1}; }
-        return fullHue(composition.applyCompositionEffects(clip->processPoint(osci::Point(0, 0, 0, -1, -1, -1), planTime), planTime)).value_or(std::array<float, 3> {1, 1, 1});
+        return fullHue(composition.applyCompositionEffects(clip->processPoint(osci::Point(0, 0, 0, -1, -1, -1), drawnTime), drawnTime)).value_or(std::array<float, 3> {1, 1, 1});
     }
     static bool lit(const osci::Point& point) { return point.r > 0 || point.g > 0 || point.b > 0; }
 
     // A clip's point on screen at the plan time; none behind the camera. A
     // reflection's point is in the scene already.
     std::optional<osci::Point> place(const PreparedComposition& composition, const PreparedClip& clip, const osci::Point& raw, bool world = false) const {
-        if (world) { return composition.projectWorld(raw, planTime); }
-        return composition.projectVisible(clip.processPoint(raw, planTime), planTime);
+        if (world) { return composition.projectWorld(raw, drawnTime); }
+        return composition.projectVisible(clip.processPoint(raw, drawnTime), drawnTime);
     }
 
     // A clip drawn at `time`: its source frame, the fewest samples that draw
@@ -324,15 +327,31 @@ private:
     void plan(const PreparedComposition& composition, double time, std::int64_t first, std::int64_t end, double rate, const LiveSourceFrames* liveFrames) {
         planned = true; planFirst = first; planEnd = end; planRate = rate; planTime = time; planSimplified = false;
         ++planCount;
-        // What follows a sound coming in is as it is now, all through the plan.
-        liveMoment() = realtime && composition.hearsLive ? LiveMoment {time, planCount} : LiveMoment {};
+        // What follows a sound coming in is as it is now, all through the plan;
+        // or with lines to hide, as it was for the last frame worked out.
+        const hidden::Frame* liveFrame = nullptr;
+        liveMoment() = {};
+        const auto now = realtime ? composition.liveNow(time) : std::nullopt;
+        if (now.has_value()) {
+            liveMoment() = {time, planCount, *now};
+            if (liveHider != nullptr && composition.hiddenLines != nullptr) {
+                liveHider->want(time);
+                const auto* shown = liveHider->read(composition.hiddenLines.get());
+                if (shown != nullptr) {
+                    liveFrame = shown->frame.get();
+                    time = shown->time;
+                    liveMoment() = {time, planCount, shown->wall};
+                }
+            }
+        }
+        drawnTime = time;
         segmentCount = 0; layerCount = 0; lastSegment = 0;
-        const auto* baked = composition.hiddenLines != nullptr ? composition.hiddenLines->readFrame(time) : nullptr;
+        const auto* baked = liveFrame != nullptr ? liveFrame : composition.hiddenLines != nullptr ? composition.hiddenLines->readFrame(time) : nullptr;
         for (const auto& clip : composition.clips) {
             if (layerCount == maximumLayers) { break; }
             // The next frame has it turning into this; until then the last of
             // what it turns from is drawn.
-            if (clip.blendsIn && baked != nullptr && clip.start > composition.hiddenLines->timeOf(composition.hiddenLines->frameOf(time)) + 1.0e-9) { continue; }
+            if (clip.blendsIn && baked != nullptr && liveFrame == nullptr && clip.start > composition.hiddenLines->timeOf(composition.hiddenLines->frameOf(time)) + 1.0e-9) { continue; }
             const auto shown = visible(composition, baked, clip, time, liveFrames);
             if (!shown.has_value()) { continue; }
             const auto* frames = shown->source->pointFrames();
@@ -709,7 +728,7 @@ private:
     // Puts the layers in the last plan's order, and those new to it where they
     // are nearest. False when this doesn't follow on from it.
     bool keepOrder(const PreparedComposition& composition) {
-        const auto since = planTime - visitedTime;
+        const auto since = drawnTime - visitedTime;
         if (composition.scope.freshOrder || visitedCount < 2 || visitedComposition != composition.publicationRevision || visitedClips != composition.clips.data() || !(std::abs(since) < .1)) { return false; }
         auto& items = *layers;
         reversedFlags.fill(false);
@@ -748,7 +767,7 @@ private:
     }
     void rememberOrder(const PreparedComposition& composition) {
         visitedCount = layerCount;
-        visitedTime = planTime;
+        visitedTime = drawnTime;
         visitedComposition = composition.publicationRevision;
         visitedClips = composition.clips.data();
         for (std::size_t index = 0; index < layerCount; ++index) {
@@ -971,6 +990,9 @@ private:
     bool planned = false, planAdvancing = true, improving = true;
     std::int64_t planFirst = 0, planEnd = 0;
     double planRate = 0, planTime = 0, planCycleRate = 0;
+    // The time what is drawn is of: the plan's own, but for a live frame.
+    double drawnTime = 0;
+    hidden::LiveHider* liveHider = nullptr;
     std::uint64_t planCount = 0;
     std::uint64_t planGeneration = 0;
 };

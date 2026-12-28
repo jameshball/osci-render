@@ -13,6 +13,7 @@ namespace motion {
 class LiveEars {
 public:
     using Followers = std::vector<std::shared_ptr<LiveListener::Follower>>;
+    using Standing = std::vector<std::shared_ptr<LiveHeights>>;
 
     std::shared_ptr<const LiveLevels> levels(const Modulation& shape) {
         const auto wanted = LiveListener::heardAs(shape);
@@ -25,11 +26,21 @@ public:
         followers.push_back(std::make_shared<LiveListener::Follower>(shape));
         return followers.back()->levels;
     }
+    std::shared_ptr<const LiveHeights> heights(double fall) {
+        const juce::SpinLock::ScopedLockType lock(guard);
+        for (const auto& each : standing) {
+            if (each->fall == fall) { return each; }
+        }
+        standing.push_back(std::make_shared<LiveHeights>(fall));
+        standingSince.push_back(0);
+        return standing.back();
+    }
     // The listening thread: those anyone still holds. One nobody has held for
     // a few seconds is let go of, not at once: a picture is prepared again
     // with every edit.
-    void hear(Followers& into, double now) {
+    void hear(Followers& into, Standing& heights, double now) {
         Followers gone;
+        Standing fallen;
         const juce::SpinLock::ScopedLockType lock(guard);
         std::erase_if(followers, [&](const auto& each) {
             if (each->levels.use_count() > 1) { each->heldAt = now; }
@@ -39,16 +50,30 @@ public:
             return idle;
         });
         into.insert(into.end(), followers.begin(), followers.end());
+        for (std::size_t index = 0; index < standing.size();) {
+            if (standing[index].use_count() > 1 || standingSince[index] == 0) { standingSince[index] = now; }
+            if (now - standingSince[index] > 5) {
+                fallen.push_back(std::move(standing[index]));
+                standing.erase(standing.begin() + static_cast<std::ptrdiff_t>(index));
+                standingSince.erase(standingSince.begin() + static_cast<std::ptrdiff_t>(index));
+            } else {
+                heights.push_back(standing[index++]);
+            }
+        }
     }
     // Once nothing is listening: they give nothing.
     void hush() {
         const juce::SpinLock::ScopedLockType lock(guard);
         for (const auto& each : followers) { each->levels->clear(); }
+        for (const auto& each : standing) { each->clear(); }
     }
 
 private:
     juce::SpinLock guard;
     Followers followers;
+    Standing standing;
+    // When someone last had each.
+    std::vector<double> standingSince;
 };
 
 // One input, open while any live sound that listens to it is on. The input's
@@ -127,6 +152,7 @@ private:
         std::size_t filled = 0;
         std::vector<float> block(4096);
         LiveEars::Followers followers;
+        LiveEars::Standing standing;
         double rate = 0, position = 0;
         float before = 0;
         std::array<juce::IIRFilter, 2> lowPass;
@@ -161,12 +187,13 @@ private:
                     filled = 0;
                     const juce::ScopedLock lock(stepping);
                     followers.clear();
+                    standing.clear();
                     {
                         const juce::SpinLock::ScopedLockType quick(guard);
                         const auto now = juce::Time::getMillisecondCounterHiRes() / 1000;
-                        for (const auto& each : listening) { each->hear(followers, now); }
+                        for (const auto& each : listening) { each->hear(followers, standing, now); }
                     }
-                    listener.take(step.data(), followers);
+                    listener.take(step.data(), followers, juce::Time::getMillisecondCounterHiRes() / 1000, standing);
                     heard->add(listener.heard());
                 }
                 position -= 1;
@@ -198,6 +225,7 @@ public:
     ~LiveSoundController() override { stopTimer(); }
 
     std::shared_ptr<const LiveLevels> levels(const std::shared_ptr<const LiveSourceIdentity>& sound, const Modulation& shape) override { return earsOf(sound)->levels(shape); }
+    std::shared_ptr<const LiveHeights> heights(const std::shared_ptr<const LiveSourceIdentity>& sound, double fall) override { return earsOf(sound)->heights(fall); }
 
     // One as it is now.
     struct Sound {

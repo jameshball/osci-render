@@ -153,6 +153,7 @@ private:
     std::unique_ptr<motion::LiveBlenderController> blender;
     std::unique_ptr<motion::LiveTextureController> textures;
     std::unique_ptr<motion::LiveSoundController> sounds;
+    std::unique_ptr<motion::hidden::LiveHider> liveHider;
     std::vector<motion::LiveSourceFrames::Entry> blenderEntries, textureEntries;
     std::uint64_t previousLiveRevision = 0;
 public:

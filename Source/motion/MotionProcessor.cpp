@@ -28,6 +28,7 @@ MotionProcessor::MotionProcessor()
     motion::soundinput::AutomationInputs::useIfAsked();
 #endif
     sounds = std::make_unique<motion::LiveSoundController>(document);
+    liveHider = std::make_unique<motion::hidden::LiveHider>(*sounds);
     preparationWorker = std::make_unique<motion::CompositionPreparationWorker>([this] { triggerAsyncUpdate(); }, sounds.get());
     recordingParameters.canvasWidth.addListener(this);
     recordingParameters.canvasHeight.addListener(this);
@@ -108,6 +109,7 @@ MotionProcessor::~MotionProcessor() {
     blender.reset();
     textures.reset();
     preparationWorker.reset();
+    liveHider.reset();
     sounds.reset();
     cancelPendingUpdate();
     document.onChanged = nullptr;
@@ -158,6 +160,8 @@ void MotionProcessor::handleAsyncUpdate() {
             publishedBake->budget = static_cast<std::size_t>(std::clamp(juce::SystemStats::getMemorySizeInMegabytes() / 8, 512, 4096)) << 20;
             if (previous != nullptr) { publishedBake->inherit(*previous); }
         }
+        // What follows a live sound can't be baked: it is worked out as it comes.
+        liveHider->follow(result->composition->live.empty() ? nullptr : publishedBake, preparationSampleRate);
         composition.publish(std::move(result->composition));
         if (publishedBake != nullptr) {
             // Only the frame being shown bakes at once; the rest waits for
@@ -180,7 +184,7 @@ bool MotionProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
 void MotionProcessor::prepareToPlayInternal(double sampleRate, int samplesPerBlock) {
     signal.setSize(6, samplesPerBlock);
     beamDelay.prepare(sampleRate);
-    beam.playLive();
+    beam.playLive(liveHider.get());
     audioSample = motion::sampleIndex(audioTime, sampleRate).value_or(0);
     oscillatorSample = audioSample;
     requestedSampleRate.store(sampleRate);

@@ -6,6 +6,7 @@
 #include "../render/PreparedSoundtrack.h"
 #include <array>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -49,11 +50,14 @@ public:
     };
 
     // `hop` more samples, mono at analysisRate, for each of `followers`.
-    void take(const float* samples, const std::vector<std::shared_ptr<Follower>>& followers) {
+    // `now`: the clock as they came, in seconds.
+    void take(const float* samples, const std::vector<std::shared_ptr<Follower>>& followers, std::optional<double> now = std::nullopt, const std::vector<std::shared_ptr<LiveHeights>>& standing = {}) {
+        const auto clock = steady(now);
         spectrum.take(samples);
         for (std::size_t index = 0; index < sound::hop; ++index) { bands.take(samples[index]); }
         bands.settle();
-        for (const auto& follower : followers) { follower->levels->add(valueOf(*follower)); }
+        for (const auto& follower : followers) { follower->levels->add(valueOf(*follower), clock); }
+        for (const auto& each : standing) { each->hear(spectrum, clock); }
     }
 
     // What it has just heard.
@@ -61,6 +65,20 @@ public:
 
 private:
     static constexpr double step = 1 / sound::rate;
+
+    // When this was, by a clock that goes on evenly: samples come several steps
+    // at a time, so when each comes is not when it was. As the soonest of the
+    // last second came, which keeps two inputs' clocks from drifting apart.
+    double steady(std::optional<double> now) {
+        const auto heardFor = static_cast<double>(++steps) / sound::rate;
+        if (!now.has_value()) { return heardFor; }
+        soonest = std::min(soonest, *now - heardFor);
+        if (steps == 1 || soonest < offset || steps % static_cast<std::uint64_t>(sound::rate) == 0) {
+            offset = soonest;
+            if (steps > 1) { soonest = *now - heardFor; }
+        }
+        return offset + heardFor;
+    }
 
     double valueOf(Follower& follower) {
         const auto& shape = follower.shape;
@@ -149,5 +167,7 @@ private:
 
     sound::LiveSpectrum spectrum;
     Bands bands;
+    std::uint64_t steps = 0;
+    double offset = 0, soonest = std::numeric_limits<double>::infinity();
 };
 }

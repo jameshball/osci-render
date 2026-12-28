@@ -11,22 +11,59 @@ namespace motion {
 // Which moment of what's coming in live this thread is drawing: `time` is the
 // project time that is now, and `count` goes up each time the picture is
 // planned, which may be again and again at one project time while the timeline
-// is stopped. 0 where nothing live is drawn: a bake, or an export.
+// is stopped. 0 where nothing live is drawn: a bake, or an export. `wall`: that
+// moment by the clock LiveLevels go by, so that all of a picture is of one
+// moment, however long it takes to work out and whoever draws it.
 struct LiveMoment {
     double time = 0;
     std::uint64_t count = 0;
+    double wall = 0;
 };
 inline LiveMoment& liveMoment() {
     thread_local LiveMoment moment;
     return moment;
 }
 
+// How far something that is heard live has got, a step at a time: written by the
+// thread that listens, and read by any other without waiting.
+class LiveSteps {
+public:
+    explicit LiveSteps(double stepsPerSecond) : perSecond(stepsPerSecond) {}
+    bool heard() const { return written.load(std::memory_order_acquire) > 0; }
+    // When its newest was, in seconds by a steady clock (see LiveMoment).
+    double latest() const { return began.load(std::memory_order_relaxed) + static_cast<double>(written.load(std::memory_order_acquire)) / perSecond; }
+    // Once nothing adds to it: it gives nothing, until something does again.
+    void clear() { written.store(0, std::memory_order_release); }
+
+protected:
+    // The listening thread, once a step's values are in place. `clock`: when it
+    // was.
+    void stepped(std::optional<double> clock) {
+        const auto count = written.load(std::memory_order_relaxed) + 1;
+        if (clock.has_value()) { began.store(*clock - static_cast<double>(count) / perSecond, std::memory_order_relaxed); }
+        written.store(count, std::memory_order_release);
+    }
+    // How long before its newest a project time is, for whoever draws a live
+    // moment.
+    double since(double projectTime) const {
+        const auto& moment = liveMoment();
+        return latest() - moment.wall + moment.time - projectTime;
+    }
+
+    const double perSecond;
+    std::atomic<std::uint64_t> written {0};
+
+private:
+    std::atomic<double> began {0};
+};
+
 // What one Music modulator gives from sound that's coming in, 240 times a
 // second, with the last few seconds of it: an echo or a jelly asks what it was
 // a moment ago. Written by the thread that listens; read by any other, the
 // audio thread too, without waiting.
-class LiveLevels {
+class LiveLevels final : public LiveSteps {
 public:
+    LiveLevels() : LiveSteps(rate) {}
     static constexpr double rate = sound::rate;
     // As far back as is kept, a power of two of steps: about 17 seconds.
     static constexpr std::size_t kept = 4096;
@@ -44,23 +81,77 @@ public:
     // At a project time, for whoever draws a live moment: before it is that
     // long ago. Nothing to anyone else.
     double at(double projectTime) const {
-        const auto& moment = liveMoment();
-        return moment.count != 0 ? ago(moment.time - projectTime) : 0;
+        return liveMoment().count != 0 ? ago(since(projectTime)) : 0;
     }
 
-    // The listening thread.
-    void add(double value) {
-        const auto index = written.load(std::memory_order_relaxed);
-        values[index % kept].store(static_cast<float>(value), std::memory_order_relaxed);
-        written.store(index + 1, std::memory_order_release);
+    // The listening thread. `clock`: when it was, in seconds, steadily.
+    void add(double value, std::optional<double> clock = std::nullopt) {
+        values[written.load(std::memory_order_relaxed) % kept].store(static_cast<float>(value), std::memory_order_relaxed);
+        stepped(clock);
     }
-    // Once nothing adds to it: it gives nothing, until something does again.
-    void clear() { written.store(0, std::memory_order_release); }
 
 private:
     double read(std::uint64_t index) const { return values[index % kept].load(std::memory_order_relaxed); }
     std::array<std::atomic<float>, kept> values {};
-    std::atomic<std::uint64_t> written {0};
+};
+
+// How high each pitch stands, for shapes made of the music, as music::Heights
+// has a song's: up at once and falling away.
+class LiveHeights final : public LiveSteps {
+public:
+    static constexpr double rate = 120, lowest = 40, highest = 9600;
+    static constexpr std::size_t pitches = 48, kept = 1024;
+
+    // `fall`: how long one takes to go most of the way down.
+    explicit LiveHeights(double fallSeconds) : LiveSteps(rate), fall(fallSeconds), keeps(static_cast<float>(std::exp(-1 / rate / std::max(.01, fallSeconds)))) {}
+    const double fall;
+
+    // At a project time, `pitch` of the way from the lowest to the highest.
+    double at(double projectTime, double pitch) const { return liveMoment().count != 0 ? ago(since(projectTime), pitch) : 0; }
+    // At a moment by the clock.
+    double atClock(double clock, double pitch) const { return ago(latest() - clock, pitch); }
+
+    // The listening thread, at each of its own steps, of which this takes two.
+    void hear(const sound::LiveSpectrum& spectrum, double clock) {
+        for (std::size_t pitch = 0; pitch < pitches; ++pitch) {
+            const auto place = std::clamp(sound::bandOf(lowest * std::pow(highest / lowest, static_cast<double>(pitch) / (pitches - 1))), 0.0, static_cast<double>(sound::bandCount - 1) - 1.0e-6);
+            const auto band = static_cast<std::size_t>(place);
+            const auto share = place - static_cast<double>(band);
+            loud[pitch] = std::max(loud[pitch], static_cast<float>(spectrum.level(0, band) * (1 - share) + spectrum.level(0, band + 1) * share));
+        }
+        if ((half = !half)) { return; }
+        auto& row = rows[written.load(std::memory_order_relaxed) % kept];
+        for (std::size_t pitch = 0; pitch < pitches; ++pitch) {
+            // From 30 dB under its own loudest up to it, as heightsFrom has it.
+            const auto now = loud[pitch] > 25 ? std::pow(std::min(1.0f, 1 + (loud[pitch] - 55) / 30), 1.6f) : 0.0f;
+            standing[pitch] = std::max(now, standing[pitch] * keeps);
+            loud[pitch] = 0;
+            row[pitch].store(standing[pitch], std::memory_order_relaxed);
+        }
+        stepped(clock);
+    }
+
+private:
+    double ago(double seconds, double pitch) const {
+        const auto newest = written.load(std::memory_order_acquire);
+        const auto back = std::max(0.0, seconds * rate);
+        const auto whole = std::isfinite(back) ? static_cast<std::uint64_t>(std::min(back, 1.0e9)) : newest;
+        // Before it was heard, or so long ago it may be being written over.
+        if (whole + 1 >= newest || whole + 1 >= kept - 16) { return 0; }
+        const auto up = std::clamp(pitch, 0.0, 1.0) * (pitches - 1);
+        const auto low = std::min(static_cast<std::size_t>(up), pitches - 2);
+        const auto higher = up - static_cast<double>(low), earlier = back - static_cast<double>(whole);
+        const auto level = [&](std::uint64_t index) {
+            const auto& row = rows[index % kept];
+            return row[low].load(std::memory_order_relaxed) * (1 - higher) + row[low + 1].load(std::memory_order_relaxed) * higher;
+        };
+        return level(newest - 1 - whole) * (1 - earlier) + level(newest - 2 - whole) * earlier;
+    }
+
+    const float keeps;
+    bool half = false;
+    std::array<float, pitches> loud {}, standing {};
+    std::array<std::array<std::atomic<float>, pitches>, kept> rows {};
 };
 
 // The last few seconds of a sound that's coming in, band by band, for a picture

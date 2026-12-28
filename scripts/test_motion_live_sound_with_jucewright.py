@@ -100,4 +100,33 @@ with app:
     time.sleep(1)
     if shown("Inputs on"):
         raise RuntimeError("It should only come on because someone turned it on")
+    # Solid shapes too: Bars, which are to begin with, stand up with the drums.
+    step("choose the live sound again", "click", "--name", "Sources", "--exact")
+    step("open the menu again", "click", "--name", "Add source", "--exact")
+    expect("The menu should open again", lambda: any(node.get("name") == "Music" and node.get("role") == "menuItem" for node in find()))
+    step("music", "click", "--name", "Music", "--role", "menuItem", "--exact")
+    step("bars", "click", "--name", "Bars", "--role", "menuItem", "--exact")
+    session.wait_for_undo("Add bars", 10)
+    time.sleep(2)
+    save("bars-quiet", 2)
+
+    def tops(count=12):
+        """How far up the low bars reach, at the left of the Preview, a few times over."""
+        result = []
+        for index in range(count):
+            box = save("tall").crop((700, 80, 780, 570)).convert("L").point(lambda value: 255 if value > 90 else 0).getbbox()
+            result.append(box[1] if box else 490)
+            time.sleep(.07)
+        return result
+
+    quiet = tops(4)
+    step("the live sound's clip", "click-xy", 300, 720)
+    expect("Its line is back", lambda: line().startswith("Desk Microphone"))
+    step("turn it on for the bars", "click", "--component-name", "Turn live source on or off")
+    time.sleep(2.5)
+    save("bars-live", 2)
+    loud = tops()
+    print("bars quiet", quiet, "live", loud)
+    if min(loud) > min(quiet) - 25:
+        raise RuntimeError("The bars should move with the drums")
     print("Motion live sound smoke passed")
