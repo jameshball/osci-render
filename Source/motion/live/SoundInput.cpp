@@ -1,4 +1,5 @@
 #include "AppSound.h"
+#include "SoundSource.h"
 
 namespace motion::soundinput {
 namespace {
@@ -65,7 +66,8 @@ private:
         const auto rate = device->getCurrentSampleRate() > 0 ? device->getCurrentSampleRate() : rates.contains(48000.0) ? 48000.0 : rates.isEmpty() ? 48000.0 : rates[0];
         const auto size = device->getCurrentBufferSizeSamples() > 0 ? device->getCurrentBufferSizeSamples() : device->getDefaultBufferSize();
         juce::BigInteger channels;
-        channels.setRange(0, std::min(2, device->getInputChannelNames().size()), true);
+        // All of them, for whichever each source listens to.
+        channels.setRange(0, std::min(livesound::mostChannels, device->getInputChannelNames().size()), true);
         const auto error = device->open(channels, {}, rate, size);
         if (error.isNotEmpty() || !device->isOpen()) {
             close();

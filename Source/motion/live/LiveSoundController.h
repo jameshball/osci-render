@@ -78,22 +78,20 @@ private:
     std::vector<double> standingSince;
 };
 
-// One input, open while any live sound that listens to it is on. The input's
-// thread only leaves its samples here; a thread of its own works out what they
-// give, a few thousandths of a second behind.
-class LiveSoundInput final : private juce::Thread {
-public:
-    explicit LiveSoundInput(juce::String device) : juce::Thread("osci-motion live sound"), id(std::move(device)) {
-        reopen();
-        startThread(juce::Thread::Priority::high);
-    }
-    ~LiveSoundInput() override {
-        stream = nullptr;
-        stopThread(2000);
-        for (const auto& each : listening) { each->hush(); }
-    }
+class LiveSoundInput;
 
-    const juce::String& device() const { return id; }
+// One of the computer's inputs, open while any live sound that listens to it is
+// on, each to the channels of it that it wants. All of its channels come in, so
+// that others can be looked for while it is.
+class LiveSoundDevice final {
+public:
+    explicit LiveSoundDevice(juce::String device) : id(std::move(device)) {
+        for (auto& each : peaks) { each.store(0, std::memory_order_relaxed); }
+        reopen();
+    }
+    ~LiveSoundDevice() { stream = nullptr; }
+
+    const juce::String id;
     soundinput::State state() const {
         const auto now = stream != nullptr ? stream->state() : soundinput::State::failed;
         return now == soundinput::State::starting && retrying.has_value() ? *retrying : now;
@@ -102,6 +100,55 @@ public:
         if (stream != nullptr) { retrying = state(); }
         stream = nullptr;
         stream = soundinput::System::current().open(id, [this](const float* const* channels, int count, int frames, double rate) { receive(channels, count, frames, rate); });
+    }
+    void add(LiveSoundInput& input) {
+        const juce::SpinLock::ScopedLockType lock(guard);
+        inputs.push_back(&input);
+    }
+    void remove(LiveSoundInput& input) {
+        const juce::SpinLock::ScopedLockType lock(guard);
+        std::erase(inputs, &input);
+    }
+    // How many there are, once it has come in.
+    int channels() const { return count.load(std::memory_order_relaxed); }
+    // How loud one has been since this was last asked.
+    float loudest(int channel) { return juce::isPositiveAndBelow(channel, livesound::mostChannels) ? peaks[static_cast<std::size_t>(channel)].exchange(0, std::memory_order_relaxed) : 0.0f; }
+
+private:
+    // The input's thread.
+    void receive(const float* const* channels, int channelCount, int frames, double rate);
+
+    juce::SpinLock guard;
+    std::vector<LiveSoundInput*> inputs;
+    std::array<std::atomic<float>, livesound::mostChannels> peaks;
+    std::atomic<int> count {0};
+    std::unique_ptr<soundinput::Stream> stream;
+    std::optional<soundinput::State> retrying;
+};
+
+// What one live sound listens to of an input. The input's thread only leaves
+// its samples here; a thread of its own works out what they give, a few
+// thousandths of a second behind.
+class LiveSoundInput final : private juce::Thread {
+public:
+    LiveSoundInput(std::shared_ptr<LiveSoundDevice> from, const std::vector<int>& channels) : juce::Thread("osci-motion live sound"), source(std::move(from)) {
+        choose(channels);
+        startThread(juce::Thread::Priority::high);
+        source->add(*this);
+    }
+    ~LiveSoundInput() override {
+        source->remove(*this);
+        stopThread(2000);
+        for (const auto& each : listening) { each->hush(); }
+    }
+
+    const std::shared_ptr<LiveSoundDevice>& device() const { return source; }
+    soundinput::State state() const { return source->state(); }
+    // Other channels of it, from now on. None: the first two.
+    void choose(const std::vector<int>& channels) {
+        std::uint64_t next = 0;
+        for (const auto channel : channels) { next |= juce::isPositiveAndBelow(channel, livesound::mostChannels) ? std::uint64_t {1} << channel : 0; }
+        chosen.store(next, std::memory_order_relaxed);
     }
     void add(const std::shared_ptr<LiveEars>& ears) {
         const juce::SpinLock::ScopedLockType lock(guard);
@@ -139,17 +186,40 @@ public:
         std::swap(recording, next);
     }
 
-private:
-    static constexpr int room = 1 << 16;
-
-    // The input's thread.
-    void receive(const float* const* channels, int count, int frames, double rate) {
+    // The input's thread, with all of its channels.
+    void receive(const float* const* all, int allCount, int frames, double rate) {
+        std::array<const float*, livesound::mostChannels> channels;
+        auto wanted = chosen.load(std::memory_order_relaxed);
+        // One that had more when they were chosen: the first two instead.
+        if (allCount < livesound::mostChannels) { wanted &= (std::uint64_t {1} << allCount) - 1; }
+        if (wanted == 0) { wanted = 3; }
+        int count = 0;
+        for (int channel = 0; channel < std::min(allCount, livesound::mostChannels); ++channel) {
+            if ((wanted >> channel & 1) != 0) { channels[static_cast<std::size_t>(count++)] = all[channel]; }
+        }
         sampleRate.store(rate, std::memory_order_relaxed);
         {
             // Held elsewhere only to be changed: then this block goes without,
             // rather than wait.
             const juce::SpinLock::ScopedTryLockType lock(recordingLock);
-            if (lock.isLocked() && recording != nullptr) { recording->take(channels, count, frames, rate); }
+            if (lock.isLocked() && recording != nullptr) {
+                if (count <= 2) {
+                    recording->take(channels.data(), count, frames, rate);
+                } else {
+                    // One is on both sides, two are left and right, and more are
+                    // together in the middle.
+                    for (int from = 0; from < frames; from += static_cast<int>(together.size())) {
+                        const auto size = std::min(frames - from, static_cast<int>(together.size()));
+                        juce::FloatVectorOperations::clear(together.data(), size);
+                        for (int channel = 0; channel < count; ++channel) {
+                            const auto* one = channels[static_cast<std::size_t>(channel)];
+                            if (one != nullptr) { juce::FloatVectorOperations::addWithMultiply(together.data(), one + from, 1.0f / static_cast<float>(count), size); }
+                        }
+                        const std::array<const float*, 1> middle {together.data()};
+                        recording->take(middle.data(), 1, size, rate);
+                    }
+                }
+            }
         }
         const auto space = queue.write(std::min(frames, queue.getFreeSpace()));
         auto most = 0.0f;
@@ -158,8 +228,9 @@ private:
                 auto sum = 0.0f;
                 auto heard = 0;
                 for (int channel = 0; channel < count; ++channel) {
-                    if (channels[channel] == nullptr) { continue; }
-                    sum += channels[channel][from + index];
+                    const auto* samplesOf = channels[static_cast<std::size_t>(channel)];
+                    if (samplesOf == nullptr) { continue; }
+                    sum += samplesOf[from + index];
                     ++heard;
                 }
                 const auto value = heard > 0 ? sum / static_cast<float>(heard) : 0.0f;
@@ -173,6 +244,9 @@ private:
         // Under -90 dB, not even a quiet room's hiss.
         if (most > 3.0e-5f) { soundAt.store(juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed); }
     }
+
+private:
+    static constexpr int room = 1 << 16;
 
     void run() override {
         std::array<float, sound::hop> step {};
@@ -229,7 +303,9 @@ private:
         }
     }
 
-    const juce::String id;
+    const std::shared_ptr<LiveSoundDevice> source;
+    std::atomic<std::uint64_t> chosen {0};
+    std::array<float, 1024> together {};
     std::vector<float> samples = std::vector<float>(room);
     juce::AbstractFifo queue {room};
     std::atomic<double> sampleRate {48000};
@@ -241,9 +317,24 @@ private:
     juce::SpinLock guard, recordingLock;
     std::shared_ptr<SoundRecording> recording;
     std::vector<std::shared_ptr<LiveEars>> listening;
-    std::unique_ptr<soundinput::Stream> stream;
-    std::optional<soundinput::State> retrying;
 };
+
+inline void LiveSoundDevice::receive(const float* const* channels, int channelCount, int frames, double rate) {
+    const auto there = std::min(channelCount, livesound::mostChannels);
+    count.store(there, std::memory_order_relaxed);
+    for (int channel = 0; channel < there; ++channel) {
+        if (channels[channel] == nullptr) { continue; }
+        const auto range = juce::FloatVectorOperations::findMinAndMax(channels[channel], frames);
+        const auto most = std::max(std::abs(range.getStart()), std::abs(range.getEnd()));
+        auto& peak = peaks[static_cast<std::size_t>(channel)];
+        if (std::isfinite(most) && most > peak.load(std::memory_order_relaxed)) { peak.store(most, std::memory_order_relaxed); }
+    }
+    // Held elsewhere only to be changed: then this block goes without, rather
+    // than wait.
+    const juce::SpinLock::ScopedTryLockType lock(guard);
+    if (!lock.isLocked()) { return; }
+    for (auto* input : inputs) { input->receive(channels, channelCount, frames, rate); }
+}
 
 // The project's live sounds. As a webcam, one is only ever on because someone
 // turned it on: never by opening a project, and never once no clip has it.
@@ -264,6 +355,10 @@ public:
         soundinput::State state = soundinput::State::starting;
         // On, and nothing at all is coming in.
         bool silent = false;
+        // How many channels its input has, once it has come in, and those
+        // listened to.
+        int channels = 0;
+        std::vector<int> listenedTo {};
     };
     // One that was coming in and stopped without being turned off, and once it
     // is back.
@@ -285,6 +380,8 @@ public:
             result.on = true;
             result.state = found->second.input->state();
             result.silent = found->second.input->silent();
+            result.channels = result.app ? 0 : found->second.input->device()->channels();
+            result.listenedTo = livesound::listenedTo(input->channels, result.channels);
         }
         return result;
     }
@@ -308,6 +405,7 @@ public:
         if (!input.has_value()) { return; }
         auto& session = sessions[asset->liveIdentity];
         session.device = input->id;
+        session.channels = input->channels;
         if (on) { connect(asset->liveIdentity, session); } else { disconnect(asset->liveIdentity, session); }
     }
     // `blank` and `skip`: where on the timeline it starts (see SoundRecording).
@@ -355,6 +453,11 @@ public:
             if (state == soundinput::State::running || state == soundinput::State::starting) { result.push_back(asset->id); }
         }
         return result;
+    }
+    // How loud one channel of its input has been, listened to or not.
+    float loudest(Id id, int channel) {
+        const auto* session = sessionOf(id);
+        return session != nullptr && session->input != nullptr ? session->input->device()->loudest(channel) : 0;
     }
     float loudest(Id id) {
         const auto asset = liveAsset(id);
@@ -406,7 +509,12 @@ public:
             if (session.device != input->id) {
                 session.device = input->id;
                 session.ran = session.lost = false;
+                session.channels = input->channels;
                 if (session.input != nullptr) { connect(each->first, session); }
+            }
+            if (session.channels != input->channels) {
+                session.channels = input->channels;
+                if (session.input != nullptr) { session.input->choose(session.channels); }
             }
             ++each;
         }
@@ -420,6 +528,7 @@ public:
 private:
     struct Session {
         juce::String device;
+        std::vector<int> channels {};
         std::shared_ptr<LiveSoundInput> input;
         std::shared_ptr<SoundRecording> recording;
         // Whether it has come in since it was turned on, and has stopped since.
@@ -462,10 +571,12 @@ private:
     void connect(const std::shared_ptr<const LiveSourceIdentity>& sound, Session& session) {
         disconnect(sound, session);
         // Open already, if another source listens to it.
+        std::shared_ptr<LiveSoundDevice> device;
         for (const auto& [other, each] : sessions) {
-            if (each.input != nullptr && each.input->device() == session.device) { session.input = each.input; }
+            if (each.input != nullptr && each.input->device()->id == session.device) { device = each.input->device(); }
         }
-        if (session.input == nullptr) { session.input = std::make_shared<LiveSoundInput>(session.device); }
+        if (device == nullptr) { device = std::make_shared<LiveSoundDevice>(session.device); }
+        session.input = std::make_shared<LiveSoundInput>(std::move(device), session.channels);
         session.input->add(earsOf(sound));
     }
     void disconnect(const std::shared_ptr<const LiveSourceIdentity>& sound, Session& session) {
@@ -524,15 +635,15 @@ private:
         const auto now = juce::Time::getMillisecondCounterHiRes() / 1000;
         if (now - retried < 2) { return; }
         retried = now;
-        std::vector<LiveSoundInput*> tried;
+        std::vector<LiveSoundDevice*> tried;
         for (const auto& [sound, session] : sessions) {
-            auto* input = session.input.get();
+            auto* input = session.input != nullptr ? session.input->device().get() : nullptr;
             if (input == nullptr || std::find(tried.begin(), tried.end(), input) != tried.end()) { continue; }
             const auto state = input->state();
             if (state == soundinput::State::running || state == soundinput::State::starting || state == soundinput::State::asking) { continue; }
             tried.push_back(input);
             const auto& devices = inputs();
-            if (state != soundinput::State::unplugged || std::any_of(devices.begin(), devices.end(), [&](const auto& device) { return device.id == input->device(); })) { input->reopen(); }
+            if (state != soundinput::State::unplugged || std::any_of(devices.begin(), devices.end(), [&](const auto& device) { return device.id == input->id; })) { input->reopen(); }
         }
     }
     void timerCallback() override { follow(); }

@@ -678,6 +678,12 @@ inline void fillFloatingPanel(juce::Graphics& g, juce::Rectangle<float> bounds, 
     g.setColour(hairline());
     g.drawRoundedRectangle(bounds.reduced(.5f), radiusPanel, 1.0f);
 }
+// A level bar's length, 0 to 1, from how loud it was since the last frame: from
+// -54 dB up, evenly by ear, falling slowly from its loudest.
+inline float levelShown(float gain, float before) {
+    const auto now = juce::jlimit(0.0f, 1.0f, 1 + juce::Decibels::gainToDecibels(gain, -54.0f) / 54);
+    return std::max({0.0f, now, before - .04f});
+}
 // The dark well behind a thumbnail or preview.
 inline void fillWell(juce::Graphics& g, juce::Rectangle<float> bounds) {
     g.setColour(juce::Colours::black.withAlpha(.35f));

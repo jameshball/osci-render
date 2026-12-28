@@ -1,6 +1,7 @@
 #include "MotionEditor.h"
 #include "import/SourceDecoding.h"
 #include "live/BlenderCaptureArchive.h"
+#include "ui/InputChannels.h"
 
 // Sources drawn as they arrive: Blender, webcams and pictures other apps
 // share. Added, watched, and captured to files an export can use.
@@ -203,6 +204,7 @@ MotionLiveSourcePanel::Picture MotionEditor::liveSoundPicture(const motion::Live
             picture.hears = !sound.silent;
             if (sound.silent) { picture.detail = sound.app ? "nothing playing" : "silent"; }
             picture.records = true;
+            if (sound.channels > 1) { picture.inputs = motion::livesound::said(sound.listenedTo); }
             break;
         case State::starting: picture.detail = "starting"; break;
         case State::asking:
@@ -302,6 +304,31 @@ MotionLiveSourcePanel::Picture MotionEditor::livePicture(motion::Id id) {
             break;
     }
     return picture;
+}
+
+// A sound card's inputs, to choose which a live sound listens to.
+void MotionEditor::chooseInputs(motion::Id id, juce::Component& anchor) {
+    const auto sound = processor.soundInputs().sound(id);
+    if (!sound.has_value() || sound->channels < 2) { return; }
+    auto panel = std::make_unique<motion::ui::InputChannels>(sound->channels, sound->listenedTo);
+    const juce::Component::SafePointer<MotionEditor> owner(this);
+    panel->level = [owner, id](int channel) { return owner != nullptr ? owner->processor.soundInputs().loudest(id, channel) : 0.0f; };
+    panel->listened = [owner, id, before = sound->listenedTo] {
+        const auto now = owner != nullptr ? owner->processor.soundInputs().sound(id) : std::nullopt;
+        return now.has_value() && now->channels > 0 ? now->listenedTo : before;
+    };
+    panel->onChoose = [owner, id](const std::vector<int>& channels) {
+        if (owner == nullptr) { return; }
+        const auto asset = motion::findAsset(owner->processor.document.mainProject().assets, id);
+        auto input = asset != nullptr ? motion::livesound::decode(asset->data) : std::nullopt;
+        if (!input.has_value()) { return; }
+        input->channels = channels;
+        const auto changed = owner->processor.document.setLiveSoundInput(id, motion::livesound::encode(*input));
+        if (changed.failed()) { owner->statusBar.show(changed.getErrorMessage()); }
+        owner->processor.soundInputs().follow();
+        owner->liveSource.refresh();
+    };
+    showPopover(std::move(panel), getLocalArea(&anchor, anchor.getLocalBounds()), Placement::below);
 }
 
 std::vector<MotionLiveSourcePanel::Choice> MotionEditor::livePictureChoices(motion::Id id) {

@@ -557,6 +557,7 @@ void MotionEditor::setUpProperties() {
         const auto asset = motion::findAsset(processor.document.mainProject().assets, id);
         return asset != nullptr && motion::livesound::isSource(asset->extension);
     };
+    liveSource.onChooseInputs = [this](motion::Id id, juce::Component& anchor) { chooseInputs(id, anchor); };
     liveSource.levelOf = [this](motion::Id id) { return processor.soundInputs().loudest(id); };
     liveSource.statusOf = [this, isTexture](motion::Id id) { return isTexture(id) ? processor.textureInputs().statusText(id) : processor.blenderInputs().connectionText(id); };
     liveSource.captureErrorOf = [this, isTexture](motion::Id id) { return isTexture(id) ? juce::String() : processor.blenderInputs().captureError(id); };

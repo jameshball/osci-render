@@ -198,6 +198,7 @@ private:
     void addTextureSource(const motion::texture::Sender& sender);
     void addLiveSound(const motion::livesound::Input& input);
     static bool followsTheMusic(const motion::Project& project);
+    void chooseInputs(motion::Id id, juce::Component& anchor);
     void offerInputs();
     void offerAwaitedInputs();
     void useRecording(motion::Id live, motion::Id capture, std::function<void()> then);

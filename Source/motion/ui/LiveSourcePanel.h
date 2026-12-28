@@ -11,7 +11,7 @@
 // it is only words.
 class MotionLivePictureButton final : public juce::Button {
 public:
-    MotionLivePictureButton() : juce::Button("Live picture") {}
+    explicit MotionLivePictureButton(const juce::String& name = "Live picture") : juce::Button(name) {}
     void show(juce::Colour dotColour, const juce::String& text, const juce::String& detail, bool quiet, bool chooses) {
         if (dot == dotColour && getButtonText() == text && more == detail && dim == quiet && choosable == chooses) { return; }
         dot = dotColour;
@@ -47,9 +47,11 @@ public:
             g.strokePath(path, juce::PathStrokeType(1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         area.removeFromLeft(8);
-        g.setColour(dot);
-        g.fillEllipse(area.removeFromLeft(6).toFloat().withSizeKeepingCentre(6, 6));
-        area.removeFromLeft(6);
+        if (!dot.isTransparent()) {
+            g.setColour(dot);
+            g.fillEllipse(area.removeFromLeft(6).toFloat().withSizeKeepingCentre(6, 6));
+            area.removeFromLeft(6);
+        }
         g.setFont(motion::style::body());
         const auto width = [&](const juce::String& text) { return static_cast<int>(std::ceil(juce::TextLayout::getStringWidth(g.getCurrentFont(), text))) + 2; };
         const auto after = more.isEmpty() ? juce::String() : motion::style::dot() + more;
@@ -91,11 +93,9 @@ public:
 
 private:
     void timerCallback() override {
-        // From -54 dB to as loud as it can be, evenly by ear.
-        const auto now = level ? juce::jlimit(0.0f, 1.0f, 1 + juce::Decibels::gainToDecibels(level(), -54.0f) / 54) : 0.0f;
-        const auto next = std::max(now, shown - .04f);
+        const auto next = motion::style::levelShown(level ? level() : 0.0f, shown);
         if (std::abs(next - shown) < .002f) { return; }
-        shown = std::max(0.0f, next);
+        shown = next;
         repaint();
     }
     float shown = 0;
@@ -121,6 +121,9 @@ public:
         bool turnsOff = false, turnsOn = false, records = false, allows = false;
         // A sound that is coming in: its line shows how loud.
         bool hears = false;
+        // Which of a sound card's inputs are listened to ("3–4"), where it has
+        // more than one.
+        juce::String inputs;
     };
     // Another it could draw.
     struct Choice {
@@ -194,6 +197,14 @@ public:
             return asset != nullptr && levelOf ? levelOf(asset->id) : 0.0f;
         };
         addChildComponent(level);
+        motion::style::inspector::styleCaption(inputsCaption, "Inputs");
+        inputsCaption.setBorderSize({});
+        addChildComponent(inputsCaption);
+        inputs.onClick = [this] {
+            const auto* asset = liveAsset();
+            if (asset != nullptr && onChooseInputs) { onChooseInputs(asset->id, inputs); }
+        };
+        addChildComponent(inputs);
         turn.setName("Turn live source on or off");
         turn.onClick = [this] {
             const auto* asset = liveAsset();
@@ -221,6 +232,8 @@ public:
     std::function<std::vector<Choice>(motion::Id)> choicesOf;
     std::function<void(motion::Id, bool)> onTurn;
     std::function<void(motion::Id)> onAllow;
+    // Opens the inputs of its sound card to choose from, at a button.
+    std::function<void(motion::Id, juce::Component&)> onChooseInputs;
     // How loud a live sound has been since last asked.
     std::function<float(motion::Id)> levelOf;
 
@@ -231,7 +244,7 @@ public:
     int preferredHeight() const {
         const auto* asset = liveAsset();
         if (asset == nullptr) { return 0; }
-        if (!blender(*asset)) { return motion::style::inspector::headingHeight + motion::style::gap + (hasActions() ? 2 : 1) * motion::style::inspector::row + 4; }
+        if (!blender(*asset)) { return motion::style::inspector::headingHeight + motion::style::gap + (1 + (hasActions() ? 1 : 0) + (hasInputs() ? 1 : 0)) * motion::style::inspector::row + 4; }
         constexpr int rows = 4;
         return motion::style::inspector::headingHeight + statusHeight + rows * motion::style::inspector::row + 4;
     }
@@ -277,6 +290,7 @@ public:
         const auto isBlender = asset != nullptr && blender(*asset);
         for (auto* component : std::initializer_list<juce::Component*> {&status, &captureCaption}) { component->setVisible(isBlender); }
         picture.setVisible(asset != nullptr && !isBlender);
+        for (auto* component : std::initializer_list<juce::Component*> {&inputsCaption, &inputs}) { component->setVisible(asset != nullptr && !isBlender && hasInputs()); }
         level.setVisible(asset != nullptr && !isBlender && shown.hears && recordingSince == 0);
         turn.setVisible(false);
         discard.setColour(juce::TextButton::buttonColourId, isBlender ? juce::Colours::transparentBlack : osci::Colours::surfaceRaised());
@@ -353,6 +367,7 @@ private:
     static bool blender(const motion::Asset& asset) { return !motion::texture::isSource(asset.extension) && !motion::livesound::isSource(asset.extension); }
     // Anything to press under a picture's line: a button that would do
     // nothing isn't there.
+    bool hasInputs() const { return recordingSince == 0 && shown.inputs.isNotEmpty(); }
     bool hasActions() const { return recordingSince > 0 || shown.turnsOff || shown.turnsOn || shown.records || shown.allows; }
     void refreshPicture(motion::Id id, bool recording) {
         shown = pictureOf ? pictureOf(id) : Picture {};
@@ -363,6 +378,7 @@ private:
         }
         const auto colour = shown.is == Picture::Is::live ? motion::style::accent() : shown.is == Picture::Is::waiting ? motion::style::marker()
             : shown.is == Picture::Is::problem ? motion::style::error() : osci::Colours::textMuted().withAlpha(.5f);
+        inputs.show(juce::Colours::transparentBlack, shown.inputs, {}, false, true);
         picture.show(colour, shown.name, shown.detail, shown.is == Picture::Is::off, shown.chooses);
         turn.setButtonText(shown.allows ? "Open System Settings" : shown.turnsOn ? "Turn on" : "Turn off");
         turn.setTitle(turn.getButtonText());
@@ -376,6 +392,12 @@ private:
         area.removeFromTop(motion::style::gap);
         picture.setBounds(area.removeFromTop(motion::style::inspector::row).reduced(0, 3));
         level.setBounds(picture.getBounds().withTrimmedRight(26).removeFromRight(56));
+        if (hasInputs()) {
+            const motion::style::PropertyGrid grid(area.getWidth());
+            auto line = area.removeFromTop(motion::style::inspector::row).reduced(0, 3);
+            inputsCaption.setBounds(line.removeFromLeft(grid.column + motion::style::gap));
+            inputs.setBounds(line);
+        }
         const auto recording = recordingSince > 0;
         record.setVisible(!recording && shown.records);
         keep.setVisible(recording);
@@ -430,13 +452,14 @@ private:
     // When the capture began (the hi-res millisecond counter), or 0.
     double recordingSince = 0;
     juce::Point<int> dot;
-    juce::Label title, status, portCaption, policyCaption, listenCaption, captureCaption;
+    juce::Label title, status, portCaption, policyCaption, listenCaption, captureCaption, inputsCaption;
     motion::ui::ScrubField port;
     motion::ui::SegmentedControl policy {"Blender disconnect policy", {"Freeze", "Blank"}};
     motion::ui::Switch listen {"Listen for Blender"};
     MotionRecordButton record;
     juce::TextButton keep, discard, turn;
     MotionLivePictureButton picture;
+    MotionLivePictureButton inputs {"Inputs listened to"};
     MotionLiveLevel level;
     Picture shown;
 };

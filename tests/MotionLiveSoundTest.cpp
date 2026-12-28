@@ -149,6 +149,18 @@ public:
             expect(motion::livesound::decode(placed(opened)->data)->name == "Other");
         }
 
+        beginTest("Which of a sound card's inputs it listens to is kept, and said as outputs are");
+        {
+            using namespace motion::livesound;
+            const auto back = [](std::vector<int> channels) { return decode(encode({"Card", "card", std::move(channels)}))->channels; };
+            expect(back({}).empty() && back({2}) == std::vector<int> {2} && back({3, 2, 3}) == std::vector<int>({2, 3}));
+            expect(listenedTo({}, 1) == std::vector<int> {0} && listenedTo({}, 16) == std::vector<int>({0, 1}));
+            expect(listenedTo({2, 3}, 16) == std::vector<int>({2, 3}) && listenedTo({8}, 2) == std::vector<int>({0, 1}), "one with fewer than before gives its first two");
+            expectEquals(said({2}), juce::String("3"));
+            expectEquals(said({2, 3}), juce::String::fromUTF8("3\xe2\x80\x93" "4"));
+            expectEquals(said({0, 2, 4}), juce::String("1, 3, 5"));
+        }
+
         beginTest("An input is only on because someone turned it on, and gives nothing once it is off or nothing uses it");
         {
             // Two inputs whose sound is whatever the test plays into them.
@@ -246,6 +258,32 @@ public:
                     expect(read.getNumSamples() - first >= whole - 512 && read.getNumSamples() - first <= whole + 512, juce::String(read.getNumSamples() - first) + " of " + juce::String(whole));
                     for (int sample = 0; sample + 1 < whole - 512 && first + sample < read.getNumSamples(); sample += 2) { furthest = std::max(furthest, std::abs(read.getSample(1, first + sample) - played[static_cast<std::size_t>(sample / 2)])); }
                     expect(furthest < 1.0f / 8000, juce::String(furthest));
+                }
+                // Of a card with more, only those chosen, which can change as it plays.
+                {
+                    const auto card = [&](std::vector<int> channels) {
+                        expect(document.setLiveSoundInput(id, motion::livesound::encode({"Desk", "desk", std::move(channels)})).wasOk());
+                        sounds.follow();
+                    };
+                    const std::vector<float> quiet(512), loud(512, .5f);
+                    const auto send = [&](int with) {
+                        std::array<const float*, 16> all;
+                        all.fill(quiet.data());
+                        all[static_cast<std::size_t>(with)] = loud.data();
+                        pretend.line->receive(all.data(), 16, 512, 48000);
+                    };
+                    const auto opened = pretend.opened;
+                    sounds.loudest(id);
+                    send(4);
+                    expect(sounds.sound(id)->channels == 16 && sounds.sound(id)->listenedTo == std::vector<int>({0, 1}));
+                    expect(sounds.loudest(id) == 0 && sounds.loudest(id, 4) == .5f && sounds.loudest(id, 3) == 0, "not listened to, but it can be seen");
+                    card({4});
+                    send(4);
+                    expect(sounds.loudest(id) == .5f && pretend.opened == opened, "without opening it again");
+                    card({4, 5});
+                    send(4);
+                    expectWithinAbsoluteError(sounds.loudest(id), .25f, .001f);
+                    card({});
                 }
                 // Unplugged, it gives nothing, rather than hold what it moves where it was; and says so, once, and when it's back.
                 auto lost = 0, back = 0;
