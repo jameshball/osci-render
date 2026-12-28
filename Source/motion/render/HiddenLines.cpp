@@ -1283,11 +1283,11 @@ private:
         if (!p.has_value() || !q.has_value() || !r.has_value()) { return false; }
         const auto dx = r->x - p->x, dy = r->y - p->y;
         const auto span = dx * dx + dy * dy;
-        const auto near = [&](const Screen& point) {
+        const auto within = [&](const Screen& point) {
             const auto t = span > 0 ? std::clamp(((point.x - p->x) * dx + (point.y - p->y) * dy) / span, 0.0, 1.0) : 0.0;
             return std::hypot(point.x - (p->x + dx * t), point.y - (p->y + dy * t)) <= DepthBuffer::pixel;
         };
-        return near(*q) && std::all_of(met.begin(), met.end(), near);
+        return within(*q) && std::all_of(met.begin(), met.end(), within);
     }
 
     const PreparedComposition& composition;
