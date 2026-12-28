@@ -630,20 +630,29 @@ private:
             if (now.has_value() && tell) { tell(*now); }
         }
     }
-    // One that went away, or that another app had, is tried again.
+    // One that went away, or that another app had, is tried again: an app, once
+    // it plays again.
     void retry() {
         const auto now = juce::Time::getMillisecondCounterHiRes() / 1000;
         if (now - retried < 2) { return; }
         retried = now;
         std::vector<LiveSoundDevice*> tried;
+        // Only looked for while one is waited for.
+        std::optional<std::vector<soundinput::Device>> playing;
+        const auto isThere = [&](const juce::String& id) {
+            if (id == soundinput::apps::everything) { return true; }
+            const auto app = soundinput::apps::isOne(id);
+            if (app && !playing.has_value()) { playing = soundinput::System::current().apps(); }
+            const auto& devices = app ? *playing : inputs();
+            return std::any_of(devices.begin(), devices.end(), [&](const auto& device) { return device.id == id; });
+        };
         for (const auto& [sound, session] : sessions) {
             auto* input = session.input != nullptr ? session.input->device().get() : nullptr;
             if (input == nullptr || std::find(tried.begin(), tried.end(), input) != tried.end()) { continue; }
             const auto state = input->state();
             if (state == soundinput::State::running || state == soundinput::State::starting || state == soundinput::State::asking) { continue; }
             tried.push_back(input);
-            const auto& devices = inputs();
-            if (state != soundinput::State::unplugged || std::any_of(devices.begin(), devices.end(), [&](const auto& device) { return device.id == input->id; })) { input->reopen(); }
+            if (state != soundinput::State::unplugged || isThere(input->id)) { input->reopen(); }
         }
     }
     void timerCallback() override { follow(); }

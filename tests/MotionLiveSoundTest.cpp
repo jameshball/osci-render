@@ -326,6 +326,127 @@ public:
             motion::soundinput::System::replacement() = nullptr;
         }
 
+        // A microphone and two apps, of which any can be there or not.
+        struct Apps final : motion::soundinput::System {
+            struct Line final : motion::soundinput::Stream {
+                Line(Apps& owner, juce::String id) : owner(owner), id(std::move(id)) {}
+                // Once it has stopped, only another is ever running.
+                motion::soundinput::State state() const override {
+                    gone = gone || !owner.there.contains(id);
+                    return gone ? motion::soundinput::State::unplugged : motion::soundinput::State::running;
+                }
+                Apps& owner;
+                const juce::String id;
+                mutable bool gone = false;
+            };
+            std::vector<motion::soundinput::Device> devices() override { return listed({"desk"}); }
+            bool hearsApps() override { return true; }
+            std::vector<motion::soundinput::Device> apps() override {
+                ++looked;
+                return listed({"app|player", "app|browser"});
+            }
+            std::unique_ptr<motion::soundinput::Stream> open(const juce::String& id, motion::soundinput::Receive) override {
+                opened.add(id);
+                return std::make_unique<Line>(*this, id);
+            }
+            std::vector<motion::soundinput::Device> listed(const juce::StringArray& all) const {
+                std::vector<motion::soundinput::Device> result;
+                for (const auto& id : all) {
+                    if (there.contains(id)) { result.push_back({id, id}); }
+                }
+                return result;
+            }
+            juce::StringArray there {"desk", "app|player", "everything|"}, opened;
+            int looked = 0;
+        };
+        // Each turned on, and followed as the app's timer would.
+        const auto withApps = [&](const juce::StringArray& ids, const auto& test) {
+            auto own = std::make_unique<Apps>();
+            auto& apps = *own;
+            motion::soundinput::System::replacement() = std::move(own);
+            juce::UndoManager undo;
+            motion::Document document {undo};
+            std::vector<motion::Id> sounds;
+            for (const auto& id : ids) {
+                motion::Id sound = 0;
+                expect(document.addLiveSound(motion::livesound::encode({id, id}), id, sound).wasOk());
+                sounds.push_back(sound);
+            }
+            document.edit("Clips", [&](motion::Project& project) {
+                for (std::size_t index = 0; index < sounds.size(); ++index) {
+                    const auto first = 901 + static_cast<motion::Id>(index) * 2;
+                    project.tracks.push_back(motion::test::trackOf(first, first + 1, *motion::findAsset(project.assets, sounds[index]), 5));
+                }
+            });
+            {
+                motion::LiveSoundController controller(document);
+                controller.follow();
+                for (const auto sound : sounds) { controller.turn(sound, true); }
+                const auto follow = [&](double seconds, const std::function<bool()>& until) {
+                    const auto began = juce::Time::getMillisecondCounterHiRes();
+                    while (juce::Time::getMillisecondCounterHiRes() - began < seconds * 1000) {
+                        controller.follow();
+                        if (until()) { return true; }
+                        juce::Thread::sleep(20);
+                    }
+                    return false;
+                };
+                test(apps, controller, sounds, follow);
+            }
+            motion::soundinput::System::replacement() = nullptr;
+        };
+        const auto never = [] { return false; };
+
+        beginTest("An app that closes is listened to again once it plays again, and apps are only looked for while one is waited for");
+        withApps({"app|player", "desk"}, [&](Apps& apps, motion::LiveSoundController& controller, const std::vector<motion::Id>& sounds, const auto& follow) {
+            auto lost = 0, back = 0;
+            controller.onLost = [&](const auto&) { ++lost; };
+            controller.onBack = [&](const auto&) { ++back; };
+            follow(2.5, never);
+            expect(apps.opened.size() == 2 && apps.looked == 0 && controller.on() == sounds, "both, and nothing to look for");
+            // The microphone, which isn't an app.
+            apps.there.removeString("desk");
+            follow(2.5, never);
+            expect(apps.opened.size() == 2 && apps.looked == 0 && lost == 1);
+            apps.there.add("desk");
+            expect(follow(5, [&] { return back == 1; }) && apps.opened.size() == 3 && apps.looked == 0);
+            // The app.
+            apps.there.removeString("app|player");
+            follow(2.5, never);
+            expect(controller.sound(sounds[0])->state == motion::soundinput::State::unplugged && lost == 2 && apps.opened.size() == 3, "gone");
+            apps.there.add("app|browser");
+            follow(2.5, never);
+            expect(apps.opened.size() == 3, "another app isn't it");
+            apps.there.add("app|player");
+            expect(follow(5, [&] { return back == 2; }), "back within a few seconds");
+            expect(controller.sound(sounds[0])->state == motion::soundinput::State::running && apps.opened.size() == 4 && apps.opened[3] == "app|player", apps.opened.joinIntoString(", "));
+            const auto looked = apps.looked;
+            follow(2.5, never);
+            expect(looked > 0 && apps.looked == looked && apps.opened.size() == 4, "and no longer looked for");
+        });
+
+        beginTest("An app that never comes back is never opened again, and is looked for no more than every two seconds");
+        withApps({"app|player"}, [&](Apps& apps, motion::LiveSoundController& controller, const std::vector<motion::Id>& sounds, const auto& follow) {
+            apps.there.removeString("app|player");
+            follow(6.5, never);
+            expect(apps.opened.size() == 1 && controller.sound(sounds[0])->on && controller.sound(sounds[0])->state == motion::soundinput::State::unplugged, apps.opened.joinIntoString(", "));
+            expect(apps.looked >= 2 && apps.looked <= 4, juce::String(apps.looked));
+            // Turned off, nobody waits for it.
+            controller.turn(sounds[0], false);
+            const auto looked = apps.looked;
+            follow(2.5, never);
+            expect(apps.looked == looked && apps.opened.size() == 1);
+        });
+
+        beginTest("Everything playing is always there to be listened to again");
+        withApps({"everything|"}, [&](Apps& apps, motion::LiveSoundController& controller, const std::vector<motion::Id>& sounds, const auto& follow) {
+            apps.there.removeString("everything|");
+            controller.follow();
+            expect(controller.sound(sounds[0])->state == motion::soundinput::State::unplugged);
+            apps.there.add("everything|");
+            expect(follow(5, [&] { return controller.sound(sounds[0])->state == motion::soundinput::State::running; }) && apps.opened.size() == 2 && apps.looked == 0);
+        });
+
         beginTest("What follows it moves as it comes in, with the timeline stopped, only while the playhead is over it");
         {
             struct Heard final : motion::LiveSounds {
