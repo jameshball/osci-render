@@ -27,6 +27,19 @@ private:
     Held* held = nullptr;
 };
 
+// COM, for as long as this is held. A thread that has it already, in whichever
+// way, goes on with that.
+class ComHeld {
+public:
+    ComHeld() = default;
+    ComHeld(const ComHeld&) = delete;
+    ComHeld& operator=(const ComHeld&) = delete;
+    ~ComHeld() { if (SUCCEEDED(began)) { CoUninitialize(); } }
+
+private:
+    const HRESULT began = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+};
+
 struct Process {
     DWORD id = 0, parent = 0;
     juce::String file;
@@ -66,10 +79,10 @@ juce::String nameOf(const Process& process) {
             juce::HeapBlock<char> block(std::max<DWORD>(1, size));
             struct Language { WORD language, page; }* languages = nullptr;
             UINT bytes = 0;
-            if (size > 0 && GetFileVersionInfoW(path.data(), 0, size, block) && VerQueryValueW(block, L"\\VarFileInfo\\Translation", reinterpret_cast<void**>(&languages), &bytes) && bytes >= sizeof(Language)) {
+            if (size > 0 && GetFileVersionInfoW(path.data(), 0, size, block.get()) && VerQueryValueW(block.get(), L"\\VarFileInfo\\Translation", reinterpret_cast<void**>(&languages), &bytes) && bytes >= sizeof(Language)) {
                 const auto key = "\\StringFileInfo\\" + juce::String::toHexString(languages->language).paddedLeft('0', 4) + juce::String::toHexString(languages->page).paddedLeft('0', 4) + "\\FileDescription";
                 wchar_t* text = nullptr;
-                if (VerQueryValueW(block, key.toWideCharPointer(), reinterpret_cast<void**>(&text), &bytes) && bytes > 1) { found = juce::String(text).trim(); }
+                if (VerQueryValueW(block.get(), key.toWideCharPointer(), reinterpret_cast<void**>(&text), &bytes) && bytes > 1) { found = juce::String(text).trim(); }
             }
         }
         CloseHandle(handle);
@@ -157,7 +170,7 @@ bool available() {
 std::vector<Device> playing() {
     std::vector<Device> result;
     if (!available()) { return result; }
-    const juce::ScopedCoInitialize com;
+    const ComHeld com;
     Com<IMMDeviceEnumerator> outputs;
     Com<IMMDevice> output;
     Com<IAudioSessionManager2> manager;
