@@ -6,6 +6,7 @@ are made up, so nobody is asked anything."""
 import math
 import sys
 import time
+from PIL import Image, ImageDraw
 from jucewright_osci_browser.driver import Driver, write_tone
 
 app = Driver()
@@ -15,7 +16,11 @@ session, command, step, find, expect, save = app.session, app.command, app.step,
 heard = session.artifact_dir / "heard.wav"
 heard.parent.mkdir(parents=True, exist_ok=True)
 write_tone(heard, lambda i: 26000 * math.exp(-(i % 12000) / 24000 * 16) * math.sin(2 * math.pi * 55 * (i % 12000) / 24000), 10)
-ENV = {"OSCI_MOTION_AUTOMATION_SOUND": str(heard)}
+seen = session.artifact_dir / "seen.png"
+picture = Image.new("RGB", (640, 360), "black")
+ImageDraw.Draw(picture).ellipse((200, 60, 440, 300), fill="white")
+picture.save(seen)
+ENV = {"OSCI_MOTION_AUTOMATION_SOUND": str(heard), "OSCI_MOTION_AUTOMATION_CAMERA": str(seen)}
 app.launch("motion-live-sound", env=ENV)
 
 
@@ -244,6 +249,34 @@ with app:
     session.wait_for_undo("Use Live sound recording", 5)
     time.sleep(1)
     save("room", 2)
+
+    # Everything that is on is recorded together, and used with one click and one undo.
+    opening(app.make({"name": "Both", "duration": 30, "objects": [{"name": "Square", "generator": "rectangle"}]}, "both"))
+    add_live()
+    records = lambda: next((str(node.get("text") or node.get("title") or node.get("name")) for node in find(name="Record live source") if node.get("visible")), "")
+    print("one", find(name="Record live source"))
+    step("sources again", "click", "--name", "Sources", "--exact")
+    step("add a webcam too", "click", "--name", "Add source", "--exact")
+    step("open webcams", "click", "--name", "Webcam", "--role", "menuItem", "--exact")
+    step("the desk camera", "click", "--name", "Desk Camera", "--role", "menuItem", "--exact")
+    expect("The webcam should be on", lambda: line().startswith("Desk Camera"))
+    time.sleep(1.5)
+    save("both-on", 2)
+    print("two", find(name="Record live source"))
+    step("record both", "click", "--name", "Record live source", "--exact")
+    time.sleep(3)
+    save("both-recording", 2)
+    step("keep both", "click", "--name", "Stop and keep", "--exact")
+    expect("Both should be kept", lambda: any(node.get("name") == "Use in their clips" and node.get("visible") for node in find()), 40)
+    time.sleep(.5)
+    save("both-recorded", 2)
+    step("use both", "click", "--name", "Use in their clips", "--exact")
+    session.wait_for_undo("Use the recordings", 5)
+    time.sleep(1.5)
+    save("both-used", 2)
+    expect("Nothing live is left", lambda: not shown("Inputs on"))
+    step("undo", "click", "--name", "Undo", "--exact")
+    session.wait_for_undo("Add Webcam recording" if any("Undo Add Webcam recording" in str(node.get("name")) for node in find()) else "Add Live sound recording", 5)
 
     # Particles can't follow it as it comes, and say so.
     opening(app.make({"name": "Parts", "duration": 10, "objects": [{"name": "Dots", "generator": "particles"}]}, "parts"))

@@ -201,12 +201,25 @@ private:
     void chooseInputs(motion::Id id, juce::Component& anchor);
     void offerInputs();
     void offerAwaitedInputs();
-    void useRecording(motion::Id live, motion::Id capture, std::function<void()> then);
+    void useRecordings(const motion::Document::Replacements& recordings, std::function<void()> then);
+    // What is being recorded together, from Record until the last of it is in
+    // the library: those still recording, those being prepared, and those
+    // kept, each with the source it recorded.
+    struct Take {
+        std::uint64_t generation = 0;
+        std::vector<motion::Id> recording, preparing;
+        motion::Document::Replacements kept;
+        // Why any of them ended by itself, or couldn't be kept.
+        juce::String why;
+    };
+    std::optional<Take> take;
+    // Everything on that would be recorded along with a live source, it first.
+    std::vector<motion::Id> recordedWith(motion::Id id);
+    // One of the take is in the library as `capture`, or came to nothing (0).
+    void tookOne(motion::Id live, motion::Id capture, const juce::String& why);
     void watchInputs();
     static MotionLiveSourcePanel::Picture liveSoundPicture(const motion::LiveSoundController::Sound& sound);
     MotionLiveSourcePanel::Picture livePicture(motion::Id id);
-    juce::Result recordLivePicture(motion::Id id);
-    juce::Result recordLiveSound(motion::Id id);
     // Where a recording of a live source begun now starts, against its clip.
     motion::LiveRecording::Place recordingPlace(motion::Id id) const;
     void sayMissingLetters(const motion::Asset& asset);
@@ -217,11 +230,13 @@ private:
     bool recordingPlays = false;
     std::vector<MotionLiveSourcePanel::Choice> livePictureChoices(motion::Id id);
     // A live source's capture, Blender's or a shared picture's alike: begun,
-    // or kept if one runs; cancelled; kept as a source of its own (and its
-    // settings closed). One that ends by itself is kept as it ends.
+    // along with everything else that is on, or all kept if it runs; all
+    // cancelled; one kept as a source of its own. One that ends by itself is
+    // kept as it ends, and the rest go on.
     bool liveCapturing(motion::Id id);
     juce::Result recordLiveCapture(motion::Id id);
     void cancelLiveCapture(motion::Id id);
+    void cancelCapture(motion::Id id);
     juce::Result keepLiveCapture(motion::Id id);
     void keepEndedCaptures();
     // A live source's settings, of either kind: its clips selected, so
@@ -406,9 +421,6 @@ private:
     bool captureForVideo = false;
     MotionProcessor::OutputMode captureForSignal = MotionProcessor::OutputMode::xyrgb;
     std::optional<motion::Stretches> captureForSignalStretches;
-    // A capture of the live source `live` was saved as `capture`.
-    // `why` it ended by itself, if it did.
-    void captured(motion::Id live, motion::Id capture, const juce::String& why = {});
     void startVideoExport(std::shared_ptr<ExportState> state, motion::Project project, std::shared_ptr<OfflineVisualiserParameters> beamSnapshot,
         VisualiserRenderer::RenderMode renderMode, VideoEncodingConfiguration config, juce::File destination, std::function<void(bool)> finished);
     void handleCommandLine(const juce::String& commandLine) override;

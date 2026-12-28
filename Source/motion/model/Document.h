@@ -466,7 +466,10 @@ public:
     // a capture in place of the live source it recorded.
     // `whole`: with room for all of it, when it is longer than the clip it
     // takes the place of (see longerThanItsClip).
-    juce::Result drawSourceInstead(Id from, Id to, bool whole = false);
+    juce::Result drawSourceInstead(Id from, Id to, bool whole = false) { return drawSourcesInstead({{from, to}}, whole); }
+    // Several, each in place of its own, in one step of undo.
+    using Replacements = std::vector<std::pair<Id, Id>>;
+    juce::Result drawSourcesInstead(const Replacements& replacements, bool whole = false);
     // How long the composition being edited would have to be to hold all of a
     // recording in place of a source's clip; none when it fits as it is.
     std::optional<double> longerThanItsClip(Id from, Id to) const;

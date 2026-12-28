@@ -80,40 +80,52 @@ std::optional<double> Document::longerThanItsClip(Id from, Id to) const {
     return timing.end() >= here.duration - .01 && needed > here.duration + .5 ? std::optional(needed) : std::nullopt;
 }
 
-juce::Result Document::drawSourceInstead(Id from, Id to, bool whole) {
+juce::Result Document::drawSourcesInstead(const Replacements& replacements, bool whole) {
     const auto& assets = mainProject().assets;
-    const auto original = findAsset(assets, from);
-    const auto replacement = findAsset(assets, to);
-    if (original == nullptr || replacement == nullptr) { return juce::Result::fail("The source no longer exists."); }
-    if ((original->audio != nullptr) != (replacement->audio != nullptr)) { return juce::Result::fail("A visual source can only be drawn in place of another visual source."); }
-    if (from == to || assetUses(from) == 0) { return juce::Result::ok(); }
-    // Clips still named after the old source take the new one's name.
-    const auto oldName = original->name.toStdString();
-    const auto newName = replacement->name.toStdString();
-    const auto room = whole ? longerThanItsClip(from, to) : std::nullopt;
-    editProject("Use " + replacement->name, [from, to, room, &oldName, &newName](Project& project) {
-        const auto trackUses = [from](const Track& track) {
-            return std::any_of(track.clips.begin(), track.clips.end(), [from](const auto& clip) { return clip.asset == from; });
-        };
-        const auto uses = [&](const Composition& composition) { return std::any_of(composition.tracks.begin(), composition.tracks.end(), trackUses); };
-        changeEachComposition(project, uses, [&](Composition& composition) {
-            composition.tracks.changeEach(trackUses, [&](Track& track) {
-                for (auto& clip : track.clips) {
-                    if (clip.asset != from) { continue; }
-                    clip.asset = to;
-                    if (clip.name == oldName) { clip.name = newName; }
-                }
+    struct Use {
+        Id from = 0, to = 0;
+        // Clips still named after the old source take the new one's name.
+        std::string oldName, newName;
+    };
+    std::vector<Use> uses;
+    std::optional<double> room;
+    for (const auto& [from, to] : replacements) {
+        const auto original = findAsset(assets, from);
+        const auto replacement = findAsset(assets, to);
+        if (original == nullptr || replacement == nullptr) { return juce::Result::fail("The source no longer exists."); }
+        if ((original->audio != nullptr) != (replacement->audio != nullptr)) { return juce::Result::fail("A visual source can only be drawn in place of another visual source."); }
+        if (from == to || assetUses(from) == 0) { continue; }
+        uses.push_back({from, to, original->name.toStdString(), replacement->name.toStdString()});
+        const auto longer = whole ? longerThanItsClip(from, to) : std::nullopt;
+        if (longer.has_value()) { room = std::max(longer, room); }
+    }
+    if (uses.empty()) { return juce::Result::ok(); }
+    editProject(uses.size() == 1 ? "Use " + juce::String(uses.front().newName) : juce::String("Use the recordings"), [&uses, room](Project& project) {
+        for (const auto& use : uses) {
+            const auto trackUses = [&use](const Track& track) {
+                return std::any_of(track.clips.begin(), track.clips.end(), [&use](const auto& clip) { return clip.asset == use.from; });
+            };
+            const auto holds = [&](const Composition& composition) { return std::any_of(composition.tracks.begin(), composition.tracks.end(), trackUses); };
+            changeEachComposition(project, holds, [&](Composition& composition) {
+                composition.tracks.changeEach(trackUses, [&](Track& track) {
+                    for (auto& clip : track.clips) {
+                        if (clip.asset != use.from) { continue; }
+                        clip.asset = use.to;
+                        if (clip.name == use.oldName) { clip.name = use.newName; }
+                    }
+                });
             });
-        });
+        }
         if (!room.has_value()) { return; }
-        // The recording's clip, and every picture and camera that lasted to
+        // Each recording's clip, and every picture and camera that lasted to
         // the end, last to the new one.
         const auto before = project.duration, after = *room;
         const auto lasts = [&project, before](const Clip& clip) { return clip.timing(project.tempo()).end() >= before - .01; };
-        const auto grows = [&](const Track& track) { return std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip) { return lasts(clip) && (track.kind == TrackKind::visual || clip.asset == to); }); };
+        const auto recorded = [&uses](const Clip& clip) { return std::any_of(uses.begin(), uses.end(), [&](const auto& use) { return use.to == clip.asset; }); };
+        const auto grows = [&](const Track& track) { return std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip) { return lasts(clip) && (track.kind == TrackKind::visual || recorded(clip)); }); };
         project.tracks.changeEach(grows, [&](Track& track) {
             for (auto& clip : track.clips) {
-                if (!lasts(clip) || (track.kind != TrackKind::visual && clip.asset != to)) { continue; }
+                if (!lasts(clip) || (track.kind != TrackKind::visual && !recorded(clip))) { continue; }
                 auto timing = clip.timing(project.tempo());
                 timing.setEnd(after);
                 clip.setTiming(timing, project.tempo());

@@ -571,6 +571,14 @@ void MotionEditor::setUpProperties() {
         const auto result = recordLiveCapture(id);
         if (result.failed()) { statusBar.show(result.getErrorMessage()); }
     };
+    liveSource.recordsWith = [this](motion::Id id) {
+        juce::StringArray names;
+        for (const auto each : recordedWith(id)) {
+            const auto asset = motion::findAsset(processor.document.mainProject().assets, each);
+            if (asset != nullptr) { names.add(asset->name); }
+        }
+        return names;
+    };
     liveSource.onDiscard = [this](motion::Id id) { cancelLiveCapture(id); };
     liveSource.pictureOf = [this](motion::Id id) { return livePicture(id); };
     liveSource.choicesOf = [this](motion::Id id) { return livePictureChoices(id); };

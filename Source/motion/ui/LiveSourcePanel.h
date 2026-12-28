@@ -171,7 +171,7 @@ public:
         keep.setButtonText("Stop and keep");
         keep.setName("Stop and keep");
         keep.setTitle("Stop and keep");
-        keep.setTooltip("Stop recording and add the recording as a source");
+        keep.setTooltip("Stop recording, and add what was recorded to Sources");
         discard.setButtonText("Discard");
         discard.setName("Discard recording");
         discard.setTitle("Discard recording");
@@ -224,6 +224,8 @@ public:
     std::function<bool(motion::Id)> listening, capturing;
     std::function<void(motion::Id, bool)> onListen;
     std::function<void(motion::Id)> onRecord, onDiscard;
+    // The names of all that Record would record together, this one first.
+    std::function<juce::StringArray(motion::Id)> recordsWith;
     std::function<void(motion::Id, motion::BlenderSourceSettings)> onBlenderSettings;
     std::function<void()> onHeightChanged;
     // A webcam's or shared picture's: how it is, what else it could draw,
@@ -266,6 +268,9 @@ public:
             status.setColour(juce::Label::textColourId, problem.isNotEmpty() ? motion::style::error() : live ? osci::Colours::text() : osci::Colours::textMuted());
             if (recording != (recordingSince > 0)) { recordingSince = recording ? juce::Time::getMillisecondCounterHiRes() : 0.0; }
             if (!isBlender) { refreshPicture(asset->id, recording); }
+            const auto together = recordsWith && !isBlender ? recordsWith(asset->id) : juce::StringArray();
+            record.setButtonText(together.size() < 2 ? juce::String("Record") : together.size() == 2 ? juce::String("Record both") : "Record all " + juce::String(together.size()));
+            record.setTooltip(together.size() < 2 ? juce::String() : "Records " + together.joinIntoString(", ", 0, together.size() - 1) + " and " + together[together.size() - 1] + " together");
             port.setValue(asset->blenderSettings.port);
             policy.setSelected(asset->blenderSettings.freezeOnDisconnect ? 0 : 1);
             const auto isListening = isBlender && listening && listening(asset->id);

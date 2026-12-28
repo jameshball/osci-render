@@ -114,6 +114,9 @@ bool MotionEditor::followsTheMusic(const motion::Project& project) {
     });
 }
 
+// "Webcam, Desk Microphone and Scarlett".
+static juce::String listed(const juce::StringArray& names) { return names.size() < 2 ? names[0] : names.joinIntoString(", ", 0, names.size() - 1) + " and " + names[names.size() - 1]; }
+
 // A microphone or camera is never on just because a project opened, which can
 // look as if it's broken: says so, with the way to turn it on, or that it isn't
 // plugged in, and then again once it is.
@@ -138,15 +141,14 @@ void MotionEditor::offerInputs() {
         look(sound);
         look(webcam);
     }
-    const auto all = [](const juce::StringArray& list) { return list.size() == 1 ? list[0] : list.joinIntoString(", ", 0, list.size() - 1) + " and " + list[list.size() - 1]; };
     if (off.empty()) {
-        if (!missing.isEmpty()) { statusBar.show("This project uses " + all(missing) + (missing.size() == 1 ? ", which isn't connected." : ", which aren't connected."), MotionStatusBar::Kind::notice, {}, {}, true); }
+        if (!missing.isEmpty()) { statusBar.show("This project uses " + listed(missing) + (missing.size() == 1 ? ", which isn't connected." : ", which aren't connected."), MotionStatusBar::Kind::notice, {}, {}, true); }
         return;
     }
     const auto one = names.size() == 1;
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const auto generation = processor.document.generation();
-    statusBar.show("This project uses " + all(names) + (one ? ", which is off." : ", which are off."), MotionStatusBar::Kind::notice, one ? "Turn it on" : "Turn them on", [owner, off, generation] {
+    statusBar.show("This project uses " + listed(names) + (one ? ", which is off." : ", which are off."), MotionStatusBar::Kind::notice, one ? "Turn it on" : "Turn them on", [owner, off, generation] {
         if (owner == nullptr || owner->processor.document.generation() != generation) { return; }
         for (const auto id : off) {
             if (owner->processor.soundInputs().sound(id).has_value()) { owner->processor.soundInputs().turn(id, true); } else { owner->processor.textureInputs().turn(id, true); }
@@ -378,43 +380,69 @@ bool MotionEditor::liveCapturing(motion::Id id) {
     return processor.blenderInputs().capturing(id) || processor.textureInputs().capturing(id) || processor.soundInputs().capturing(id);
 }
 
+// What Record records: a sound, webcam or shared picture along with every
+// other that is on and in use, so they line up. Blender's goes by itself, as
+// it plays by Blender's time and not the timeline's.
+std::vector<motion::Id> MotionEditor::recordedWith(motion::Id id) {
+    std::vector<motion::Id> result {id};
+    const auto alongside = [](const motion::Asset& asset) { return asset.liveIdentity != nullptr && (motion::livesound::isSource(asset.extension) || motion::texture::isSource(asset.extension)); };
+    const auto& assets = processor.document.mainProject().assets;
+    const auto source = motion::findAsset(assets, id);
+    if (source == nullptr || !alongside(*source)) { return result; }
+    for (const auto& asset : assets) {
+        if (asset->id != id && alongside(*asset) && processor.document.assetUses(asset->id) > 0 && livePicture(asset->id).records) { result.push_back(asset->id); }
+    }
+    return result;
+}
+
 juce::Result MotionEditor::recordLiveCapture(motion::Id id) {
-    if (liveCapturing(id)) { return keepLiveCapture(id); }
+    if (liveCapturing(id)) {
+        for (const auto each : take.has_value() ? take->recording : std::vector<motion::Id> {id}) {
+            const auto kept = liveCapturing(each) ? keepLiveCapture(each) : juce::Result::fail({});
+            if (kept.failed()) { tookOne(each, 0, kept.getErrorMessage()); }
+        }
+        return juce::Result::ok();
+    }
     if (std::any_of(pendingImports.begin(), pendingImports.end(), [](const auto& task) { return task->capture; })) {
         return juce::Result::fail("Wait for the last recording to finish preparing.");
     }
-    const auto source = motion::findAsset(processor.document.mainProject().assets, id);
+    const auto& assets = processor.document.mainProject().assets;
+    const auto source = motion::findAsset(assets, id);
     if (source == nullptr || source->liveIdentity == nullptr) { return juce::Result::fail("The source changed. Reopen its settings."); }
-    return motion::livesound::isSource(source->extension) ? recordLiveSound(id) : motion::texture::isSource(source->extension) ? recordLivePicture(id) : processor.blenderInputs().beginCapture(id);
-}
-
-// A webcam or shared picture, recorded along with the timeline: played from
-// the playhead if it wasn't playing, and placed so the video starts where its
-// clip does, for the two to line up.
-juce::Result MotionEditor::recordLivePicture(motion::Id id) {
+    const auto together = recordedWith(id);
+    const auto isPicture = [&](motion::Id each) { return motion::texture::isSource(motion::findAsset(assets, each)->extension); };
     const juce::Component::SafePointer<MotionEditor> owner(this);
-    if (!ffmpegReady([owner, id] {
+    if (std::any_of(together.begin(), together.end(), isPicture) && !ffmpegReady([owner, id] {
             if (owner == nullptr) { return; }
-            const auto begun = owner->recordLivePicture(id);
+            const auto begun = owner->recordLiveCapture(id);
             if (begun.failed()) { owner->statusBar.show(begun.getErrorMessage()); }
         })) { return juce::Result::ok(); }
-    const auto begun = processor.textureInputs().beginCapture(id, processor.getFFmpegFile(), recordingPlace(id));
-    if (begun.wasOk() && !processor.playing.load()) {
+    // Recorded along with the timeline: played from the playhead if it wasn't
+    // playing, and each placed so it starts where its clip does.
+    auto withTimeline = false;
+    for (const auto each : together) {
+        auto begun = juce::Result::ok();
+        if (processor.soundInputs().sound(each).has_value()) {
+            const auto place = recordingPlace(each);
+            begun = processor.soundInputs().beginCapture(each, place.blank, place.skip);
+            withTimeline = true;
+        } else if (isPicture(each)) {
+            begun = processor.textureInputs().beginCapture(each, processor.getFFmpegFile(), recordingPlace(each));
+            withTimeline = true;
+        } else {
+            begun = processor.blenderInputs().beginCapture(each);
+        }
+        if (begun.failed()) {
+            for (const auto one : together) { cancelCapture(one); }
+            return begun;
+        }
+    }
+    take = Take {processor.document.generation(), together};
+    if (withTimeline && !processor.playing.load()) {
         togglePlayback();
         recordingPlays = true;
     }
-    return begun;
-}
-
-// Likewise a live sound, which needs no FFmpeg.
-juce::Result MotionEditor::recordLiveSound(motion::Id id) {
-    const auto place = recordingPlace(id);
-    const auto begun = processor.soundInputs().beginCapture(id, place.blank, place.skip);
-    if (begun.wasOk() && !processor.playing.load()) {
-        togglePlayback();
-        recordingPlays = true;
-    }
-    return begun;
+    return juce::Result::ok();
 }
 
 motion::LiveRecording::Place MotionEditor::recordingPlace(motion::Id id) const {
@@ -445,6 +473,8 @@ motion::LiveRecording::Place MotionEditor::recordingPlace(motion::Id id) const {
 }
 
 void MotionEditor::stopPlayingWithRecording() {
+    // The rest of what is being recorded goes on.
+    if (take.has_value() && std::any_of(take->recording.begin(), take->recording.end(), [this](motion::Id id) { return liveCapturing(id); })) { return; }
     if (std::exchange(recordingPlays, false) && processor.playing.load()) { togglePlayback(); }
 }
 
@@ -472,6 +502,7 @@ void MotionEditor::withRecordings(std::function<void()> then) {
                 // It may have ended by itself, and be kept already.
                 const auto kept = owner->liveCapturing(id) ? owner->keepLiveCapture(id) : juce::Result::ok();
                 if (kept.failed()) {
+                    owner->tookOne(id, 0, kept.getErrorMessage());
                     owner->statusBar.show(kept.getErrorMessage());
                     return;
                 }
@@ -488,10 +519,16 @@ void MotionEditor::withRecordings(std::function<void()> then) {
     recordingQuestion = motion::ui::Sheet::show(*this, std::move(sheet));
 }
 
-void MotionEditor::cancelLiveCapture(motion::Id id) {
+void MotionEditor::cancelCapture(motion::Id id) {
     processor.blenderInputs().cancelCapture(id);
     processor.textureInputs().cancelCapture(id);
     processor.soundInputs().cancelCapture(id);
+}
+
+void MotionEditor::cancelLiveCapture(motion::Id id) {
+    const auto together = std::exchange(take, std::nullopt);
+    cancelCapture(id);
+    if (together.has_value()) { for (const auto each : together->recording) { cancelCapture(each); } }
     stopPlayingWithRecording();
 }
 
@@ -546,6 +583,7 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
     task->name = source->name + " recording";
     task->generation = generation;
     pendingImports.push_back(task);
+    if (take.has_value() && std::erase(take->recording, id) > 0) { take->preparing.push_back(id); }
     const juce::Component::SafePointer<MotionEditor> owner(this);
     imports.addJob([owner, id, identity, generation, task, extension, make, why] {
         auto asset = std::make_shared<motion::Asset>();
@@ -559,14 +597,20 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
         juce::MessageManager::callAsync([owner, id, identity, generation, task, asset, result, why] {
             if (owner == nullptr) { return; }
             owner->importEnded(task);
-            if (task->cancelled.load() || owner->processor.document.generation() != generation) { return; }
+            if (task->cancelled.load() || owner->processor.document.generation() != generation) {
+                owner->tookOne(id, 0, {});
+                return;
+            }
             auto& document = owner->processor.document;
             const auto& sources = document.mainProject().assets;
-            if (std::none_of(sources.begin(), sources.end(), [&](const auto& source) { return source->liveIdentity == identity; })) { return; }
+            if (std::none_of(sources.begin(), sources.end(), [&](const auto& source) { return source->liveIdentity == identity; })) {
+                owner->tookOne(id, 0, {});
+                return;
+            }
             if (result.failed()) {
                 // Whatever was waiting for it doesn't go on without it.
                 std::erase_if(owner->afterImports, [](const auto& waiting) { return waiting.kept; });
-                owner->statusBar.show(owner->videoFailure(asset->extension, result.getErrorMessage()));
+                owner->tookOne(id, 0, owner->videoFailure(asset->extension, result.getErrorMessage()));
                 return;
             }
             asset->id = document.newId();
@@ -574,7 +618,7 @@ juce::Result MotionEditor::keepLiveCapture(motion::Id id) {
             owner->assetLibrary.refresh();
             owner->assetLibrary.selectAsset(asset->id);
             owner->libraryTabs.setSelectedIndex(0);
-            owner->captured(id, asset->id, why);
+            owner->tookOne(id, asset->id, why);
         });
     });
     return juce::Result::ok();
@@ -589,24 +633,31 @@ void MotionEditor::keepEndedCaptures() {
     }
     for (const auto id : ended) {
         const auto kept = keepLiveCapture(id);
-        if (kept.failed()) { statusBar.show(kept.getErrorMessage()); }
+        if (kept.failed()) { tookOne(id, 0, kept.getErrorMessage()); }
+    }
+    // One whose clip has gone, and its recording with it, isn't waited for.
+    if (!take.has_value()) { return; }
+    for (const auto id : std::vector<motion::Id>(take->recording)) {
+        if (!liveCapturing(id)) { tookOne(id, 0, {}); }
     }
 }
 
-// Its recording in a live source's clips. One that went on past the end of the
-// composition is asked about: cut to fit, the rest would be lost without a word.
-void MotionEditor::useRecording(motion::Id live, motion::Id capture, std::function<void()> then) {
+// Recordings in their live sources' clips. One that went on past the end of
+// the composition is asked about: cut to fit, the rest would be lost without a
+// word.
+void MotionEditor::useRecordings(const motion::Document::Replacements& recordings, std::function<void()> then) {
     const juce::Component::SafePointer<MotionEditor> owner(this);
-    const auto use = [owner, live, capture, then](bool whole) {
+    const auto use = [owner, recordings, then](bool whole) {
         if (owner == nullptr) { return; }
-        const auto used = owner->processor.document.drawSourceInstead(live, capture, whole);
+        const auto used = owner->processor.document.drawSourcesInstead(recordings, whole);
         if (used.failed()) {
             owner->statusBar.show(used.getErrorMessage());
             return;
         }
         if (then) { then(); }
     };
-    const auto longer = processor.document.longerThanItsClip(live, capture);
+    std::optional<double> longer;
+    for (const auto& [live, capture] : recordings) { longer = std::max(longer, processor.document.longerThanItsClip(live, capture)); }
     if (!longer.has_value()) {
         use(false);
         return;
@@ -618,33 +669,55 @@ void MotionEditor::useRecording(motion::Id live, motion::Id capture, std::functi
     motion::ui::Sheet::show(*this, std::move(sheet));
 }
 
-void MotionEditor::captured(motion::Id live, motion::Id capture, const juce::String& why) {
+void MotionEditor::tookOne(motion::Id live, motion::Id capture, const juce::String& why) {
     auto& document = processor.document;
-    const auto source = motion::findAsset(document.mainProject().assets, live);
-    if (source == nullptr || document.assetUses(live) == 0) {
+    if (!take.has_value() || take->generation != document.generation()) {
+        take.reset();
+        return;
+    }
+    std::erase(take->recording, live);
+    std::erase(take->preparing, live);
+    if (capture != 0) { take->kept.emplace_back(live, capture); }
+    if (why.isNotEmpty()) { take->why << (take->why.isEmpty() ? "" : " ") << why; }
+    // Said once the last of them is done, so one click uses them all.
+    if (!take->recording.empty() || !take->preparing.empty()) { return; }
+    const auto done = *std::exchange(take, std::nullopt);
+    if (done.kept.empty()) {
+        if (done.why.isNotEmpty()) { statusBar.show(done.why); }
+        return;
+    }
+    motion::Document::Replacements used;
+    juce::StringArray names;
+    for (const auto& [source, recording] : done.kept) {
+        const auto asset = motion::findAsset(document.mainProject().assets, source);
+        if (asset == nullptr || document.assetUses(source) == 0) { continue; }
+        used.emplace_back(source, recording);
+        names.add(asset->name);
+    }
+    if (used.empty()) {
         captureForExport = 0;
-        if (why.isNotEmpty()) { statusBar.show(why + " It's in the library.", MotionStatusBar::Kind::notice); }
+        if (done.why.isNotEmpty()) { statusBar.show(done.why + " It's in the library.", MotionStatusBar::Kind::notice); }
         return;
     }
     const juce::Component::SafePointer<MotionEditor> owner(this);
-    const auto name = source->name;
-    const auto first = why.isNotEmpty() ? why + " " : juce::String();
-    // Recorded to export with: its clips draw the capture straight away.
-    if (captureForExport == live && captureForExportGeneration == document.generation()) {
+    const auto first = done.why.isNotEmpty() ? done.why + " " : juce::String();
+    const auto name = listed(names);
+    // Recorded to export with: their clips draw them straight away.
+    if (std::any_of(used.begin(), used.end(), [this](const auto& each) { return each.first == captureForExport; }) && captureForExportGeneration == document.generation()) {
         captureForExport = 0;
         const auto video = captureForVideo;
         const auto mode = captureForSignal;
         const auto stretches = captureForSignalStretches;
-        useRecording(live, capture, [this, owner, first, name, video, mode, stretches] {
-            statusBar.show(first + "The recording is now used in place of " + name, MotionStatusBar::Kind::notice, video ? "Export video" : "Export audio", [owner, video, mode, stretches] {
+        useRecordings(used, [this, owner, first, name, one = used.size() == 1, video, mode, stretches] {
+            statusBar.show(first + (one ? "The recording is now used in place of " : "The recordings are now used in place of ") + name, MotionStatusBar::Kind::notice, video ? "Export video" : "Export audio", [owner, video, mode, stretches] {
                 if (owner == nullptr) { return; }
                 if (video) { owner->exportVideo(); } else { owner->exportSignal(mode, false, stretches); }
             });
         });
         return;
     }
-    statusBar.show(first + "Recorded " + name, MotionStatusBar::Kind::notice, "Use in its clips", [owner, live, capture] {
+    statusBar.show(first + "Recorded " + name, MotionStatusBar::Kind::notice, used.size() == 1 ? "Use in its clips" : "Use in their clips", [owner, used] {
         if (owner == nullptr) { return; }
-        owner->useRecording(live, capture, {});
+        owner->useRecordings(used, {});
     });
 }

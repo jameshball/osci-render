@@ -294,9 +294,6 @@ public:
     }
 
     juce::Result beginCapture(Id id, const juce::File& encoder, LiveRecording::Place place) {
-        for (const auto& session : sessions) {
-            if (session.input->capturing()) { return juce::Result::fail("Finish or discard the recording under way first."); }
-        }
         const auto* session = sessionFor(id);
         if (session == nullptr || !session->input->connected()) { return juce::Result::fail("The picture isn't arriving yet, so there's nothing to record."); }
         session->input->beginCapture(encoder, place);

@@ -195,6 +195,21 @@ public:
             expectEquals(f.document.project().duration, 8.0, "in one step");
             expect(f.document.drawSourceInstead(live, recording->id).wasOk());
             expectEquals(f.document.project().duration, 8.0);
+            // Recorded together, all of them are used in one step, with room
+            // for the longest.
+            expect(f.undo.undo());
+            const auto other = f.clip(f.first)->asset;
+            auto picture = std::make_shared<motion::Asset>(*motion::findAsset(f.document.mainProject().assets, other));
+            picture->id = f.document.newId();
+            f.document.edit("Add", [&](motion::Project& changed) { changed.assets.push_back(picture); });
+            expect(!f.document.drawSourcesInstead({{live, recording->id}, {other, recording->id}}).wasOk(), "a sound can't stand in for a picture");
+            expect(f.clip(clip.id)->asset == live, "and then neither is used");
+            expect(f.document.drawSourcesInstead({{live, recording->id}, {other, picture->id}}, true).wasOk());
+            expect(f.clip(clip.id)->asset == recording->id && f.clip(f.first)->asset == picture->id);
+            expectWithinAbsoluteError(f.document.project().duration, 22.0, .01);
+            expect(f.undo.undo());
+            expect(f.clip(clip.id)->asset == live && f.clip(f.first)->asset == other);
+            expectEquals(f.document.project().duration, 8.0);
         }
         beginTest("Pasting onto occupied time creates one overflow track below the original");
         {
