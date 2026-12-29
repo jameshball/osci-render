@@ -4,6 +4,7 @@ and on, another input chosen (one the system is blocking), off when its clip goe
 again, which offers to turn it on; recorded; and too much to work out live said so, with the way to Record. The inputs
 are made up, so nobody is asked anything."""
 import math
+import shutil
 import sys
 import time
 from PIL import Image, ImageDraw
@@ -343,4 +344,28 @@ with app:
     step("discard it", "click", "--name", "Discard recording", "--exact")
     step("turn it off", "click", "--component-name", "Turn live source on or off")
     expect("Off, nothing is slow", lambda: not shown("Live pace") and not shown("Inputs on"))
+    # Closed unexpectedly with work unsaved: that is said first, then that the live sound is off.
+    if sys.platform == "darwin":
+        opening(app.make({"name": "Unsaved", "duration": 10, "objects": [{"name": "Square", "generator": "rectangle"}]}, "unsaved"))
+        add_live()
+        kept = lambda index: session.automation_home_root / f"{index:02d}_motion_live_sound" / "Library/Application Support/osci-render/osci-motion recovery.osci-motion"
+        # It's kept every ten seconds.
+        time.sleep(12)
+        session.stop_app()
+        # The next launch has a profile of its own: the work is put there.
+        found = kept(session.launch_index + 1)
+        found.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(kept(session.launch_index), found)
+        app.launch("motion-live-sound", env=ENV)
+        command("wait-for-locator", "--class", "MotionEditor", "--exact")
+        step("resize workspace", "resize-window", "--w", 1440, "--h", 900)
+        time.sleep(2)
+        save("reopened-work", 2)
+        if not any("Reopened your work" in str(node.get("text") or node.get("name") or node.get("title")) for node in find()):
+            raise RuntimeError("The work should be back, and say so")
+        if offered() or shown("Inputs on"):
+            raise RuntimeError("That the work is back is said first, and nothing listens")
+        step("dismiss it", "click", "--component-name", "Dismiss message icon")
+        expect("Then it should offer to turn it on", offered)
+        save("reopened-offer", 2)
     print("Motion live sound smoke passed")

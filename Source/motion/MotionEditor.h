@@ -817,6 +817,8 @@ private:
     MotionLivePace livePace;
     // Those the project uses that weren't connected when it opened.
     std::vector<motion::Id> awaitedInputs;
+    // Whether to say which are off once nothing else is being said.
+    bool offerInputsLater = false;
     // Those the status bar offers to turn on, and what it says of them.
     std::vector<motion::Id> offeredInputs;
     juce::String offeredText;

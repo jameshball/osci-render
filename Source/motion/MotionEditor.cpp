@@ -739,6 +739,7 @@ void MotionEditor::timerCallback() {
         statusBar.setInputsOn(static_cast<int>(processor.textureInputs().webcamsOn().size()), static_cast<int>(processor.soundInputs().on().size()), recording);
         if (!awaitedInputs.empty()) { offerAwaitedInputs(); }
         if (!offeredInputs.empty()) { keepOfferTrue(); }
+        if (offerInputsLater && statusBar.text().isEmpty()) { offerInputs(); }
         statusBar.setLivePace(livePace.update(processor.livePicturesWorkedOut(), juce::Time::getMillisecondCounterHiRes()));
         statusBar.setOverloaded(overloadMark.update(overloading, prepared, juce::Time::getMillisecondCounterHiRes()));
         statusBar.setStatistics(line.joinIntoString(dot), details.joinIntoString("\n"));

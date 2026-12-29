@@ -123,6 +123,7 @@ static juce::String listed(const juce::StringArray& names) { return names.size()
 void MotionEditor::offerInputs() {
     awaitedInputs.clear();
     offeredInputs.clear();
+    offerInputsLater = false;
     std::vector<motion::Id> off;
     juce::StringArray names, missing;
     for (const auto& asset : processor.document.mainProject().assets) {
