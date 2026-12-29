@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import, edit, undo and reopen baked MP4/MOV sources through Motion.
+"""Import, edit, undo and reopen baked video sources through Motion.
 
 Generate inputs first with generate_motion_video_fixtures.py.
 """
@@ -25,11 +25,12 @@ session.keep_app = False
 session.launch_app("motion-video")
 session.keep_app = keep
 fixtures = Path(os.environ.get("MOTION_VIDEO_FIXTURES", Path(tempfile.gettempdir()) / "motion-video-fixtures"))
+others = ("motion.webm", "motion.mkv", "motion.avi", "motion.m4v")
 
 
 def ensure_fixtures():
-    """Generates the MP4/MOV inputs when they are missing (temp folders get cleaned)."""
-    if all((fixtures / name).is_file() for name in ("motion.mp4", "motion.mov")):
+    """Generates the video inputs when they are missing (temp folders get cleaned)."""
+    if all((fixtures / name).is_file() for name in ("motion.mp4", "motion.mov", *others)):
         return
     home = Path.home()
     candidates = [shutil.which("ffmpeg"), home / "Library/Application Support/osci-render/ffmpeg",
@@ -128,9 +129,18 @@ try:
     command("wait-for-locator", "--name", "single-frame.mp4", "--role", "label", "--exact", "--timeout-ms", "30000")
     # One frame, as long as one of the composition's.
     assert abs(float(save().findall("track/clip")[-1].get("duration")) - 1 / 30) < 1e-12
+    # The other kinds of video are the same picture as the first two.
+    for name in others:
+        step("drop " + name, "drop-files", "--file", fixtures / name, "--class", "MotionEditor", "--exact")
+        command("wait-for-locator", "--name", name, "--role", "label", "--exact", "--timeout-ms", "120000")
+        wait_undo("Import source")
+        state = save()
+        assert float(state.findall("track/clip")[-1].get("duration")) == 2, name
+        assert state.findall("asset")[-1].find("video-cache") is not None, name
+    step("other kinds of video", "screenshot", "--file", session.artifact_dir / "other-videos.png")
     step("compact video workspace", "resize-window", "--w", "1100", "--h", "740")
     command("wait", "--ms", "500")
     step("compact settings screenshot", "screenshot", "--file", session.artifact_dir / "compact-video-settings.png")
-    print("MP4/MOV preparation, source edit, undo/redo and archived reopen passed", flush=True)
+    print("Video preparation, source edit, undo/redo and archived reopen passed", flush=True)
 finally:
     session.stop_app()

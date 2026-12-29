@@ -92,12 +92,16 @@ def main() -> None:
             write_frame(frames / f"frame-{frame:03d}.ppm", frame)
         run_ffmpeg(ffmpeg, frames, output_dir / "motion.mp4")
         run_ffmpeg(ffmpeg, frames, output_dir / "motion.mov")
+        run_ffmpeg(ffmpeg, frames, output_dir / "motion.webm", ["-c:v", "libvpx-vp9"])
+        run_ffmpeg(ffmpeg, frames, output_dir / "motion.mkv")
+        run_ffmpeg(ffmpeg, frames, output_dir / "motion.avi", ["-c:v", "mpeg4", "-q:v", "2"])
+        run_ffmpeg(ffmpeg, frames, output_dir / "motion.m4v", ["-f", "mp4"])
         run_ffmpeg(ffmpeg, frames, output_dir / "single-frame.mp4", frame_count=1)
         run_ffmpeg(ffmpeg, frames, output_dir / "motion-anamorphic-sar2-1.mp4", ["-vf", "setsar=2/1"])
 
     (output_dir / "corrupt.mp4").write_bytes(b"This is intentionally not an MP4 fixture.\n")
     print(f"FFmpeg: {Path(ffmpeg).resolve()}")
-    for name in ("motion.mp4", "motion.mov", "single-frame.mp4", "motion-anamorphic-sar2-1.mp4", "corrupt.mp4"):
+    for name in ("motion.mp4", "motion.mov", "motion.webm", "motion.mkv", "motion.avi", "motion.m4v", "single-frame.mp4", "motion-anamorphic-sar2-1.mp4", "corrupt.mp4"):
         print(output_dir / name)
 
 

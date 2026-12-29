@@ -91,7 +91,7 @@ inline const std::vector<juce::StringArray>& synonymGroups() {
                  {"lua", "script", "code", "program", "expression"},
                  {"svg", "vector", "illustrator", "logo"},
                  {"image", "picture", "photo", "png", "jpg", "bitmap", "raster"},
-                 {"video", "movie", "footage", "mp4", "mov"},
+                 {"video", "movie", "footage", "mp4", "mov", "webm", "mkv", "avi", "m4v"},
                  {"blender", "3d", "mesh", "obj", "model"},
                  {"drawing", "draw", "sketch", "pen", "pencil", "freehand"},
                  {"live", "syphon", "spout", "stream", "share"},

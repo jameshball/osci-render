@@ -61,6 +61,12 @@ inline const std::vector<FileFormat>& sourceFormats() {
         FileFormat::define("lsystem"),
         FileFormat::define("mp4").image().video().animated(),
         FileFormat::define("mov").image().video().animated(),
+#if defined(OSCI_MOTION)
+        FileFormat::define("m4v").image().video().animated(),
+        FileFormat::define("webm").image().video().animated(),
+        FileFormat::define("mkv").image().video().animated(),
+        FileFormat::define("avi").image().video().animated(),
+#endif
         FileFormat::define("json").lottie().animated(),
         FileFormat::define("lottie").lottie().animated(),
         FileFormat::define("lot").lottie().animated(),
