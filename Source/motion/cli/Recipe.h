@@ -3,8 +3,7 @@
 #include "../import/TimedTextFiles.h"
 #include "../import/SourceDecoding.h"
 #include "../import/SceneBuilder.h"
-#include "../import/FbxReader.h"
-#include "../import/SceneFile.h"
+#include "../import/SceneReader.h"
 #include "../model/EnumNames.h"
 #include "../model/ProjectFile.h"
 #include "../model/LightPresets.h"
@@ -117,7 +116,7 @@ inline juce::File appFFmpeg() {
 //   "groups": [{"name": "Car", "properties": {"position.y": -0.3}, "keys": {"rotation.z": [[0, 0], [2, 3]]}},
 //              {"name": "Body", "parent": "Car"}],
 //   "objects": [{"name": "Shell", "file": "car.obj", "group": "Body"}, ...]
-// A whole 3D scene, an FBX file or as osci-motion's Blender extension writes it, brings its
+// A whole 3D scene, an FBX, GLB, glTF or STL file or as osci-motion's Blender extension writes it, brings its
 // objects, motion and cameras; "looks" set the properties of its objects, by
 // name ("*" is all of them), and its duration is the recipe's if none is given:
 //   "scene": {"file": "launch.osciscene", "skip": ["Cube"], "looks": {"*": {"simplify": 50}, "Smoke": {"edges": 0}}}
@@ -346,7 +345,7 @@ private:
         if (known.failed()) { return known; }
         const auto file = folder.getChildFile(settings["file"].toString());
         scene3d::Scene scene;
-        const auto read = file.hasFileExtension("fbx") ? scene3d::readFbx(file, scene) : scene3d::SceneFile::read(file, scene);
+        const auto read = scene3d::readAlone(file, scene);
         if (read.failed()) { return read; }
         if (const auto* skipped = settings["skip"].getArray()) {
             std::erase_if(scene.objects, [&](const auto& object) { return skipped->contains(object.name); });

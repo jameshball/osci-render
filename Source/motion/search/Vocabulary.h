@@ -104,7 +104,7 @@ inline juce::StringArray menuKeywords(const juce::String& title) {
         {"Start screen...", {"welcome", "home", "recent projects"}},
         {"New project", {"blank", "empty"}},
         {"Import source...", {"lyrics", "subtitles", "captions", "karaoke", "sing along", "srt", "lrc", "vtt", "open file", "load", "svg", "obj", "image", "video", "audio", "add file", "add music", "soundtrack",
-                              "3d scene", "3d animation", "blend", "fbx", "alembic", "abc", "gltf", "glb", "usd"}},
+                              "3d scene", "3d animation", "blend", "fbx", "alembic", "abc", "gltf", "glb", "stl", "usd"}},
         {"Draw a shape...", {"pen", "pencil", "freehand", "sketch"}},
         {"Write a script...", {"lua", "code", "program"}},
         {"Type text...", {"add text", "text", "title", "caption", "lettering", "label", "words", "type", "font", "my name"}},

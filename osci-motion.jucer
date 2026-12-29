@@ -72,6 +72,10 @@
               resource="1" file="Resources/licenses/third-party-meshoptimizer.txt"/>
         <FILE id="MotLicUfbx" name="third-party-ufbx.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-ufbx.txt"/>
+        <FILE id="MotLicCgltf" name="third-party-cgltf.txt" compile="0" resource="1"
+              file="Resources/licenses/third-party-cgltf.txt"/>
+        <FILE id="MotLicMicrostl" name="third-party-microstl.txt" compile="0"
+              resource="1" file="Resources/licenses/third-party-microstl.txt"/>
         <FILE id="fd82a6" name="third-party-moodycamel.txt" compile="0" resource="1"
               file="Resources/licenses/third-party-moodycamel.txt"/>
         <FILE id="50d2ec" name="third-party-opus.txt" compile="0" resource="1"
@@ -606,6 +610,10 @@
               resource="0" file="Source/motion/import/RasterDecoder.cpp"/>
         <FILE id="MotimportFbxReaderCpp" name="FbxReader.cpp" compile="1" resource="0"
               file="Source/motion/import/FbxReader.cpp"/>
+        <FILE id="MotimportGltfReaderCpp" name="GltfReader.cpp" compile="1"
+              resource="0" file="Source/motion/import/GltfReader.cpp"/>
+        <FILE id="MotimportStlReaderCpp" name="StlReader.cpp" compile="1" resource="0"
+              file="Source/motion/import/StlReader.cpp"/>
         <FILE id="MotimportMeshSimplifierCpp" name="MeshSimplifier.cpp" compile="1"
               resource="0" file="Source/motion/import/MeshSimplifier.cpp"/>
         <FILE id="MotimportBlenderProgramCpp" name="BlenderProgram.cpp" compile="1"

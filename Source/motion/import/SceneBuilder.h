@@ -30,6 +30,8 @@ struct BuiltScene {
     juce::int64 modified = 0;
     std::optional<SceneFrame> frame;
     double frameRate = 24, duration = 0;
+    // A model with no animation, which shows for as long as there's room.
+    bool still = false;
     std::vector<BuiltObject> objects;
     std::vector<BuiltCamera> cameras;
     std::vector<BuiltCut> cuts;

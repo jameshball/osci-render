@@ -25,7 +25,8 @@ public:
     juce::Result run() {
         if (!sound()) { return juce::Result::fail("This 3D scene is damaged: something in it is impossibly far away or large. Export it again."); }
         built.frameRate = scene.frameRate;
-        built.duration = scene.frames / scene.frameRate;
+        built.still = scene.frames == 1;
+        built.duration = built.still ? Clip().duration : scene.frames / scene.frameRate;
         const auto fixed = built.frame;
         const auto sampled = sample();
         if (sampled.failed()) { return sampled; }
@@ -690,9 +691,18 @@ PropertyMap startingAt(const PropertyMap& properties, double time) {
     return shifted;
 }
 
+// A still scene, showing for `length` seconds.
+BuiltScene lasting(BuiltScene built, double length) {
+    built.duration = length;
+    for (auto& object : built.objects) { object.duration = length; }
+    for (auto& cut : built.cuts) { cut.duration = length; }
+    return built;
+}
+
 Id addObject(Project& project, const BuiltObject& object, double time, Id group, const std::function<Id()>& newId) {
     auto asset = std::make_shared<Asset>(*object.asset);
     asset->id = newId();
+    asset->sceneObject.duration = object.duration;
     asset->name = Document::uniqueAssetName(project, asset->name);
     project.assets.push_back(asset);
     auto clip = Document::makeClip(newId(), *asset, time + object.start);
@@ -765,15 +775,17 @@ void addCuts(Project& project, const BuiltScene& built, Id group, double time, c
 }
 }
 
-Id addTo(Project& project, const BuiltScene& built, double time, const std::function<Id()>& newId) {
+Id addTo(Project& project, const BuiltScene& given, double time, const std::function<Id()>& newId) {
+    const auto room = project.duration - time;
+    const auto built = given.still ? lasting(given, room > .1 ? room : given.duration) : given;
     Group group;
     group.id = newId();
     group.name = built.name.isNotEmpty() ? built.name.toStdString() : "3D scene";
     group.scene = {built.file.toStdString(), built.frame.value_or(SceneFrame {}), time, built.modified, {}, {}};
     for (const auto& object : built.objects) { group.scene.brought.push_back(object.asset->sceneObject.name); }
     for (const auto& camera : built.cameras) { group.scene.brought.push_back(camera.link.name); }
-    // An empty project is as long as its first scene.
-    const auto empty = std::all_of(project.tracks.begin(), project.tracks.end(), [](const Track& track) { return track.clips.empty(); });
+    // An empty project is as long as its first scene, if that has a length.
+    const auto empty = !built.still && std::all_of(project.tracks.begin(), project.tracks.end(), [](const Track& track) { return track.clips.empty(); });
     project.duration = empty ? time + built.duration : std::max(project.duration, time + built.duration);
     project.clampLoop();
     if (empty) {
@@ -828,12 +840,12 @@ Id addTo(Project& project, const BuiltScene& built, double time, const std::func
     return group.id;
 }
 
-Updated update(Project& project, Id id, const BuiltScene& built, const std::function<Id()>& newId, const std::set<Id>& elsewhere) {
+Updated update(Project& project, Id id, const BuiltScene& given, const std::function<Id()>& newId, const std::set<Id>& elsewhere) {
     Updated result;
     auto* group = findGroup(project, id);
     if (group == nullptr) { return result; }
-    group->scene.file = built.file.toStdString();
-    group->scene.modified = built.modified;
+    group->scene.file = given.file.toStdString();
+    group->scene.modified = given.modified;
     const auto brought = group->scene.brought;
     const auto isNew = [&brought](const std::string& name) { return std::find(brought.begin(), brought.end(), name) == brought.end(); };
     // Each of the scene's sources here, by its name in the file.
@@ -853,6 +865,10 @@ Updated update(Project& project, Id id, const BuiltScene& built, const std::func
     auto time = imported;
     const auto most = std::max_element(starts.begin(), starts.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
     if (most != starts.end() && !starts.contains(std::llround(imported * 1.0e6))) { time = std::max(0.0, static_cast<double>(most->first) * 1.0e-6); }
+    // One without animation goes on for as long as it did.
+    auto lasted = 0.0;
+    for (const auto& [name, asset] : here) { lasted = std::max(lasted, asset->sceneObject.duration); }
+    const auto built = given.still && lasted > 0 ? lasting(given, lasted) : given;
     auto until = 0.0;
     for (const auto& object : built.objects) {
         const auto& name = object.asset->sceneObject.name;
@@ -868,6 +884,7 @@ Updated update(Project& project, Id id, const BuiltScene& built, const std::func
         const auto before = known->second;
         auto after = std::make_shared<Asset>(*object.asset);
         after->id = before->id;
+        after->sceneObject.duration = object.duration;
         after->name = before->name;
         if (elsewhere.contains(before->id)) {
             // Another composition has it too, and hasn't been updated.

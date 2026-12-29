@@ -7,7 +7,7 @@ class MotionNeedsBlenderSheet final : public motion::ui::Sheet {
 public:
     explicit MotionNeedsBlenderSheet(const juce::File& file) : Sheet("This file needs Blender", file.getFileName(), "Get Blender") {
         const auto kind = file.getFileExtension().toLowerCase();
-        text.setText("osci-motion uses Blender to read " + kind + " files, and couldn't find it on this computer.\n\nInstall Blender (it's free), then add the file again. Or export an FBX, which doesn't need Blender.", juce::dontSendNotification);
+        text.setText("osci-motion uses Blender to read " + kind + " files, and couldn't find it on this computer.\n\nInstall Blender (it's free), then add the file again. Or export an FBX or GLB, which doesn't need Blender.", juce::dontSendNotification);
         text.setFont(motion::style::body());
         text.setColour(juce::Label::textColourId, osci::Colours::text().withAlpha(.85f));
         text.setJustificationType(juce::Justification::topLeft);

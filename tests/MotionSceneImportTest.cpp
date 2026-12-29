@@ -7,6 +7,7 @@
 #include "../Source/motion/import/SceneBuilder.h"
 #include "../Source/motion/import/SceneFile.h"
 #include "../Source/motion/import/SceneKeys.h"
+#include "../Source/motion/import/SceneReader.h"
 #include "../Source/motion/import/SourceDecoding.h"
 #include "../Source/motion/render/HiddenLineBaker.h"
 #include "../Source/motion/render/HiddenLines.h"
@@ -94,9 +95,17 @@ public:
                 const auto result = motion::decodeAsset(asset, nullptr);
                 expect(result.failed() || asset.source != nullptr);
             }
-            for (const auto* name : {"cuts.osciscene", "changing.osciscene", "toy.fbx"}) {
+            for (const auto* name : {"cuts.osciscene", "changing.osciscene", "toy.fbx", "character.glb", "tetrahedron.stl", "text.stl", "skinned.gltf"}) {
                 juce::MemoryBlock file;
-                expect(fixture(name).loadFileAsData(file));
+                if (juce::String(name) == "tetrahedron.stl") {
+                    file = facetsOf(tetrahedron());
+                } else if (juce::String(name) == "text.stl") {
+                    file = blockOf(textOf(tetrahedron(), "Part"));
+                } else if (juce::String(name) == "skinned.gltf") {
+                    file = blockOf(skinnedGltf());
+                } else {
+                    expect(fixture(name).loadFileAsData(file));
+                }
                 for (int attempt = 0; attempt < (juce::String(name).endsWith("fbx") ? 60 : 120); ++attempt) {
                     auto damaged = file;
                     damage(damaged, random, attempt);
@@ -194,6 +203,37 @@ public:
             expectWithinAbsoluteError(built.objects[0].duration, .5, 1.0e-9);
         }
 
+        beginTest("What has no animation shows for as long as there's room, and still does once updated");
+        {
+            auto scene = sceneOf({object("Model", boxMesh(1))}, 1);
+            motion::scene3d::Camera camera;
+            camera.name = "Camera";
+            camera.places = {Place {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 8}}};
+            camera.fieldOfView = {40};
+            camera.width = {0};
+            scene.cameras = {camera};
+            scene.camera = 0;
+            auto built = build(scene);
+            built.file = "/scenes/file";
+            for (const auto& [length, at, expected] : {std::tuple {12.0, 0.0, 12.0}, std::tuple {12.0, 4.0, 8.0}, std::tuple {4.0, 4.0, 5.0}}) {
+                motion::Project project;
+                project.duration = length;
+                motion::Id next = 100;
+                const auto newId = [&next] { return next++; };
+                const auto group = motion::scene3d::addTo(project, built, at, newId);
+                const auto clip = [&] { return project.tracks[0].clips[0]; };
+                expectWithinAbsoluteError(clip().duration, expected, 1.0e-9);
+                expectWithinAbsoluteError(project.duration, std::max(length, at + expected), 1.0e-9);
+                expectWithinAbsoluteError(project.cameraCuts.back().end(), at + expected, 1.0e-9, "seen by its camera all the while");
+                motion::Project opened;
+                expect(motion::Document::prepareLoad(motion::Document::save(project), opened).wasOk());
+                const auto result = motion::scene3d::update(opened, group, build(scene, built.frame), newId);
+                expect(result.kept.isEmpty() && !result.keptCuts);
+                expectWithinAbsoluteError(opened.tracks[0].clips[0].duration, expected, 1.0e-9);
+                expectWithinAbsoluteError(opened.duration, project.duration, 1.0e-9);
+            }
+        }
+
         beginTest("FBX: each thing's own take, together, its cameras and colours");
         {
             Scene scene;
@@ -223,6 +263,112 @@ public:
                 expect(result.kept.isEmpty() && result.added.isEmpty() && result.missing.isEmpty() && !result.keptCuts, juce::String(name) + " kept " + result.kept.joinIntoString(", "));
                 expect(motion::findGroup(opened, group)->scene.cuts == motion::findGroup(project, group)->scene.cuts);
             }
+        }
+
+        beginTest("STL: one still object, y up, in every way they are written");
+        {
+            const auto mesh = tetrahedron();
+            // Some programs start one that isn't text with "solid" as well.
+            auto solid = facetsOf(mesh);
+            std::memcpy(solid.getData(), "solid facet normal\n", 19);
+            // An empty facet, and bytes past the last.
+            auto longer = facetsOf(mesh);
+            longer.append("extra", 5);
+            const auto windows = textOf(mesh, "Part").replace("\n", "\r\n");
+            const auto shouted = textOf(mesh, "Part").toUpperCase();
+            // Next to nothing, as some programs write nothing.
+            const auto tiny = textOf(mesh, "Part").replace("normal 0 0 0", "normal -5.670684515957532e-45 nan 1").replace("vertex 0 ", "vertex -1.5e-45 ");
+            const auto parts = textOf(mesh, "One part") + textOf(mesh, "Another");
+            const std::vector<std::pair<const char*, juce::MemoryBlock>> files {{"not text", facetsOf(mesh)}, {"says solid", solid}, {"longer", longer},
+                {"text", blockOf(textOf(mesh, "Part"))}, {"Windows", blockOf(windows)}, {"capitals", blockOf(shouted)}, {"next to nothing", blockOf(tiny)}, {"two parts", blockOf(parts)}};
+            for (const auto& [name, data] : files) {
+                const auto folder = juce::File::createTempFile("stl");
+                folder.createDirectory();
+                const auto file = folder.getChildFile("My model.STL");
+                file.replaceWithData(data.getData(), data.getSize());
+                Scene scene;
+                expect(motion::scene3d::isScene(file) && !motion::scene3d::needsBlender(file));
+                const auto read = open(file, scene);
+                folder.deleteRecursively();
+                expect(read.wasOk(), juce::String(name) + ": " + read.getErrorMessage());
+                if (read.failed()) { continue; }
+                expectEquals(scene.objects[0].name, juce::String("My model"));
+                Mesh had;
+                expect(scene.objects[0].mesh(0, had).wasOk());
+                expectEquals(static_cast<int>(had.triangles.size()), juce::String(name) == "two parts" ? 8 : 4, name);
+                // The one corner that is up in z, and only that, is up in y.
+                expectEquals(static_cast<int>(std::count(had.points.begin(), had.points.end(), std::array<float, 3> {0, 3, 0})), juce::String(name) == "two parts" ? 6 : 3, name);
+                const auto built = build(scene);
+                expectEquals(static_cast<int>(built.objects[0].asset->source->drawingAt(0)->faces().vertices.size()), 4, "corners are joined");
+            }
+            for (const auto& text : {juce::String(), juce::String("solid nothing\nendsolid nothing\n"), textOf(mesh, "Part").upToLastOccurrenceOf("endfacet", false, false)}) {
+                const juce::TemporaryFile temporary(".stl");
+                temporary.getFile().replaceWithText(text);
+                Scene scene;
+                expect(open(temporary.getFile(), scene).failed());
+            }
+        }
+
+        beginTest("glTF: what is inside what, joints, shapes, keys and cameras");
+        {
+            const juce::TemporaryFile temporary(".gltf");
+            temporary.getFile().replaceWithText(skinnedGltf());
+            Scene scene;
+            expect(!motion::scene3d::needsBlender(temporary.getFile()));
+            const auto read = open(temporary.getFile(), scene);
+            expect(read.wasOk(), read.getErrorMessage());
+            // A key a second says nothing of frames.
+            expectEquals(scene.frameRate, 30.0);
+            expectEquals(scene.frames, 31);
+            expectEquals(static_cast<int>(scene.objects.size()), 2);
+            const auto called = [&](const char* name) -> const motion::scene3d::Object& {
+                return *std::find_if(scene.objects.begin(), scene.objects.end(), [name](const auto& object) { return object.name == name; });
+            };
+            // Twice the size inside something that goes from 0 to 4 along x.
+            const auto& child = called("Child");
+            expectEquals(static_cast<int>(child.places.size()), 31);
+            expectEquals(static_cast<int>(child.meshCount), 31, "its shape changes on every frame");
+            expect(near3(motion::scene3d::moved(child.places[15], {1, 0, 0}), {4, 1, 0}));
+            expectWithinAbsoluteError(child.colour[0], .25f, 1.0e-6f);
+            Mesh halfway;
+            expect(child.mesh(15, halfway).wasOk());
+            expect(near3(motion::meshanimation::at(halfway.points[2]), {0, 1.5, 0}), "half of a shape that moves it by one");
+            // Its joint turns a quarter about z in a second, at (1, 0, 0).
+            const auto& skinned = called("Skinned");
+            expectEquals(static_cast<int>(skinned.places.size()), 1, "it follows its joints, not its node");
+            Mesh bent;
+            expect(skinned.mesh(30, bent).wasOk());
+            expect(near3(motion::meshanimation::at(bent.points[0]), {1, -1, 0}));
+            expect(skinned.mesh(15, bent).wasOk());
+            expect(near3(motion::meshanimation::at(bent.points[0]), {1 - std::sqrt(.5), -std::sqrt(.5), 0}), "an eighth, halfway");
+            expectEquals(static_cast<int>(scene.cameras.size()), 1);
+            expectWithinAbsoluteError(scene.cameras[0].fieldOfView[0], juce::radiansToDegrees(2 * std::atan(std::tan(.5) * 2)), 1.0e-4);
+            juce::ignoreUnused(build(scene));
+        }
+
+        beginTest("GLB: a character as Blender writes it, and what can't be read says why");
+        {
+            Scene scene;
+            const auto read = open(fixture("character.glb"), scene);
+            expect(read.wasOk(), read.getErrorMessage());
+            expect(!motion::scene3d::needsBlender(fixture("character.glb")));
+            expectEquals(scene.frameRate, 30.0, "a key for each of its frames");
+            expectEquals(scene.frames, 60);
+            expect(std::any_of(scene.objects.begin(), scene.objects.end(), [](const auto& object) { return object.meshCount > 1; }));
+            juce::ignoreUnused(build(scene));
+            const auto says = [&](const juce::String& text, const char* expected, bool blender) {
+                const juce::TemporaryFile temporary(".gltf");
+                temporary.getFile().replaceWithText(text);
+                Scene none;
+                const auto result = open(temporary.getFile(), none);
+                expect(result.getErrorMessage().contains(expected), result.getErrorMessage());
+                expect(motion::scene3d::needsBlender(temporary.getFile()) == blender, expected);
+            };
+            says(skinnedGltf().replace("\"asset\"", "\"extensionsRequired\": [\"KHR_draco_mesh_compression\"], \"asset\""), "only Blender", true);
+            says(skinnedGltf().replace("data:application/octet-stream;base64,", "elsewhere/"), ".bin", false);
+            says("{\"asset\": {\"version\": \"1.0\"}}", "old kind", false);
+            says("{\"asset\": {\"version\": \"2.0\"}}", "no meshes", false);
+            says("Not one", "damaged", false);
         }
 
         beginTest("Cuts and a camera without perspective");
@@ -560,8 +706,73 @@ public:
 
 private:
     static juce::File fixture(const char* name) { return repositoryRoot().getChildFile("tests/motion/scenes3d").getChildFile(name); }
-    static juce::Result open(const juce::File& file, Scene& scene) { return file.hasFileExtension("fbx") ? motion::scene3d::readFbx(file, scene) : motion::scene3d::SceneFile::read(file, scene); }
+    static juce::Result open(const juce::File& file, Scene& scene) { return motion::scene3d::readAlone(file, scene); }
 
+    static bool near3(motion::Vec3 one, motion::Vec3 other) { return (one - other).length() < 1.0e-4; }
+    static juce::MemoryBlock blockOf(const juce::String& text) { return {text.toRawUTF8(), text.getNumBytesAsUTF8()}; }
+    // Z up, as these files are.
+    static Mesh tetrahedron() { return {{{0, 0, 0}, {1, 0, 0}, {0, 2, 0}, {0, 0, 3}}, {{0, 2, 1}, {0, 1, 3}, {1, 2, 3}, {2, 0, 3}}, {}}; }
+    static juce::MemoryBlock facetsOf(const Mesh& mesh) {
+        juce::MemoryOutputStream data;
+        data.writeRepeatedByte(0, 80);
+        data.writeInt(static_cast<int>(mesh.triangles.size()));
+        for (const auto& triangle : mesh.triangles) {
+            data.writeRepeatedByte(0, 12);
+            for (const auto corner : triangle) {
+                for (const auto value : mesh.points[corner]) { data.writeFloat(value); }
+            }
+            data.writeShort(0);
+        }
+        return data.getMemoryBlock();
+    }
+    static juce::String textOf(const Mesh& mesh, const char* name) {
+        juce::String text;
+        text << "solid " << name << "\n";
+        for (const auto& triangle : mesh.triangles) {
+            text << "  facet normal 0 0 0\n    outer loop\n";
+            for (const auto corner : triangle) { text << "      vertex " << mesh.points[corner][0] << " " << mesh.points[corner][1] << "e+00 " << mesh.points[corner][2] << "\n"; }
+            text << "    endloop\n  endfacet\n";
+        }
+        return text << "endsolid " << name << "\n";
+    }
+    // A triangle inside something that moves, which changes shape; another
+    // that follows a joint; and a camera.
+    static juce::String skinnedGltf() {
+        juce::MemoryOutputStream data;
+        juce::String views, accessors;
+        auto count = 0;
+        const auto add = [&](const std::vector<float>& values, const char* type, int width, bool whole = false) {
+            const auto from = data.getDataSize();
+            for (const auto value : values) {
+                if (whole) { data.writeByte(static_cast<char>(value)); } else { data.writeFloat(value); }
+            }
+            views << (views.isEmpty() ? "" : ", ") << "{\"buffer\": 0, \"byteOffset\": " << static_cast<int>(from) << ", \"byteLength\": " << static_cast<int>(data.getDataSize() - from) << "}";
+            accessors << (accessors.isEmpty() ? "" : ", ") << "{\"bufferView\": " << count++ << ", \"componentType\": " << (whole ? 5121 : 5126) << ", \"count\": " << static_cast<int>(values.size()) / width << ", \"type\": \"" << type << "\"}";
+        };
+        const auto half = static_cast<float>(std::sqrt(.5));
+        add({0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3", 3);                                         // 0: points
+        add({0, 0, 0, 0, 0, 0, 0, 1, 0}, "VEC3", 3);                                         // 1: a shape
+        add({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, "VEC4", 4, true);                          // 2: joints
+        add({1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}, "VEC4", 4);                                // 3: weights
+        add({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1}, "MAT4", 16);                  // 4: bound at (1, 0, 0)
+        add({0, 1}, "SCALAR", 1);                                                            // 5: times
+        add({0, 0, 0, 4, 0, 0}, "VEC3", 3);                                                  // 6: along x
+        add({0, 0, 0, 1, 0, 0, half, half}, "VEC4", 4);                                      // 7: a quarter turn
+        add({0, 1}, "SCALAR", 1);                                                            // 8: how much of the shape
+        juce::String text;
+        text << R"({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, 2, 3, 4]}],
+            "nodes": [{"name": "Parent", "children": [1]}, {"name": "Child", "mesh": 0, "scale": [2, 2, 2], "translation": [0, 1, 0]},
+                {"name": "Joint", "translation": [1, 0, 0]}, {"name": "Skinned", "mesh": 1, "skin": 0, "translation": [50, 0, 0]}, {"name": "Eye", "camera": 0, "translation": [0, 0, 10]}],
+            "cameras": [{"type": "perspective", "perspective": {"yfov": 1, "aspectRatio": 2, "znear": 0.1}}],
+            "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [0.25, 0.5, 1, 1]}}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "targets": [{"POSITION": 1}], "material": 0}]}, {"primitives": [{"attributes": {"POSITION": 0, "JOINTS_0": 2, "WEIGHTS_0": 3}}]}],
+            "skins": [{"joints": [2], "inverseBindMatrices": 4}],
+            "animations": [{"samplers": [{"input": 5, "output": 6}, {"input": 5, "output": 7}, {"input": 5, "output": 8}],
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}, {"sampler": 1, "target": {"node": 2, "path": "rotation"}}, {"sampler": 2, "target": {"node": 1, "path": "weights"}}]}],
+            "accessors": [)" << accessors << "], \"bufferViews\": [" << views << "], \"buffers\": [{\"byteLength\": " << static_cast<int>(data.getDataSize())
+             << ", \"uri\": \"data:application/octet-stream;base64," << juce::Base64::toBase64(data.getData(), data.getDataSize()) << "\"}]}";
+        return text;
+    }
     static Mesh boxMesh(float size) {
         Mesh mesh;
         for (int corner = 0; corner < 8; ++corner) { mesh.points.push_back({(corner & 1) != 0 ? size : -size, (corner & 2) != 0 ? size : -size, (corner & 4) != 0 ? size : -size}); }
