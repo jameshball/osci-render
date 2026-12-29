@@ -134,6 +134,7 @@ void MotionEditor::offerInputs() {
             if (!input.has_value() || input->on) { return; }
             if (input->connected) {
                 off.push_back(asset->id);
+                offeredInputs.emplace_back(asset->id, input->name);
                 names.addIfNotAlreadyThere(input->name);
             } else {
                 awaitedInputs.push_back(asset->id);
@@ -150,7 +151,6 @@ void MotionEditor::offerInputs() {
     const auto one = names.size() == 1;
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const auto generation = processor.document.generation();
-    offeredInputs = off;
     offeredText = "This project uses " + listed(names) + (one ? ", which is off." : ", which are off.");
     statusBar.show(offeredText, MotionStatusBar::Kind::notice, one ? "Turn it on" : "Turn them on", [owner, off, generation] {
         if (owner == nullptr || owner->processor.document.generation() != generation) { return; }
@@ -170,22 +170,23 @@ void MotionEditor::offerAwaitedInputs() {
     if (arrived) { offerInputs(); }
 }
 
-// One turned on elsewhere, or no longer used, isn't off any more: it says only
-// what is still so.
+// One turned on elsewhere, or no longer used, isn't off any more, and one may
+// have been given another input to listen to: it says only what is still so.
 void MotionEditor::keepOfferTrue() {
     // Dismissed, or something else has been said since.
     if (statusBar.text() != offeredText) {
         offeredInputs.clear();
         return;
     }
-    const auto off = [this](const auto id) {
+    const auto asSaid = [this](const auto& offered) {
+        const auto& [id, name] = offered;
         if (processor.document.assetUses(id) == 0) { return false; }
         const auto sound = processor.soundInputs().sound(id);
-        if (sound.has_value()) { return !sound->on; }
+        if (sound.has_value()) { return !sound->on && sound->name == name; }
         const auto webcam = processor.textureInputs().webcam(id);
-        return webcam.has_value() && !webcam->on;
+        return webcam.has_value() && !webcam->on && webcam->name == name;
     };
-    if (std::all_of(offeredInputs.begin(), offeredInputs.end(), off)) { return; }
+    if (std::all_of(offeredInputs.begin(), offeredInputs.end(), asSaid)) { return; }
     statusBar.clear();
     offerInputs();
 }

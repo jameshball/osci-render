@@ -820,7 +820,7 @@ private:
     // Whether to say which are off once nothing else is being said.
     bool offerInputsLater = false;
     // Those the status bar offers to turn on, and what it says of them.
-    std::vector<motion::Id> offeredInputs;
+    std::vector<std::pair<motion::Id, juce::String>> offeredInputs;
     juce::String offeredText;
     motion::Id selection = 0;
     motion::Id curveTarget = 0;

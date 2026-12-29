@@ -221,6 +221,17 @@ with app:
     expect("On from there", lambda: shown("Inputs on"))
     expect("It shouldn't still say it's off", lambda: not offered())
     save("offer-gone", 2)
+    # Given another input while it's off, it says that one is.
+    opening(str(session.artifact_dir / "plain.osci-motion"))
+    says = lambda name: any(f"uses {name}, which is off" in f'{node.get("value")} {node.get("name")}' and node.get("visible") for node in find())
+    expect("It should say the desk microphone is off", lambda: says("Desk Microphone"))
+    step("the live sound again", "click-xy", 300, 720)
+    step("the inputs", "click", "--component-name", "Live picture")
+    step("choose the music player", "click", "--name", "Music Player", "--role", "menuItem", "--exact")
+    expect("It should say the music player is off", lambda: says("Music Player") and offered())
+    save("offered-another", 2)
+    session.wait_for_undo("Choose input", 5.0)
+    step("undo", "click", "--name", "Undo", "--exact")
 
     # A sound card with more inputs than two: which has something in it can be seen, and clicked.
     opening(app.make({"name": "Card", "duration": 10, "objects": [{"name": "Square", "generator": "rectangle"}]}, "card"))
