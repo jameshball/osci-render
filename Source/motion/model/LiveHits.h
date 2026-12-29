@@ -69,11 +69,11 @@ private:
     double top = 1.0e-9;
 };
 
-// The hits in one range of it.
-class LiveHits {
+// How much one range of it seems to be hit at each step, beside a strong hit
+// lately. Whatever is wanted of it, so that it's never lost when that changes.
+class LiveRises {
 public:
-    LiveHits(const Range& range, double sensitivity)
-        : wanted(sensitivity < 50 ? 1 + (.55 - 1) * sensitivity / 50 : .55 + (.1 - .55) * (sensitivity - 50) / 50) {
+    explicit LiveRises(const Range& range) {
         // A wide one is heard in three parts, as a song's is.
         const auto count = range.octaves() >= 5 ? 3 : 1;
         for (int index = 0; index < count; ++index) {
@@ -87,14 +87,8 @@ public:
         }
     }
 
-    // A hit just found, and how strong beside a strong one lately; or the last
-    // one again (`more`), stronger than it seemed as it started.
-    struct Found {
-        double strength;
-        bool more;
-    };
     // After each step of `spectrum`.
-    std::optional<Found> listen(const LiveSpectrum& spectrum) {
+    double listen(const LiveSpectrum& spectrum) {
         ++frame;
         double most = 0;
         for (const auto& part : parts) { most = std::max(most, part.strong); }
@@ -109,29 +103,13 @@ public:
             if (part.strong < part.least && rise < std::max(part.least, 3 * part.strong)) { continue; }
             if (rise > 1.5 * part.sum / around) { score = std::max(score, rise / big); }
         }
-        std::optional<Found> found;
-        const auto strength = std::min(1.0, score);
-        if (quiet > 0) {
-            --quiet;
-            // It's found as it starts, and is still getting louder.
-            if (quiet >= detail::gap - growing && strength > latest) { found = Found {strength, true}; }
-        } else if (ready && score >= wanted) {
-            found = Found {strength, false};
-            quiet = detail::gap;
-            ready = false;
-        }
-        if (found.has_value()) { latest = strength; }
-        // Not again until it has settled.
-        if (score < wanted * .6) { ready = true; }
-        return found;
+        return score;
     }
 
 private:
     // -54 dB: under it is a room, not music.
     static constexpr double quietest = .002;
     static constexpr std::size_t around = 72;
-    // The steps a hit goes on growing for: a fiftieth of a second.
-    static constexpr std::size_t growing = 5;
     static constexpr std::uint64_t lately = static_cast<std::uint64_t>(20 * rate);
     struct Part {
         std::vector<std::size_t> bands;
@@ -194,10 +172,44 @@ private:
         return each[static_cast<std::size_t>(middle)];
     }
 
-    const double wanted;
     std::vector<Part> parts;
     std::vector<double> each;
     std::uint64_t frame = 0;
+};
+
+// Which of those are hits, for how sensitive it is.
+class LiveHits {
+public:
+    explicit LiveHits(double sensitivity) : wanted(sensitivity < 50 ? 1 + (.55 - 1) * sensitivity / 50 : .55 + (.1 - .55) * (sensitivity - 50) / 50) {}
+
+    // A hit just found, and how strong beside a strong one lately; or the last
+    // one again (`more`), stronger than it seemed as it started.
+    struct Found {
+        double strength;
+        bool more;
+    };
+    std::optional<Found> take(double score) {
+        std::optional<Found> found;
+        const auto strength = std::min(1.0, score);
+        if (quiet > 0) {
+            --quiet;
+            // It's found as it starts, and is still getting louder.
+            if (quiet >= detail::gap - growing && strength > latest) { found = Found {strength, true}; }
+        } else if (ready && score >= wanted) {
+            found = Found {strength, false};
+            quiet = detail::gap;
+            ready = false;
+        }
+        if (found.has_value()) { latest = strength; }
+        // Not again until it has settled.
+        if (score < wanted * .6) { ready = true; }
+        return found;
+    }
+
+private:
+    // The steps a hit goes on growing for: a fiftieth of a second.
+    static constexpr std::size_t growing = 5;
+    const double wanted;
     std::size_t quiet = 0;
     bool ready = true;
     double latest = 0;

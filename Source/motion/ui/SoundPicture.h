@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <optional>
 #include "MotionStyle.h"
 #include "../MotionProcessor.h"
 #include "../render/HeardSoundtrack.h"
@@ -33,7 +34,7 @@ public:
     void visibilityChanged() override {
         if (isVisible()) {
             listen();
-            startTimerHz(30);
+            startTimerHz(60);
         } else {
             stopTimer();
         }
@@ -71,53 +72,24 @@ public:
         const auto& spectrum = *heard->spectrum;
         const auto now = processor.position.load();
         const auto from = now - seconds / 2;
-        // Each column a moment, each row a band.
-        const auto range = soundRange(shape.band);
         const auto across = std::max(1, getWidth());
-        const auto ink = motion::style::motionPath();
-        juce::Image picture(juce::Image::ARGB, across, static_cast<int>(sound::bandCount), true);
-        {
-            // Open all along, rather than for each point of it; closed before it's drawn.
-            juce::Image::BitmapData pixels(picture, juce::Image::BitmapData::readWrite);
-            std::array<float, sound::bandCount> strengths;
-            for (std::size_t band = 0; band < strengths.size(); ++band) { strengths[band] = range.holds(band) ? 1.0f : .34f; }
-            for (int x = 0; x < across; ++x) {
-                const auto frame = static_cast<std::ptrdiff_t>((from + seconds * x / across) * sound::rate);
-                if (frame < 0 || frame >= static_cast<std::ptrdiff_t>(spectrum.frames)) { continue; }
-                for (std::size_t band = 0; band < sound::bandCount; ++band) {
-                    // From 40 dB under the song's loud parts up to them.
-                    const auto level = std::clamp((spectrum.at(static_cast<std::size_t>(frame), band) - loudest + 40) / 40, 0.0f, 1.0f);
-                    pixels.setPixelColour(x, static_cast<int>(sound::bandCount - 1 - band), ink.withAlpha(std::pow(level, 1.5f) * strengths[band]));
-                }
-            }
-        }
-        g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
-        g.setOpacity(1);
-        g.drawImage(picture, area);
-        paintPart(g, area, range);
+        const Columns columns {from * sound::rate, across};
+        paintBands(g, area, columns, loudest, [&spectrum](std::int64_t frame, std::size_t band) {
+            return frame >= 0 && frame < static_cast<std::int64_t>(spectrum.frames) ? std::optional(spectrum.at(static_cast<std::size_t>(frame), band)) : std::nullopt;
+        });
         g.setColour(juce::Colours::black.withAlpha(.35f));
         g.fillRect(line);
         const auto values = traced();
         if (values != nullptr && !nothingHits) {
-            juce::Path path;
             // Steps only go up: as far as they do in view, from the foot.
             const auto steps = shape.follows == MusicFollows::steps;
             const auto foot = steps && from >= 0 ? values->at(from) : 0.0;
             const auto climb = steps ? std::max(1.0, values->at(from + seconds) - foot) : 1.0;
-            // A hit can come and go between two pixels: each is as high as the
-            // most it stands for.
-            const auto within = shape.follows == MusicFollows::hits ? 6 : 1;
-            for (int x = 0; x <= across; ++x) {
+            paintLine(g, line, columns, foot, climb, [&values](std::int64_t first, std::int64_t last) {
                 auto value = 0.0;
-                for (int part = 0; part < within; ++part) {
-                    const auto time = from + seconds * (x + static_cast<double>(part - within / 2) / within) / across;
-                    if (time >= 0) { value = std::max(value, (values->at(time) - foot) / climb); }
-                }
-                const juce::Point<float> at(static_cast<float>(x), line.getBottom() - 3 - static_cast<float>(value) * (line.getHeight() - 6));
-                if (x == 0) { path.startNewSubPath(at); } else { path.lineTo(at); }
-            }
-            g.setColour(motion::style::key());
-            g.strokePath(path, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved));
+                for (auto frame = std::max<std::int64_t>(0, first); frame < last; ++frame) { value = std::max(value, values->at(static_cast<double>(frame) / sound::rate)); }
+                return value;
+            });
         }
         g.setColour(juce::Colours::white.withAlpha(.8f));
         g.fillRect(juce::Rectangle<float>(static_cast<float>(across) / 2, 0, 1, nothingHits ? area.getBottom() : static_cast<float>(getHeight())));
@@ -132,45 +104,89 @@ public:
 private:
     static constexpr double seconds = 4;
 
-    void paintLive(juce::Graphics& g, juce::Rectangle<float> area, const LiveSoundController::Heard& live) {
-        auto line = area.removeFromBottom(26);
+    // The steps of the sound that each column stands for. A column is always the
+    // same ones, wherever it has got to: they are moved along whole, so nothing
+    // in them changes as it goes.
+    struct Columns {
+        // The step at the left edge.
+        double left;
+        int across;
+        double each() const { return seconds * sound::rate / across; }
+        std::int64_t first() const { return static_cast<std::int64_t>(std::floor(left / each())); }
+        std::int64_t start(std::int64_t column) const { return static_cast<std::int64_t>(std::ceil(static_cast<double>(column) * each())); }
+        float x(std::int64_t column) const { return static_cast<float>(static_cast<double>(column) - left / each()); }
+    };
+    // Low notes at the foot and high ones at the top, `level` in dB, from 40
+    // under `top` up to it.
+    template <typename Level>
+    void paintBands(juce::Graphics& g, juce::Rectangle<float> area, const Columns& columns, float top, Level&& level) const {
+        // Worked out for every pixel each time: from a table, as that adds up.
+        static const auto brightness = [] {
+            std::array<float, 256> values {};
+            for (std::size_t index = 0; index < values.size(); ++index) { values[index] = std::pow(static_cast<float>(index) / 255, 1.5f); }
+            return values;
+        }();
         const auto range = soundRange(shape.band);
-        const auto across = std::max(1, getWidth());
         const auto ink = motion::style::motionPath();
-        const auto top = live.bands->loudest();
-        const auto agoAt = [across](float x) { return seconds * (across - x) / across; };
-        juce::Image picture(juce::Image::ARGB, across, static_cast<int>(sound::bandCount), true);
+        const auto wide = columns.across + 2;
+        juce::Image picture(juce::Image::ARGB, wide, static_cast<int>(sound::bandCount), true);
         {
+            // Open all along, rather than for each point of it; closed before it's drawn.
             juce::Image::BitmapData pixels(picture, juce::Image::BitmapData::readWrite);
-            for (int x = 0; x < across; ++x) {
-                const auto steps = static_cast<std::size_t>(agoAt(static_cast<float>(x)) * sound::rate);
+            std::array<float, sound::bandCount> strengths;
+            for (std::size_t band = 0; band < strengths.size(); ++band) { strengths[band] = range.holds(band) ? 1.0f : .34f; }
+            for (int x = 0; x < wide; ++x) {
+                const auto step = columns.start(columns.first() + x);
                 for (std::size_t band = 0; band < sound::bandCount; ++band) {
-                    const auto heardThen = live.bands->at(steps, band);
-                    if (!heardThen.has_value()) { break; }
-                    const auto level = std::clamp((*heardThen - top + 40) / 40, 0.0f, 1.0f);
-                    pixels.setPixelColour(x, static_cast<int>(sound::bandCount - 1 - band), ink.withAlpha(std::pow(level, 1.5f) * (range.holds(band) ? 1.0f : .34f)));
+                    const auto then = level(step, band);
+                    if (!then.has_value()) { break; }
+                    const auto share = std::clamp((*then - top + 40) / 40, 0.0f, 1.0f);
+                    pixels.setPixelColour(x, static_cast<int>(sound::bandCount - 1 - band), ink.withAlpha(brightness[static_cast<std::size_t>(share * 255)] * strengths[band]));
                 }
             }
         }
         g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
         g.setOpacity(1);
-        g.drawImage(picture, area);
+        g.drawImage(picture, area.withX(area.getX() + columns.x(columns.first())).withWidth(static_cast<float>(wide)));
         paintPart(g, area, range);
-        g.setColour(juce::Colours::black.withAlpha(.35f));
-        g.fillRect(line);
-        const auto levels = live.ears->levels(shape);
-        const auto foot = shape.follows == MusicFollows::steps ? levels->ago(seconds) : 0.0;
-        const auto climb = shape.follows == MusicFollows::steps ? std::max(1.0, levels->ago(0) - foot) : 1.0;
+    }
+    // What it gives, each column as high as the `most` in it: a hit can come and
+    // go between two pixels.
+    template <typename Most>
+    static void paintLine(juce::Graphics& g, juce::Rectangle<float> line, const Columns& columns, double foot, double climb, Most&& most) {
         juce::Path path;
-        for (int x = 0; x <= across; ++x) {
-            auto value = 0.0;
-            // A hit can come and go between two pixels.
-            for (int part = 0; part < 4; ++part) { value = std::max(value, (levels->ago(agoAt(static_cast<float>(x) - static_cast<float>(part) / 4)) - foot) / climb); }
-            const juce::Point<float> at(static_cast<float>(x), line.getBottom() - 3 - static_cast<float>(value) * (line.getHeight() - 6));
-            if (x == 0) { path.startNewSubPath(at); } else { path.lineTo(at); }
+        const auto start = columns.first() - 1;
+        for (auto column = start; column <= columns.first() + columns.across + 1; ++column) {
+            const auto value = std::max(0.0, (most(columns.start(column), columns.start(column + 1)) - foot) / climb);
+            const juce::Point<float> at(line.getX() + columns.x(column), line.getBottom() - 3 - static_cast<float>(value) * (line.getHeight() - 6));
+            if (column == start) { path.startNewSubPath(at); } else { path.lineTo(at); }
         }
         g.setColour(motion::style::key());
         g.strokePath(path, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved));
+    }
+
+    void paintLive(juce::Graphics& g, juce::Rectangle<float> area, const LiveSoundController::Heard& live) {
+        auto line = area.removeFromBottom(26);
+        const auto levels = live.ears->levels(shape);
+        // The sound comes a block at a time; it goes by evenly, as far behind
+        // as the latest of them has been.
+        const auto clock = juce::Time::getMillisecondCounterHiRes() / 1000;
+        if (levels->heard()) { behind = std::max(clock - levels->latest(), behind - .0002); }
+        const auto newest = levels->heard() ? static_cast<double>(levels->reached()) - std::max(0.0, levels->latest() - (clock - behind)) * sound::rate : static_cast<double>(live.bands->reached());
+        const Columns columns {newest - seconds * sound::rate, std::max(1, getWidth())};
+        const auto reached = static_cast<std::int64_t>(live.bands->reached());
+        paintBands(g, area, columns, live.bands->loudest(), [&live, reached](std::int64_t step, std::size_t band) {
+            return step >= 0 && step < reached ? live.bands->at(static_cast<std::size_t>(reached - 1 - step), band) : std::nullopt;
+        });
+        g.setColour(juce::Colours::black.withAlpha(.35f));
+        g.fillRect(line);
+        const auto steps = shape.follows == MusicFollows::steps;
+        const auto most = [&levels](std::int64_t first, std::int64_t last) { return last > 0 ? levels->most(static_cast<std::uint64_t>(std::max<std::int64_t>(0, first)), static_cast<std::uint64_t>(last)) : 0.0; };
+        const auto now = levels->ago(0), foot = steps ? levels->ago(seconds) : 0.0;
+        paintLine(g, line, columns, foot, steps ? std::max(1.0, now - foot) : 1.0, [&, newestStep = static_cast<std::int64_t>(levels->reached())](std::int64_t first, std::int64_t last) {
+            // Past the newest, as it is now.
+            return first >= newestStep ? now : most(first, last);
+        });
     }
     // The part it listens to, between two lines.
     void paintPart(juce::Graphics& g, juce::Rectangle<float> area, const sound::Range& range) const {
@@ -264,6 +280,6 @@ private:
     std::pair<std::uint64_t, std::uint64_t> heardRevision = notHeard;
     bool listening = false, nothingHits = false, wasLive = false;
     float loudest = 0;
-    double shownAt = -1;
+    double shownAt = -1, behind = 0;
 };
 }

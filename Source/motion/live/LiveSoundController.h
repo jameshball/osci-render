@@ -19,31 +19,67 @@ public:
 
     std::shared_ptr<const LiveLevels> levels(const Modulation& shape) {
         const auto wanted = LiveListener::heardAs(shape);
-        const juce::SpinLock::ScopedLockType lock(guard);
-        for (const auto& each : followers) {
-            if (each->shape == wanted) { return each->levels; }
+        const auto known = [&]() -> std::shared_ptr<const LiveLevels> {
+            for (const auto& each : followers) {
+                if (each->shape == wanted) { return each->levels; }
+            }
+            return nullptr;
+        };
+        std::shared_ptr<const LiveHistory> before;
+        std::uint64_t earliest = 0;
+        {
+            const juce::SpinLock::ScopedLockType lock(guard);
+            if (auto levels = known()) { return levels; }
+            before = history;
+            earliest = since;
         }
-        // Its filters take a moment to make, but this is asked rarely: once
-        // for each new shape of modulator.
-        followers.push_back(std::make_shared<LiveListener::Follower>(shape));
+        // It goes through all that was heard before anyone has it, and without
+        // holding up the listening.
+        auto made = std::make_shared<LiveListener::Follower>(shape);
+        if (before != nullptr) { made->follow(before, earliest); }
+        const juce::SpinLock::ScopedLockType lock(guard);
+        if (auto levels = known()) { return levels; }
+        if (wanted.follows == MusicFollows::steps) {
+            const auto last = std::find_if(followers.rbegin(), followers.rend(), [&](const auto& each) { return each->shape.follows == MusicFollows::steps && each->shape.band == wanted.band; });
+            if (last != followers.rend() && (*last)->levels->heard()) { made->countFrom(**last); }
+        }
+        followers.push_back(std::move(made));
         return followers.back()->levels;
     }
     std::shared_ptr<const LiveHeights> heights(double fall) {
-        const juce::SpinLock::ScopedLockType lock(guard);
-        for (const auto& each : standing) {
-            if (each->fall == fall) { return each; }
+        const auto known = [&]() -> std::shared_ptr<const LiveHeights> {
+            for (const auto& each : standing) {
+                if (each->fall == fall) { return each; }
+            }
+            return nullptr;
+        };
+        std::shared_ptr<const LiveHistory> before;
+        std::uint64_t earliest = 0;
+        {
+            const juce::SpinLock::ScopedLockType lock(guard);
+            if (auto heights = known()) { return heights; }
+            before = history;
+            earliest = since / 2;
         }
-        standing.push_back(std::make_shared<LiveHeights>(fall));
+        auto made = std::make_shared<LiveHeights>(fall);
+        if (before != nullptr) { made->follow(before, earliest); }
+        const juce::SpinLock::ScopedLockType lock(guard);
+        if (auto heights = known()) { return heights; }
+        standing.push_back(std::move(made));
         standingSince.push_back(0);
         return standing.back();
     }
     // The listening thread: those anyone still holds. One nobody has held for
     // a few seconds is let go of, not at once: a picture is prepared again
     // with every edit.
-    void hear(Followers& into, Standing& heights, double now) {
+    void hear(Followers& into, Standing& heights, double now, const std::shared_ptr<LiveHistory>& all) {
         Followers gone;
         Standing fallen;
         const juce::SpinLock::ScopedLockType lock(guard);
+        if (history != all) {
+            history = all;
+            since = 0;
+        }
         std::erase_if(followers, [&](const auto& each) {
             if (each->levels.use_count() > 1) { each->heldAt = now; }
             if (each->heldAt == 0) { each->heldAt = now; }
@@ -68,10 +104,14 @@ public:
         const juce::SpinLock::ScopedLockType lock(guard);
         for (const auto& each : followers) { each->levels->clear(); }
         for (const auto& each : standing) { each->clear(); }
+        if (history != nullptr) { since = history->reached(); }
     }
 
 private:
     juce::SpinLock guard;
+    // What the sound has had in it lately, and the step since it was last off.
+    std::shared_ptr<const LiveHistory> history;
+    std::uint64_t since = 0;
     Followers followers;
     Standing standing;
     // When someone last had each.
@@ -292,7 +332,7 @@ private:
                     {
                         const juce::SpinLock::ScopedLockType quick(guard);
                         const auto now = juce::Time::getMillisecondCounterHiRes() / 1000;
-                        for (const auto& each : listening) { each->hear(followers, standing, now); }
+                        for (const auto& each : listening) { each->hear(followers, standing, now, listener.all()); }
                     }
                     listener.take(step.data(), followers, juce::Time::getMillisecondCounterHiRes() / 1000, standing);
                     heard->add(listener.heard());

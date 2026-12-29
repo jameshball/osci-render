@@ -32,18 +32,76 @@ public:
         return heard;
     }
 
-    struct Follower {
-        explicit Follower(const Modulation& wanted) : shape(heardAs(wanted)), hits(soundRange(shape.band), shape.sensitivity) {}
+    class Follower {
+    public:
+        explicit Follower(const Modulation& wanted) : shape(heardAs(wanted)), hits(shape.sensitivity) {}
         const Modulation shape;
         const std::shared_ptr<LiveLevels> levels = std::make_shared<LiveLevels>();
         // When someone last had its levels, for whoever keeps it.
         double heldAt = 0;
 
+        // The listening thread, or whoever makes it before anyone else has it:
+        // on to the newest of what was heard, from `earliest` at most. One just
+        // made has all that was heard before it, so that a change to its shape
+        // only changes the shape.
+        void follow(const std::shared_ptr<const LiveHistory>& from, std::uint64_t earliest = 0) {
+            const auto reached = from->reached();
+            if (std::exchange(history, from) != from) {
+                levels->clear();
+                struck.clear();
+                done = std::max(earliest, reached > LiveHistory::window ? reached - LiveHistory::window : 0);
+            }
+            if (!levels->heard()) { levels->beginAt(done); }
+            for (; done < reached; ++done) { levels->add(valueAt(done), done + 1 == reached ? from->clock() : std::nullopt); }
+        }
+        // Before anyone else has it: goes on counting from where another had
+        // got to, however many it found itself.
+        void countFrom(const Follower& other) {
+            const auto more = std::round(other.levels->ago(0) - levels->ago(0));
+            steps += more;
+            levels->raise(more);
+        }
+
     private:
-        friend class LiveListener;
         struct Struck {
             double since, strength;
         };
+        double valueAt(std::uint64_t moment) {
+            const auto band = static_cast<std::size_t>(shape.band);
+            if (shape.follows == MusicFollows::loudness) {
+                const auto keeps = std::exp(-4.6 / (std::max(.02, shape.fall) * sound::rate));
+                level = std::max(history->loudness(moment, band), level * keeps);
+                return level;
+            }
+            for (auto& each : struck) { each.since += step; }
+            const auto hit = hits.take(history->hit(moment, band));
+            if (hit.has_value() && !hit->more) { levels->strike(); }
+            if (shape.follows == MusicFollows::steps) {
+                // Those that have arrived are counted, and let go of.
+                const auto arrived = std::partition(struck.begin(), struck.end(), [&](const auto& each) { return each.since < shape.settle; });
+                steps += static_cast<double>(struck.end() - arrived);
+                struck.erase(arrived, struck.end());
+                if (hit.has_value() && !hit->more) {
+                    if (shape.settle > 0) { struck.push_back({0, 1}); } else { steps += 1; }
+                }
+                auto value = steps;
+                for (const auto& each : struck) { value += sound::stepAt(each.since, shape.settle); }
+                return value;
+            }
+            if (hit.has_value() && !shape.even) {
+                if (!hit->more) { struck.push_back({0, hit->strength}); } else if (!struck.empty()) { struck.back().strength = hit->strength; }
+            } else if (hit.has_value() && !hit->more) {
+                struck.push_back({0, 1});
+            }
+            const sound::HitShape drawn {0, shape.hold, shape.fall, shape.even};
+            std::erase_if(struck, [&](const auto& each) { return each.since > shape.hold + shape.fall; });
+            double value = 0;
+            for (const auto& each : struck) { value = std::max(value, drawn.at(each.since, each.strength)); }
+            return value;
+        }
+
+        std::shared_ptr<const LiveHistory> history;
+        std::uint64_t done = 0;
         sound::LiveHits hits;
         std::vector<Struck> struck;
         double level = 0, steps = 0;
@@ -56,12 +114,20 @@ public:
         spectrum.take(samples);
         for (std::size_t index = 0; index < sound::hop; ++index) { bands.take(samples[index]); }
         bands.settle();
-        for (const auto& follower : followers) { follower->levels->add(valueOf(*follower), clock); }
-        for (const auto& each : standing) { each->hear(spectrum, clock); }
+        std::array<double, LiveHistory::bandsKept> hits, loud;
+        for (std::size_t band = 0; band < hits.size(); ++band) {
+            hits[band] = rises[band].listen(spectrum);
+            loud[band] = bands.level(static_cast<ModulationBand>(band));
+        }
+        history->add(hits, loud, LiveHeights::loudIn(spectrum), clock);
+        for (const auto& follower : followers) { follower->follow(history); }
+        for (const auto& each : standing) { each->follow(history); }
     }
 
     // What it has just heard.
     const sound::LiveSpectrum& heard() const { return spectrum; }
+    // All it has heard lately, for whatever starts to follow it now.
+    const std::shared_ptr<LiveHistory>& all() const { return history; }
 
 private:
     static constexpr double step = 1 / sound::rate;
@@ -78,40 +144,6 @@ private:
             if (steps > 1) { soonest = *now - heardFor; }
         }
         return offset + heardFor;
-    }
-
-    double valueOf(Follower& follower) {
-        const auto& shape = follower.shape;
-        if (shape.follows == MusicFollows::loudness) {
-            const auto keeps = std::exp(-4.6 / (std::max(.02, shape.fall) * sound::rate));
-            follower.level = std::max(bands.level(shape.band), follower.level * keeps);
-            return follower.level;
-        }
-        for (auto& each : follower.struck) { each.since += step; }
-        const auto hit = follower.hits.listen(spectrum);
-        if (hit.has_value() && !hit->more) { follower.levels->strike(); }
-        if (shape.follows == MusicFollows::steps) {
-            // Those that have arrived are counted, and let go of.
-            const auto arrived = std::partition(follower.struck.begin(), follower.struck.end(), [&](const auto& each) { return each.since < shape.settle; });
-            follower.steps += static_cast<double>(follower.struck.end() - arrived);
-            follower.struck.erase(arrived, follower.struck.end());
-            if (hit.has_value() && !hit->more) {
-                if (shape.settle > 0) { follower.struck.push_back({0, 1}); } else { follower.steps += 1; }
-            }
-            auto value = follower.steps;
-            for (const auto& each : follower.struck) { value += sound::stepAt(each.since, shape.settle); }
-            return value;
-        }
-        if (hit.has_value() && !shape.even) {
-            if (!hit->more) { follower.struck.push_back({0, hit->strength}); } else if (!follower.struck.empty()) { follower.struck.back().strength = hit->strength; }
-        } else if (hit.has_value() && !hit->more) {
-            follower.struck.push_back({0, 1});
-        }
-        const sound::HitShape drawn {0, shape.hold, shape.fall, shape.even};
-        std::erase_if(follower.struck, [&](const auto& each) { return each.since > shape.hold + shape.fall; });
-        double value = 0;
-        for (const auto& each : follower.struck) { value = std::max(value, drawn.at(each.since, each.strength)); }
-        return value;
     }
 
     // How loud it is and each of its bands are, beside their loudest lately:
@@ -167,7 +199,9 @@ private:
     };
 
     sound::LiveSpectrum spectrum;
+    std::array<sound::LiveRises, LiveHistory::bandsKept> rises {sound::LiveRises(soundRange(ModulationBand::all)), sound::LiveRises(soundRange(ModulationBand::bass)), sound::LiveRises(soundRange(ModulationBand::mids)), sound::LiveRises(soundRange(ModulationBand::highs))};
     Bands bands;
+    const std::shared_ptr<LiveHistory> history = std::make_shared<LiveHistory>();
     std::uint64_t steps = 0;
     double offset = 0, soonest = std::numeric_limits<double>::infinity();
 };

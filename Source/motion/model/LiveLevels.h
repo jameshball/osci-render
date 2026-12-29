@@ -6,6 +6,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <utility>
 
 namespace motion {
 // Which moment of what's coming in live this thread is drawing: `time` is the
@@ -36,6 +40,10 @@ public:
     double latest() const { return began.load(std::memory_order_relaxed) + static_cast<double>(written.load(std::memory_order_acquire)) / perSecond; }
     // Once nothing adds to it: it gives nothing, until something does again.
     void clear() { written.store(0, std::memory_order_release); }
+    // Which step of all that was heard its first is.
+    void beginAt(std::uint64_t step) { first.store(step, std::memory_order_relaxed); }
+    // The step after its newest, of all that was heard.
+    std::uint64_t reached() const { return first.load(std::memory_order_relaxed) + written.load(std::memory_order_acquire); }
 
 protected:
     // The listening thread, once a step's values are in place. `clock`: when it
@@ -53,10 +61,60 @@ protected:
     }
 
     const double perSecond;
-    std::atomic<std::uint64_t> written {0};
+    std::atomic<std::uint64_t> written {0}, first {0};
 
 private:
     std::atomic<double> began {0};
+};
+
+// What was heard in the last seconds of a sound that's coming in, before
+// anything is made of it: whatever is wanted of it can then be worked out from
+// before it was asked for, as if it always had been. Written by the thread that
+// listens; read by any other, without waiting.
+class LiveHistory {
+public:
+    static constexpr double rate = sound::rate;
+    static constexpr std::size_t kept = 4096, bandsKept = 4, pitches = 48, rowsKept = 2048;
+    // As far back as anything new starts from, clear of what's being written.
+    static constexpr std::uint64_t window = kept / 2 + 256, rowWindow = 1024;
+
+    std::uint64_t reached() const { return written.load(std::memory_order_acquire); }
+    std::uint64_t rowsReached() const { return rowsWritten.load(std::memory_order_acquire); }
+    // How much a band was hit at a step, and how loud it was.
+    double hit(std::uint64_t step, std::size_t band) const { return hits[band][step % kept].load(std::memory_order_relaxed); }
+    double loudness(std::uint64_t step, std::size_t band) const { return loud[band][step % kept].load(std::memory_order_relaxed); }
+    // How loud a pitch was, every other step.
+    float pitch(std::uint64_t row, std::size_t index) const { return rows[row % rowsKept][index].load(std::memory_order_relaxed); }
+    // When the newest was, if they come by a clock.
+    std::optional<double> clock() const {
+        const auto time = newest.load(std::memory_order_relaxed);
+        return std::isfinite(time) ? std::optional(time) : std::nullopt;
+    }
+
+    // The listening thread.
+    void add(const std::array<double, bandsKept>& hitsNow, const std::array<double, bandsKept>& loudNow, const std::array<float, pitches>& pitchesNow, std::optional<double> now) {
+        const auto step = written.load(std::memory_order_relaxed);
+        for (std::size_t band = 0; band < bandsKept; ++band) {
+            hits[band][step % kept].store(static_cast<float>(hitsNow[band]), std::memory_order_relaxed);
+            loud[band][step % kept].store(static_cast<float>(loudNow[band]), std::memory_order_relaxed);
+        }
+        for (std::size_t pitch = 0; pitch < pitches; ++pitch) { most[pitch] = std::max(most[pitch], pitchesNow[pitch]); }
+        if (step % 2 == 1) {
+            const auto row = rowsWritten.load(std::memory_order_relaxed);
+            for (std::size_t pitch = 0; pitch < pitches; ++pitch) { rows[row % rowsKept][pitch].store(most[pitch], std::memory_order_relaxed); }
+            most.fill(0);
+            rowsWritten.store(row + 1, std::memory_order_release);
+        }
+        if (now.has_value()) { newest.store(*now, std::memory_order_relaxed); }
+        written.store(step + 1, std::memory_order_release);
+    }
+
+private:
+    std::array<std::array<std::atomic<float>, kept>, bandsKept> hits {}, loud {};
+    std::array<std::array<std::atomic<float>, pitches>, rowsKept> rows {};
+    std::array<float, pitches> most {};
+    std::atomic<std::uint64_t> written {0}, rowsWritten {0};
+    std::atomic<double> newest {std::numeric_limits<double>::quiet_NaN()};
 };
 
 // What one Music modulator gives from sound that's coming in, 240 times a
@@ -85,6 +143,19 @@ public:
     double at(double projectTime) const {
         return liveMoment().count != 0 ? ago(since(projectTime)) : 0;
     }
+    // The most it gave from one step to before another, of all that was heard.
+    double most(std::uint64_t from, std::uint64_t to) const {
+        const auto start = first.load(std::memory_order_relaxed), newest = written.load(std::memory_order_acquire);
+        auto value = 0.0;
+        for (auto step = std::max(from, start); step < std::min(to, start + newest); ++step) {
+            if (step - start + kept - 16 > newest) { value = std::max(value, read(step - start)); }
+        }
+        return value;
+    }
+    // Before anyone else has it: all it has given, that much more.
+    void raise(double by) {
+        for (auto& value : values) { value.store(static_cast<float>(value.load(std::memory_order_relaxed) + by), std::memory_order_relaxed); }
+    }
 
     // The listening thread. `clock`: when it was, in seconds, steadily.
     void add(double value, std::optional<double> clock = std::nullopt) {
@@ -101,8 +172,8 @@ public:
         struck.store(0, std::memory_order_release);
         LiveSteps::clear();
     }
-    // Each hit that came between two moments by the clock, in order: which it
-    // was of all of them, and when.
+    // Each hit that came between two moments by the clock, in order: the step it
+    // came in, of all that was heard, and when.
     template <typename Visit>
     void eachHit(double from, double to, Visit&& visit) const {
         const auto count = struck.load(std::memory_order_acquire);
@@ -113,7 +184,7 @@ public:
         for (auto number = count > strikesKept - 2 ? count - (strikesKept - 2) : 0; number < count; ++number) {
             const auto step = strikes[number % strikesKept].load(std::memory_order_relaxed);
             const auto clock = now - (static_cast<double>(newest) - 1 - static_cast<double>(step)) / rate;
-            if (clock >= from && clock <= to) { visit(number, clock); }
+            if (clock >= from && clock <= to) { visit(first.load(std::memory_order_relaxed) + step, clock); }
         }
     }
 
@@ -141,24 +212,36 @@ public:
     // At a moment by the clock.
     double atClock(double clock, double pitch) const { return ago(latest() - clock, pitch); }
 
-    // The listening thread, at each of its own steps, of which this takes two.
-    void hear(const sound::LiveSpectrum& spectrum, double clock) {
+    // How loud each pitch is now.
+    static std::array<float, pitches> loudIn(const sound::LiveSpectrum& spectrum) {
+        std::array<float, pitches> loud;
         for (std::size_t pitch = 0; pitch < pitches; ++pitch) {
             const auto place = std::clamp(sound::bandOf(lowest * std::pow(highest / lowest, static_cast<double>(pitch) / (pitches - 1))), 0.0, static_cast<double>(sound::bandCount - 1) - 1.0e-6);
             const auto band = static_cast<std::size_t>(place);
             const auto share = place - static_cast<double>(band);
-            loud[pitch] = std::max(loud[pitch], static_cast<float>(spectrum.level(0, band) * (1 - share) + spectrum.level(0, band + 1) * share));
+            loud[pitch] = static_cast<float>(spectrum.level(0, band) * (1 - share) + spectrum.level(0, band + 1) * share);
         }
-        if ((half = !half)) { return; }
-        auto& row = rows[written.load(std::memory_order_relaxed) % kept];
-        for (std::size_t pitch = 0; pitch < pitches; ++pitch) {
-            // From 30 dB under its own loudest up to it, as heightsFrom has it.
-            const auto now = loud[pitch] > 25 ? std::pow(std::min(1.0f, 1 + (loud[pitch] - 55) / 30), 1.6f) : 0.0f;
-            standing[pitch] = std::max(now, standing[pitch] * keeps);
-            loud[pitch] = 0;
-            row[pitch].store(standing[pitch], std::memory_order_relaxed);
+        return loud;
+    }
+    // The listening thread, or whoever makes it before anyone else has it: on
+    // to the newest of what was heard, from `earliest` at most.
+    void follow(const std::shared_ptr<const LiveHistory>& from, std::uint64_t earliest = 0) {
+        const auto reached = from->rowsReached();
+        if (std::exchange(history, from) != from) {
+            clear();
+            done = std::max(earliest, reached > LiveHistory::rowWindow ? reached - LiveHistory::rowWindow : 0);
         }
-        stepped(clock);
+        for (; done < reached; ++done) {
+            auto& row = rows[written.load(std::memory_order_relaxed) % kept];
+            for (std::size_t pitch = 0; pitch < pitches; ++pitch) {
+                // From 30 dB under its own loudest up to it, as heightsFrom has it.
+                const auto loud = from->pitch(done, pitch);
+                const auto now = loud > 25 ? std::pow(std::min(1.0f, 1 + (loud - 55) / 30), 1.6f) : 0.0f;
+                standing[pitch] = std::max(now, standing[pitch] * keeps);
+                row[pitch].store(standing[pitch], std::memory_order_relaxed);
+            }
+            stepped(done + 1 == reached ? from->clock() : std::nullopt);
+        }
     }
 
 private:
@@ -179,8 +262,9 @@ private:
     }
 
     const float keeps;
-    bool half = false;
-    std::array<float, pitches> loud {}, standing {};
+    std::shared_ptr<const LiveHistory> history;
+    std::uint64_t done = 0;
+    std::array<float, pitches> standing {};
     std::array<std::array<std::atomic<float>, pitches>, kept> rows {};
 };
 
@@ -211,6 +295,8 @@ public:
         return rows[(newest - 1 - steps) % kept][band].load(std::memory_order_relaxed);
     }
     float loudest() const { return top.load(std::memory_order_relaxed); }
+    // How many steps there have been.
+    std::uint64_t reached() const { return written.load(std::memory_order_acquire); }
 
 private:
     // Quieter than this, a room's own hiss isn't drawn as if it were loud.

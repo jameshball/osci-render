@@ -44,11 +44,12 @@ public:
         {
             const auto mono = drums(12);
             sound::LiveSpectrum spectrum;
-            sound::LiveHits hits(motion::soundRange(ModulationBand::bass), 50);
+            sound::LiveRises rises(motion::soundRange(ModulationBand::bass));
+            sound::LiveHits hits(50);
             std::vector<double> found, strengths;
             for (std::size_t from = 0; from + sound::hop <= mono.size(); from += sound::hop) {
                 spectrum.take(mono.data() + from);
-                const auto hit = hits.listen(spectrum);
+                const auto hit = hits.take(rises.listen(spectrum));
                 if (!hit.has_value()) { continue; }
                 if (!hit->more) {
                     found.push_back(static_cast<double>(from + sound::hop) / sound::analysisRate);
@@ -101,6 +102,65 @@ public:
             const auto loud = given(mono, shaped(MusicFollows::loudness));
             expect(*std::max_element(loud.begin() + 480, loud.end()) > .95 && at(loud, 4.98) < .3);
             for (const auto value : loud) { expect(value >= 0 && value <= 1); }
+        }
+
+        beginTest("Changing its shape changes only that: what was heard before is still there, and it goes on finding the same hits");
+        {
+            const auto mono = drums(12);
+            const auto changed = static_cast<std::size_t>(8.1 * sound::rate);
+            auto first = shaped(MusicFollows::hits, ModulationBand::bass);
+            first.fall = .1;
+            std::vector<Modulation> others(6, first);
+            others[0].even = true;
+            others[1].hold = .2;
+            others[2].fall = .3;
+            others[3].sensitivity = 70;
+            others[4].band = ModulationBand::all;
+            others[5].follows = MusicFollows::loudness;
+            for (const auto& shape : others) {
+                motion::LiveEars ears;
+                LiveListener listener;
+                const auto always = std::make_shared<LiveListener::Follower>(shape);
+                auto levels = ears.levels(first);
+                auto clock = 100.0;
+                for (std::size_t step = 0; (step + 1) * sound::hop <= mono.size(); ++step) {
+                    clock += 1 / sound::rate;
+                    if (step == changed) {
+                        levels = ears.levels(shape);
+                        // At once: it isn't blank for a moment, nor for the seconds before.
+                        for (const auto ago : {0.0, .05, .5, 1.3, 4.0, 7.0}) { expectWithinAbsoluteError(levels->ago(ago), always->levels->ago(ago), 1.0e-6, juce::String(ago)); }
+                        expectEquals(levels->reached(), always->levels->reached());
+                    }
+                    Followers followers {always};
+                    motion::LiveEars::Standing standing;
+                    ears.hear(followers, standing, clock, listener.all());
+                    listener.take(mono.data() + step * sound::hop, followers, clock, standing);
+                    if (step > changed) { expectWithinAbsoluteError(levels->ago(0), always->levels->ago(0), 1.0e-6); }
+                }
+                std::vector<std::uint64_t> hits, all;
+                levels->eachHit(105, 200, [&](std::uint64_t step, double) { hits.push_back(step); });
+                always->levels->eachHit(105, 200, [&](std::uint64_t step, double) { all.push_back(step); });
+                expect(hits == all && (shape.follows == MusicFollows::loudness || hits.size() > 8), "each hit is still the same one");
+            }
+            // Steps go on from where they had got to, however many more there now are.
+            motion::LiveEars ears;
+            LiveListener listener;
+            auto steps = shaped(MusicFollows::steps, ModulationBand::bass);
+            auto levels = ears.levels(steps);
+            for (std::size_t step = 0; step < changed; ++step) {
+                Followers followers;
+                motion::LiveEars::Standing standing;
+                ears.hear(followers, standing, static_cast<double>(step) / sound::rate, listener.all());
+                listener.take(mono.data() + step * sound::hop, followers, static_cast<double>(step) / sound::rate, standing);
+            }
+            const auto before = levels->ago(0);
+            steps.settle = .4;
+            steps.sensitivity = 80;
+            expect(before > 10 && std::abs(ears.levels(steps)->ago(0) - before) < 1);
+            // Turned off, it gives nothing, and nothing from before that comes back.
+            ears.hush();
+            steps.follows = MusicFollows::hits;
+            expect(!ears.levels(steps)->heard());
         }
 
         beginTest("What it was a moment ago is kept, between its steps too, and no further back than it knows");
@@ -755,6 +815,9 @@ public:
                 return furthest;
             };
             Heard heard;
+            // A burst's pattern goes by the step its hit came in: the first here,
+            // at 2 seconds, has that of one that bursts by itself.
+            heard.given->beginAt(std::uint64_t {0} - (2 * static_cast<std::uint64_t>(sound::rate) - 1));
             auto hear = [&heard, step = 0, level = 0.0](double until, bool strikes = false) mutable {
                 for (; step < static_cast<int>(until * sound::rate); ++step) {
                     const auto last = step + 1 >= static_cast<int>(until * sound::rate);

@@ -83,6 +83,27 @@ with app:
     drawn = lambda image: sum(1 for value in image.crop(box).convert("L").getdata() if value > 60)
     if drawn(lively) < 800:
         raise RuntimeError("The Music panel should picture what's coming in")
+    # A setting changed, what was heard before is still there, only shaped otherwise: every hit of the last seconds.
+    line_of_hits = (box[0], box[3] - 50, box[2], box[3])
+
+    def hits_drawn(image):
+        """How many times what it gives stands up, across the picture."""
+        strip = image.crop(line_of_hits).convert("RGB")
+        up = [any(strip.getpixel((x, y))[1] > 150 for y in range(4, 24)) for x in range(strip.width)]
+        return sum(1 for before, now in zip(up, up[1:]) if now and not before)
+
+    time.sleep(2.5)
+    before = hits_drawn(save("hits-before", 2))
+    counts = []
+    for value in ("30", "80", "50"):
+        step("change the sensitivity", "set-value", next(node["ref"] for node in find(name="Hit sensitivity") if node.get("visible")), value)
+        counts.append(hits_drawn(save(f"hits-{value}", 2)))
+    step("each the same height", "click", next(node["ref"] for node in find(name="Every hit the same height") if node.get("visible") and node.get("role") != "label"))
+    counts.append(hits_drawn(save("hits-even", 2)))
+    step("as loud as each is again", "click", next(node["ref"] for node in find(name="Every hit the same height") if node.get("visible") and node.get("role") != "label"))
+    print("hits before", before, "after each change", counts)
+    if before < 6 or min(counts) < before - 1:
+        raise RuntimeError(f"Changing a setting shouldn't lose the hits before it: {before}, then {counts}")
     step("turn it off", "click", "--component-name", "Turn live source on or off")
     expect("It should no longer be said", lambda: not shown("Inputs on") and not shown("Live sound level"))
     time.sleep(.8)
