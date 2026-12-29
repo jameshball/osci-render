@@ -62,6 +62,11 @@ private:
         double brightness = 1;
         // Part of its surface's outline, or of a pattern laid on it.
         bool outline = false, laid = false;
+        // How much of the beam's time it is due for its length, in the drawing
+        // it is from: a particle's dot has next to none, and is due as much as
+        // any other.
+        double due = 1;
+        double weight(bool xyOnly) const { return litWeight(brightness, xyOnly) * due; }
     };
 
     bool cancelled() const { return cancel != nullptr && cancel->load(std::memory_order_relaxed); }
@@ -736,8 +741,9 @@ private:
             if (shape == nullptr || !(shape->length() > 0)) { continue; }
             const auto outline = item.styled != nullptr && index >= item.styled->eyeOnlyFrom;
             const auto laid = item.styled != nullptr && !outline && index >= item.styled->laidFrom;
+            const auto due = item.drawing->weightOf(index);
             if (!hiding) {
-                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape), outline, laid});
+                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape), outline, laid, due});
                 continue;
             }
             const auto line = dynamic_cast<osci::Line*>(shape) != nullptr;
@@ -776,15 +782,15 @@ private:
                 visibleRuns([&](double t) { return screen(eye(*item.clip, shape->nextVector(static_cast<float>(t)))); }, length);
             }
             if (runs.size() == 1 && runs.front().first <= 0 && runs.front().second >= 1) {
-                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape), outline, laid});
+                kept.push_back({shape->clone(), false, normalsOf(surface, index), brightnessOf(shape), outline, laid, due});
                 continue;
             }
             lost = true;
             const auto keep = [&](double a, double b, double brightness) {
                 if (line) {
-                    kept.push_back({std::make_unique<osci::Line>(shape->nextVector(static_cast<float>(a)), shape->nextVector(static_cast<float>(b))), true, normalsOf(surface, index).part(a, b), brightness, outline, laid});
+                    kept.push_back({std::make_unique<osci::Line>(shape->nextVector(static_cast<float>(a)), shape->nextVector(static_cast<float>(b))), true, normalsOf(surface, index).part(a, b), brightness, outline, laid, due});
                 } else {
-                    kept.push_back({std::make_unique<ShapePart>(*shape, keeperOf(item), static_cast<float>(a), static_cast<float>(b)), true, normalsOf(surface, index).part(a, b), brightness, outline, laid});
+                    kept.push_back({std::make_unique<ShapePart>(*shape, keeperOf(item), static_cast<float>(a), static_cast<float>(b)), true, normalsOf(surface, index).part(a, b), brightness, outline, laid, due});
                 }
             };
             eachRun([&](double a, double b, double brightness) { keep(a, b, brightnessOf(shape) * brightness); });
@@ -1053,14 +1059,14 @@ private:
                     const auto a = breaks[stop], b = breaks[stop + 1];
                     const auto brightness = std::min(1.0, (lightOf(a) + lightOf(b)) * .5) * piece.brightness;
                     std::vector<LitPart::Stop> ends {{0.0f, light[a]}, {1.0f, light[b]}};
-                    litPieces.push_back({std::make_unique<LitPart>(shape, static_cast<float>(positionOf(a)), static_cast<float>(positionOf(b)), std::move(ends)), piece.cut, {}, brightness});
+                    litPieces.push_back({std::make_unique<LitPart>(shape, static_cast<float>(positionOf(a)), static_cast<float>(positionOf(b)), std::move(ends)), piece.cut, {}, brightness, false, false, piece.due});
                 }
                 index = last + 1;
                 continue;
             }
             float brightest = 0;
             for (auto sample = index; sample <= last; ++sample) { brightest = std::max({brightest, light[sample][0], light[sample][1], light[sample][2]}); }
-            litPieces.push_back({std::make_unique<LitPart>(shape, static_cast<float>(from), static_cast<float>(to), std::move(stops)), piece.cut, {}, std::min(1.0f, brightest) * piece.brightness});
+            litPieces.push_back({std::make_unique<LitPart>(shape, static_cast<float>(from), static_cast<float>(to), std::move(stops)), piece.cut, {}, std::min(1.0f, brightest) * piece.brightness, false, false, piece.due});
             index = last + 1;
         }
         if (partial) {
@@ -1193,7 +1199,7 @@ private:
                 auto& stroke = strokes.emplace_back();
                 for (auto index = found.first; index < found.last; ++index) {
                     stroke.shapes.push_back(std::move(pieces[index].shape));
-                    stroke.weights.push_back(litWeight(pieces[index].brightness, xyOnly));
+                    stroke.weights.push_back(pieces[index].weight(xyOnly));
                 }
                 continue;
             }
@@ -1224,7 +1230,7 @@ private:
                     previous.end = at.back();
                 } else {
                     joined.push_back({std::move(piece.shape), at.front(), at.back(), lengthOf(at), {}});
-                    joinedWeights.push_back(litWeight(piece.brightness, xyOnly));
+                    joinedWeights.push_back(piece.weight(xyOnly));
                 }
             }
             double length = 0;
@@ -1360,7 +1366,7 @@ static std::shared_ptr<const PreparedDrawing> dimmed(const PreparedDrawing& draw
         auto* shape = drawing.shape(index);
         if (shape == nullptr) { continue; }
         shapes.push_back(std::make_unique<DimmedShape>(shape->clone(), gain));
-        weights.push_back(litWeight(gain));
+        weights.push_back(litWeight(gain) * drawing.weightOf(index));
     }
     return std::make_shared<const PreparedDrawing>(std::move(shapes), true, weights);
 }

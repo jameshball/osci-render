@@ -412,6 +412,48 @@ public:
             expectEquals(astray, 0, "each is part of a line of its own");
         }
 
+        beginTest("Those that show round something solid, or in a light, each have as much of the beam as they would without it");
+        {
+            for (const auto look : {Look::dot, Look::snowflake}) {
+                for (const auto inLight : {false, true}) {
+                    motion::Project project;
+                    project.duration = 4;
+                    project.assets = {motion::test::generatorAsset(1, "particles"), motion::test::generatorAsset(4, "box")};
+                    auto falling = motion::Document::makeClip(11, *project.assets[0], 0, 4);
+                    motion::Document::startParticles(falling, particles::startOf(Way::fall));
+                    falling.particles.look = look;
+                    falling.properties["particles.tail"] = motion::Curve(0);
+                    falling.properties["position.z"] = motion::Curve(-1);
+                    auto box = motion::Document::makeClip(12, *project.assets[1], 0, 4);
+                    box.properties["solid"] = motion::Curve(100);
+                    motion::Track first, second;
+                    first.id = 2;
+                    first.clips.push_back(box);
+                    second.id = 3;
+                    second.clips.push_back(falling);
+                    project.tracks.push_back(first);
+                    project.tracks.push_back(second);
+                    if (inLight) {
+                        project.assets.push_back(motion::test::generatorAsset(5, "ambientLight"));
+                        motion::Track third;
+                        third.id = 6;
+                        third.clips.push_back(motion::Document::makeClip(13, *project.assets[2], 0, 4));
+                        project.tracks.push_back(third);
+                    }
+                    const motion::PreparedComposition prepared(project, 48000);
+                    const auto time = 2.0;
+                    motion::hidden::Baker::bakeFrames(*prepared.hiddenLines, 48000, {time}, std::atomic<bool> {false});
+                    const auto* frame = prepared.hiddenLines->at(time);
+                    const auto* baked = frame != nullptr ? frame->drawing(1) : nullptr;
+                    const auto exact = prepared.clips[1].exactDrawing(time) != nullptr ? prepared.clips[1].exactDrawing(time) : prepared.clips[1].particles->drawingAt(time);
+                    expect(baked != nullptr && !baked->empty() && baked->length() < exact->length() * .999, "some of it is behind the box");
+                    if (baked == nullptr || baked->empty()) { continue; }
+                    // For as long as what shows of them is.
+                    expectWithinAbsoluteError(baked->beamLength() / exact->beamLength(), baked->length() / exact->length(), .06, juce::String(inLight ? "lit " : "") + juce::String(baked->beamLength()) + " of " + juce::String(exact->beamLength()));
+                }
+            }
+        }
+
         beginTest("A few are no brighter than they are among many");
         {
             const auto brightest = [&](double many) {

@@ -33,13 +33,13 @@ public:
     // at a corner, so the beam is at each join at a sample of its own, for a
     // curve cut into pieces where it bends.
     explicit PreparedDrawing(std::vector<std::unique_ptr<osci::Shape>> source, bool fadeOpenEnds = false, const std::vector<double>& weights = {}, bool joinsTurn = false)
-        : fading(fadeOpenEnds), turning(joinsTurn), shapes(std::move(source)) {
+        : fading(fadeOpenEnds), turning(joinsTurn), given(weights), shapes(std::move(source)) {
         ends.reserve(shapes.size());
         osci::Point firstStart, previousEnd;
         bool havePositive = false;
         for (std::size_t index = 0; index < shapes.size(); ++index) {
             auto& shape = shapes[index];
-            const auto weight = index < weights.size() && std::isfinite(weights[index]) ? std::max(0.0, weights[index]) : 1.0;
+            const auto weight = weightOf(index);
             const auto geometric = shape != nullptr ? static_cast<double>(shape->length()) : 0.0;
             if (std::isfinite(geometric)) { drawn += std::max(0.0, geometric); }
             const auto length = geometric * weight;
@@ -198,12 +198,14 @@ public:
     void holds(std::size_t bytes) { held = bytes; }
     // How much of the beam's time a shape takes, in the units of its length.
     double beamOf(std::size_t index) const { return index < ends.size() ? ends[index] - (index == 0 ? 0.0 : ends[index - 1]) : 0.0; }
+    // How much of it that is for its length (see the constructor).
+    double weightOf(std::size_t index) const { return index < given.size() && std::isfinite(given[index]) ? std::max(0.0, given[index]) : 1.0; }
     // Roughly how much memory it holds, for a cache to budget by.
     std::size_t bytes() const {
         // A shape (a line or a curve), its pointer, its end and its rank.
         constexpr std::size_t perShape = 96;
         const auto traversal = [](const Traversal& item) { return item.segments.size() * sizeof(TraversalSegment) + item.strokes.size() * sizeof(TraversalStroke); };
-        return sizeof(*this) + held + shapes.size() * perShape + discontinuities.size() * sizeof(double) + traversal(detailed) + traversal(coarse)
+        return sizeof(*this) + held + shapes.size() * perShape + given.size() * sizeof(double) + discontinuities.size() * sizeof(double) + traversal(detailed) + traversal(coarse)
             + meshFaces.vertices.size() * sizeof(osci::Point) + meshFaces.triangles.size() * sizeof(meshFaces.triangles[0]) + facesOfShapes.size() * sizeof(facesOfShapes[0]);
     }
     osci::Shape* shape(std::size_t index) const { return index < shapes.size() ? shapes[index].get() : nullptr; }
@@ -225,6 +227,7 @@ private:
     Mesh meshFaces;
     std::vector<std::array<std::int32_t, 2>> facesOfShapes;
     bool fading = false, turning = false;
+    const std::vector<double> given;
     std::size_t held = 0;
     // A run of a stroke walked as one: shapes joined smoothly, from where the
     // stroke starts or turns a corner to the next.
