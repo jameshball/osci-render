@@ -143,14 +143,11 @@ public:
     double at(double projectTime) const {
         return liveMoment().count != 0 ? ago(since(projectTime)) : 0;
     }
-    // The most it gave from one step to before another, of all that was heard.
-    double most(std::uint64_t from, std::uint64_t to) const {
+    // At a step of all that was heard; nothing before its own first.
+    double atStep(std::uint64_t step) const {
         const auto start = first.load(std::memory_order_relaxed), newest = written.load(std::memory_order_acquire);
-        auto value = 0.0;
-        for (auto step = std::max(from, start); step < std::min(to, start + newest); ++step) {
-            if (step - start + kept - 16 > newest) { value = std::max(value, read(step - start)); }
-        }
-        return value;
+        // The oldest few may be being written over.
+        return step >= start && step - start < newest && step - start + kept - 16 > newest ? read(step - start) : 0.0;
     }
     // Before anyone else has it: all it has given, that much more.
     void raise(double by) {

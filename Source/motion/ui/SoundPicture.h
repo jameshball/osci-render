@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include <optional>
+#include <utility>
 #include "MotionStyle.h"
 #include "../MotionProcessor.h"
 #include "../render/HeardSoundtrack.h"
@@ -26,7 +27,10 @@ public:
         // Another track is another sound to hear, in the same project.
         if (shape.track != next.track) { heardRevision = notHeard; }
         shape = next;
-        if (changed) { trace.reset(); }
+        if (changed) {
+            trace.reset();
+            settled = false;
+        }
         listen();
         repaint();
     }
@@ -72,8 +76,7 @@ public:
         const auto& spectrum = *heard->spectrum;
         const auto now = processor.position.load();
         const auto from = now - seconds / 2;
-        const auto across = std::max(1, getWidth());
-        const Columns columns {from * sound::rate, across};
+        const auto columns = columnsFrom(g, from * sound::rate);
         paintBands(g, area, columns, loudest, [&spectrum](std::int64_t frame, std::size_t band) {
             return frame >= 0 && frame < static_cast<std::int64_t>(spectrum.frames) ? std::optional(spectrum.at(static_cast<std::size_t>(frame), band)) : std::nullopt;
         });
@@ -85,14 +88,10 @@ public:
             const auto steps = shape.follows == MusicFollows::steps;
             const auto foot = steps && from >= 0 ? values->at(from) : 0.0;
             const auto climb = steps ? std::max(1.0, values->at(from + seconds) - foot) : 1.0;
-            paintLine(g, line, columns, foot, climb, [&values](std::int64_t first, std::int64_t last) {
-                auto value = 0.0;
-                for (auto frame = std::max<std::int64_t>(0, first); frame < last; ++frame) { value = std::max(value, values->at(static_cast<double>(frame) / sound::rate)); }
-                return value;
-            });
+            paintLine(g, line, columns, foot, climb, [&values](std::int64_t step) { return step >= 0 ? values->at(static_cast<double>(step) / sound::rate) : 0.0; });
         }
         g.setColour(juce::Colours::white.withAlpha(.8f));
-        g.fillRect(juce::Rectangle<float>(static_cast<float>(across) / 2, 0, 1, nothingHits ? area.getBottom() : static_cast<float>(getHeight())));
+        g.fillRect(juce::Rectangle<float>(static_cast<float>(getWidth()) / 2, 0, 1, nothingHits ? area.getBottom() : static_cast<float>(getHeight())));
         if (nothingHits) {
             // Where its line would be.
             g.setColour(osci::Colours::textMuted());
@@ -111,11 +110,18 @@ private:
         // The step at the left edge.
         double left;
         int across;
+        // How wide each is.
+        double size;
         double each() const { return seconds * sound::rate / across; }
         std::int64_t first() const { return static_cast<std::int64_t>(std::floor(left / each())); }
         std::int64_t start(std::int64_t column) const { return static_cast<std::int64_t>(std::ceil(static_cast<double>(column) * each())); }
-        float x(std::int64_t column) const { return static_cast<float>(static_cast<double>(column) - left / each()); }
+        float x(std::int64_t column) const { return static_cast<float>((static_cast<double>(column) - left / each()) * size); }
     };
+    // One for each of the screen's own pixels, so that slopes are smooth.
+    Columns columnsFrom(juce::Graphics& g, double left) const {
+        const auto across = std::max(1, juce::roundToInt(static_cast<float>(getWidth()) * g.getInternalContext().getPhysicalPixelScaleFactor()));
+        return {left, across, static_cast<double>(std::max(1, getWidth())) / across};
+    }
     // Low notes at the foot and high ones at the top, `level` in dB, from 40
     // under `top` up to it.
     template <typename Level>
@@ -147,19 +153,33 @@ private:
         }
         g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
         g.setOpacity(1);
-        g.drawImage(picture, area.withX(area.getX() + columns.x(columns.first())).withWidth(static_cast<float>(wide)));
+        g.drawImage(picture, area.withX(area.getX() + columns.x(columns.first())).withWidth(static_cast<float>(wide * columns.size)));
         paintPart(g, area, range);
     }
-    // What it gives, each column as high as the `most` in it: a hit can come and
-    // go between two pixels.
-    template <typename Most>
-    static void paintLine(juce::Graphics& g, juce::Rectangle<float> line, const Columns& columns, double foot, double climb, Most&& most) {
+    // What it gives, with a point for every step of the sound, where it is and
+    // not at the nearest pixel, so that no slope is jagged. Those along a level
+    // stretch are left out.
+    template <typename Value>
+    static void paintLine(juce::Graphics& g, juce::Rectangle<float> line, const Columns& columns, double foot, double climb, Value&& value) {
+        const auto across = static_cast<double>(columns.across) * columns.size / (seconds * sound::rate);
+        const auto from = static_cast<std::int64_t>(std::floor(columns.left)) - 1, to = static_cast<std::int64_t>(std::ceil(columns.left + seconds * sound::rate)) + 1;
+        const auto pointAt = [&](std::int64_t step, double height) {
+            const auto up = static_cast<float>(std::clamp((height - foot) / climb, 0.0, 1.0));
+            return juce::Point<float>(line.getX() + static_cast<float>((static_cast<double>(step) - columns.left) * across), line.getBottom() - 3 - up * (line.getHeight() - 6));
+        };
         juce::Path path;
-        const auto start = columns.first() - 1;
-        for (auto column = start; column <= columns.first() + columns.across + 1; ++column) {
-            const auto value = std::max(0.0, (most(columns.start(column), columns.start(column + 1)) - foot) / climb);
-            const juce::Point<float> at(line.getX() + columns.x(column), line.getBottom() - 3 - static_cast<float>(value) * (line.getHeight() - 6));
-            if (column == start) { path.startNewSubPath(at); } else { path.lineTo(at); }
+        auto last = value(from);
+        path.startNewSubPath(pointAt(from, last));
+        auto level = false;
+        for (auto step = from + 1; step <= to; ++step) {
+            const auto next = value(step);
+            if (juce::exactlyEqual(next, last) && step < to) {
+                level = true;
+                continue;
+            }
+            if (std::exchange(level, false)) { path.lineTo(pointAt(step - 1, last)); }
+            path.lineTo(pointAt(step, next));
+            last = next;
         }
         g.setColour(motion::style::key());
         g.strokePath(path, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved));
@@ -173,7 +193,7 @@ private:
         const auto clock = juce::Time::getMillisecondCounterHiRes() / 1000;
         if (levels->heard()) { behind = std::max(clock - levels->latest(), behind - .0002); }
         const auto newest = levels->heard() ? static_cast<double>(levels->reached()) - std::max(0.0, levels->latest() - (clock - behind)) * sound::rate : static_cast<double>(live.bands->reached());
-        const Columns columns {newest - seconds * sound::rate, std::max(1, getWidth())};
+        const auto columns = columnsFrom(g, newest - seconds * sound::rate);
         const auto reached = static_cast<std::int64_t>(live.bands->reached());
         paintBands(g, area, columns, live.bands->loudest(), [&live, reached](std::int64_t step, std::size_t band) {
             return step >= 0 && step < reached ? live.bands->at(static_cast<std::size_t>(reached - 1 - step), band) : std::nullopt;
@@ -181,11 +201,15 @@ private:
         g.setColour(juce::Colours::black.withAlpha(.35f));
         g.fillRect(line);
         const auto steps = shape.follows == MusicFollows::steps;
-        const auto most = [&levels](std::int64_t first, std::int64_t last) { return last > 0 ? levels->most(static_cast<std::uint64_t>(std::max<std::int64_t>(0, first)), static_cast<std::uint64_t>(last)) : 0.0; };
-        const auto now = levels->ago(0), foot = steps ? levels->ago(seconds) : 0.0;
-        paintLine(g, line, columns, foot, steps ? std::max(1.0, now - foot) : 1.0, [&, newestStep = static_cast<std::int64_t>(levels->reached())](std::int64_t first, std::int64_t last) {
+        const auto now = levels->ago(0), foot = steps ? levels->ago(seconds) : 0.0, climb = steps ? std::max(1.0, now - foot) : 1.0;
+        // The stairs settle to fit as one comes in or goes out of view.
+        const auto settles = std::exchange(settled, true) ? 1 - std::exp(-(clock - shownClock) / .1) : 1.0;
+        shownClock = clock;
+        shownFoot += (foot - shownFoot) * settles;
+        shownClimb += (climb - shownClimb) * settles;
+        paintLine(g, line, columns, shownFoot, shownClimb, [&, reached = static_cast<std::int64_t>(levels->reached())](std::int64_t step) {
             // Past the newest, as it is now.
-            return first >= newestStep ? now : most(first, last);
+            return step >= reached ? now : step >= 0 ? levels->atStep(static_cast<std::uint64_t>(step)) : 0.0;
         });
     }
     // The part it listens to, between two lines.
@@ -281,5 +305,8 @@ private:
     bool listening = false, nothingHits = false, wasLive = false;
     float loudest = 0;
     double shownAt = -1, behind = 0;
+    // How the stairs were last fitted in, and when.
+    double shownFoot = 0, shownClimb = 1, shownClock = 0;
+    bool settled = false;
 };
 }
