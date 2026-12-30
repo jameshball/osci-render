@@ -78,9 +78,6 @@ VisualiserWindow::VisualiserWindow(juce::String name, VisualiserComponent& owner
     visualiser = content.get();
     setContent(std::move(content));
     addKeyListener(&owner.editor);
-    if (getBounds().isEmpty()) {
-        centreWithSize(350, 350);
-    }
     setTransparencyEnabled(owner.isTransparentBackgroundEnabled());
     setPresentationPaused(owner.isPaused());
 }
@@ -208,11 +205,10 @@ TransparentWindowState VisualiserWindow::loadWindowState(const osci::SettingsSto
 TransparentWindowState VisualiserWindow::makeDefaultState(const juce::Component& owner,
                                                            bool useSosciStandaloneDefaults) {
     TransparentWindowState state;
-    if (!useSosciStandaloneDefaults) {
-        return state;
+    state.normalBounds = { 0, 0, 350, 350 };
+    if (useSosciStandaloneDefaults) {
+        state.frameVisible = false;
     }
-
-    state.frameVisible = false;
     const auto& displays = juce::Desktop::getInstance().getDisplays();
     auto* display = displays.getDisplayForRect(owner.getScreenBounds());
     if (display == nullptr) {
@@ -222,10 +218,15 @@ TransparentWindowState VisualiserWindow::makeDefaultState(const juce::Component&
         return state;
     }
 
+    const auto available = display->userBounds.toNearestInt();
+    if (!useSosciStandaloneDefaults) {
+        state.normalBounds.setCentre(available.getCentre());
+        return state;
+    }
+
     constexpr int margin = 24;
     constexpr int minimumSide = 360;
     constexpr int maximumSide = 560;
-    const auto available = display->userBounds.toNearestInt();
     const int availableSide = juce::jmax(100, juce::jmin(available.getWidth(), available.getHeight()) - 2 * margin);
     const int preferredSide = juce::roundToInt(0.35f * static_cast<float>(juce::jmin(available.getWidth(), available.getHeight())));
     const int side = juce::jmin(availableSide, juce::jlimit(minimumSide, maximumSide, preferredSide));
