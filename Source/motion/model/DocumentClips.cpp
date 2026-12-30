@@ -431,6 +431,41 @@ juce::Result Document::removeClips(const std::vector<Id>& clipIds, bool ripple) 
     return juce::Result::ok();
 }
 
+// Whether a clip shows the same thing throughout, so that lasting longer only
+// shows it for longer: not another composition, nothing that plays, and nothing
+// of it keyed, linked, driven or moving by itself. Nor may it go to nothing at
+// its end, which would then be later.
+static bool staysStill(const Project& project, const Clip& clip) {
+    const auto asset = clip.composition == 0 ? findAsset(project.assets, clip.asset) : nullptr;
+    if (asset == nullptr || asset->source == nullptr || asset->liveIdentity != nullptr || asset->hasLines() || Document::hasOwnLength(*asset)) { return false; }
+    const auto* generator = generatorOf(*asset);
+    if (generator != nullptr && (generator->category == GeneratorCategory::particles || generator->category == GeneratorCategory::music)) { return false; }
+    const auto moves = [&project](Id owner, const PropertyMap& properties) {
+        return std::any_of(properties.begin(), properties.end(), [](const auto& item) { return item.second.animated() || item.second.link.has_value(); })
+            || std::any_of(project.routes.begin(), project.routes.end(), [owner](const auto& route) { return route.target == owner; });
+    };
+    const auto flow = clip.properties.find("noiseFlow");
+    return clip.fadeOut.length <= 0 && (flow == clip.properties.end() || flow->second.base == 0) && !moves(clip.id, clip.properties)
+        && std::none_of(clip.effects.begin(), clip.effects.end(), [&moves](const auto& effect) { return effect.type == "glitch" || moves(effect.id, effect.properties); });
+}
+
+// Still clips that ran to the end of `project` run to `length`, later than it.
+// One that blends into another before then stays, as do those on locked tracks.
+static void growStillClips(Project& project, double length) {
+    const auto tempo = project.tempo();
+    const auto lasts = [&](const Clip& clip) { return std::abs(clip.timing(tempo).end() - project.duration) <= 1.0e-9; };
+    for (std::size_t index = 0; index < project.tracks.size(); ++index) {
+        const auto& track = project.tracks[index];
+        if (track.locked || track.kind != TrackKind::visual || track.clips.empty()) { continue; }
+        const auto last = std::max_element(track.clips.begin(), track.clips.end(), [&](const auto& a, const auto& b) { return a.timing(tempo).start < b.timing(tempo).start; });
+        if (!lasts(*last) || !staysStill(project, *last)) { continue; }
+        auto timing = last->timing(tempo);
+        timing.setEnd(length);
+        const auto place = static_cast<std::size_t>(last - track.clips.begin());
+        project.tracks.change(index).clips[place].setTiming(timing, tempo);
+    }
+}
+
 juce::Result Document::trimTo(double length, const juce::String& label) {
     auto candidate = project();
     const auto result = endAt(candidate, length);
@@ -456,6 +491,7 @@ juce::Result Document::endAt(Project& candidate, double length) {
             if (!clip.setTiming(timing, tempo)) { return juce::Result::fail("Couldn't trim " + juce::String(clip.name) + "."); }
         }
     }
+    if (length > candidate.duration + 1.0e-9) { growStillClips(candidate, length); }
     candidate.duration = length;
     candidate.clampLoop();
     return juce::Result::ok();

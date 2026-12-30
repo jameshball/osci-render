@@ -317,7 +317,9 @@ private:
         } else if (*value < lastClip - 1.0e-9) {
             tooShort(*value, lastName);
         } else if (std::abs(*value - document.project().duration) > 1.0e-9) {
-            document.edit("Change composition duration", [length = *value](motion::Project& project) { project.duration = length; });
+            // Longer, still clips that filled the composition go on filling it.
+            const auto changed = document.trimTo(*value, "Change composition duration");
+            if (changed.failed()) { reportLength(changed.getErrorMessage()); }
         }
         refresh();
     }

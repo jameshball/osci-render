@@ -477,7 +477,8 @@ public:
     static Project withoutLiveSources(Project project);
     // The composition `length` long, every clip cut at its end and those
     // starting after it removed: one step, named `label`. A locked track
-    // with a clip past the end refuses it.
+    // with a clip past the end refuses it. Made longer, still clips that ran
+    // to its end run to the new one: those that show the same thing throughout.
     juce::Result trimTo(double length, const juce::String& label);
     // As trimTo, on a project of the caller's own.
     static juce::Result endAt(Project& project, double length);
