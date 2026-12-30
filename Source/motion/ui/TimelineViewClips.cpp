@@ -456,16 +456,94 @@ std::vector<MotionTimelineView::KeyRef> MotionTimelineView::clipKeysAt(const mot
         }
     }
     if (!nearest.has_value()) { return keys; }
-    const auto add = [&](motion::Id owner, const motion::PropertyMap& properties) {
-        for (const auto& [name, curve] : properties) {
-            for (const auto& key : curve.keyframes()) {
-                if (std::abs(timing.projectTime(key.time) - *nearest) < 1.0e-9) { keys.push_back({owner, name, key.time}); }
-            }
-        }
-    };
-    add(clip.id, clip.properties);
-    for (const auto& effect : clip.effects) { add(effect.id, effect.properties); }
-    return keys;
+    return motion::clipKeysBetween(clip, timing, *nearest, *nearest);
+}
+
+std::vector<MotionTimelineView::KeyTick> MotionTimelineView::clipTicks(const motion::Clip& clip, int row) const {
+    std::vector<KeyTick> ticks;
+    const auto bounds = clipBounds(clip, row).toFloat().reduced(1, 3);
+    // Keys on a clip edge are inset so they are never cut in half.
+    const auto inset = juce::Range<float>(bounds.getX() + 6.0f, std::max(bounds.getX() + 6.0f, bounds.getRight() - 6.0f));
+    auto lastX = 0.0f;
+    for (const auto time : clipKeyTimes(clip)) {
+        const auto x = static_cast<float>(timeX(time));
+        if (x < bounds.getX() - 2 || x > bounds.getRight() + 2) { continue; }
+        if (!ticks.empty() && x - lastX < tickSpacing) { ticks.back().last = time; continue; }
+        ticks.push_back({clip.id, time, time, {inset.clipValue(x), bounds.getBottom() - 5.0f}});
+        lastX = x;
+    }
+    return ticks;
+}
+
+// Below this a clip is all for moving and trimming.
+static constexpr int narrowestWithTicks = 40;
+
+std::optional<MotionTimelineView::KeyTick> MotionTimelineView::keyTickAt(juce::Point<int> point) const {
+    if (tool != Tool::move) { return std::nullopt; }
+    int row = 0;
+    const auto* clip = clipAt(point, row);
+    if (clip == nullptr || processor.document.project().tracks[static_cast<std::size_t>(row)].locked) { return std::nullopt; }
+    // The very edge still trims, with a diamond beside it.
+    const auto bounds = clipBounds(*clip, row);
+    if (bounds.getWidth() < narrowestWithTicks || point.y < bounds.getBottom() - 13 || point.x < bounds.getX() + 4 || point.x > bounds.getRight() - 4) { return std::nullopt; }
+    const auto ticks = clipTicks(*clip, row);
+    const auto away = [&point](const KeyTick& tick) { return std::abs(tick.at.x - static_cast<float>(point.x)); };
+    const auto nearest = std::min_element(ticks.begin(), ticks.end(), [&away](const auto& a, const auto& b) { return away(a) < away(b); });
+    if (nearest == ticks.end() || away(*nearest) >= 6) { return std::nullopt; }
+    // Among keys so many that they make a band none can be told apart, so the clip moves.
+    const auto touching = [](const KeyTick& a, const KeyTick& b) { return b.at.x - a.at.x < 2 * tickRadius; };
+    if (nearest != ticks.begin() && std::next(nearest) != ticks.end() && touching(*std::prev(nearest), *nearest) && touching(*nearest, *std::next(nearest))) { return std::nullopt; }
+    return *nearest;
+}
+
+void MotionTimelineView::keyTickDown(const KeyTick& tick, int x) {
+    const auto& project = processor.document.project();
+    const auto timing = motion::findClip(project, tick.clip)->timing(project.tempo());
+    auto keys = motion::clipKeysBetween(*motion::findClip(project, tick.clip), timing, tick.first, tick.last);
+    const auto grabbed = keys.front();
+    // One of those picked takes the rest along, as in a lane. Otherwise what it
+    // stands for is picked once it moves: a click picks the clip.
+    const auto picked = std::all_of(keys.begin(), keys.end(), [this](const auto& key) { return isKeySelected(key.owner, key.property, key.time); });
+    if (picked) { keys = selectedKeys; }
+    clipAnchor = tick.clip;
+    edit.begin();
+    gesture = KeyDrag {keys, grabbed, x, juce::Range<double>(timing.start, timing.end())};
+    if (selectedClips.contains(tick.clip)) { notifySelection(tick.clip); } else { selectClip(tick.clip); }
+    if (picked) { selectedKeys = std::move(keys); } else { selectedKeys.clear(); }
+}
+
+void MotionTimelineView::hoverKeyTick(const std::optional<KeyTick>& tick) {
+    if (tick.has_value() == hoveredTick.has_value() && (!tick.has_value() || (tick->clip == hoveredTick->clip && tick->first == hoveredTick->first))) { return; }
+    for (const auto& changed : {hoveredTick, tick}) {
+        if (changed.has_value()) { repaint(juce::Rectangle<float>(20, 20).withCentre(changed->at).getSmallestIntegerContainer()); }
+    }
+    hoveredTick = tick;
+}
+
+// A clip's keys along its foot, neutral like keys elsewhere; one under the
+// pointer, or picked, as the Graph draws such keys.
+void MotionTimelineView::paintClipTicks(juce::Graphics& g, const motion::Clip& clip, int row, juce::Colour behind, float opacity) const {
+    const auto ticks = clipTicks(clip, row);
+    if (ticks.empty()) { return; }
+    std::vector<double> picked;
+    const auto timing = clip.timing(processor.document.project().tempo());
+    for (const auto& key : selectedKeys) {
+        if (key.owner == clip.id || std::any_of(clip.effects.begin(), clip.effects.end(), [&key](const auto& effect) { return effect.id == key.owner; })) { picked.push_back(timing.projectTime(key.time)); }
+    }
+    const auto isPicked = [&picked](const KeyTick& tick) { return std::any_of(picked.begin(), picked.end(), [&tick](double time) { return time > tick.first - 1.0e-9 && time < tick.last + 1.0e-9; }); };
+    const auto isHovered = [this](const KeyTick& tick) { return hoveredTick.has_value() && hoveredTick->clip == tick.clip && hoveredTick->first == tick.first; };
+    juce::Path plain;
+    std::vector<KeyTick> lit;
+    for (const auto& tick : ticks) {
+        if (isPicked(tick) || isHovered(tick)) { lit.push_back(tick); } else { motion::style::addDiamond(plain, tick.at, tickRadius); }
+    }
+    g.setColour(motion::style::keyTick().withMultipliedAlpha(opacity));
+    g.fillPath(plain);
+    motion::Keyframe diamond;
+    diamond.interpolation = motion::Interpolation::linear;
+    for (const auto& tick : lit) {
+        motion::style::drawKey(g, tick.at, tickRadius, diamond, isPicked(tick) ? motion::style::accent() : juce::Colours::white, isPicked(tick), isHovered(tick), behind);
+    }
 }
 
 void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, const motion::Track& track, int index, float opacity, const BlendEnds& ends) const {
@@ -523,7 +601,6 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
     // waveform room below it.
     const auto waves = audio && !motion::drawsLive(project, clip.id);
     const auto nameBand = std::min(bounds.getHeight() - 6.0f, waves ? 15.0f : 20.0f);
-    const auto keyTimes = clipKeyTimes(clip);
     if (waves) {
         // The waveform fills the clip below its name, as in a DAW's
         // regions; a clip too short for both draws it behind the name.
@@ -591,11 +668,7 @@ void MotionTimelineView::paintClip(juce::Graphics& g, const motion::Clip& clip, 
             g.fillRect(fade);
         }
     }
-    // Key summary ticks along the bottom edge, neutral like keys elsewhere.
-    g.setColour(motion::style::keyTick().withMultipliedAlpha(opacity));
-    // Keys on a clip edge are inset so they are never cut in half.
-    const auto inset = juce::Range<float>(bounds.getX() + 6.0f, std::max(bounds.getX() + 6.0f, bounds.getRight() - 6.0f));
-    g.fillPath(keyTicks(keyTimes, bounds.getBottom() - 5.0f, bounds.getX() - 2, bounds.getRight() + 2, inset));
+    paintClipTicks(g, clip, index, (hovered ? base.brighter(.1f) : base).withAlpha(opacity), opacity);
 }
 
 void MotionTimelineView::deleteSelectedClips(bool ripple) {

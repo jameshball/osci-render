@@ -10,14 +10,6 @@ namespace {
 // content time maps to the timeline's.
 template <typename ProjectType>
 auto ownerOf(ProjectType& project, motion::Id owner) { return motion::findPropertyTarget(project, owner); }
-// True when one of `keys` belongs to something on a locked track.
-template <typename Keys>
-bool keysLocked(const motion::Project& project, const Keys& keys) {
-    return std::any_of(keys.begin(), keys.end(), [&project](const auto& key) {
-        const auto target = ownerOf(project, key.owner);
-        return target.has_value() && target->locked;
-    });
-}
 // Calls change(curve, key) for each of `keys` whose curve exists; true if any did.
 template <typename Keys, typename Change>
 bool changeKeys(motion::Project& project, const Keys& keys, Change&& change) {
@@ -84,44 +76,12 @@ std::vector<MotionTimelineView::KeyRef> MotionTimelineView::keysInside(juce::Rec
     return result;
 }
 
-// Where a key at content time `time` goes when moved `delta` seconds on the
-// timeline: through the clip's own timing, which a tempo warp bends.
-static double movedKeyTime(const motion::ClipTiming& timing, double time, double delta) { return timing.localTime(timing.projectTime(time) + delta); }
-
-bool MotionTimelineView::moveKeys(motion::Project& project, const std::vector<KeyRef>& keys, double delta) {
-    if (keysLocked(project, keys)) { return false; }
-    bool collided = false;
-    const KeySet chosen(keys);
-    std::set<motion::Id> owners;
-    for (const auto& key : keys) { owners.insert(key.owner); }
-    for (const auto owner : owners) {
-        auto target = ownerOf(project, owner);
-        if (!target.has_value() || target->properties == nullptr) { continue; }
-        const auto timing = target->clock();
-        for (auto& [name, curve] : *target->properties) {
-            std::vector<motion::Keyframe> moving;
-            for (const auto& key : curve.keyframes()) {
-                if (chosen.contains(owner, name, key.time)) { moving.push_back(key); }
-            }
-            if (moving.empty()) { continue; }
-            for (const auto& key : moving) { curve.removeKey(key.time); }
-            for (auto key : moving) {
-                key.time = movedKeyTime(timing, key.time, delta);
-                if (curve.hasKeyAt(key.time)) {
-                    collided = true;
-                    continue;
-                }
-                curve.setKey(key);
-            }
-        }
-    }
-    return !collided;
-}
-
 void MotionTimelineView::dragKeys(int x, juce::ModifierKeys modifiers) {
     auto* keyDrag = active<KeyDrag>();
     if (keyDrag == nullptr) { return; }
     if (edit.stale()) { gesture = {}; edit.reset(); return; }
+    // Pressed and not yet moved: nothing is picked that wasn't.
+    if (x == keyDrag->downX && !edit.changed()) { return; }
     const auto& before = edit.start();
     const auto grabbed = ownerOf(before, keyDrag->grabbed.owner);
     if (!grabbed.has_value()) { return; }
@@ -129,13 +89,18 @@ void MotionTimelineView::dragKeys(int x, juce::ModifierKeys modifiers) {
     if (timing.rate == 0) { return; }
     const auto grabbedTime = timing.projectTime(keyDrag->grabbed.time);
     auto delta = (x - keyDrag->downX) / pixelsPerSecond;
-    if (delta != 0) { delta = snapEdge(grabbedTime + delta, modifiers, before, {}, &keyDrag->keys) - grabbedTime; }
+    if (delta != 0) {
+        const auto wanted = snapEdge(grabbedTime + delta, modifiers, before, {}, &keyDrag->keys);
+        const auto landing = keyDrag->within.has_value() ? keyDrag->within->clipValue(wanted) : wanted;
+        if (landing != wanted) { snapGuide.reset(); }
+        delta = landing - grabbedTime;
+    }
     auto updated = before;
-    if (delta != 0 && !moveKeys(updated, keyDrag->keys, delta)) { return; }
+    if (delta != 0 && !motion::moveKeys(updated, keyDrag->keys, delta)) { return; }
     selectedKeys = keyDrag->keys;
     for (auto& key : selectedKeys) {
         const auto owner = ownerOf(before, key.owner);
-        if (owner.has_value()) { key.time = movedKeyTime(owner->clock(), key.time, delta); }
+        if (owner.has_value()) { key.time = motion::movedKeyTime(owner->clock(), key.time, delta); }
     }
     edit.show(std::move(updated), delta != 0);
     repaint();
@@ -150,10 +115,10 @@ bool MotionTimelineView::nudgeSelectedKeys(int frames) {
     auto moved = keys;
     for (auto& key : moved) {
         const auto owner = ownerOf(project, key.owner);
-        if (owner.has_value()) { key.time = movedKeyTime(owner->clock(), key.time, delta); }
+        if (owner.has_value()) { key.time = motion::movedKeyTime(owner->clock(), key.time, delta); }
     }
     // Nothing moves onto another key, nor when a key's track is locked.
-    const auto nudged = processor.document.tryEditCoalesced(keys.size() > 1 ? "Nudge keys" : "Nudge key", "timeline.nudge.keys", [this, &keys, delta](motion::Project& updated) { return moveKeys(updated, keys, delta); });
+    const auto nudged = processor.document.tryEditCoalesced(keys.size() > 1 ? "Nudge keys" : "Nudge key", "timeline.nudge.keys", [&keys, delta](motion::Project& updated) { return motion::moveKeys(updated, keys, delta); });
     if (nudged) { selectedKeys = std::move(moved); }
     repaint();
     return true;
@@ -172,7 +137,7 @@ bool MotionTimelineView::easeSelectedKeys(bool in, bool out) {
     if (selectedKeys.empty()) { return false; }
     const auto keys = selectedKeys;
     const auto eased = processor.document.tryEdit(in && out ? "Easy ease" : (in ? "Easy ease in" : "Easy ease out"), [&keys, in, out](motion::Project& project) {
-        if (keysLocked(project, keys)) { return false; }
+        if (motion::keysLocked(project, keys)) { return false; }
         return changeKeys(project, keys, [in, out](motion::Curve& curve, const KeyRef& key) { return motion::easeKey(curve, key.time, in, out); });
     });
     repaint();
@@ -182,7 +147,7 @@ bool MotionTimelineView::easeSelectedKeys(bool in, bool out) {
 void MotionTimelineView::deleteSelectedKeys() {
     const auto keys = selectedKeys;
     const auto removed = processor.document.tryEdit(keys.size() > 1 ? "Delete keys" : "Delete key", [&keys](motion::Project& project) {
-        if (keysLocked(project, keys)) { return false; }
+        if (motion::keysLocked(project, keys)) { return false; }
         return changeKeys(project, keys, [](motion::Curve& curve, const KeyRef& key) { return curve.removeKey(key.time); });
     });
     if (removed) { selectedKeys.clear(); }
@@ -242,7 +207,7 @@ bool MotionTimelineView::setSelectedInterpolation(motion::Interpolation shape) {
     return processor.document.tryEdit("Change key interpolation", [&](motion::Project& project) {
         // Keys on locked tracks keep theirs; the others change.
         std::vector<KeyRef> open;
-        std::copy_if(keys.begin(), keys.end(), std::back_inserter(open), [&project](const auto& key) { return !keysLocked(project, std::array {key}); });
+        std::copy_if(keys.begin(), keys.end(), std::back_inserter(open), [&project](const auto& key) { return !motion::keysLocked(project, std::array {key}); });
         bool any = false;
         for (const auto& key : open) { any = motion::setKeyInterpolation(project, key.owner, key.property, key.time, shape) || any; }
         return any;

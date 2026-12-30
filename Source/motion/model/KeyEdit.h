@@ -3,7 +3,10 @@
 #include "PropertyTarget.h"
 #include <algorithm>
 #include <functional>
+#include <iterator>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -176,4 +179,96 @@ inline std::optional<KeyEditResult> scaleKeyTimes(const PropertyMap& curves, con
 }
 
 } // namespace keyedit
+
+// A key anywhere in a composition.
+struct KeyRef {
+    Id owner = 0; // Whose key: a clip, an effect, or another owner of keys.
+    std::string property;
+    double time = 0; // Content-local key time.
+};
+
+// Keys looked up by owner and property, then by time, so checking a
+// selection of thousands costs a search rather than a scan.
+class KeySet {
+public:
+    KeySet() = default;
+    explicit KeySet(const std::vector<KeyRef>& keys) {
+        for (const auto& key : keys) { add(key); }
+    }
+    void add(const KeyRef& key) { times[{key.owner, key.property}].insert(key.time); }
+    bool contains(Id owner, const std::string& property, double time) const {
+        const auto found = times.find({owner, property});
+        if (found == times.end()) { return false; }
+        const auto next = found->second.lower_bound(time);
+        if (next != found->second.end() && sameTime(*next, time)) { return true; }
+        return next != found->second.begin() && sameTime(*std::prev(next), time);
+    }
+private:
+    std::map<std::pair<Id, std::string>, std::set<double>> times;
+};
+
+// The keys of a clip and of its effects from one time on the timeline to
+// another, both included, the earliest first.
+inline std::vector<KeyRef> clipKeysBetween(const Clip& clip, const ClipTiming& timing, double first, double last) {
+    std::vector<KeyRef> keys;
+    const auto add = [&](Id owner, const PropertyMap& properties) {
+        for (const auto& [name, curve] : properties) {
+            for (const auto& key : curve.keyframes()) {
+                const auto time = timing.projectTime(key.time);
+                if (time > first - 1.0e-9 && time < last + 1.0e-9) { keys.push_back({owner, name, key.time}); }
+            }
+        }
+    };
+    add(clip.id, clip.properties);
+    for (const auto& effect : clip.effects) { add(effect.id, effect.properties); }
+    std::stable_sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) { return a.time < b.time; });
+    return keys;
+}
+
+// True when one of `keys` belongs to something on a locked track.
+template <typename ProjectType, typename Keys>
+bool keysLocked(const ProjectType& project, const Keys& keys) {
+    return std::any_of(keys.begin(), keys.end(), [&project](const auto& key) {
+        const auto target = findPropertyTarget(project, key.owner);
+        return target.has_value() && target->locked;
+    });
+}
+
+// Where a key at content time `time` goes when moved `delta` seconds on the
+// timeline: through its owner's own timing, which a tempo warp bends.
+inline double movedKeyTime(const ClipTiming& timing, double time, double delta) { return timing.localTime(timing.projectTime(time) + delta); }
+
+// Moves keys of any owners by `delta` seconds on the timeline. False
+// when they can't go there: a moved key would land on one that is not moving,
+// or one is on a locked track.
+template <typename ProjectType>
+bool moveKeys(ProjectType& project, const std::vector<KeyRef>& keys, double delta) {
+    if (keysLocked(project, keys)) { return false; }
+    bool collided = false;
+    const KeySet chosen(keys);
+    std::set<Id> owners;
+    for (const auto& key : keys) { owners.insert(key.owner); }
+    for (const auto owner : owners) {
+        auto target = findPropertyTarget(project, owner);
+        if (!target.has_value() || target->properties == nullptr) { continue; }
+        const auto timing = target->clock();
+        for (auto& [name, curve] : *target->properties) {
+            std::vector<Keyframe> moving;
+            for (const auto& key : curve.keyframes()) {
+                if (chosen.contains(owner, name, key.time)) { moving.push_back(key); }
+            }
+            if (moving.empty()) { continue; }
+            for (const auto& key : moving) { curve.removeKey(key.time); }
+            for (auto key : moving) {
+                key.time = movedKeyTime(timing, key.time, delta);
+                if (curve.hasKeyAt(key.time)) {
+                    collided = true;
+                    continue;
+                }
+                curve.setKey(key);
+            }
+        }
+    }
+    return !collided;
+}
 } // namespace motion

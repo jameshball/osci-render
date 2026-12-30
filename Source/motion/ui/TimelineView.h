@@ -16,6 +16,7 @@
 #include "../model/CompositionGraph.h"
 #include "../model/PropertyList.h"
 #include "../model/KeyEasing.h"
+#include "../model/KeyEdit.h"
 #include "BeamShares.h"
 #include "MotionIcons.h"
 #include "ModeBar.h"
@@ -38,30 +39,9 @@ class MotionTimelineView : public juce::Component, public juce::DragAndDropTarge
         bool group() const { return track == -1 && lane.empty(); }
         bool composition() const { return track == compositionTrack && lane.empty(); }
     };
-    struct KeyRef {
-        motion::Id owner = 0; // Whose key: a clip, an effect, or another owner of keys.
-        std::string property;
-        double time = 0; // Content-local key time.
-    };
-    // Keys looked up by owner and property, then by time, so checking a
-    // selection of thousands costs a search rather than a scan.
-    class KeySet {
-    public:
-        KeySet() = default;
-        explicit KeySet(const std::vector<KeyRef>& keys) {
-            for (const auto& key : keys) { add(key); }
-        }
-        void add(const KeyRef& key) { times[{key.owner, key.property}].insert(key.time); }
-        bool contains(motion::Id owner, const std::string& property, double time) const {
-            const auto found = times.find({owner, property});
-            if (found == times.end()) { return false; }
-            const auto next = found->second.lower_bound(time);
-            if (next != found->second.end() && motion::sameTime(*next, time)) { return true; }
-            return next != found->second.begin() && motion::sameTime(*std::prev(next), time);
-        }
-    private:
-        std::map<std::pair<motion::Id, std::string>, std::set<double>> times;
-    };
+    using KeyRef = motion::KeyRef;
+    using KeySet = motion::KeySet;
+
 public:
     explicit MotionTimelineView(MotionProcessor& ownerProcessor);
     // Runs one of the editor's commands by name (Cut, Copy, Paste...).
@@ -378,16 +358,31 @@ private:
     std::vector<double> clipKeyTimes(const motion::Clip& clip) const;
     // The keys of a clip and its effects under a key tick at a point on it.
     std::vector<KeyRef> clipKeysAt(const motion::Clip& clip, int row, juce::Point<int> point) const;
+    // A diamond along a clip's foot, where it is drawn: it stands for every key
+    // from `first` to `last`, those too close together to have one each.
+    struct KeyTick {
+        motion::Id clip = 0;
+        double first = 0, last = 0;
+        juce::Point<float> at;
+    };
+    std::vector<KeyTick> clipTicks(const motion::Clip& clip, int row) const;
+    void paintClipTicks(juce::Graphics& g, const motion::Clip& clip, int row, juce::Colour behind, float opacity) const;
+    // The diamond a press at a point would drag, if any, and that drag.
+    std::optional<KeyTick> keyTickAt(juce::Point<int> point) const;
+    void keyTickDown(const KeyTick& tick, int x);
+    void hoverKeyTick(const std::optional<KeyTick>& tick);
+    std::optional<KeyTick> hoveredTick;
     // Key summary ticks along a foot: a diamond at each time between left and
-    // right, none under 3 px from the last, kept within `inset` when given.
+    // right, none under tickSpacing from the last.
+    static constexpr float tickRadius = 3.5f, tickSpacing = 3.0f;
     template <typename Times>
-    juce::Path keyTicks(const Times& times, float footY, float left, float right, std::optional<juce::Range<float>> inset = {}) const {
+    juce::Path keyTicks(const Times& times, float footY, float left, float right) const {
         juce::Path ticks;
         double lastX = -10;
         for (const auto time : times) {
             const auto x = static_cast<float>(timeX(time));
-            if (x - lastX < 3 || x < left || x > right) { continue; }
-            motion::style::addDiamond(ticks, {inset.has_value() ? std::clamp(x, inset->getStart(), inset->getEnd()) : x, footY}, 3.5f);
+            if (x - lastX < tickSpacing || x < left || x > right) { continue; }
+            motion::style::addDiamond(ticks, {x, footY}, tickRadius);
             lastX = x;
         }
         return ticks;
@@ -472,9 +467,6 @@ private:
     std::vector<KeyRef> keysInside(juce::Rectangle<int> area) const;
     std::vector<KeyRef> allLaneKeys() const;
     bool dragging() const;
-    // Moves keys by a project-time delta on a copy of the gesture's project.
-    // Fails when a moved key would land on a key that is not moving.
-    static bool moveKeys(motion::Project& project, const std::vector<KeyRef>& keys, double delta);
     // A line of lyrics or subtitles, by the clip that shows it.
     struct LineRef {
         motion::Id clip = 0;
@@ -982,6 +974,9 @@ private:
         std::vector<KeyRef> keys;
         KeyRef grabbed;
         int downX = 0;
+        // Where the one grabbed stays: dragged on a clip, inside it, as beyond
+        // it no diamond shows.
+        std::optional<juce::Range<double>> within {};
     };
     // A box dragged across key lanes, or across empty track space, picks the
     // keys or clips inside it, and keeps `base` picked when it adds to them.

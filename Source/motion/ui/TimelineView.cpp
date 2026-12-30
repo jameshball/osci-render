@@ -943,6 +943,11 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
         fadeDown(*fade, event);
         return;
     }
+    const auto tick = event.mods.isShiftDown() || event.mods.isCommandDown() ? std::nullopt : keyTickAt(event.getPosition());
+    if (tick.has_value()) {
+        keyTickDown(*tick, event.x);
+        return;
+    }
     if (beamDown(event)) { return; }
     const auto group = groupAtY(event.y);
     if (group != 0) { selectClip(group); return; }
@@ -995,6 +1000,8 @@ void MotionTimelineView::mouseDown(const juce::MouseEvent& event) {
     if (!selectedClips.contains(id) || !together) {
         selectClip(id);
     } else {
+        // The clip is what is held now, not keys dragged on it before.
+        selectedKeys.clear();
         notifySelection(id);
     }
 }
@@ -1036,6 +1043,8 @@ juce::Rectangle<int> MotionTimelineView::hoverBounds(motion::Id id) const {
 }
 
 void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
+    std::optional<KeyTick> tick;
+    const juce::ScopeGuard settled {[&] { hoverKeyTick(tick); }};
     const auto line = lineAt(event.getPosition());
     hoverLine(line.has_value() ? std::optional<LineRef>(line->line) : std::nullopt);
     if (onNamesEdge(event)) {
@@ -1122,7 +1131,8 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
     }
     if (hoverFade(event)) { return; }
     // A share's edge belongs to the clip (or group row) under the pointer.
-    const auto beamTarget = beamEdgeAt(event.getPosition());
+    tick = keyTickAt(event.getPosition());
+    const auto beamTarget = tick.has_value() ? std::nullopt : beamEdgeAt(event.getPosition());
     if (beamTarget.has_value()) {
         setHover(beamTarget->id, beamTarget->id, event.x);
         setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
@@ -1167,7 +1177,7 @@ void MotionTimelineView::mouseMove(const juce::MouseEvent& event) {
     } else if (clip != nullptr) {
         const auto bounds = clipBounds(*clip, row);
         const bool edge = event.x < bounds.getX() + 8 || event.x > bounds.getRight() - 8;
-        setMouseCursor((tool == Tool::slip || tool == Tool::stretch || edge) ? juce::MouseCursor::LeftRightResizeCursor : (tool == Tool::ripple ? juce::MouseCursor::NormalCursor : juce::MouseCursor::DraggingHandCursor));
+        setMouseCursor((tool == Tool::slip || tool == Tool::stretch || edge || tick.has_value()) ? juce::MouseCursor::LeftRightResizeCursor : (tool == Tool::ripple ? juce::MouseCursor::NormalCursor : juce::MouseCursor::DraggingHandCursor));
     } else {
         setMouseCursor(juce::MouseCursor::NormalCursor);
     }
@@ -1178,6 +1188,7 @@ void MotionTimelineView::mouseExit(const juce::MouseEvent&) {
     if (hoveredEdge >= 0) { hoveredEdge = -1; repaint(); }
     hoverEnd(false);
     hoverLine(std::nullopt);
+    hoverKeyTick(std::nullopt);
     setHover(0, 0, beamPointer);
     hoverJoin(std::nullopt);
     if (hoveredBlend != 0) { hoveredBlend = 0; repaint(); }
@@ -1350,6 +1361,8 @@ void MotionTimelineView::mouseDoubleClick(const juce::MouseEvent& event) {
     // A blend is about both its clips: neither opens.
     if ((tool == Tool::move || tool == Tool::ripple) && blendAt(event.getPosition()).has_value()) { return; }
     if (fadeAt(event.getPosition()).has_value()) { return; }
+    // On one of its keys, the clip opens as it does anywhere else.
+    if (active<KeyDrag>() != nullptr) { endDocumentDrag(false); }
     int row = 0;
     const auto* clip = clipAt(event.getPosition(), row);
     if (clip != nullptr && clip->composition != 0 && onEnterComposition) { onEnterComposition(clip->id); return; }
