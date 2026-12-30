@@ -235,7 +235,9 @@ TransparentWindowState VisualiserWindow::makeDefaultState(const juce::Component&
 }
 
 juce::Rectangle<int> VisualiserWindow::constrainSavedBounds(juce::Rectangle<int> bounds) {
-    if (bounds.getWidth() < 100 || bounds.getHeight() < 100) {
+    // 128 by 128 is the smallest the window goes, and what it once opened at by mistake.
+    const bool openedTiny = bounds.getWidth() == 128 && bounds.getHeight() == 128;
+    if (openedTiny || bounds.getWidth() < 100 || bounds.getHeight() < 100) {
         return {};
     }
 
