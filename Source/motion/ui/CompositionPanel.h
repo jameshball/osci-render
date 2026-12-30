@@ -3,6 +3,7 @@
 #include "../MotionProcessor.h"
 #include "MotionStyle.h"
 #include "CanvasSizeEditor.h"
+#include "TypedLabel.h"
 #include "TypedNumber.h"
 #include "../render/CompositionRenderer.h"
 #include <array>
@@ -161,7 +162,9 @@ public:
         length.setFont(motion::style::body());
         length.setColour(juce::Label::backgroundColourId, osci::Colours::veryDark());
         addAndMakeVisible(length);
-        length.onTextChange = [this] { if (!updating) { applyLength(); } };
+        length.take = [this](const juce::String& text) { return takeLength(text); };
+        length.onSettled = [this] { refresh(); };
+        length.onShow = [this] { if (onShow) { onShow(); } };
         frameRate.setName("Composition frame rate");
         const std::array<const char*, 8> rateNames {"23.976 fps", "24 fps", "25 fps", "29.97 fps", "30 fps", "50 fps", "60 fps", "120 fps"};
         for (std::size_t index = 0; index < rateNames.size(); ++index) { frameRate.addItem(rateNames[index], static_cast<int>(index) + 1); }
@@ -172,11 +175,16 @@ public:
         frameRate.setEditableText(true);
         canvas.setName("Composition canvas");
         addAndMakeVisible(canvas);
-        for (auto* combo : {&frameRate, &meter}) {
+        for (auto* combo : std::initializer_list<juce::ComboBox*> {&frameRate, &meter}) {
             motion::style::styleField(*combo);
             addAndMakeVisible(*combo);
         }
-        frameRate.onChange = [this] { if (!updating) { applyFrameRate(); } };
+        frameRate.onChange = [this] {
+            const auto index = frameRate.getSelectedId() - 1;
+            if (!updating && index >= 0 && index < static_cast<int>(rates.size())) { setFrameRate(rates[static_cast<std::size_t>(index)]); }
+        };
+        frameRate.take = [this](const juce::String& text) { return takeFrameRate(text); };
+        frameRate.onSettled = [this] { refresh(); };
         meter.onChange = [this] { if (!updating) { applyMeter(); } };
         canvas.onPreset = [this](VisualiserRenderSize size) {
             setProjectCanvas(processor.document, size);
@@ -193,9 +201,8 @@ public:
         addAndMakeVisible(sampleRate);
     }
 
-    // What went wrong, and a way to put it right, if there is one; an empty
-    // message takes back the last, which is no longer so.
-    std::function<void(const juce::String&, const juce::String& action, std::function<void()> act)> onError;
+    // Shows this panel, to ask about a duration given to it while hidden.
+    std::function<void()> onShow;
     std::function<void()> onHeightChanged;
     // Custom... chosen for the canvas: the popover that sets any size, from
     // this field.
@@ -243,8 +250,6 @@ public:
         if (sampleRateId == 0) { sampleRate.setText(motion::style::kilohertz(main.sampleRate), juce::dontSendNotification); }
         canvas.show({main.exportSettings.width, main.exportSettings.height});
         updating = false;
-        // Clips trimmed by hand, or a longer duration: nothing runs past now.
-        if (pastAt.has_value() && lastClipEnd() <= *pastAt + 1.0e-9) { withdrawLengthError(); }
     }
     void resized() override {
         auto area = getLocalBounds();
@@ -261,103 +266,69 @@ public:
     }
     void paint(juce::Graphics& g) override {
         g.setColour(motion::style::hairline());
-        g.fillRect(0, rule, getWidth(), 1);
+        g.fillRect(0, rule + motion::style::Unfold::offsetAt(*this, rule), getWidth(), 1);
     }
 
 private:
     // The frame rates offered, in the frame rate list's order.
     static constexpr std::array<double, 8> rates {24000.0 / 1001, 24, 25, 30000.0 / 1001, 30, 50, 60, 120};
     int rule = 0;
-    // A duration error shown, and the length a clip ran past, until either
-    // is no longer so.
-    bool lengthError = false;
-    std::optional<double> pastAt;
-    void reportLength(const juce::String& message, const juce::String& action = {}, std::function<void()> act = {}) {
-        lengthError = true;
-        if (onError) { onError(message, action, std::move(act)); }
+    std::optional<motion::ui::Remark> takeLength(const juce::String& typed) {
+        using motion::ui::Remark;
+        auto& document = processor.document;
+        const auto& project = document.project();
+        const auto grid = project.timeGrid();
+        const auto text = typed.trim().toStdString();
+        const auto value = grid.parseDuration(text, 0);
+        // At least one frame: anything shorter has nothing to draw.
+        const auto frame = project.frameRate > 0 ? 1.0 / project.frameRate : 1.0 / 60.0;
+        if (!value.has_value()) {
+            const auto help = grid.help(text);
+            return Remark::refused(help.empty() ? "Type a length, like " + juce::String(grid.durationLabel(0, project.duration)) : juce::String(help));
+        }
+        if (*value < frame - 1.0e-9 || *value > 24 * 3600) { return Remark::refused("Type a length from " + juce::String(grid.durationLabel(0, frame)) + " to 24 hours"); }
+        const auto past = clipsPast(*value);
+        // Clips that filled the composition are trimmed with it; and longer,
+        // still clips that filled it go on filling it.
+        if (past.count > 0 && !document.onlyFillingClipsPast(*value)) { return tooShort(*value, past); }
+        if (past.count == 0 && std::abs(*value - project.duration) <= 1.0e-9) { return std::nullopt; }
+        const auto trimmed = document.trimTo(*value, "Change composition duration");
+        return trimmed.failed() ? std::optional(Remark::failed(trimmed)) : std::nullopt;
     }
-    void withdrawLengthError() {
-        pastAt.reset();
-        if (!std::exchange(lengthError, false)) { return; }
-        if (onError) { onError({}, {}, {}); }
-    }
-    // Where the clip that ends last ends, and its name.
-    double lastClipEnd(juce::String* name = nullptr) const {
+    // The clips that end after `length`: how many, how many of those start
+    // after it too, one's name, and the first locked track with one.
+    struct Past {
+        int count = 0, gone = 0;
+        juce::String name, locked;
+    };
+    Past clipsPast(double length) const {
         const auto& project = processor.document.project();
-        double last = 0;
+        Past past;
         for (const auto& track : project.tracks) {
             for (const auto& clip : track.clips) {
-                const auto end = clip.timing(project.tempo()).end();
-                if (end > last) {
-                    last = end;
-                    if (name != nullptr) { *name = clip.name.empty() ? track.name : clip.name; }
-                }
+                const auto timing = clip.timing(project.tempo());
+                if (timing.end() <= length + 1.0e-9) { continue; }
+                ++past.count;
+                past.gone += timing.start >= length - 1.0e-9 ? 1 : 0;
+                past.name = clip.name.empty() ? track.name : clip.name;
+                if (track.locked && past.locked.isEmpty()) { past.locked = track.name; }
             }
         }
-        return last;
+        return past;
     }
-    void applyLength() {
-        auto& document = processor.document;
-        const auto grid = document.project().timeGrid();
-        const auto value = grid.parseDuration(length.getText().trim().toStdString(), 0);
-        // The clip that ends last, which the composition has to reach.
-        juce::String lastName;
-        const auto lastClip = lastClipEnd(&lastName);
-        withdrawLengthError();
-        // At least one frame: anything shorter has nothing to draw.
-        const auto rate = document.project().frameRate;
-        const auto frame = rate > 0 ? 1.0 / rate : 1.0 / 60.0;
-        if (!value.has_value()) {
-            const auto unclear = juce::String(grid.help(length.getText().toStdString()));
-            reportLength(unclear.isNotEmpty() ? unclear : "Couldn't read \"" + length.getText().trim() + "\" as a length. Type one like " + juce::String(grid.durationLabel(0, document.project().duration)) + ", or seconds with s");
-        } else if (*value < frame - 1.0e-9 || *value > 24 * 3600) {
-            reportLength("Enter a length from one frame (" + juce::String(frame, 3) + " s) to 24 hours.");
-        } else if (*value < lastClip - 1.0e-9 && document.onlyFillingClipsPast(*value)) {
-            // Clips that filled the composition are trimmed with it.
-            const auto trimmed = document.trimTo(*value, "Change composition duration");
-            if (trimmed.failed()) { reportLength(trimmed.getErrorMessage()); }
-        } else if (*value < lastClip - 1.0e-9) {
-            tooShort(*value, lastName);
-        } else if (std::abs(*value - document.project().duration) > 1.0e-9) {
-            // Longer, still clips that filled the composition go on filling it.
-            const auto changed = document.trimTo(*value, "Change composition duration");
-            if (changed.failed()) { reportLength(changed.getErrorMessage()); }
-        }
-        refresh();
-    }
-    // Shorter than its clips: say what runs past, and offer to trim them
-    // to the new end, as long as the document is as it was when offered.
-    void tooShort(double length, const juce::String& lastName) {
-        auto& document = processor.document;
-        const auto end = juce::String(document.project().timeGrid().positionLabel(length));
-        int past = 0;
-        juce::String locked;
-        for (const auto& track : document.project().tracks) {
-            for (const auto& clip : track.clips) {
-                if (clip.timing(document.project().tempo()).end() <= length + 1.0e-9) { continue; }
-                ++past;
-                if (track.locked && locked.isEmpty()) { locked = track.name; }
-            }
-        }
-        const auto message = past > 1 ? juce::String(past) + " clips run past " + end + "." : lastName + " runs past " + end + ".";
-        pastAt = length;
-        if (locked.isNotEmpty()) {
-            reportLength(message + " Unlock " + locked + " to trim it.");
-            return;
-        }
-        const auto label = "Trim to " + end;
-        const juce::Component::SafePointer<MotionCompositionPanel> self(this);
-        reportLength(message, label, [self, length, label, generation = document.generation(), revision = document.revision()] {
-            if (self == nullptr) { return; }
-            auto& current = self->processor.document;
-            if (current.generation() != generation || current.revision() != revision) {
-                self->onError("The project changed since, so nothing was trimmed. Set the duration again.", {}, {});
-                return;
-            }
-            const auto trimmed = current.trimTo(length, label);
-            if (trimmed.failed()) { self->onError(trimmed.getErrorMessage(), {}, {}); }
-            self->refresh();
-        });
+    // Shorter than its clips: says what runs past, and offers to trim them to
+    // the new end.
+    motion::ui::Remark tooShort(double length, const Past& past) {
+        const auto grid = processor.document.project().timeGrid();
+        const auto shown = [&grid](double value) { return juce::String(grid.durationLabel(0, value)); };
+        const auto brief = [](const juce::String& name) { return name.length() > 28 ? name.substring(0, 27).trimEnd() + juce::String::fromUTF8("\xe2\x80\xa6") : name; };
+        const auto one = past.count == 1;
+        const auto who = one ? brief(past.name) : juce::String(past.count) + " clips";
+        if (past.locked.isNotEmpty()) { return motion::ui::Remark::refused(who + (one ? " runs past " : " run past ") + shown(length) + ". Unlock " + brief(past.locked) + " to trim " + (one ? "it" : "them")); }
+        const auto words = past.gone == past.count ? who + (one ? " is past " : " are past ") + shown(length) + " and would be deleted"
+            : who + (one ? " runs past " : " run past ") + shown(length) + (past.gone > 0 ? ", " + juce::String(past.gone) + " would be deleted" : juce::String());
+        const auto label = "Trim to " + shown(length);
+        return {motion::ui::Remark::Kind::question, words, {{label, [this, length, label] { return processor.document.trimTo(length, label); }}, {"Keep " + shown(processor.document.project().duration), {}}}};
     }
     // The project's, so every composition in it: one undo step.
     void applySampleRate() {
@@ -374,18 +345,17 @@ private:
         while (text.containsChar('.') && (text.endsWithChar('0') || text.endsWithChar('.'))) { text = text.dropLastCharacters(1); }
         return text + " fps";
     }
-    void applyFrameRate() {
-        const auto index = frameRate.getSelectedId() - 1;
-        const auto typed = motion::ui::parseNumber(frameRate.getText(), "fps").value_or(0);
-        const auto rate = index >= 0 && index < static_cast<int>(rates.size()) ? rates[static_cast<std::size_t>(index)] : typed;
-        if (!std::isfinite(rate) || rate < minimumRate || rate > maximumRate) {
-            refresh();
-            return;
-        }
-        if (std::abs(processor.document.project().frameRate - rate) >= 1.0e-9) {
-            processor.document.edit("Change frame rate", [rate](motion::Project& project) { project.frameRate = rate; });
-        }
-        refresh();
+    std::optional<motion::ui::Remark> takeFrameRate(const juce::String& text) {
+        const auto typed = motion::ui::parseNumber(text, "fps");
+        if (!typed.has_value()) { return motion::ui::Remark::refused(motion::ui::typeInstead(text, "Type a rate, like 23.976")); }
+        const auto rate = std::clamp(*typed, minimumRate, maximumRate);
+        setFrameRate(rate);
+        if (rate == *typed) { return std::nullopt; }
+        return motion::ui::Remark::clamped(rateText(rate) + (rate < *typed ? " is the most" : " is the least"));
+    }
+    void setFrameRate(double rate) {
+        if (std::abs(processor.document.project().frameRate - rate) < 1.0e-9) { return; }
+        processor.document.edit("Change frame rate", [rate](motion::Project& project) { project.frameRate = rate; });
     }
     // What a video exports at (and a source prepares frames for at most).
     static constexpr double minimumRate = 10, maximumRate = 240;
@@ -401,9 +371,11 @@ private:
     MotionProcessor& processor;
     MotionProjectAbout aboutSection;
     bool shown = false, updating = false;
-    juce::Label timingTitle, formatTitle, length;
+    juce::Label timingTitle, formatTitle;
+    motion::ui::TypedLabel length;
     std::array<juce::Label, 3> timingCaptions;
     std::array<juce::Label, 2> formatCaptions;
-    juce::ComboBox frameRate, meter, sampleRate;
+    motion::ui::TypedCombo frameRate;
+    juce::ComboBox meter, sampleRate;
     MotionCanvasField canvas;
 };

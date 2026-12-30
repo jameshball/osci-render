@@ -109,10 +109,13 @@ try:
     assert float(clips['3'].get('rate')) == 1
     step("redo speed change", "click", "--name", "Redo", "--exact")
     edit("Clip speed", 0)
+    command("wait-for-locator", "--name", "Type a speed above 0, up to 1000", "--exact")
+    step("give up the speed", "press", "Escape")
     _, clips = saved()
     assert float(clips['3'].get('rate')) == 2
     edit("Clip source offset", "invalid")
-    command("wait-for-locator", "--name", "Enter a number, like 1.5.", "--exact")
+    command("wait-for-locator", "--name", "Type a number, like 1.5", "--exact")
+    step("give up the offset", "press", "Escape")
     _, clips = saved()
     assert float(clips['3'].get('offset')) == 1.25
     step("select second clip", "click", "--class", "MotionTimelineView", "--position", "934,68")

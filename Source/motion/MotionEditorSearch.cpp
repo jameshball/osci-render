@@ -245,16 +245,8 @@ bool typeInto(juce::Component* field, const juce::String& text) {
     if (scrub != nullptr) {
         return scrub->type(text);
     }
-    auto* label = dynamic_cast<juce::Label*>(field);
-    if (label == nullptr || !label->isEditable() || !label->isEnabled()) {
-        return false;
-    }
-    // What its editor does on opening and on Return, without taking the keys.
-    if (label->onEditorShow != nullptr) {
-        label->onEditorShow();
-    }
-    label->setText(text, juce::sendNotificationSync);
-    return true;
+    auto* label = dynamic_cast<motion::ui::TypedLabel*>(field);
+    return label != nullptr && label->type(text);
 }
 
 // An entry's value is the field's, and a value typed for it is typed there.

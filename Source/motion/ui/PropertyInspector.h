@@ -134,14 +134,16 @@ private:
     // group's heading (Transform, Appearance, ...), which may carry a muted
     // note at its right (Effects, when there are none: where they come from).
     struct Content : juce::Component {
+        explicit Content(MotionPropertyInspector& inspector) : unfold(*this, [&inspector] { inspector.layoutContent(); }) {}
         struct Section {
             int y = 0;
             juce::String title, note;
         };
         std::vector<Section> sections;
         void paint(juce::Graphics& g) override;
-        // Opening a fold (Advanced, an effect's card) slides what is below.
-        motion::style::Unfold unfold {*this};
+        // Opening a fold (Advanced, an effect's card) slides what is below, as
+        // a message under a field does.
+        motion::style::Unfold unfold;
     };
     static constexpr int sectionGap = 10, sectionHeading = 26;
     // How a surface draws itself, as tiles: its edges, outline and patterns,
@@ -253,7 +255,7 @@ private:
     };
     Viewport viewport;
     // Scrolled, the rows slide under the heading: a rule marks where.
-    Content content;
+    Content content {*this};
     // The panel's header: what is edited (renamed by double-click for a
     // camera), and its kind at the right; "Properties" with nothing to edit.
     juce::Label title, kind;

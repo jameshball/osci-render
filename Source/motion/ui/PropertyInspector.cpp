@@ -577,7 +577,7 @@ void MotionPropertyInspector::build() {
         if (spec.id == "particles.floor") { editor.setNotation({[](double value) { return value <= motion::generator_specs::noFloor ? juce::String("None") : juce::String(value, 2); }, [](const juce::String& text) -> std::optional<double> {
             if (text.trim().equalsIgnoreCase("none") || text.trim().isEmpty()) { return motion::generator_specs::noFloor; }
             return motion::ui::parseNumber(text);
-        }}); }
+        }, [](const juce::String& typed) { return motion::ui::typeInstead(typed, "Type a number, or None"); }}); }
         if (!spec.axis.empty()) { editor.setPrefix(juce::String(spec.axis.data(), spec.axis.size())); }
         // Only one letter is an axis; more is a name.
         if (spec.axis.size() == 1) { editor.setAxisColour(motion::style::axisColour(spec.axis, osci::Colours::textMuted())); }
@@ -969,7 +969,8 @@ void MotionPropertyInspector::layoutContent() {
         trail->setVisible(trailing > 0);
         y += trailing > 0 ? trailing + motion::style::padding : 0;
     }
-    content.setSize(std::max(0, width), y + motion::style::padding);
+    content.setSize(std::max(0, width), y + motion::style::padding + content.unfold.room(width));
+    content.unfold.settle();
     std::vector<int> headings;
     for (const auto& section : content.sections) { headings.push_back(section.y); }
     content.unfold.setPainted(std::move(headings));

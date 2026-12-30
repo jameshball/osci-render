@@ -18,6 +18,7 @@
 #include "ui/SceneToolbar.h"
 #include "ui/CameraPanel.h"
 #include "ui/BlendPanel.h"
+#include "ui/TypedLabel.h"
 #include "ui/ClipTimingPanel.h"
 #include "ui/EffectLibrary.h"
 #include "ui/EffectStack.h"
@@ -629,7 +630,9 @@ private:
     MotionKeyPanel keyPanel;
     // The graph's side column scrolls: oscillator settings, then routing.
     osci::ScrollFadeViewport graphSideViewport;
+    // A message under one of its fields slides what is below down.
     juce::Component graphSide;
+    motion::style::Unfold graphSideUnfold {graphSide, [this] { layoutGraphSide(); }};
     void layoutGraphSide();
     void placePartPick();
     void refreshKeyPanel();
@@ -773,11 +776,13 @@ private:
         static constexpr int importFile = 1, blenderSource = 2, drawing = 3, newScript = 4, text = 5;
         static constexpr int firstExample = 100, firstGenerator = 1000, firstLightPreset = 2000, firstMirror = 3000, firstTexture = 4000, firstWebcam = 5000, firstSound = 6000;
     };
-    juce::Label timeLabel;
+    motion::ui::TypedLabel timeLabel;
     motion::TimeGrid positionEditGrid;
     std::uint64_t positionEditGeneration = 0, positionEditRevision = 0;
     // The project tempo, as motion::style::bpm writes it: "120 BPM", "121.35 BPM"; double-click to type one.
-    juce::Label tempoValue;
+    motion::ui::TypedLabel tempoValue;
+    // The composition open when a field last asked something about it.
+    std::uint64_t noteScope = 0;
     // Tap tempo: taps preview the tempo; it commits once tapping pauses.
     juce::TextButton tapButton {"Tap"};
     motion::TapTempo tapTempo;

@@ -96,9 +96,7 @@ void MotionEffectStack::paint(juce::Graphics& g) {
         g.setColour(osci::Colours::textMuted().withAlpha(.6f));
         g.setFont(motion::style::caption());
         // With its chips while a card opens above.
-        auto* unfold = motion::style::Unfold::around(*this);
-        const auto caption = unfold != nullptr ? stagesCaption.translated(0, unfold->offsetAt(*this, stagesCaption.getY())) : stagesCaption;
-        g.drawText("Also applied", caption, juce::Justification::centredLeft, false);
+        g.drawText("Also applied", stagesCaption.translated(0, motion::style::Unfold::offsetAt(*this, stagesCaption.getY())), juce::Justification::centredLeft, false);
     }
     if (!dropZone.isEmpty()) {
         g.setColour(motion::style::accent().withAlpha(dropHover ? .18f : .07f));
@@ -293,9 +291,7 @@ void MotionEffectStack::Card::resized() {
 void MotionEffectStack::Card::paint(juce::Graphics& g) {
     // Each effect is a card of its own, set off from the panel and the next.
     // Opening, it grows with the cards sliding down below it.
-    auto frame = getLocalBounds().toFloat();
-    auto* unfold = motion::style::Unfold::around(*this);
-    if (unfold != nullptr) { frame.setHeight(std::max(static_cast<float>(headerHeight), frame.getHeight() + static_cast<float>(unfold->offsetAt(*this, getHeight())))); }
+    const auto frame = getLocalBounds().withHeight(std::max(headerHeight, motion::style::Unfold::footOf(*this))).toFloat();
     g.setColour(osci::Colours::text().withAlpha(.025f));
     g.fillRoundedRectangle(frame, motion::style::radiusPanel);
     g.setColour(motion::style::hairline());

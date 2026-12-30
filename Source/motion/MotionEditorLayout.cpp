@@ -306,9 +306,19 @@ void MotionEditor::placePartPick() {
 
 void MotionEditor::layoutGraphSide() {
     const auto keyHeight = keyPanel.isVisible() ? keyPanel.preferredHeight() + 1 : 0;
-    const auto scrolls = keyHeight + routingPanel.preferredHeight() > graphSideViewport.getHeight();
-    const auto width = graphSideViewport.getWidth() - (scrolls ? graphSideViewport.getScrollBarThickness() : 0);
-    keyPanel.setBounds(0, 0, width, std::max(0, keyHeight - 1));
-    routingPanel.setBounds(0, keyHeight, width, std::max(routingPanel.preferredHeight(), graphSideViewport.getHeight() - keyHeight));
-    graphSide.setSize(width, routingPanel.getBottom());
+    const auto shown = graphSideViewport.getHeight();
+    auto width = graphSideViewport.getWidth();
+    const auto lay = [&] {
+        keyPanel.setBounds(0, 0, width, std::max(0, keyHeight - 1));
+        routingPanel.setBounds(0, keyHeight, width, routingPanel.preferredHeight());
+        return graphSideUnfold.room(width);
+    };
+    auto room = lay();
+    if (routingPanel.getBottom() + room > shown) {
+        width -= graphSideViewport.getScrollBarThickness();
+        room = lay();
+    }
+    routingPanel.setSize(width, std::max(routingPanel.getHeight(), shown - keyHeight - room));
+    graphSide.setSize(width, routingPanel.getBottom() + room);
+    graphSideUnfold.settle();
 }

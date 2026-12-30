@@ -86,11 +86,22 @@ public:
         length.setName("Blend duration");
         const auto lasting = [this](double value) {
             const auto result = end.has_value() ? processor.document.setClipFade(clip, *end, value, current()) : processor.document.setBlendLength(clip, value);
-            if (result.failed() && onError) { onError(result.getErrorMessage()); }
             refresh();
+            return result;
         };
-        length.onChange = lasting;
-        length.onCommit = lasting;
+        length.onChange = [this, lasting](double value) {
+            const auto result = lasting(value);
+            if (result.failed() && onError) { onError(result.getErrorMessage()); }
+        };
+        length.onCommit = [this, lasting](double value) {
+            const auto result = lasting(value);
+            // The clips may leave it less room than the field would take.
+            if (result.failed()) {
+                if (!length.explain(motion::ui::Remark::failed(result).words) && onError) { onError(result.getErrorMessage()); }
+            } else if (length.getValue() < value - .005) {
+                length.explain(length.text() + " is the most");
+            }
+        };
         hold(length);
         addAndMakeVisible(length);
         pieces.setSpec({"blend.pieces", "Pieces", "", "", 1, motion::ClipBlend::mostPieces, static_cast<double>(motion::ClipBlend {}.pieces), 1, 0, ""});

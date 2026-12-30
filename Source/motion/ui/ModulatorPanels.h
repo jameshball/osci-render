@@ -283,8 +283,9 @@ private:
         void paintOverChildren(juce::Graphics& g) override {
             if (lens.alpha() > 0.0f) { motion::style::paintLens(g, lens.bounds(), lens.alpha()); }
         }
-        // More slides what is below it down as it opens.
-        motion::style::Unfold unfold {*this};
+        // More slides what is below it down as it opens, as a message under a
+        // field does.
+        motion::style::Unfold unfold {*this, [this] { owner.resized(); }};
         // Between shapes it waits over the gaps, fading once the pointer
         // leaves them all.
         void pointerOn(juce::Component& shape, bool over) {

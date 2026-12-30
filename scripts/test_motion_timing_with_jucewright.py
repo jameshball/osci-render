@@ -70,7 +70,7 @@ def composition_setting(name, item, undo, reselect=True):
 
 
 def position(expected):
-    command("wait-for-locator", "--name", expected, "--class", "juce::Label", "--exact")
+    command("wait-for-locator", "--name", expected, "--class", "motion::ui::TypedLabel", "--exact")
 
 
 def enter_position(value, expected=None, reject=False, cancel=False):
@@ -82,8 +82,8 @@ def enter_position(value, expected=None, reject=False, cancel=False):
     step("type position " + value, "fill", editor["ref"], value)
     step("finish position entry", "press", "Escape" if cancel else "Return")
     if reject:
-        command("wait-for-locator", "--text", "Enter a position from 0 to")
-        step("dismiss invalid position", "click", "--name", "Dismiss message", "--exact")
+        command("wait-for-locator", "--text", "Type a time from ")
+        step("give up the position", "press", "Escape")
     if expected is not None:
         position(expected)
 

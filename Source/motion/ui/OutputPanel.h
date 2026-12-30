@@ -299,7 +299,8 @@ public:
         delayField.setName("Brightness delay value");
         delayField.setTitle("Brightness delay value");
         delayField.setSpec(delaySpec);
-        delayField.setNotation({[](double value) { return delayText(juce::roundToInt(value)); }, [](const juce::String& text) { return delayFrom(text); }});
+        delayField.setNotation({[](double value) { return delayText(juce::roundToInt(value)); }, [](const juce::String& text) { return delayFrom(text); },
+            [](const juce::String& typed) { return motion::ui::typeInstead(typed, "Type a number, like 40"); }});
         delayField.onChange = [this](double value) { previewDelay(value); };
         delayField.onEnd = [this] { apply(routing); };
         delayField.onCommit = [this](double value) {

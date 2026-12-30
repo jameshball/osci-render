@@ -20,6 +20,7 @@ public:
         setTitle("Hit shape");
         for (auto& handle : handles) { addAndMakeVisible(handle); }
         field.setFill(osci::Colours::surfaceRaised());
+        field.setNoteUnder(*this);
         field.onBegin = [this] { begin(); };
         field.onEnd = [this] { end(); };
         field.onCancel = [this] { if (onCancel) { onCancel(); } };

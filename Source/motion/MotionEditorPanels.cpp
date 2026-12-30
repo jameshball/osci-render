@@ -521,16 +521,7 @@ void MotionEditor::setUpProperties() {
     addChildComponent(importStrip);
     inspectorLead.add(modelSize, [this] { return modelSize.preferredHeight(); });
     modelSize.onChange = [this](motion::Id id, bool original) { setModelOriginalSize(id, original); };
-    compositionSettings.onError = [this, shown = std::make_shared<juce::String>()](const juce::String& message, const juce::String& action, std::function<void()> act) {
-        // Taken back: cleared only if nothing has replaced it.
-        if (message.isEmpty()) {
-            if (shown->isNotEmpty() && statusBar.text() == *shown) { statusBar.clear(); }
-            shown->clear();
-            return;
-        }
-        *shown = message;
-        statusBar.show(message, MotionStatusBar::Kind::error, action, std::move(act));
-    };
+    compositionSettings.onShow = [this] { select(0); };
     // Panels in the lead resize it, and Properties lays out again.
     const auto relayoutLead = [this] { inspectorLead.resized(); propertyInspector.relayout(); };
     compositionSettings.onHeightChanged = relayoutLead;

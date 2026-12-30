@@ -1,8 +1,8 @@
 #pragma once
 
 #include "../MotionProcessor.h"
+#include "TypedLabel.h"
 #include "TypedNumber.h"
-#include "MotionStyle.h"
 #include <array>
 #include <functional>
 
@@ -31,7 +31,8 @@ public:
             value.setColour(juce::Label::backgroundColourId, osci::Colours::veryDark());
             value.setTooltip(hints[i]);
             value.onEditorShow = [this] { editRevision = processor.document.revision(); editGeneration = processor.document.generation(); };
-            value.onTextChange = [this, i] { if (!updating) { apply(i); } };
+            value.take = [this, i](const juce::String& text) { return take(i, text); };
+            value.onSettled = [this] { refresh(); };
             addAndMakeVisible(value);
         }
         details.setFont(motion::style::caption());
@@ -40,6 +41,7 @@ public:
         details.setBorderSize({});
         addAndMakeVisible(details);
         status.setFont(motion::style::caption());
+        status.setColour(juce::Label::textColourId, osci::Colours::textMuted());
         status.setJustificationType(juce::Justification::topLeft);
         addAndMakeVisible(status);
         refresh();
@@ -47,7 +49,7 @@ public:
     // The duration, for "Edit clip timing" to go to.
     juce::Component& durationField() { return values[1]; }
     void setSelection(motion::Id id) {
-        if (id != selected) { discardEditors(); selected = id; error.clear(); }
+        if (id != selected) { discardEditors(); selected = id; }
         refresh();
     }
     std::function<void()> onHeightChanged;
@@ -58,7 +60,6 @@ public:
         const auto* clip = findClip();
         const bool locked = isLocked();
         const auto previousHeight = preferredHeight();
-        updating = true;
         const auto timing = clip != nullptr ? clip->timing(processor.document.project().tempo()) : motion::ClipTiming();
         const auto grid = processor.document.project().timeGrid();
         const std::array<juce::String, 4> current {juce::String(grid.positionLabel(timing.start)), juce::String(grid.durationLabel(timing.start, timing.end())), format(timing.offset) + "s", format(timing.rate)};
@@ -69,7 +70,6 @@ public:
             values[i].setEnabled(clip != nullptr && !locked);
             if (!values[i].isBeingEdited()) { values[i].setText(current[i], juce::dontSendNotification); }
         }
-        updating = false;
         // Which clock the clip keeps: only the exception, a clip in bars and
         // beats, says so on the heading line; both say so in its tooltip.
         const auto beats = clip != nullptr && clip->timeBase == motion::ClipTimeBase::beats;
@@ -78,8 +78,7 @@ public:
             : "Ignores tempo: keeps its time in seconds when the tempo changes";
         title.setTooltip(clock);
         details.setTooltip(clock);
-        status.setColour(juce::Label::textColourId, error.isNotEmpty() ? motion::style::error() : osci::Colours::textMuted());
-        status.setText(error.isNotEmpty() ? error : (locked ? "Track locked: timing is read-only." : juce::String()), juce::dontSendNotification);
+        status.setText(locked ? "Track locked: timing is read-only." : juce::String(), juce::dontSendNotification);
         status.setVisible(clip != nullptr && status.getText().isNotEmpty());
         setVisible(clip != nullptr);
         resized();
@@ -118,48 +117,42 @@ private:
         return track != nullptr && track->locked;
     }
     void discardEditors() {
-        for (auto& value : values) { if (value.isBeingEdited()) { value.hideEditor(true); } }
+        for (auto& value : values) {
+            value.note.withdraw();
+            value.hideEditor(true);
+        }
     }
-    void apply(std::size_t index) {
+    std::optional<motion::ui::Remark> take(std::size_t index, const juce::String& typed) {
+        using motion::ui::Remark;
         const auto* clip = findClip();
-        if (clip == nullptr || isLocked() || editGeneration != processor.document.generation() || editRevision != processor.document.revision()) { refresh(); return; }
-        const auto text = values[index].getText().trim();
+        if (clip == nullptr || isLocked() || editGeneration != processor.document.generation() || editRevision != processor.document.revision()) { return std::nullopt; }
+        const auto text = typed.trim();
         auto timing = clip->timing(processor.document.project().tempo());
         const auto grid = processor.document.project().timeGrid();
-        std::optional<double> parsed;
-        if (index == 0) {
-            parsed = grid.parsePosition(text.toStdString());
-        } else if (index == 1) {
-            parsed = grid.parseDuration(text.toStdString(), timing.start);
+        if (index < 2) {
+            const auto parsed = index == 0 ? grid.parsePosition(text.toStdString()) : grid.parseDuration(text.toStdString(), timing.start);
+            if (!parsed.has_value()) {
+                const auto help = grid.help(text.toStdString());
+                return Remark::refused(!help.empty() ? juce::String(help) : index == 0 ? "Type a time, like " + juce::String(grid.positionLabel(timing.start > 0 ? timing.start : 1)) : "Type a length, like " + juce::String(grid.durationLabel(timing.start, timing.end())));
+            }
+            if (index == 0) { timing.moveTo(*parsed); } else { timing.setDuration(*parsed); }
         } else {
             // Offset is in seconds; its "s" is optional.
-            parsed = motion::ui::parseNumber(text, index == 2 ? "s" : "");
+            const auto parsed = motion::ui::parseNumber(text, index == 2 ? "s" : "");
+            if (!parsed.has_value()) { return Remark::refused(motion::ui::typeInstead(text, "Type a number, like 1.5")); }
+            (index == 2 ? timing.offset : timing.rate) = *parsed;
         }
-        if (!parsed.has_value()) {
-            const auto unclear = juce::String(index < 2 ? grid.help(text.toStdString()) : motion::DecimalComma::help(text.toStdString()));
-            error = unclear.isNotEmpty() ? unclear : index < 2 ? "Enter a time like the ruler shows (" + juce::String(grid.positionLabel(timing.start)) + "), or seconds with s." : "Enter a number, like 1.5.";
-            refresh();
-            return;
-        }
-        const auto value = *parsed;
-        if (index == 0) {
-            timing.moveTo(value);
-        } else if (index == 1) {
-            timing.setDuration(value);
-        } else if (index == 2) {
-            timing.offset = value;
-        } else {
-            timing.rate = value;
+        if (!timing.valid() || !timing.withinLimits()) {
+            static constexpr std::array<const char*, 4> limits {"A clip ends within 24 hours", "A clip is longer than 0s and ends within 24 hours", "An offset is up to 24 hours", "Type a speed above 0, up to 1000"};
+            return Remark::refused(limits[index]);
         }
         const auto result = processor.document.setClipTiming(selected, timing);
-        error = result.failed() ? result.getErrorMessage() : juce::String();
-        refresh();
+        return result.failed() ? std::optional(Remark::failed(result)) : std::nullopt;
     }
     MotionProcessor& processor;
     motion::Id selected = 0;
     std::uint64_t editRevision = 0, editGeneration = 0;
-    bool updating = false;
-    std::array<juce::Label, 4> captions, values;
+    std::array<juce::Label, 4> captions;
+    std::array<motion::ui::TypedLabel, 4> values;
     juce::Label title, details, status;
-    juce::String error;
 };

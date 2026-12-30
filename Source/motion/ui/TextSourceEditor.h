@@ -103,7 +103,8 @@ public:
         wrap.setName("Text wrap");
         wrap.setTooltip("The most letters in a row before it goes on to the next. 0 for as many as there are");
         wrap.setNotation({[](double letters) { return letters < 1 ? juce::String("Off") : juce::String(juce::roundToInt(letters)); },
-            [](const juce::String& typed) -> std::optional<double> { return typed.trim().equalsIgnoreCase("off") ? 0.0 : motion::ui::parseNumber(typed); }});
+            [](const juce::String& typed) -> std::optional<double> { return typed.trim().equalsIgnoreCase("off") ? 0.0 : motion::ui::parseNumber(typed); },
+            [](const juce::String& typed) { return motion::ui::typeInstead(typed, "Type a number, or Off"); }});
         wrap.onChange = [this](double) { readFields(); };
         wrap.onCommit = wrap.onChange;
         wrap.onCancel = [this] { readFields(); };

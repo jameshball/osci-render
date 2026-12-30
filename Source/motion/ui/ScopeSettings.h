@@ -112,7 +112,7 @@ public:
     }
     void paint(juce::Graphics& g) override {
         g.setColour(motion::style::hairline());
-        g.fillRect(0, rule, getWidth(), 1);
+        g.fillRect(0, rule + motion::style::Unfold::offsetAt(*this, rule), getWidth(), 1);
     }
 
     void refresh() {

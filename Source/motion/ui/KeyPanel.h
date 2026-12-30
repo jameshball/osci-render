@@ -50,7 +50,11 @@ public:
     // bars.beats.ticks, with "s" or "f" for the other units.
     void setTimeGrid(motion::TimeGrid grid) {
         time.field.setNotation({[grid](double seconds) { return juce::String(grid.positionLabel(seconds)); },
-            [grid](const juce::String& text) { return grid.parsePosition(text.trim().toStdString()); }});
+            [grid](const juce::String& text) { return grid.parsePosition(text.trim().toStdString()); },
+            [grid](const juce::String& typed) {
+                const auto help = grid.help(typed.toStdString());
+                return help.empty() ? "Type a time, like " + juce::String(grid.positionLabel(1)) : juce::String(help);
+            }});
     }
 
     // `single` is the one selected key's time and value, when only one is;

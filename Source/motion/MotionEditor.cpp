@@ -355,9 +355,16 @@ void MotionEditor::setUpTransport() {
     autoKeyButton.onColour = motion::style::error().withAlpha(.2f);
     autoKeyButton.setTooltip("Auto-key: off");
     autoKeyButton.onClick = [this] { setAutoKey(!autoKeyButton.getToggleState()); };
-    processor.document.onEdited = [this](const motion::Project& before) { editRecorded(before); };
+    processor.document.onEdited = [this](const motion::Project& before) {
+        // What a field asked or refused was about the project as it was.
+        motion::ui::FieldNote::withdrawIn(*this);
+        editRecorded(before);
+    };
     // A notice says what an edit did; undone or redone, it no longer holds.
-    processor.document.onHistoryStep = [this] { statusBar.clearNotice(); };
+    processor.document.onHistoryStep = [this] {
+        statusBar.clearNotice();
+        motion::ui::FieldNote::withdrawIn(*this);
+    };
     startButton.onClick = [this] { seekAndReveal(0); };
     endButton.onClick = [this] { seekAndReveal(processor.document.project().lastFrame()); };
     timeLabel.setFont(motion::style::mono());
@@ -373,21 +380,18 @@ void MotionEditor::setUpTransport() {
         positionEditGeneration = processor.document.scopeGeneration();
         positionEditRevision = processor.document.revision();
     };
-    timeLabel.onTextChange = [this] {
+    timeLabel.take = [this](const juce::String& text) -> std::optional<motion::ui::Remark> {
         const auto& project = processor.document.project();
-        const auto typed = timeLabel.getText().toStdString();
-        const auto requested = positionEditGrid.parsePosition(typed);
-        const bool current = positionEditGeneration == processor.document.scopeGeneration() && positionEditRevision == processor.document.revision();
-        timeLabel.setText(juce::String(project.timeGrid().positionLabel(processor.position.load())), juce::dontSendNotification);
-        if (!current) { return; }
+        if (positionEditGeneration != processor.document.scopeGeneration() || positionEditRevision != processor.document.revision()) { return std::nullopt; }
+        const auto requested = positionEditGrid.parsePosition(text.toStdString());
         if (!requested.has_value() || *requested > project.duration) {
-            const auto unclear = juce::String(positionEditGrid.help(typed));
-            statusBar.show(unclear.isNotEmpty() ? unclear : "Enter a position from 0 to " + juce::String(project.duration, 3)
-                + " seconds: seconds (90s or 1:30s), frames (240f), or bar.beat.tick in the musical display.");
-            return;
+            const auto help = positionEditGrid.help(text.toStdString());
+            return motion::ui::Remark::refused(!requested.has_value() && !help.empty() ? juce::String(help) : "Type a time from " + juce::String(positionEditGrid.positionLabel(0)) + " to " + juce::String(positionEditGrid.positionLabel(project.duration)));
         }
         seekAndReveal(*requested);
+        return std::nullopt;
     };
+    timeLabel.onSettled = [this] { timeLabel.setText(juce::String(processor.document.project().timeGrid().positionLabel(processor.position.load())), juce::dontSendNotification); };
     tapButton.setName("Tap tempo");
     tapButton.setTitle("Tap tempo");
     tapButton.setTooltip("Tap on the beat, four times or more, to set the tempo");
@@ -400,23 +404,16 @@ void MotionEditor::setUpTransport() {
     tempoValue.setColour(juce::Label::backgroundColourId, osci::Colours::surfaceRaised());
     tempoValue.setJustificationType(juce::Justification::centred);
     tempoValue.setBorderSize({0, 2, 0, 2});
-    tempoValue.onTextChange = [this] {
-        const auto typed = motion::ui::parseNumber(tempoValue.getText(), "BPM");
-        const auto value = typed.value_or(0);
-        if (value < 1 || value > 1000) {
-            const auto unclear = juce::String(typed.has_value() ? std::string() : motion::DecimalComma::help(tempoValue.getText().toStdString()));
-            tempoValue.setText(motion::style::bpm(processor.document.project().bpm), juce::dontSendNotification);
-            statusBar.show(unclear.isNotEmpty() ? unclear : "Enter a tempo between 1 and 1000 BPM.", MotionStatusBar::Kind::notice);
-            return;
+    tempoValue.take = [this](const juce::String& text) -> std::optional<motion::ui::Remark> {
+        const auto typed = motion::ui::parseNumber(text, "BPM");
+        if (!typed.has_value() || *typed < 1 || *typed > 1000) {
+            const juce::String usual("Type a tempo from 1 to 1000 BPM");
+            return motion::ui::Remark::refused(typed.has_value() ? usual : motion::ui::typeInstead(text, usual));
         }
-        if (value != processor.document.project().bpm) {
-            const auto result = processor.document.changeTempo(value);
-            if (result.failed()) {
-                tempoValue.setText(motion::style::bpm(processor.document.project().bpm), juce::dontSendNotification);
-                statusBar.show("Couldn't change the tempo: " + result.getErrorMessage());
-            }
-        }
+        const auto result = processor.document.changeTempo(*typed);
+        return result.failed() ? std::optional(motion::ui::Remark::failed(result)) : std::nullopt;
     };
+    tempoValue.onSettled = [this] { tempoValue.setText(motion::style::bpm(processor.document.project().bpm), juce::dontSendNotification); };
     playButton.onClick = [this] { togglePlayback(); };
 }
 
@@ -793,7 +790,10 @@ void MotionEditor::timerCallback() {
         playButton.setName(playing ? "Pause" : "Play");
         playButton.setTitle(playButton.getName());
     }
-    if (timeLabel.isBeingEdited() && (positionEditGeneration != processor.document.scopeGeneration() || positionEditRevision != processor.document.revision())) { timeLabel.hideEditor(true); }
+    if (timeLabel.isBeingEdited() && (positionEditGeneration != processor.document.scopeGeneration() || positionEditRevision != processor.document.revision())) {
+        timeLabel.note.withdraw();
+        timeLabel.hideEditor(true);
+    }
     if (!tempoValue.isBeingEdited() && !tappedBpm.has_value()) { tempoValue.setText(motion::style::bpm(processor.document.project().bpm), juce::dontSendNotification); }
     // The playhead moves every display frame (displayFrame); a slow full
     // refresh (about 3 Hz) catches anything that changes without an edit or a
@@ -859,6 +859,8 @@ void MotionEditor::refreshFromDocument() {
         buildSearchIndex();
         refreshSearch();
     }
+    // So does what a field is waiting to have answered.
+    if (std::exchange(noteScope, processor.document.scopeGeneration()) != processor.document.scopeGeneration()) { motion::ui::FieldNote::withdrawIn(*this); }
     // A drawing belongs to the project it was started in.
     if (sceneEditor != nullptr && processor.document.generation() != sceneEditorGeneration) { closeSceneEditor(); }
     // So does an export waiting for its Lua sliders.
@@ -991,6 +993,7 @@ void MotionEditor::leaveComposition() {
 }
 
 void MotionEditor::select(motion::Id id) {
+    if (id != selection) { motion::ui::FieldNote::withdrawIn(*this); }
     selection = id;
     clipTimingPanel.setSelection(id);
     liveSource.setSelection(id);

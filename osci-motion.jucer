@@ -1004,6 +1004,10 @@
               resource="0" file="Source/motion/ui/PropertyInspector.cpp"/>
         <FILE id="MotuiPropertyInspectorParticlescpp" name="PropertyInspectorParticles.cpp"
               compile="1" resource="0" file="Source/motion/ui/PropertyInspectorParticles.cpp"/>
+        <FILE id="MotuiFieldNoteh" name="FieldNote.h" compile="0" resource="0"
+              file="Source/motion/ui/FieldNote.h"/>
+        <FILE id="MotuiTypedLabelh" name="TypedLabel.h" compile="0" resource="0"
+              file="Source/motion/ui/TypedLabel.h"/>
         <FILE id="MotuiFlyouth" name="Flyout.h" compile="0" resource="0" file="Source/motion/ui/Flyout.h"/>
         <FILE id="MotuiModeBarh" name="ModeBar.h" compile="0" resource="0"
               file="Source/motion/ui/ModeBar.h"/>

@@ -215,6 +215,14 @@ try:
     wait_undo("Change key")
     restored["position.x"] = [(1.5, -0.75)] + restored["position.x"][1:]
     expect(keys(saved()), restored, "typed key value")
+    # One it can't read stays, with why under it.
+    field = find(lambda n: n.get("componentName") == "Key time" and n.get("class") == "motion::ui::ScrubField")
+    step("open key time", "click", field["ref"], "--click-count", "2")
+    step("type s", "press", "s")
+    step("enter it", "press", "Return")
+    command("wait-for-locator", "--name", "Type a time, like 1.000s", "--exact")
+    step("key refusal", "screenshot", "--file", session.artifact_dir / "key-refusal.png", "--scale", "2")
+    step("give up", "press", "Escape")
     step("hold interpolation", "click", "--name", "Hold interpolation", "--exact")
     wait_undo("Change key interpolation")
     clip = next(c for c in saved().iter("clip") if c.get("id") == "3")

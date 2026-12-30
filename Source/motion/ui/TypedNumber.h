@@ -23,6 +23,13 @@ inline std::optional<double> parseNumber(juce::String text, juce::StringRef unit
     return value;
 }
 
+// What to type instead of `typed`, which can't be read: a way that can only
+// mean one thing when its comma could mean two, else `usual`.
+inline juce::String typeInstead(const juce::String& typed, const juce::String& usual) {
+    const auto help = motion::DecimalComma::help(typed.toStdString());
+    return help.empty() ? usual : juce::String(help);
+}
+
 // A property's value as its field shows it: its decimals, then its unit.
 inline juce::String formatValue(const motion::PropertySpec& spec, double value, bool withUnit = true) {
     // JUCE reads 0 decimal places as "as many as it takes": whole is whole.

@@ -273,11 +273,19 @@ private:
 // each at offsetAt(its y). A fold nested deeper (a card in a stack in a
 // panel) finds the panel's with around(). With Reduce motion on, new content
 // only fades in and closing is instant.
+//
+// It also holds room open under a field for what it says of what was typed in
+// it (FieldNote): open() and close(). Everything laid out below the field then
+// rests that much lower, whatever panel it is in, by its transform, and what
+// holds the field is that much taller; so panels lay themselves out as ever,
+// and only what holds the Unfold takes part: it makes the panel room() taller
+// and ends its layout with settle().
 class Unfold final {
 public:
     static constexpr double openTime = 180.0, closeTime = 150.0, fadeTime = 120.0;
 
-    explicit Unfold(juce::Component& area) : owner(area) { owner.getProperties().set(key(), juce::var(static_cast<juce::int64>(reinterpret_cast<juce::pointer_sized_int>(this)))); }
+    // `lay` lays the panel out again, for a panel with fields in it.
+    explicit Unfold(juce::Component& area, std::function<void()> lay = {}) : owner(area), layOut(std::move(lay)) { owner.getProperties().set(key(), juce::var(static_cast<juce::int64>(reinterpret_cast<juce::pointer_sized_int>(this)))); }
     ~Unfold() {
         stop();
         owner.getProperties().remove(key());
@@ -292,6 +300,52 @@ public:
         return nullptr;
     }
 
+    // How tall a note is, laid out for what it is under being at `at` in a
+    // panel `width` wide.
+    using Arrange = std::function<int(juce::Point<int> at, int width)>;
+    // Shows `note` in the panel under `under`, what is below sliding down to
+    // make room; again for the same note, once it needs more or less.
+    void open(juce::Component& under, juce::Component& note, Arrange arrange) {
+        change(true, [&] {
+            if (held.note != nullptr && held.note != &note) { held.note->setVisible(false); }
+            held = {&under, &note, std::move(arrange), 0};
+            owner.addAndMakeVisible(note);
+        });
+    }
+    void close(juce::Component& note) {
+        if (held.note != &note) {
+            note.setVisible(false);
+            return;
+        }
+        change(false, [this] { forget(*held.note); });
+    }
+    // The note is going away, and what it is under with it: the layout to
+    // come closes its room.
+    void forget(juce::Component& note) {
+        note.setVisible(false);
+        if (held.note == &note) { held = {}; }
+    }
+    // The room a note takes in the panel as it is being laid out, `width` wide.
+    int room(int width) {
+        if (held.note == nullptr) { return 0; }
+        auto shown = held.under != nullptr && owner.isParentOf(held.under);
+        for (auto* part = held.under.getComponent(); shown && part != &owner; part = part->getParentComponent()) { shown = part->isVisible(); }
+        if (!shown) {
+            forget(*held.note);
+            return 0;
+        }
+        held.height = held.arrange({leftOf(*held.under), topOf(*held.under)}, width);
+        return held.height;
+    }
+    // The panel is laid out: what is under a note rests below it.
+    void settle() {
+        for (const auto& [component, by] : rests) { if (component != nullptr) { component->setTransform({}); } }
+        rests.clear();
+        resting = owner.getHeight();
+        if (held.note == nullptr || held.under == nullptr) { return; }
+        lower(owner, 0, topOf(*held.under) + held.under->getHeight());
+    }
+
     // Where everything shows now, from wherever a running fold has got to.
     void before() {
         was.clear();
@@ -300,6 +354,9 @@ public:
             was[&component] = {area.getY(), area.getBottom(), component.getParentComponent()};
         });
         picture = osci::reduceMotion() ? Snapshot() : Snapshot::of(owner);
+        height = owner.getHeight();
+        auto* viewport = scroller();
+        view = viewport != nullptr ? viewport->getViewPositionY() : 0;
     }
     // Moves what moved back to where it was and starts it towards its new
     // place: opening, what is new shows as that uncovers it; closing, what
@@ -342,10 +399,12 @@ public:
         }
         std::sort(places.begin(), places.end(), [](const auto& a, const auto& b) { return a.top < b.top; });
         was.clear();
+        if (noting) { scroll(); }
         if (gone.has_value()) {
             newcomers.clear();
-            if (osci::reduceMotion() || shifts.empty() || !picture.image.isValid()) {
+            if (osci::reduceMotion() || still(shifts) || !picture.image.isValid()) {
                 places.clear();
+                rest();
                 return;
             }
             // What held it (an effect's card) shrinks as the rest slides, so
@@ -354,7 +413,7 @@ public:
             const auto holders = holder != nullptr && holder != &owner && now.contains(holder) ? boundsOfHolders(*holder, now) : std::vector<int>();
             const auto coverNow = [this, band, holders] {
                 auto cover = coverFrom(band);
-                for (const auto bottom : holders) { cover = std::min(cover, static_cast<float>(bottom + offsetAt(bottom))); }
+                for (const auto bottom : holders) { cover = std::min(cover, static_cast<float>(bottom + moved(bottom))); }
                 return cover;
             };
             // Where what covers it comes to rest may leave a gap (the space
@@ -368,8 +427,9 @@ public:
         }
         picture = {};
         // Nothing below to slide (or Reduce motion on): what is new fades in.
-        if (osci::reduceMotion() || shifts.empty()) {
+        if (osci::reduceMotion() || still(shifts)) {
             places.clear();
+            rest();
             if (newcomers.empty()) { return; }
             for (auto& item : newcomers) { item.component->setAlpha(0.0f); }
             fadeOnly = true;
@@ -388,15 +448,24 @@ public:
     // How far from its laid-out `y` something the panel paints itself shows
     // now: with whatever is laid out next below it.
     int offsetAt(int y) const {
-        for (const auto& place : places) {
-            if (place.top >= y) { return juce::roundToInt(static_cast<float>(place.shift) * (1.0f - eased)); }
-        }
-        return 0;
+        const auto lowered = lowerAt(y);
+        return lowered + moved(y + lowered);
     }
-    // The same for something `painter` (inside the panel) paints at its own `y`.
-    int offsetAt(juce::Component& painter, int y) const {
-        for (auto* parent = &painter; parent != nullptr && parent != &owner; parent = parent->getParentComponent()) { y += parent->getY(); }
-        return offsetAt(y);
+    // The same for something `painter` (inside a panel) paints at its own `y`:
+    // how much further that is than `painter` itself.
+    static int offsetAt(juce::Component& painter, int y) {
+        const auto* unfold = around(painter);
+        if (unfold == nullptr) { return 0; }
+        const auto top = unfold->topOf(painter);
+        return unfold->offsetAt(top + y) - (unfold->shownArea(painter).getY() - top);
+    }
+    // Where the foot of `painter`, inside a panel, shows now, in it.
+    static int footOf(juce::Component& painter) {
+        const auto* unfold = around(painter);
+        if (unfold == nullptr) { return painter.getHeight(); }
+        const auto top = unfold->topOf(painter);
+        const auto resting = top + unfold->lowerAt(top);
+        return painter.getHeight() + unfold->moved(resting + painter.getHeight()) - (unfold->shownArea(painter).getY() - resting);
     }
     bool moving() const { return frames.has_value(); }
 
@@ -410,6 +479,12 @@ private:
     struct Place {
         juce::Component::SafePointer<juce::Component> component;
         int top = 0, shift = 0, own = 0;
+    };
+    // A note open under something in the panel.
+    struct Held {
+        juce::Component::SafePointer<juce::Component> under, note;
+        Arrange arrange;
+        int height = 0;
     };
     struct Newcomer {
         juce::Component::SafePointer<juce::Component> component;
@@ -430,6 +505,85 @@ private:
         };
         walk(owner);
     }
+    // A note opened, changed or gone: the panel laid out again, sliding.
+    template <typename Change> void change(bool opening, Change&& apply) {
+        const auto slides = owner.isShowing();
+        if (slides) { before(); }
+        apply();
+        if (layOut) { layOut(); }
+        noting = true;
+        revealing = opening;
+        if (slides) { after(); }
+        noting = false;
+    }
+    // Laid-out places in the panel, whatever transforms there are.
+    int topOf(const juce::Component& component) const {
+        auto y = 0;
+        for (auto* part = &component; part != nullptr && part != &owner; part = part->getParentComponent()) { y += part->getY(); }
+        return y;
+    }
+    int leftOf(const juce::Component& component) const {
+        auto x = 0;
+        for (auto* part = &component; part != nullptr && part != &owner; part = part->getParentComponent()) { x += part->getX(); }
+        return x;
+    }
+    // How much lower something laid out at `y` rests for the note open.
+    int lowerAt(int y) const { return held.note != nullptr && held.under != nullptr && y >= topOf(*held.under) + held.under->getHeight() ? held.height : 0; }
+    // Lowers what is laid out below `line`, and makes what the line runs
+    // through taller, so what is lowered inside it still shows.
+    void lower(juce::Component& parent, int top, int line) {
+        for (auto* child : parent.getChildren()) {
+            if (child == held.note || child == ghost.get()) { continue; }
+            const auto y = top + child->getY();
+            if (y >= line) {
+                rests.emplace_back(child, held.height);
+                child->setTransform(juce::AffineTransform::translation(0.0f, static_cast<float>(held.height)));
+            } else if (child->isParentOf(held.under) && y + child->getHeight() > line + 1) {
+                child->setSize(child->getWidth(), child->getHeight() + held.height);
+                lower(*child, y, line);
+            }
+        }
+    }
+    int restOf(const juce::Component* component) const {
+        const auto found = std::find_if(rests.begin(), rests.end(), [component](const auto& item) { return item.first.getComponent() == component; });
+        return found != rests.end() ? found->second : 0;
+    }
+    juce::Viewport* scroller() const {
+        auto* viewport = owner.findParentComponentOfClass<juce::Viewport>();
+        return viewport != nullptr && viewport->getViewedComponent() == &owner ? viewport : nullptr;
+    }
+    // The panel grows or shrinks as the rows slide, rather than all at once,
+    // and a note opened out of view is scrolled to.
+    void scroll() {
+        tail = height - resting;
+        auto* viewport = scroller();
+        if (viewport == nullptr) { return; }
+        auto wanted = view;
+        if (revealing && held.note != nullptr) {
+            // Clear of the fade over the panel's foot, the field still in view.
+            wanted = std::max(wanted, held.note->getBottom() + noteMargin - viewport->getViewHeight());
+            wanted = std::min(wanted, topOf(*held.under));
+        }
+        viewFrom = view;
+        viewTo = juce::jlimit(0, std::max(0, resting - viewport->getViewHeight()), wanted);
+        viewAt = view;
+        following = true;
+    }
+    // Whether nothing slides: nothing is below.
+    bool still(const std::map<juce::Component*, int>& shifts) const { return shifts.empty() && tail == 0 && !following; }
+    // The panel's height and scroll at this moment of a note's slide.
+    void follow() {
+        if (tail != 0) { owner.setSize(owner.getWidth(), resting + juce::roundToInt(static_cast<float>(tail) * (1.0f - eased))); }
+        auto* viewport = following ? scroller() : nullptr;
+        if (viewport == nullptr) { return; }
+        // Scrolled by hand meanwhile, it is left there.
+        if (eased > 0.0f && viewport->getViewPositionY() != viewAt) {
+            following = false;
+            return;
+        }
+        viewport->setViewPosition(viewport->getViewPositionX(), juce::roundToInt(static_cast<float>(viewFrom) + static_cast<float>(viewTo - viewFrom) * eased));
+        viewAt = viewport->getViewPositionY();
+    }
     // Where it shows in the panel, its fold's own move included.
     juce::Rectangle<int> shownArea(juce::Component& component) const { return owner.getLocalArea(&component, component.getLocalBounds()); }
     // The laid-out bottoms of `holder` and what holds it, inside the panel.
@@ -441,14 +595,21 @@ private:
         }
         return bottoms;
     }
-    // The top of what shows next at or below `y` (laid out), where it is now.
+    // How far from where it rests, `y`, something shows now.
+    int moved(int y) const {
+        for (const auto& place : places) {
+            if (place.top >= y) { return juce::roundToInt(static_cast<float>(place.shift) * (1.0f - eased)); }
+        }
+        return juce::roundToInt(static_cast<float>(tail) * (1.0f - eased));
+    }
+    // The top of what shows next at or below `y`, where it is now.
     float coverFrom(int y) const {
         auto cover = std::numeric_limits<float>::max();
         for (const auto& place : places) {
             if (place.top >= y) { cover = std::min(cover, static_cast<float>(place.top) + static_cast<float>(place.shift) * (1.0f - eased)); }
         }
         for (const auto top : painted) {
-            if (top >= y) { cover = std::min(cover, static_cast<float>(top + offsetAt(top))); }
+            if (top + lowerAt(top) >= y) { cover = std::min(cover, static_cast<float>(top + offsetAt(top))); }
         }
         return cover;
     }
@@ -466,9 +627,10 @@ private:
         eased = curve(t);
         for (const auto& place : places) {
             if (place.component == nullptr || place.own == 0) { continue; }
-            place.component->setTransform(juce::AffineTransform::translation(0.0f, static_cast<float>(place.own) * (1.0f - eased)));
+            place.component->setTransform(juce::AffineTransform::translation(0.0f, static_cast<float>(restOf(place.component)) + static_cast<float>(place.own) * (1.0f - eased)));
         }
-        const auto fade = static_cast<float>(juce::jlimit(0.0, 1.0, elapsed / fadeTime));
+        follow();
+        fade = static_cast<float>(juce::jlimit(0.0, 1.0, elapsed / fadeTime));
         for (const auto& item : newcomers) {
             if (item.component == nullptr) { continue; }
             item.component->setAlpha(fadeOnly ? fade : revealed(item));
@@ -480,15 +642,16 @@ private:
     // being uncovered, so nothing shows through what slides over it.
     float revealed(const Newcomer& item) const {
         auto cover = coverFrom(item.top);
-        for (const auto bottom : item.within) { cover = std::min(cover, static_cast<float>(bottom + offsetAt(bottom))); }
-        if (cover == std::numeric_limits<float>::max()) { return 1.0f; }
+        for (const auto bottom : item.within) { cover = std::min(cover, static_cast<float>(bottom + moved(bottom))); }
+        // Nothing below to slide off it.
+        if (cover == std::numeric_limits<float>::max()) { return tail != 0 || following ? fade : 1.0f; }
         const auto uncovered = item.height > 0 ? (cover - static_cast<float>(item.top)) / static_cast<float>(item.height) : 1.0f;
         return juce::jlimit(0.0f, 1.0f, uncovered * 5.0f - 4.0f);
     }
     void stop() {
         frames.reset();
         for (const auto& place : places) {
-            if (place.component != nullptr && place.own != 0) { place.component->setTransform({}); }
+            if (place.component != nullptr && place.own != 0) { place.component->setTransform(juce::AffineTransform::translation(0.0f, static_cast<float>(restOf(place.component)))); }
         }
         for (const auto& item : newcomers) {
             if (item.component != nullptr) { item.component->setAlpha(1.0f); }
@@ -497,11 +660,26 @@ private:
         newcomers.clear();
         ghost.reset();
         fadeOnly = false;
-        eased = 1.0f;
+        rest();
         owner.repaint();
     }
+    // At rest: the panel its own height, scrolled where it was going.
+    void rest() {
+        eased = 1.0f;
+        follow();
+        tail = 0;
+        following = false;
+    }
 
+    static constexpr int noteMargin = 32;
     juce::Component& owner;
+    std::function<void()> layOut;
+    Held held;
+    std::vector<std::pair<juce::Component::SafePointer<juce::Component>, int>> rests;
+    // The panel's laid-out height; and a note's slide: its height and scroll before it, how much taller
+    // it still shows, and where it is scrolled from and to.
+    int resting = 0, height = 0, view = 0, tail = 0, viewFrom = 0, viewTo = 0, viewAt = 0;
+    bool noting = false, revealing = false, following = false;
     std::map<juce::Component*, Old> was;
     std::vector<Place> places;
     std::vector<Newcomer> newcomers;
@@ -510,8 +688,9 @@ private:
     std::unique_ptr<FoldGhost> ghost;
     std::optional<juce::VBlankAttachment> frames;
     double start = 0.0, duration = openTime;
-    float eased = 1.0f;
+    float eased = 1.0f, fade = 1.0f;
     bool fadeOnly = false;
+    JUCE_DECLARE_WEAK_REFERENCEABLE(Unfold)
 };
 
 // Brings `component` in: from `offset` pixels away to its place (150 ms)
@@ -830,6 +1009,13 @@ inline void paintButtonBackground(juce::Graphics& g, juce::Button& button, juce:
 }
 
 // Routes the editor's menus, buttons and pickers through the type styles.
+// A list whose value can be typed too makes the field it is typed into
+// itself (ui::TypedCombo).
+struct TextFieldMaker {
+    virtual ~TextFieldMaker() = default;
+    virtual std::unique_ptr<juce::Label> textField() = 0;
+};
+
 class LookAndFeel final : public PluginLookAndFeel {
 public:
     // One button fill everywhere unless a button says otherwise.
@@ -874,6 +1060,10 @@ public:
     juce::Font getTextButtonFont(juce::TextButton& button, int) override { return buttonFont(button); }
     juce::Font getComboBoxFont(juce::ComboBox&) override { return body(); }
     void drawButtonBackground(juce::Graphics& g, juce::Button& button, const juce::Colour& colour, bool highlighted, bool down) override { paintButtonBackground(g, button, colour, highlighted, down); }
+    juce::Label* createComboBoxTextBox(juce::ComboBox& box) override {
+        auto* maker = dynamic_cast<TextFieldMaker*>(&box);
+        return maker != nullptr ? maker->textField().release() : PluginLookAndFeel::createComboBoxTextBox(box);
+    }
     // Popovers float a step above the panels they point at, with a shadow.
     void drawCallOutBoxBackground(juce::CallOutBox& box, juce::Graphics& g, const juce::Path& path, juce::Image& cachedImage) override {
         if (cachedImage.isNull()) {
@@ -1029,7 +1219,10 @@ inline void editInPlace(juce::Label& label) {
         void editorShown(juce::Label* shown, juce::TextEditor& editor) override {
             editor.setJustification(shown->getJustificationType());
             editor.setIndents(0, 0);
-            editor.setBorder(shown->getBorderSize());
+            // An editor keeps 2 at the right for its caret.
+            auto border = shown->getBorderSize();
+            if (shown->getJustificationType().testFlags(juce::Justification::right)) { border.setRight(std::max(0, border.getRight() - 2)); }
+            editor.setBorder(border);
         }
     };
     static Placer placer;

@@ -429,7 +429,8 @@ void MotionModulatorLibrary::resized() {
             area.removeFromTop(motion::style::gap);
         }
     }
-    content.setSize(width, area.getY() + motion::style::padding);
+    content.setSize(width, area.getY() + motion::style::padding + content.unfold.room(width));
+    content.unfold.settle();
 }
 
 // Like a Sources card: its wave in the picture, its name over what it drives.
