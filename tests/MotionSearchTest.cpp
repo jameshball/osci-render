@@ -327,6 +327,7 @@ public:
             using motion::search::Kind;
             using motion::search::Index;
             expect(Index::splitValue("persistence 0.8") == std::pair<juce::String, juce::String> {"persistence", "0.8"});
+            expect(Index::splitValue("persistence 0,8") == std::pair<juce::String, juce::String> {"persistence", "0,8"});
             expect(Index::splitValue("tempo 128 bpm") == std::pair<juce::String, juce::String> {"tempo", "128 bpm"});
             expect(Index::splitValue("opacity 80%") == std::pair<juce::String, juce::String> {"opacity", "80%"});
             expect(Index::splitValue("go to 0:10") == std::pair<juce::String, juce::String> {"go to", "0:10"});

@@ -50,8 +50,9 @@ private:
         time = position.getText() == initialPosition ? std::optional<double>(originalTime) : grid.parsePosition(position.getText().toStdString());
         const bool validName = motion::Marker::validName(name.getText().trim());
         const bool validTime = time.has_value() && *time >= 0 && *time <= duration;
+        const auto unclear = juce::String(time.has_value() ? std::string() : grid.help(position.getText().toStdString()));
         primary.setEnabled(validName && validTime);
-        setError(!validName ? juce::String::fromUTF8("Name: 1\xe2\x80\x93") + juce::String(motion::Marker::longestName) + " characters" : !validTime ? "Outside the composition" : "");
+        setError(!validName ? juce::String::fromUTF8("Name: 1\xe2\x80\x93") + juce::String(motion::Marker::longestName) + " characters" : validTime ? juce::String() : unclear.isNotEmpty() ? unclear : "Outside the composition");
     }
     motion::TimeGrid grid;
     double duration, originalTime;
@@ -79,7 +80,7 @@ public:
         // The unit sits inside the field, after the number.
         tempo.setBorder({1, 1, 1, unitWidth});
         tempo.setSelectAllWhenFocused(true);
-        tempo.setInputRestrictions(8, "0123456789.");
+        tempo.setInputRestrictions(8, "0123456789.,");
         tempo.onTextChange = [this] { refresh(); };
         tempo.onReturnKey = [this] { primary.triggerClick(); };
         tempoLabel.setText("Tempo", juce::dontSendNotification);
@@ -114,7 +115,8 @@ private:
         const auto value = motion::ui::parseNumber(tempo.getText()).value_or(0);
         const bool valid = value >= 1 && value <= 1000;
         primary.setEnabled(valid);
-        setError(valid ? juce::String() : juce::String::fromUTF8("Tempo: 1\xe2\x80\x93" "1000 BPM"));
+        const auto unclear = juce::String(motion::DecimalComma::help(tempo.getText().toStdString()));
+        setError(valid ? juce::String() : unclear.isNotEmpty() ? unclear : juce::String::fromUTF8("Tempo: 1\xe2\x80\x93" "1000 BPM"));
     }
     static constexpr int unitWidth = 36;
     juce::TextEditor tempo;

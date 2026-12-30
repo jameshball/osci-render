@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DecimalComma.h"
 #include "Tempo.h"
 #include <algorithm>
 #include <cmath>
@@ -187,6 +188,9 @@ struct TimeGrid {
         };
         long double seconds = 0;
         if (mode == TimeDisplay::seconds) {
+            const auto point = DecimalComma::read(text);
+            if (!point) { return std::nullopt; }
+            text = *point;
             if (text.find(':') == std::string_view::npos) {
                 const auto value = numeric(text, false);
                 if (!value) { return std::nullopt; }
@@ -219,6 +223,14 @@ struct TimeGrid {
         const auto result = static_cast<double>(seconds);
         if (!std::isfinite(result) || (seconds > 0 && result == 0)) { return std::nullopt; }
         return result;
+    }
+
+    // What to type instead of a time or length whose comma can't be read (see
+    // DecimalComma); empty when that isn't what is wrong with it.
+    std::string help(const std::string& input) const {
+        const auto last = input.find_last_not_of(" \t");
+        const auto end = last == std::string::npos ? ' ' : input[last];
+        return end == 's' || (display == TimeDisplay::seconds && end != 'f' && end != 'b') ? DecimalComma::help(input) : std::string();
     }
 
     // The inverse of durationLabel: a length starting at `start`. Musical

@@ -156,7 +156,7 @@ public:
         // Select all here is the field's text, never everything in the project.
         if (key == juce::KeyPress('a', juce::ModifierKeys::commandModifier, 0)) { beginTyping(); return true; }
         const auto typed = key.getTextCharacter();
-        if (!key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() && (juce::CharacterFunctions::isDigit(typed) || typed == '-' || typed == '.')) {
+        if (!key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown() && (juce::CharacterFunctions::isDigit(typed) || typed == '-' || typed == '.' || typed == ',')) {
             beginTyping();
             editor.setText(juce::String::charToString(typed), juce::dontSendNotification);
             editor.moveCaretToEnd();

@@ -192,7 +192,7 @@ private:
             number = number.substring(1);
         }
         const auto colons = number.length() - number.removeCharacters(":").length();
-        return number.containsAnyOf("0123456789") && number.containsOnly("0123456789.:") && colons <= 2 && !number.startsWithChar(':') && !number.endsWithChar(':');
+        return number.containsAnyOf("0123456789") && number.containsOnly("0123456789.,:") && colons <= 2 && !number.startsWithChar(':') && !number.endsWithChar(':');
     }
 
 public:

@@ -3,6 +3,7 @@
 #include "../MotionProcessor.h"
 #include "MotionStyle.h"
 #include "CanvasSizeEditor.h"
+#include "TypedNumber.h"
 #include "../render/CompositionRenderer.h"
 #include <array>
 #include <functional>
@@ -307,7 +308,8 @@ private:
         const auto rate = document.project().frameRate;
         const auto frame = rate > 0 ? 1.0 / rate : 1.0 / 60.0;
         if (!value.has_value()) {
-            reportLength("Couldn't read \"" + length.getText().trim() + "\" as a length. Type one like " + juce::String(grid.durationLabel(0, document.project().duration)) + ", or seconds with s");
+            const auto unclear = juce::String(grid.help(length.getText().toStdString()));
+            reportLength(unclear.isNotEmpty() ? unclear : "Couldn't read \"" + length.getText().trim() + "\" as a length. Type one like " + juce::String(grid.durationLabel(0, document.project().duration)) + ", or seconds with s");
         } else if (*value < frame - 1.0e-9 || *value > 24 * 3600) {
             reportLength("Enter a length from one frame (" + juce::String(frame, 3) + " s) to 24 hours.");
         } else if (*value < lastClip - 1.0e-9 && document.onlyFillingClipsPast(*value)) {
@@ -374,7 +376,7 @@ private:
     }
     void applyFrameRate() {
         const auto index = frameRate.getSelectedId() - 1;
-        const auto typed = frameRate.getText().retainCharacters("0123456789.").getDoubleValue();
+        const auto typed = motion::ui::parseNumber(frameRate.getText(), "fps").value_or(0);
         const auto rate = index >= 0 && index < static_cast<int>(rates.size()) ? rates[static_cast<std::size_t>(index)] : typed;
         if (!std::isfinite(rate) || rate < minimumRate || rate > maximumRate) {
             refresh();

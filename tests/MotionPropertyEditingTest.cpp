@@ -102,6 +102,22 @@ public:
             expect(f.editing.reading(Fixture::clip, "opacity", "250") == "100%", "clamped as the field clamps");
         }
 
+        beginTest("A comma types a decimal point, unless it could part thousands");
+        {
+            const auto reads = [this](const char* text, double expected) {
+                const auto value = motion::ui::parseNumber(text, "s");
+                expect(value.has_value() && std::abs(*value - expected) < 1.0e-12, text);
+            };
+            reads("8,5", 8.5);
+            reads("-0,25", -.25);
+            reads("8,5 s", 8.5);
+            reads(",5", .5);
+            reads("0,500", .5);
+            reads("1500,25", 1500.25);
+            for (const auto* text : {"1,500", "-1,500", "23,976", "1,2,3", "1.500,5", "1,500.5", ","}) { expect(!motion::ui::parseNumber(text).has_value(), text); }
+            expect(motion::DecimalComma::help("-1,500") == "Type -1500 or -1.5" && motion::DecimalComma::help("1,250 Hz") == "Type 1250 or 1.25");
+            expect(motion::DecimalComma::help("1,2,3").empty() && motion::DecimalComma::help("abc").empty());
+        }
         beginTest("Keys toggle at the edit time, named for one key or several");
         {
             Fixture f;

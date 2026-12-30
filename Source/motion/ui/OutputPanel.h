@@ -422,10 +422,8 @@ private:
     static juce::String delayText(int value) { return juce::String(std::abs(value)) + micro() + (value == 0 ? "" : value < 0 ? " earlier" : " later"); }
     // "40", "-40", "40 earlier".
     static std::optional<double> delayFrom(const juce::String& text) {
-        const auto number = text.trim().retainCharacters("+-.0123456789");
-        if (!number.containsAnyOf("0123456789")) { return std::nullopt; }
-        const auto value = number.getDoubleValue();
-        return text.containsIgnoreCase("earl") ? -std::abs(value) : value;
+        const auto value = motion::ui::parseNumber(text.retainCharacters("+-.,0123456789"));
+        return value.has_value() && text.containsIgnoreCase("earl") ? -std::abs(*value) : value;
     }
     void previewDelay(double value) {
         routing.brightnessDelay = juce::roundToInt(value);

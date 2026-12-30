@@ -576,7 +576,7 @@ void MotionPropertyInspector::build() {
         }
         if (spec.id == "particles.floor") { editor.setNotation({[](double value) { return value <= motion::generator_specs::noFloor ? juce::String("None") : juce::String(value, 2); }, [](const juce::String& text) -> std::optional<double> {
             if (text.trim().equalsIgnoreCase("none") || text.trim().isEmpty()) { return motion::generator_specs::noFloor; }
-            return text.getDoubleValue();
+            return motion::ui::parseNumber(text);
         }}); }
         if (!spec.axis.empty()) { editor.setPrefix(juce::String(spec.axis.data(), spec.axis.size())); }
         // Only one letter is an axis; more is a name.

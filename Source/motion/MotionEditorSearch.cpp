@@ -631,7 +631,8 @@ void MotionEditor::runSearchResult(const motion::search::Result& result, bool by
             // A field typed into had the keys a moment: they go back.
             owner->restoreFocusAfterSearch();
             if (!taken) {
-                owner->sayAfterSearch(title + " doesn't take " + quoted(typed));
+                const auto unclear = juce::String(motion::DecimalComma::help(typed.toStdString()));
+                owner->sayAfterSearch(title + " doesn't take " + quoted(typed) + (unclear.isNotEmpty() ? ". " + unclear : juce::String()));
             }
         };
     }

@@ -136,7 +136,8 @@ private:
             parsed = motion::ui::parseNumber(text, index == 2 ? "s" : "");
         }
         if (!parsed.has_value()) {
-            error = index < 2 ? "Enter a time like the ruler shows (" + juce::String(grid.positionLabel(timing.start)) + "), or seconds with s." : "Enter a number, like 1.5.";
+            const auto unclear = juce::String(index < 2 ? grid.help(text.toStdString()) : motion::DecimalComma::help(text.toStdString()));
+            error = unclear.isNotEmpty() ? unclear : index < 2 ? "Enter a time like the ruler shows (" + juce::String(grid.positionLabel(timing.start)) + "), or seconds with s." : "Enter a number, like 1.5.";
             refresh();
             return;
         }

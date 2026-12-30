@@ -20,7 +20,13 @@ int main() {
     parses("1e3s", 1000); parses("01:02.5", 62.5); parses("1:02:03.25", 3723.25);
     parses("90:59.999", 5459.999); parses("30 f", 1);
     parses(grid.positionLabel(12.345), 12.345); parses(grid.positionLabel(1e15), 1e15);
-    for (const auto* text : {"", " ", "-1", "-0", "+1", "NaN", "inf", "1junk", "1,5", "1 2", "1e", "1e+", "1e309", "1e-9999", "1e-400", "1:60", "1:60:00", "1:2:60", "1::2", ":2", "1:", "1:2:3:4", "1.5:20", "1:2e1", "1.5f", "1sf", "s", "f"}) { rejects(text); }
+    for (const auto* text : {"", " ", "-1", "-0", "+1", "NaN", "inf", "1junk", "1 2", "1e", "1e+", "1e309", "1e-9999", "1e-400", "1:60", "1:60:00", "1:2:60", "1::2", ":2", "1:", "1:2:3:4", "1.5:20", "1:2e1", "1.5f", "1sf", "s", "f"}) { rejects(text); }
+    // A comma is a decimal point, unless it could part thousands.
+    parses("8,5", 8.5); parses("8,5 s", 8.5); parses(",5", .5); parses("0,500", .5); parses("12,34", 12.34); parses("1:02,5", 62.5); parses("1:12,250", 72.25); parses("1234,567", 1234.567);
+    for (const auto* text : {"1,500", "23,976s", "1,000", "1,2,3", "1,5.2", "1.5,2", ",", "1,5f", "1,1b", "1,02:3"}) { rejects(text); }
+    assert(grid.help("1,500") == "Type 1500 or 1.5" && grid.help(" 23,976 s") == "Type 23976 or 23.976" && grid.help("1,000") == "Type 1000 or 1");
+    for (const auto* text : {"8,5", "0,500", "1,2,300", "1,500.2", "1,500f", "1,500b", "1:12,250", "abc", ""}) { assert(grid.help(text).empty()); }
+    assert(grid.parseDuration("1,5", 2).has_value() && close(*grid.parseDuration("1,5", 2), 1.5) && !grid.parseDuration("1,500", 2).has_value());
     // b reads bars.beats whatever the ruler shows (120 BPM in 4/4 here).
     parses("5.1b", 8); parses("5b", 8); parses("2.3b", 3); parses("1.1.480b", .25);
     for (const auto* text : {"b", "0.1b", "1.5.0b", "1.1bs"}) { rejects(text); }
@@ -35,7 +41,8 @@ int main() {
         parses(grid.positionLabel(300 / fps), 300 / fps);
         parses("1.25s", 1.25); parses("1:02s", 62);
     }
-    rejects("1.0"); rejects("1e2"); rejects("1:02");
+    rejects("1.0"); rejects("1e2"); rejects("1:02"); rejects("1,5");
+    parses("1,25s", 1.25);
     grid.frameRate = 0; rejects("1f"); parses("1s", 1);
     grid.frameRate = std::numeric_limits<double>::denorm_min(); rejects(std::string(128, '9') + "f"); rejects("100000f");
     grid.display = motion::TimeDisplay::beats; grid.bpm = 120; grid.beatsPerBar = 3; grid.frameRate = 24;

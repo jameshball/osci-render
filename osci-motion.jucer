@@ -774,6 +774,8 @@
               resource="0" file="Source/motion/model/TempoDetection.h"/>
         <FILE id="MotmodelTextSettingsh" name="TextSettings.h" compile="0"
               resource="0" file="Source/motion/model/TextSettings.h"/>
+        <FILE id="MotmodelDecimalCommah" name="DecimalComma.h" compile="0"
+              resource="0" file="Source/motion/model/DecimalComma.h"/>
         <FILE id="mottimegrid" name="TimeGrid.h" compile="0" resource="0" file="Source/motion/model/TimeGrid.h"/>
         <FILE id="MotTimeline" name="Timeline.h" compile="0" resource="0" file="Source/motion/model/Timeline.h"/>
         <FILE id="MotmodelDigesth" name="Digest.h" compile="0" resource="0"

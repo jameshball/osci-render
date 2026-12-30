@@ -375,12 +375,14 @@ void MotionEditor::setUpTransport() {
     };
     timeLabel.onTextChange = [this] {
         const auto& project = processor.document.project();
-        const auto requested = positionEditGrid.parsePosition(timeLabel.getText().toStdString());
+        const auto typed = timeLabel.getText().toStdString();
+        const auto requested = positionEditGrid.parsePosition(typed);
         const bool current = positionEditGeneration == processor.document.scopeGeneration() && positionEditRevision == processor.document.revision();
         timeLabel.setText(juce::String(project.timeGrid().positionLabel(processor.position.load())), juce::dontSendNotification);
         if (!current) { return; }
         if (!requested.has_value() || *requested > project.duration) {
-            statusBar.show("Enter a position from 0 to " + juce::String(project.duration, 3)
+            const auto unclear = juce::String(positionEditGrid.help(typed));
+            statusBar.show(unclear.isNotEmpty() ? unclear : "Enter a position from 0 to " + juce::String(project.duration, 3)
                 + " seconds: seconds (90s or 1:30s), frames (240f), or bar.beat.tick in the musical display.");
             return;
         }
@@ -402,8 +404,9 @@ void MotionEditor::setUpTransport() {
         const auto typed = motion::ui::parseNumber(tempoValue.getText(), "BPM");
         const auto value = typed.value_or(0);
         if (value < 1 || value > 1000) {
+            const auto unclear = juce::String(typed.has_value() ? std::string() : motion::DecimalComma::help(tempoValue.getText().toStdString()));
             tempoValue.setText(motion::style::bpm(processor.document.project().bpm), juce::dontSendNotification);
-            statusBar.show("Enter a tempo between 1 and 1000 BPM.", MotionStatusBar::Kind::notice);
+            statusBar.show(unclear.isNotEmpty() ? unclear : "Enter a tempo between 1 and 1000 BPM.", MotionStatusBar::Kind::notice);
             return;
         }
         if (value != processor.document.project().bpm) {
