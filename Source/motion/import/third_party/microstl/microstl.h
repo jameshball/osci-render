@@ -1,13 +1,15 @@
 // microstl.h - STL file format parser - under MIT License
 // See https://github.com/cry-inc/microstl for details
 
+// Changed for osci-motion: its functions that open files are gone, as std::filesystem needs macOS 10.15.
+
 #include <cstdint>
 #include <cstring>
 #include <cmath>
 #include <string>
-#include <fstream>
+#include <istream>
+#include <ostream>
 #include <sstream>
-#include <filesystem>
 #include <streambuf>
 #include <vector>
 #include <array>
@@ -73,35 +75,6 @@ namespace microstl
 
 			// Called when the parsing process finishes after all other methods
 			virtual void onEnd(Result result) {}
-		};
-
-		// Read STL file directly from disk using an UTF8 or ASCII path
-		static Result readStlFile(const char* utf8FilePath, Handler& handler)
-		{
-			std::filesystem::path path = std::filesystem::u8path(utf8FilePath);
-			return readStlFile(path, handler);
-		}
-
-		// Read STL file directly from disk using an wide string path
-		static Result readStlFile(const wchar_t* filePath, Handler& handler)
-		{
-			std::filesystem::path path(filePath);
-			return readStlFile(path, handler);
-		}
-
-		// Read STL file directly from disk using a std::filesystem path
-		static Result readStlFile(const std::filesystem::path& filePath, Handler& handler)
-		{
-			std::ifstream ifs(filePath, std::ios::binary);
-			if (!ifs)
-			{
-				auto result = Result::FileError;
-				handler.onBegin(false);
-				handler.onEnd(result);
-				return result;
-			}
-
-			return readStlStream(ifs, handler);
 		};
 
 		// Read STL file from a memory buffer
@@ -493,30 +466,6 @@ namespace microstl
 			/// Will be called once for each facet/triangle after getFacet() if writeAttributes() is true
 			// The array attributes is an output parameter
 			virtual void getFacetAttributes(size_t index, uint8_t attributes[2]) { memset(attributes, 0, 2); }
-		};
-
-		// Write STL file directly to disk using an UTF8 or ASCII path
-		static Result writeStlFile(const char* utf8FilePath, Provider& provider)
-		{
-			std::filesystem::path path = std::filesystem::u8path(utf8FilePath);
-			return writeStlFile(path, provider);
-		}
-
-		// Write STL file directly to disk using an wide string path
-		static Result writeStlFile(const wchar_t* filePath, Provider& provider)
-		{
-			std::filesystem::path path(filePath);
-			return writeStlFile(path, provider);
-		}
-
-		// Write STL file directly to disk using a std::filesystem path
-		static Result writeStlFile(const std::filesystem::path& filePath, Provider& provider)
-		{
-			std::ofstream ofs(filePath, std::ios::binary);
-			if (!ofs)
-				return Result::FileError;
-			else
-				return writeStlStream(ofs, provider);
 		};
 
 		// Write STL file data to a memory buffer

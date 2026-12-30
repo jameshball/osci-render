@@ -18,6 +18,9 @@ root = Path(__file__).resolve().parents[1]
 # Windows' own headers define these as macros, so code that uses one as a name
 # builds everywhere else and not there.
 taken = re.compile(r"\b(?:near|far|small|hyper|interface)\b")
+# osci-motion runs on macOS 10.13, and std::filesystem needs 10.15. Newer Xcodes
+# build it without a word.
+newer = re.compile(r"std::filesystem|<filesystem>")
 aside = re.compile(r'"(?:\\.|[^"\\])*"|//.*$')
 clashes = []
 for source in sorted(path for folder in ("Source/motion", "tests") for path in (root / folder).rglob("*") if path.suffix in (".h", ".cpp") and "third_party" not in path.parts and not path.stem.endswith(("_linux", "_mac"))):
@@ -25,6 +28,10 @@ for source in sorted(path for folder in ("Source/motion", "tests") for path in (
         found = taken.search(aside.sub("", line))
         if found:
             clashes.append(f"{source.relative_to(root)}:{number}: '{found.group()}' is a macro on Windows: use another name")
+for source in sorted(path for path in (root / "Source").rglob("*") if path.suffix in (".h", ".cpp", ".mm")):
+    for number, line in enumerate(source.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        if newer.search(line.split("//")[0]):
+            clashes.append(f"{source.relative_to(root)}:{number}: std::filesystem needs macOS 10.15, and osci-motion runs on 10.13: use juce::File")
 if clashes:
     raise SystemExit("\n".join(clashes))
 compiler = shlex.split(args.cxx) if args.cxx else [shutil.which("clang++") or shutil.which("g++") or shutil.which("cl") or ""]
