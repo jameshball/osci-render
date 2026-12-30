@@ -4,6 +4,7 @@
 #include "../render/HiddenLineBaker.h"
 #include "../BeamOutput.h"
 #include "Stretches.h"
+#include "ExportProgress.h"
 #include "WavExporter.h"
 #include <optional>
 
@@ -15,9 +16,9 @@ namespace motion {
 // another (see Stretches), rather than the whole composition.
 class SignalExporter {
 public:
-    static juce::Result write(Project snapshot, const juce::File& destination, double sampleRate, const std::atomic<bool>& cancel, std::atomic<double>* progress = nullptr, hidden::Reach reach = squareScope(), const hidden::Bake* baked = nullptr, OutputMode mode = OutputMode::xyrgb, const Stretches* stretches = nullptr) try {
+    static juce::Result write(Project snapshot, const juce::File& destination, double sampleRate, const std::atomic<bool>& cancel, ExportProgress* progress = nullptr, hidden::Reach reach = squareScope(), const hidden::Bake* baked = nullptr, OutputMode mode = OutputMode::xyrgb, const Stretches* stretches = nullptr) try {
         if (progress != nullptr) {
-            progress->store(0.0, std::memory_order_relaxed);
+            progress->begin(0);
         }
         if (cancel.load(std::memory_order_relaxed)) {
             return juce::Result::fail("Signal export cancelled.");
@@ -27,7 +28,7 @@ public:
         return juce::Result::fail("Couldn't prepare the beam for export.");
     }
 
-    static juce::Result write(const PreparedComposition& composition, const juce::File& destination, double sampleRate, const std::atomic<bool>& cancel, std::atomic<double>* progress = nullptr, const hidden::Bake* baked = nullptr, const Stretches* stretches = nullptr, OutputMode mode = OutputMode::xyrgb) {
+    static juce::Result write(const PreparedComposition& composition, const juce::File& destination, double sampleRate, const std::atomic<bool>& cancel, ExportProgress* progress = nullptr, const hidden::Bake* baked = nullptr, const Stretches* stretches = nullptr, OutputMode mode = OutputMode::xyrgb) {
         if (beamOutputChannels(mode) == 0) { return juce::Result::fail("Choose XY, XYZ or XYRGB to export the beam."); }
         for (const auto& clip : composition.clips) {
             if (clip.liveIdentity != nullptr) { return juce::Result::fail("Record live sources before exporting the signal."); }
@@ -37,10 +38,15 @@ public:
         std::optional<hidden::Baker::Ahead> ahead;
         if (composition.hiddenLines != nullptr) {
             if (baked != nullptr) { composition.hiddenLines->inherit(*baked); }
+            auto* worked = progress != nullptr ? &progress->worked : nullptr;
             if (stretches != nullptr) {
-                hidden::Baker::bakeFrames(*composition.hiddenLines, sampleRate, stretches->frameTimes(composition.hiddenLines->frameRate()), cancel);
+                const auto times = stretches->frameTimes(composition.hiddenLines->frameRate());
+                if (progress != nullptr) { progress->begin(hidden::Baker::framesAt(*composition.hiddenLines, times).size()); }
+                hidden::Baker::bakeFrames(*composition.hiddenLines, sampleRate, times, cancel, worked);
             } else {
-                ahead.emplace(*composition.hiddenLines, sampleRate, cancel);
+                // Less the one at the very end, which nothing is drawn from.
+                if (progress != nullptr) { progress->begin(std::max<std::size_t>(composition.hiddenLines->frameCount(), 2) - 1); }
+                ahead.emplace(*composition.hiddenLines, sampleRate, cancel, worked);
                 ahead->reach(0);
             }
             if (cancel.load()) { return juce::Result::fail("Export cancelled."); }
@@ -73,11 +79,12 @@ public:
             }
             return juce::String();
         };
+        auto* written = progress != nullptr ? &progress->written : nullptr;
         const juce::String nonFinite = "The composition produced a non-finite signal sample. Check its transforms and camera animation.";
         switch (beamOutputChannels(mode)) {
-            case 2: return WavExporter::write<2>(duration, destination, sampleRate, cancel, progress, [&](double index, double time) { const auto all = sample(index, time); return std::array<float, 2> {all[0], all[1]}; }, "Signal", nonFinite, problem);
-            case 3: return WavExporter::write<3>(duration, destination, sampleRate, cancel, progress, [&](double index, double time) { const auto all = sample(index, time); return std::array<float, 3> {all[0], all[1], all[2]}; }, "Signal", nonFinite, problem);
-            default: return WavExporter::write<5>(duration, destination, sampleRate, cancel, progress, sample, "Signal", nonFinite, problem);
+            case 2: return WavExporter::write<2>(duration, destination, sampleRate, cancel, written, [&](double index, double time) { const auto all = sample(index, time); return std::array<float, 2> {all[0], all[1]}; }, "Signal", nonFinite, problem);
+            case 3: return WavExporter::write<3>(duration, destination, sampleRate, cancel, written, [&](double index, double time) { const auto all = sample(index, time); return std::array<float, 3> {all[0], all[1], all[2]}; }, "Signal", nonFinite, problem);
+            default: return WavExporter::write<5>(duration, destination, sampleRate, cancel, written, sample, "Signal", nonFinite, problem);
         }
     }
 };

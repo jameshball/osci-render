@@ -284,8 +284,12 @@ void MotionEditor::startVideoExport(std::shared_ptr<ExportState> state, motion::
         // The beam's audio comes from the signal already prepared.
         state->videoWithAudio = config.includeAudio && !state->videoBeam;
         auto content = std::make_unique<motion::ui::ProgressSheet>("Exporting video", destination.getFileName(), state->videoWithAudio ? "Preparing the beam signal and audio..." : "Preparing the beam signal...", [state] {
-            return state->videoWithAudio ? (state->progress.load() + state->soundtrackProgress.load()) * 0.5 : state->progress.load();
-        }, [state] { state->cancelled.store(true); }, "Cancel video preparation");
+            // The sound takes a moment beside the beam.
+            return state->videoWithAudio ? 0.9 * state->progress.value() + 0.1 * state->soundtrackProgress.load() : state->progress.value();
+        }, [state] { state->cancelled.store(true); }, "Cancel video preparation", [state] {
+            const auto& progress = state->progress;
+            return progress.workingOutFrames() ? "Working out frames, " + juce::String(progress.framesDone()) + " of " + juce::String(progress.frames.load()) + "..." : juce::String();
+        });
         const juce::Component::SafePointer<osci::ComponentOverlay> preparationOverlay(motion::ui::Sheet::show(*owner.getComponent(), std::move(content)));
         // The worker owns one immutable prepared snapshot for both WAVs.
         // What the editor has baked already isn't baked again.
@@ -555,7 +559,7 @@ void MotionEditor::exportSignal(MotionProcessor::OutputMode mode, bool leaveOutL
             owner->exports.addJob([owner, state, project, destination, reach, baked, mode, beam] {
                 const auto* stretches = state->stretches.has_value() ? &*state->stretches : nullptr;
                 const auto result = beam ? motion::SignalExporter::write(project, destination, state->sampleRate, state->cancelled, &state->progress, reach, baked.get(), mode, stretches)
-                                         : motion::SoundtrackExporter::write(project, destination, state->sampleRate, state->cancelled, &state->progress, stretches);
+                                         : motion::SoundtrackExporter::write(project, destination, state->sampleRate, state->cancelled, &state->progress.written, stretches);
                 juce::MessageManager::callAsync([owner, state, result, destination] {
                     if (owner == nullptr) {
                         return;

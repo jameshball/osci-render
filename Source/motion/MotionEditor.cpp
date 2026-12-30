@@ -9,6 +9,13 @@
 #include "../components/ThirdPartyLicenses.h"
 #include <cstdlib>
 
+// How far an export is. A long one is told in tenths, or it would stay on 0%
+// long enough to look stuck.
+static juce::String exportPercent(const motion::ExportProgress& progress) {
+    const auto percent = progress.value() * 100;
+    return (progress.frames.load() > 5000 && percent < 100 ? juce::String(percent, 1) : juce::String(juce::roundToInt(percent))) + "%";
+}
+
 MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     : CommonPluginEditor(ownerProcessor, "osci-motion", "osci-motion", 1440, 900), processor(ownerProcessor), timeline(ownerProcessor), composition(ownerProcessor), assetLibrary(ownerProcessor.document), curveEditor(ownerProcessor), cameraRig(ownerProcessor), clipTimingPanel(ownerProcessor), effectStack(ownerProcessor), routingPanel(ownerProcessor), modulatorLibrary(ownerProcessor), propertyInspector(ownerProcessor) {
     if (juce::JUCEApplicationBase::isStandaloneApp()) {
@@ -769,7 +776,7 @@ void MotionEditor::timerCallback() {
     watchSceneFiles();
     // An audio export's progress, on its line in the status bar.
     if (exportState != nullptr && exportTask.isNotEmpty()) {
-        statusBar.updateTask(exportState->cancelled.load() ? juce::String("Cancelling the export...") : exportTask + motion::style::dot() + juce::String(juce::roundToInt(exportState->progress.load() * 100)) + "%");
+        statusBar.updateTask(exportState->cancelled.load() ? juce::String("Cancelling the export...") : exportTask + motion::style::dot() + exportPercent(exportState->progress));
     }
     const auto playing = processor.playing.load();
     // Play points the way it will play.

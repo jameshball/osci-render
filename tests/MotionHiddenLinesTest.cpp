@@ -7,6 +7,7 @@
 #include "../Source/motion/render/HiddenLines.h"
 #include "../Source/motion/render/BeamRenderer.h"
 #include "../Source/motion/model/MeshFaces.h"
+#include <thread>
 
 // A solid mesh hides the lines behind its faces, baked frame by frame, and
 // the beam draws what remains.
@@ -782,6 +783,53 @@ public:
             juce::MemoryBlock a, b;
             expect(fresh.getFile().loadFileAsData(a) && reused.getFile().loadFileAsData(b));
             expect(a.getSize() > 0 && a == b, "the signal is the same sample for sample");
+        }
+
+        beginTest("An export's progress moves while its frames are worked out, and it can be cancelled then");
+        {
+            auto project = cubeProject(true);
+            project.duration = 4;
+            project.tracks.change(0).clips[0].setTiming({0, 4}, project.tempo());
+            auto& turn = project.tracks.change(0).clips[0].properties["rotation.y"];
+            turn.setKey({0, 0, motion::Interpolation::linear});
+            turn.setKey({4, 90, motion::Interpolation::linear});
+            const juce::TemporaryFile file(".wav");
+            motion::ExportProgress progress;
+            std::atomic<bool> cancel {false};
+            // Watches from another thread, as the editor does.
+            const auto watched = [&](bool stopPartway, const motion::Stretches* stretches) {
+                progress.begin(0);
+                std::atomic<bool> finished {false};
+                bool before = false, backwards = false;
+                double last = 0;
+                std::thread watcher([&] {
+                    while (!finished.load()) {
+                        const auto now = progress.value();
+                        backwards = backwards || now < last - 1.0e-12;
+                        last = now;
+                        if (progress.written.load() == 0 && progress.workingOutFrames() && progress.worked.load() > 0) {
+                            before = true;
+                            if (stopPartway) { cancel.store(true); }
+                        }
+                        std::this_thread::yield();
+                    }
+                });
+                const auto result = motion::SignalExporter::write(project, file.getFile(), 48000, cancel, &progress, motion::squareScope(), nullptr, motion::OutputMode::xyrgb, stretches);
+                finished.store(true);
+                watcher.join();
+                expect(before, "it moves before any of the signal is written");
+                expect(!backwards, "and never goes back");
+                return result;
+            };
+            expect(watched(false, nullptr).wasOk());
+            expectEquals(static_cast<int>(progress.frames.load()), 240);
+            expectEquals(static_cast<int>(progress.framesDone()), 240, "every frame counts once");
+            expectWithinAbsoluteError(progress.value(), 1.0, 1.0e-9);
+            const motion::Stretches loop {{{1, 2}}};
+            expect(watched(false, &loop).wasOk());
+            expect(progress.frames.load() < 70 && !progress.workingOutFrames(), "only the loop's frames");
+            expect(watched(true, nullptr).failed());
+            expect(progress.value() < 0.8 && progress.written.load() == 0, "it stops among the frames");
         }
 
         beginTest("Where surfaces cross, every piece is joined end to end into whole runs");

@@ -85,14 +85,14 @@ public:
         constexpr int frames = 8193;
         auto project = makeProject((frames - 0.4) / sampleRate);
         std::atomic<bool> cancel { false };
-        std::atomic<double> progress { 0.0 };
+        motion::ExportProgress progress;
         const auto firstFile = directory.getFile().getChildFile("first.wav");
         const auto exported = motion::SignalExporter::write(project, firstFile, sampleRate, cancel, &progress);
         expect(exported.wasOk(), exported.getErrorMessage());
         if (exported.failed()) {
             return;
         }
-        expectEquals(progress.load(), 1.0);
+        expectEquals(progress.value(), 1.0);
         auto reader = read(firstFile);
         expect(reader != nullptr);
         if (reader == nullptr) {
@@ -206,17 +206,17 @@ public:
         cancel.store(true);
         const auto cancelled = motion::SignalExporter::write(project, firstFile, sampleRate, cancel, &progress);
         expect(cancelled.failed());
-        expectEquals(progress.load(), 0.0);
+        expectEquals(progress.value(), 0.0);
         expectUnchanged(firstFile, firstBytes);
 
         beginTest("Cancellation after writing begins preserves the existing destination");
         cancel.store(false);
-        progress.store(0.0);
+        progress.begin(0);
         std::atomic<bool> finished { false };
         project.duration = 600;
         std::thread cancelAfterFirstBlock([&] {
             while (!finished.load(std::memory_order_acquire)) {
-                if (progress.load(std::memory_order_relaxed) > 0.0) {
+                if (progress.value() > 0.0) {
                     cancel.store(true, std::memory_order_relaxed);
                     return;
                 }
@@ -227,7 +227,7 @@ public:
         finished.store(true, std::memory_order_release);
         cancelAfterFirstBlock.join();
         expect(interrupted.failed());
-        expect(progress.load() < 1.0);
+        expect(progress.value() < 1.0);
         expectUnchanged(firstFile, firstBytes);
 
         beginTest("Invalid timing fails before replacing a destination");

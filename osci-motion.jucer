@@ -584,6 +584,8 @@
       <FILE id="MotVisualiserStateh" name="VisualiserState.h" compile="0"
             resource="0" file="Source/motion/VisualiserState.h"/>
       <GROUP id="MotionSrcExport" name="export">
+        <FILE id="MotExportProg" name="ExportProgress.h" compile="0" resource="0"
+              file="Source/motion/export/ExportProgress.h"/>
         <FILE id="MotSignalExport" name="SignalExporter.h" compile="0" resource="0"
               file="Source/motion/export/SignalExporter.h"/>
         <FILE id="MotStretches" name="Stretches.h" compile="0" resource="0"

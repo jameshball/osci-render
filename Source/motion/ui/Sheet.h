@@ -307,8 +307,8 @@ private:
 // happening, a slim progress bar, and Cancel.
 class ProgressSheet final : public Sheet, private juce::Timer {
 public:
-    ProgressSheet(const juce::String& heading, const juce::String& about, const juce::String& message, std::function<double()> readProgress, std::function<void()> cancelWork, const juce::String& cancelName)
-        : Sheet(heading, about, {}), progress(std::move(readProgress)), stop(std::move(cancelWork)) {
+    ProgressSheet(const juce::String& heading, const juce::String& about, const juce::String& message, std::function<double()> readProgress, std::function<void()> cancelWork, const juce::String& cancelName, std::function<juce::String()> readDetail = {})
+        : Sheet(heading, about, {}), progress(std::move(readProgress)), stop(std::move(cancelWork)), usual(message), detail(std::move(readDetail)) {
         primary.setVisible(false);
         cancel.setName(cancelName);
         cancel.setTitle(cancelName);
@@ -369,10 +369,17 @@ private:
             shown = next;
             repaint();
         }
+        // What it is on now, where it can say; not over "Cancelling...".
+        if (detail && cancel.isEnabled()) {
+            const auto now = detail();
+            status.setText(now.isNotEmpty() ? now : usual, juce::dontSendNotification);
+        }
     }
     static constexpr int barGap = 10, barHeight = 4;
     std::function<double()> progress;
     std::function<void()> stop;
+    const juce::String usual;
+    std::function<juce::String()> detail;
     double shown = 0;
     juce::Rectangle<float> bar;
     juce::Label status;

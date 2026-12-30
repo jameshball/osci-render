@@ -71,8 +71,8 @@ public:
 
     // Every frame, on this thread and helpers, before an export renders.
     static void bakeAll(Bake& bake, double sampleRate, const std::atomic<bool>& cancel) { bakeRange(bake, sampleRate, 0, bake.frameCount(), cancel); }
-    // The frames from `first` to `last`.
-    static void bakeRange(Bake& bake, double sampleRate, std::size_t first, std::size_t last, const std::atomic<bool>& cancel) {
+    // The frames from `first` to `last`. `worked` counts them as they are done.
+    static void bakeRange(Bake& bake, double sampleRate, std::size_t first, std::size_t last, const std::atomic<bool>& cancel, std::atomic<std::size_t>* worked = nullptr) {
         bake.focusOn(first);
         // A few in a row to each worker: what one frame needed worked out (a
         // mesh that lasts for several of them), and often its lines, the next
@@ -89,23 +89,29 @@ public:
                     }
                     if (frame >= std::min(last, bake.frameCount())) { return std::nullopt; }
                     if (bake.claim(frame++)) { return frame - 1; }
+                    if (worked != nullptr) { worked->fetch_add(1, std::memory_order_relaxed); }
                 }
-            }, cancel);
+            }, cancel, worked);
         });
     }
-    // Only the frames `times` fall in, likewise: what a look at a few frames
-    // needs. For a bake nothing else is baking.
-    static void bakeFrames(Bake& bake, double sampleRate, const std::vector<double>& times, const std::atomic<bool>& cancel) {
+    // The frames `times` fall in, each once.
+    static std::vector<std::size_t> framesAt(const Bake& bake, const std::vector<double>& times) {
         std::vector<std::size_t> frames;
         for (const auto time : times) { frames.push_back(bake.frameOf(time)); }
         std::sort(frames.begin(), frames.end());
         frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
+        return frames;
+    }
+    // Only the frames `times` fall in, likewise: what a look at a few frames
+    // needs. For a bake nothing else is baking.
+    static void bakeFrames(Bake& bake, double sampleRate, const std::vector<double>& times, const std::atomic<bool>& cancel, std::atomic<std::size_t>* worked = nullptr) {
+        const auto frames = framesAt(bake, times);
         std::atomic<std::size_t> taken {0};
         const auto next = [&]() -> std::optional<std::size_t> {
             const auto index = taken.fetch_add(1, std::memory_order_relaxed);
             return index < frames.size() ? std::optional(frames[index]) : std::nullopt;
         };
-        onThreads(static_cast<unsigned>(std::min<std::size_t>(frames.size(), std::thread::hardware_concurrency())), [&] { run(bake, sampleRate, next, cancel); });
+        onThreads(static_cast<unsigned>(std::min<std::size_t>(frames.size(), std::thread::hardware_concurrency())), [&] { run(bake, sampleRate, next, cancel, worked); });
     }
 
     // Bakes a composition as it is drawn from start to end, for an export: all
@@ -113,7 +119,7 @@ public:
     // of what has been drawn, so its frames are never all in memory.
     class Ahead {
     public:
-        Ahead(Bake& bake, double sampleRate, const std::atomic<bool>& cancel) : bake(bake), sampleRate(sampleRate), cancel(cancel) {}
+        Ahead(Bake& bake, double sampleRate, const std::atomic<bool>& cancel, std::atomic<std::size_t>* worked = nullptr) : bake(bake), sampleRate(sampleRate), cancel(cancel), worked(worked) {}
         static bool inStretches(const Bake& bake) { return static_cast<double>(bake.frameCount()) > 2 * stretch * bake.frameRate(); }
         // Before anything at `time` is drawn, each no earlier than the last.
         void reach(double time) {
@@ -127,7 +133,7 @@ public:
                 forgotten = frame - lately;
             }
             const auto last = inStretches(bake) ? std::min(count, std::max(baked, frame) + each) : count;
-            bakeRange(bake, sampleRate, baked, last, cancel);
+            bakeRange(bake, sampleRate, baked, last, cancel, worked);
             baked = last;
             until = baked >= count ? std::numeric_limits<double>::infinity() : bake.timeOf(baked - 1);
         }
@@ -137,6 +143,7 @@ public:
         Bake& bake;
         const double sampleRate;
         const std::atomic<bool>& cancel;
+        std::atomic<std::size_t>* const worked;
         std::size_t baked = 0, forgotten = 0;
         double until = -std::numeric_limits<double>::infinity();
     };
@@ -193,13 +200,19 @@ private:
     }
     // Bakes the frames `next()` hands out until it has none.
     template <typename Next>
-    static void run(Bake& bake, double sampleRate, Next&& next, const std::atomic<bool>& cancel) {
+    static void run(Bake& bake, double sampleRate, Next&& next, const std::atomic<bool>& cancel, std::atomic<std::size_t>* worked = nullptr) {
         if (cancel.load()) { return; }
         const PreparedPointFrames::Waiting waiting;
         // A worker that fails gives its frames up, drawn whole, so the bake
         // still finishes.
-        const auto giveUp = [&bake, &next](std::optional<std::size_t> frame) {
-            for (; frame.has_value(); frame = next()) { bake.skip(*frame); }
+        const auto done = [worked] {
+            if (worked != nullptr) { worked->fetch_add(1, std::memory_order_relaxed); }
+        };
+        const auto giveUp = [&bake, &next, &done](std::optional<std::size_t> frame) {
+            for (; frame.has_value(); frame = next()) {
+                bake.skip(*frame);
+                done();
+            }
         };
         std::unique_ptr<PreparedComposition> composition;
         try {
@@ -223,11 +236,13 @@ private:
                 const auto hash = print.hash();
                 if (last != nullptr && print == lastPrint) {
                     bake.publish(*frame, last, hash);
+                    done();
                     continue;
                 }
                 auto inherited = bake.inherited(hash);
                 if (inherited != nullptr) {
                     bake.publish(*frame, std::move(inherited), hash);
+                    done();
                     continue;
                 }
                 std::shared_ptr<const Frame> result = cull(*composition, time, *workspace, &cancel);
@@ -239,6 +254,7 @@ private:
                 last = result;
                 std::swap(lastPrint, print);
                 bake.publish(*frame, std::move(result), hash);
+                done();
             } catch (...) {
                 last.reset();
                 giveUp(frame);

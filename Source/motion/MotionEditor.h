@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../CommonPluginEditor.h"
+#include "export/ExportProgress.h"
 #include "export/Stretches.h"
 #include "model/AnimateChange.h"
 #include "model/LightPresets.h"
@@ -866,7 +867,7 @@ private:
     // The live source settings open, if any, and whose.
     struct ExportState {
         std::atomic<bool> cancelled { false };
-        std::atomic<double> progress { 0.0 };
+        motion::ExportProgress progress;
         std::atomic<double> soundtrackProgress { 0.0 };
         bool videoWithAudio = false;
         // A video's audio is the beam's XY rather than the sound.
