@@ -268,7 +268,7 @@ juce::Result prepareSourceFrames(Asset& asset, int frameCount, double frameRate,
         return juce::Result::fail("Source import cancelled.");
     }
     if (!hasGeometry) {
-        return juce::Result::fail("The source contains no drawable geometry.");
+        return juce::Result::fail(nothingToDraw);
     }
     auto prepared = std::make_shared<PreparedSource>(std::move(frames), frameRate);
     asset.source = std::move(prepared);
@@ -315,7 +315,7 @@ juce::Result prepareAnimatedText(Asset& asset, const juce::GlyphArrangement& gly
         glyphs.getGlyph(index).createPath(glyph);
         if (!glyph.isEmpty()) { paths.push_back(std::move(glyph)); }
     }
-    if (paths.empty()) { return juce::Result::fail("The source contains no drawable geometry."); }
+    if (paths.empty()) { return juce::Result::fail(nothingToDraw); }
     juce::Path rest;
     for (const auto& glyph : paths) { rest.addPath(glyph); }
     ImportShapes restShapes;

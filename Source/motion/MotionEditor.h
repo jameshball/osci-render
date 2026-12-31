@@ -29,6 +29,7 @@
 #include "ui/PropertyInspector.h"
 #include "ui/ExamplePictures.h"
 #include "ui/StatusBar.h"
+#include "ui/MessageCard.h"
 #include "ui/MotionIcons.h"
 #include "ui/TextAnimationPanel.h"
 #include "ui/SourceSettingsPanel.h"
@@ -85,7 +86,7 @@ private:
     // the project. What can't be used as it is stays in its editor, and it says so.
     void withSceneEdits(std::function<void()> then);
     bool sceneEditsLeft() const;
-    void sayEditsLeft();
+    void sayEditsLeft(const juce::String& then);
     // Runs `then` once no live source is recording: asks whether to keep what
     // is, and a kept recording is in the project first. Not if it can't be kept.
     void withRecordings(std::function<void()> then);
@@ -195,6 +196,9 @@ private:
     // A Blender source, listening on a port no other uses, with a clip at
     // the playhead; its settings are in Properties.
     void addBlenderSource();
+    bool listenToBlender(motion::Id id, bool on);
+    // Records it, or says why it can't.
+    void beginRecording(motion::Id id);
     // A picture another app shares (Syphon, Spout): added, with a clip at the
     // playhead; and how it's traced, beside the live picture.
     void addTextureSource(const motion::texture::Sender& sender);
@@ -202,8 +206,15 @@ private:
     static bool followsTheMusic(const motion::Project& project);
     void chooseInputs(motion::Id id, juce::Component& anchor);
     void offerInputs();
-    void offerAwaitedInputs();
-    void keepOfferTrue();
+    // A microphone or camera the project uses, as it is now.
+    struct UsedInput {
+        juce::String name;
+        bool on = false, connected = false;
+    };
+    std::optional<UsedInput> usedInput(motion::Id id) const;
+    // One plugged in since, turned on elsewhere or no longer used: it says only
+    // what is still so.
+    void followInputs();
     void useRecordings(const motion::Document::Replacements& recordings, std::function<void()> then);
     // What is being recorded together, from Record until the last of it is in
     // the library: those still recording, those being prepared, and those
@@ -723,6 +734,7 @@ private:
     void setScopeFullScreen(bool value);
     // On an XY-only scope in a lit scene, offers to shade by hatching.
     void offerHatchingForXY();
+    bool hatchingWouldHelp() const;
     // The Scene's right-click menu: framing, views along an axis, keys.
     // `forSearch`: also what needs a selection, greyed without one.
     juce::PopupMenu sceneMenu(bool forSearch = false);
@@ -816,18 +828,27 @@ private:
     std::optional<motion::OutputRouting> savedRouting();
     MotionOutputPanel::Device outputDevice() const;
     MotionPropertyInspector propertyInspector;
+    // What was just done, or is under way, is said in the status bar; what the
+    // person needs to see, on the card under the timeline.
     MotionStatusBar statusBar;
-    // Errors and warnings, raised above the status bar so they're seen.
+    using Message = motion::ui::Message;
+    motion::ui::MessageCard messages;
+    // Only while the project it was said in is open.
+    void say(Message message);
+    // Lets go of messages no longer so.
+    void checkMessages();
+    void sayBakeFailed(const juce::String& why);
+    std::optional<MotionScopeNote::Problem> fullScreenProblem() const;
+    // A shortcut is being done: a hint about it is there at once.
+    bool byKey = false;
+    std::uint64_t saidGeneration = 0;
     // When a frame was last simplified to fit the beam's time.
     MotionOverloadMark overloadMark;
     MotionLivePace livePace;
     // Those the project uses that weren't connected when it opened.
     std::vector<motion::Id> awaitedInputs;
-    // Whether to say which are off once nothing else is being said.
-    bool offerInputsLater = false;
-    // Those the status bar offers to turn on, and what it says of them.
+    // Those it offers to turn on, by the names it says.
     std::vector<std::pair<motion::Id, juce::String>> offeredInputs;
-    juce::String offeredText;
     motion::Id selection = 0;
     motion::Id curveTarget = 0;
     std::string curvePropertyName = "position.x";
@@ -864,6 +885,11 @@ private:
     bool sceneFileChanged(motion::Id group) const;
     void watchSceneFiles();
     void showImportProgress();
+    // What a message about reading a file is about: one that is read takes
+    // down what was said of it before.
+    static juce::String importing(const juce::File& file) { return "import " + file.getFullPathName(); }
+    void sayNotImported(const juce::File& file, const juce::String& name, const juce::String& why);
+    void sayNoFileAt(const juce::File& file);
     // When each scene's file was last seen saved, by its group.
     std::map<motion::Id, juce::int64> sceneFilesSeen;
     juce::uint32 sceneFilesLookedAt = 0;
@@ -901,6 +927,9 @@ private:
     osci::PanelHeader inspectorHeader;
     osci::PanelHeader timelineHeader { "Timeline" };
     juce::Rectangle<int> libraryBounds, viewportBounds, inspectorBounds, timelineBounds;
+    // The timeline's and the room for a message at its foot.
+    juce::Rectangle<int> timelineArea;
+    void layoutTimeline();
     // Between the timeline's tabs and the transport.
     juce::Rectangle<int> transportRule;
     // Last, so it stops before anything it moves goes.

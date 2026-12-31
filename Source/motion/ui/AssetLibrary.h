@@ -20,7 +20,7 @@ public:
     void setEditingSource(bool editing) { edit.setEnabled(!editing); }
     explicit MotionAssetLibrary(motion::Document& document);
     std::function<void(motion::Id)> onSelectUses;
-    // A notice (something done) or a problem, for the status bar.
+    // Something done, or why it couldn't be.
     std::function<void(const juce::String&, bool problem)> onMessage;
 
     std::function<void(motion::Id)> onInsert, onOpenComposition, onRemoveComposition, onReplace, onPrepare, onEditDrawing;

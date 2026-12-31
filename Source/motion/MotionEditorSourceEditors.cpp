@@ -84,7 +84,7 @@ bool MotionEditor::mayQuit() {
         if (owner == nullptr || owner->quitting) { return; }
         if (owner->sceneEditsLeft() && !owner->justToldEditsLeft()) {
             owner->toldEditsLeft = juce::Time::getMillisecondCounterHiRes();
-            owner->statusBar.show("What you're editing in the Scene can't be used as it is. Quit again to leave without it.", MotionStatusBar::Kind::warning);
+            owner->sayEditsLeft(". Quit again to leave without it.");
             return;
         }
         owner->withRecordings([owner] {
@@ -112,17 +112,17 @@ void MotionEditor::withSceneEdits(std::function<void()> then) {
         if (owner == nullptr) { return; }
         then();
         // Not after another project has opened, nor where quitting has said so.
-        if (owner != nullptr && owner->sceneEditsLeft() && !owner->justToldEditsLeft()) { owner->sayEditsLeft(); }
+        if (owner != nullptr && owner->sceneEditsLeft() && !owner->justToldEditsLeft()) { owner->sayEditsLeft(", so the project doesn't have it yet."); }
     });
 }
 
-void MotionEditor::sayEditsLeft() {
-    statusBar.show("What you're editing in the Scene can't be used as it is, so the project doesn't have it yet.", MotionStatusBar::Kind::warning);
+void MotionEditor::sayEditsLeft(const juce::String& then) {
+    say(Message::needsYou("What you're editing in the Scene can't be used as it is" + then).about("scene edits").whilst([this] { return sceneEditsLeft(); }));
 }
 
 bool MotionEditor::sceneEditorOpen() {
     if (sceneEditor == nullptr) { return false; }
-    statusBar.show("An editor is open in the Scene: finish it or cancel it first.", MotionStatusBar::Kind::warning);
+    say(Message::hint("An editor is open in the Scene: finish it or cancel it first."));
     sceneEditor->grabKeyboardFocus();
     return true;
 }
@@ -178,7 +178,7 @@ void MotionEditor::showDrawingEditor(motion::Id asset) {
         asset->data.append(svg.toRawUTF8(), svg.getNumBytesAsUTF8());
         if (text != found->name.upToLastOccurrenceOf(".", false, false)) { asset->name = motion::Document::uniqueAssetName(processor.document.mainProject(), text + ".svg"); }
         if (motion::decodeAsset(*asset).failed()) {
-            statusBar.show("Couldn't keep the drawing.");
+            say(Message::failed("Couldn't keep the drawing."));
             return;
         }
         juce::MessageManager::callAsync([owner = juce::Component::SafePointer<MotionEditor>(this), asset = std::shared_ptr<const motion::Asset>(asset)] {
@@ -228,7 +228,7 @@ void MotionEditor::showTextEditor(SourceRequest request) {
             const auto& assets = owner->processor.document.project().assets;
             const auto id = next.replacement->id;
             const auto found = motion::findAsset(assets, id);
-            if (found == nullptr) { owner->statusBar.show("The text source was removed while it was being edited.", MotionStatusBar::Kind::warning); return; }
+            if (found == nullptr) { owner->say(Message::needsYou("The text source was removed while it was being edited.")); return; }
             auto settings = found->textSettings;
             settings.family = chosen.family;
             settings.style = chosen.style;
@@ -275,7 +275,7 @@ void MotionEditor::showLuaEditor(SourceRequest request) {
             // A new file edited before it is added imports from a copy.
             const auto copy = motion::writeTemporary("lua", next.file.getFileName(), written);
             if (!copy.has_value()) {
-                statusBar.show("Couldn't save the edited script.");
+                say(Message::failed("Couldn't save the edited script."));
                 return;
             }
             next.file = *copy;

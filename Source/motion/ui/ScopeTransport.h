@@ -2,7 +2,6 @@
 
 #include "MotionIcons.h"
 #include "MotionStyle.h"
-#include "StatusBar.h"
 #include <functional>
 
 // The playback speed as a chip, as a video player shows it: 1×, or lit as
@@ -38,11 +37,19 @@ private:
     bool normal = true;
 };
 
-// What is wrong, in one line above the full-screen transport, where the status
-// bar can't be seen. It comes and goes with the transport, so nobody watching
+// What is wrong, in one line above the full-screen transport, where the message
+// card can't be seen. It comes and goes with the transport, so nobody watching
 // the picture sees it unless the pointer moves.
 class MotionScopeNote final : public juce::Component {
 public:
+    struct Problem {
+        juce::String text, action;
+        bool error = false;
+        // The message it is, or none: live pictures can't keep up.
+        std::optional<std::uint64_t> message;
+        bool operator==(const Problem&) const = default;
+    };
+
     MotionScopeNote() {
         setName("Full-screen problem");
         action.setName("Full-screen problem action");
@@ -54,9 +61,9 @@ public:
         addChildComponent(action);
         setInterceptsMouseClicks(false, false);
     }
-    std::function<void(const MotionStatusBar::Problem&)> onAct;
+    std::function<void(const Problem&)> onAct;
 
-    void setProblem(const std::optional<MotionStatusBar::Problem>& next) {
+    void setProblem(const std::optional<Problem>& next) {
         if (next == problem) { return; }
         problem = next;
         if (problem.has_value()) {
@@ -110,7 +117,7 @@ private:
         resized();
         repaint();
     }
-    std::optional<MotionStatusBar::Problem> problem;
+    std::optional<Problem> problem;
     juce::TextButton action;
     juce::Rectangle<int> below, words;
     int widest = 0;

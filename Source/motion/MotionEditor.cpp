@@ -55,7 +55,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
         // Each meets its panel's content, without rounded corners between.
         header->setRoundedFoot(false);
     }
-    for (auto* component : std::initializer_list<juce::Component*> { &timeline, &composition, &assetLibrary, &importButton, &playButton, &startButton, &endButton, &timeLabel, &propertyInspector, &curveEditor, &timelineTabs, &timelineDivider, &previewDivider, &statusBar }) {
+    for (auto* component : std::initializer_list<juce::Component*> { &timeline, &composition, &assetLibrary, &importButton, &playButton, &startButton, &endButton, &timeLabel, &propertyInspector, &curveEditor, &timelineTabs, &timelineDivider, &previewDivider, &messages, &statusBar }) {
         addAndMakeVisible(component);
     }
     addChildComponent(scopeBack);
@@ -88,10 +88,13 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     // Full screen, the transport is the only bar; it ends with the way out.
     scopeTransport.onExit = [this] { setScopeFullScreen(false); };
     // What a problem suggests is done in the editor, so back to it first.
-    scopeTransport.note.onAct = [this](const MotionStatusBar::Problem& problem) {
+    scopeTransport.note.onAct = [this](const MotionScopeNote::Problem& problem) {
+        const auto message = problem.message;
         setScopeFullScreen(false);
-        if (problem.slow) { goToRecord(); } else { statusBar.act(); }
+        if (message.has_value()) { messages.use(*message); } else { goToRecord(); }
     };
+    messages.onRoom = [this] { layoutTimeline(); };
+    messages.onFocusLeft = [this] { if (graphShown()) { curveEditor.grabKeyboardFocus(); } else { timeline.grabKeyboardFocus(); } };
     addAndMakeVisible(outputButton);
     addAndMakeVisible(loopButton);
     addAndMakeVisible(speedButton);
@@ -130,14 +133,15 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
     // The interface size chosen last: the window was saved at it.
     const auto size = static_cast<float>(processor.globalSettings.getDouble("interfaceSize", 1.0));
     if (std::abs(size - 1.0f) > .001f) { setInterfaceSize(size, false); }
-    cameraRig.onOrbit = [this](const juce::String& text) { statusBar.show(text, MotionStatusBar::Kind::notice); };
-    sliderBakes.onStatus = [this](const juce::String& text, bool error) {
-        statusBar.show(text, error ? MotionStatusBar::Kind::error : MotionStatusBar::Kind::notice);
-    };
+    cameraRig.onOrbit = [this](const juce::String& text) { statusBar.show(text); };
+    sliderBakes.onBaking = [this](const juce::String& text) { statusBar.showWorking(text); };
+    sliderBakes.onBaked = [this](const juce::String& text) { statusBar.show(text); };
+    sliderBakes.onFailed = [this](const juce::String& why) { sayBakeFailed(why); };
     // An export asked for while they baked goes ahead once they're done,
     // even when the last one was cancelled rather than finished; it stops
     // there itself if one failed.
     sliderBakes.onIdle = [this] {
+        statusBar.doneWorking();
         if (afterSliderBakes == nullptr) { return; }
         auto resume = std::exchange(afterSliderBakes, nullptr);
         const juce::Component::SafePointer<MotionEditor> self(this);
@@ -184,7 +188,7 @@ MotionEditor::MotionEditor(MotionProcessor& ownerProcessor)
             if (chosen.has_value() && processor.document.mainProject().sampleRate != *chosen) {
                 const auto value = *chosen;
                 processor.document.edit("Change the sample rate", [value](motion::Project& project) { project.sampleRate = value; });
-                statusBar.show("Sample rate " + motion::style::kilohertz(value), MotionStatusBar::Kind::notice);
+                statusBar.show("Sample rate " + motion::style::kilohertz(value));
             }
             dismissPopover(raw);
         };
@@ -254,7 +258,7 @@ void MotionEditor::setUpMenus() {
     menus.customMenuSelectedLogic = [this](int id, int index) {
         if (index == viewMenu && id == softwareRenderingMenuId) {
             setSoftwareRendering(!usesSoftwareRendering());
-            statusBar.show(usesSoftwareRendering() ? juce::String("Drawn for screen capture: OBS's Window Capture sees all of osci-motion.") : juce::String("Drawn with Direct2D: fastest, but OBS needs its Windows 10 capture method to see it."), MotionStatusBar::Kind::notice);
+            statusBar.show(usesSoftwareRendering() ? juce::String("Drawn for screen capture: OBS's Window Capture sees all of osci-motion.") : juce::String("Drawn with Direct2D: fastest, but OBS needs its Windows 10 capture method to see it."));
             return true;
         }
         if (index == viewMenu && id >= interfaceSizeMenuId && id < interfaceSizeMenuId + static_cast<int>(interfaceSizes.size())) {
@@ -360,9 +364,10 @@ void MotionEditor::setUpTransport() {
         motion::ui::FieldNote::withdrawIn(*this);
         editRecorded(before);
     };
-    // A notice says what an edit did; undone or redone, it no longer holds.
+    // What was said of an edit no longer holds once it's undone or redone.
     processor.document.onHistoryStep = [this] {
         statusBar.clearNotice();
+        messages.clearHints();
         motion::ui::FieldNote::withdrawIn(*this);
     };
     startButton.onClick = [this] { seekAndReveal(0); };
@@ -529,7 +534,7 @@ void MotionEditor::showPopover(std::unique_ptr<juce::Component> content, juce::R
 // A popover's Apply edits after the native event has returned, and only the
 // project state the popover opened on (or, as `requirement` allows, the same
 // project); otherwise it just closes. A failed edit shows its error in the
-// panel (which stays open) or the status bar.
+// panel (which stays open) or on the message card.
 std::function<void(MotionEditor::PopoverEdit)> MotionEditor::popoverEdit(juce::Component* panel, std::function<void(const juce::String&)> showError, Requires requirement) {
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const juce::Component::SafePointer<juce::Component> popover(panel);
@@ -546,9 +551,9 @@ std::function<void(MotionEditor::PopoverEdit)> MotionEditor::popoverEdit(juce::C
                     showError(result.getErrorMessage());
                     return;
                 }
-                if (result.failed()) { owner->statusBar.show(result.getErrorMessage()); }
+                if (result.failed()) { owner->say(Message::hint(result.getErrorMessage())); }
             } else {
-                owner->statusBar.show("The project changed while this was open, so nothing was changed. Try again.", MotionStatusBar::Kind::warning);
+                owner->say(Message::hint("The project changed while this was open, so nothing was changed. Try again."));
             }
             dismissPopover(popover.getComponent());
         });
@@ -574,6 +579,7 @@ void MotionEditor::setScopeFullScreen(bool value) {
         scopeTransport.sleep();
     }
     resized();
+    messages.setAway(value);
     if (value) { visualiser.grabKeyboardFocus(); }
 }
 
@@ -642,7 +648,7 @@ void MotionEditor::displayFrame() {
         state.time = juce::String(grid.positionLabel(state.position));
         state.length = juce::String(grid.positionLabel(project.duration));
         scopeTransport.setState(state);
-        scopeTransport.note.setProblem(statusBar.problem());
+        scopeTransport.note.setProblem(fullScreenProblem());
     }
 }
 
@@ -744,9 +750,7 @@ void MotionEditor::timerCallback() {
         const auto& sources = processor.document.mainProject().assets;
         const auto recording = std::any_of(sources.begin(), sources.end(), [this](const auto& source) { return source->liveIdentity != nullptr && liveCapturing(source->id); });
         statusBar.setInputsOn(static_cast<int>(processor.textureInputs().webcamsOn().size()), static_cast<int>(processor.soundInputs().on().size()), recording);
-        if (!awaitedInputs.empty()) { offerAwaitedInputs(); }
-        if (!offeredInputs.empty()) { keepOfferTrue(); }
-        if (offerInputsLater && statusBar.text().isEmpty()) { offerInputs(); }
+        followInputs();
         statusBar.setLivePace(livePace.update(processor.livePicturesWorkedOut(), juce::Time::getMillisecondCounterHiRes()));
         statusBar.setOverloaded(overloadMark.update(overloading, prepared, juce::Time::getMillisecondCounterHiRes()));
         statusBar.setStatistics(line.joinIntoString(dot), details.joinIntoString("\n"));
@@ -762,14 +766,13 @@ void MotionEditor::timerCallback() {
     processor.followPlayhead();
     assetLibrary.updateLiveStatus();
     const auto restoreError = processor.takeRestoreError();
-    if (restoreError.isNotEmpty()) { statusBar.show(restoreError, MotionStatusBar::Kind::warning); }
+    if (restoreError.isNotEmpty()) { say(Message::needsYou(restoreError)); }
     const auto preparationError = processor.getPreparationError();
     if (preparationError != lastPreparationError) {
         lastPreparationError = preparationError;
         if (preparationError.isNotEmpty()) {
-            statusBar.show("The latest edit can't play: " + preparationError + " Playing the last valid version.", MotionStatusBar::Kind::warning);
-        } else if (statusBar.text().startsWith("The latest edit can't play")) {
-            statusBar.clear();
+            say(Message::needsYou("The latest edit can't play: " + preparationError + " Playing the last valid version.").about("can't play").everywhere()
+                .whilst([this, preparationError] { return processor.getPreparationError() == preparationError; }));
         }
     }
     showImportProgress();
@@ -819,6 +822,7 @@ void MotionEditor::timerCallback() {
     // The playhead moves values; the slow tick also refreshes structure.
     if (slowTick) {
         keepEndedCaptures();
+        checkMessages();
         refreshInspector();
     } else if (moved) {
         propertyInspector.refreshValues();
@@ -861,12 +865,18 @@ void MotionEditor::refreshFromDocument() {
     }
     // So does what a field is waiting to have answered.
     if (std::exchange(noteScope, processor.document.scopeGeneration()) != processor.document.scopeGeneration()) { motion::ui::FieldNote::withdrawIn(*this); }
+    // What was done, and changes that could be animated, were in the last project.
+    if (std::exchange(saidGeneration, processor.document.generation()) != processor.document.generation()) {
+        pendingAnimation.clear();
+        statusBar.clearNotice();
+    }
+    checkMessages();
     // A drawing belongs to the project it was started in.
     if (sceneEditor != nullptr && processor.document.generation() != sceneEditorGeneration) { closeSceneEditor(); }
     // So does an export waiting for its Lua sliders.
     if (afterSliderBakes != nullptr && processor.document.generation() != afterSliderBakesGeneration) {
         afterSliderBakes = nullptr;
-        if (statusBar.text() == waitingForSliderBakes) { statusBar.clear(); }
+        statusBar.doneWorking();
     }
     // An undo or a delete can remove what was selected. Undoing an extraction
     // removes the parts it made and selects the clips they came from again.
@@ -959,9 +969,10 @@ void MotionEditor::enterComposition(motion::Id id, bool fromLibrary) {
     composition.setNavigating(false);
     composition.setDrivenCamera(0);
     const auto entered = processor.document.enterComposition(definition);
-    if (entered.failed()) { statusBar.show(entered.getErrorMessage()); return; }
+    if (entered.failed()) { say(Message::hint(entered.getErrorMessage())); return; }
     scopeHistory.push_back(previous);
-    statusBar.clear();
+    statusBar.clearNotice();
+    messages.clearHints();
     processor.playing.store(false);
     processor.seek(std::clamp(time, 0.0, processor.document.project().duration));
     composition.restoreView({});
@@ -978,7 +989,8 @@ void MotionEditor::leaveComposition() {
     if (!scopeHistory.empty()) { previous = scopeHistory.back(); scopeHistory.pop_back(); }
     auto entered = processor.document.enterComposition(previous.scope);
     if (entered.failed()) { previous = {}; processor.document.enterComposition(0); scopeHistory.clear(); }
-    statusBar.clear();
+    statusBar.clearNotice();
+    messages.clearHints();
     processor.playing.store(false);
     processor.seek(previous.position);
     select(previous.selection);
@@ -1070,7 +1082,7 @@ void MotionEditor::moveEffectTo(motion::Id effect, motion::Id owner, bool copy) 
     if (from != nullptr && from == motion::findEffectOwner(processor.document.project(), owner) && !copy) { return; }
     const auto result = processor.document.moveEffect(effect, owner, copy);
     if (result.failed()) {
-        statusBar.show(result.getErrorMessage());
+        say(Message::hint(result.getErrorMessage()));
         return;
     }
     select(owner);
@@ -1097,7 +1109,7 @@ motion::Id MotionEditor::addCamera(double at, bool fromView) {
     motion::Id id = 0;
     const auto result = processor.document.addCamera(frame, id, fromView ? composition.viewAsCamera() : motion::PropertyMap {});
     if (result.failed()) {
-        statusBar.show(result.getErrorMessage());
+        say(Message::hint(result.getErrorMessage()));
         return 0;
     }
     select(id);
@@ -1109,7 +1121,7 @@ motion::Id MotionEditor::addCamera(double at, bool fromView) {
     if (cut != project.cameraCuts.end() && camera != project.cameras.end() && previous.isNotEmpty()) {
         const auto grid = project.timeGrid();
         const auto until = cut->end() >= project.duration - 1.0e-9 ? juce::String("the end") : juce::String(grid.positionLabel(cut->end()));
-        statusBar.show(juce::String(camera->name) + " films from " + juce::String(grid.positionLabel(cut->start)) + " to " + until + "; right-click the Cameras row to cut back to " + previous + ".", MotionStatusBar::Kind::notice);
+        statusBar.show(juce::String(camera->name) + " films from " + juce::String(grid.positionLabel(cut->start)) + " to " + until + "; right-click the Cameras row to cut back to " + previous + ".");
     }
     return id;
 }
@@ -1125,7 +1137,7 @@ void MotionEditor::setLookingThrough(bool on) {
     if (id == 0) { id = addCamera(processor.position.load(), true); }
     // A rigged camera is shown as it sees, but moved in Properties.
     const auto blocker = id != 0 ? composition.driveBlocker(id) : juce::String();
-    if (blocker.isNotEmpty()) { statusBar.show(blocker + ", so the view follows it; moving the view leaves it.", MotionStatusBar::Kind::notice); }
+    if (blocker.isNotEmpty()) { statusBar.show(blocker + ", so the view follows it; moving the view leaves it."); }
     composition.setDrivenCamera(id, !chosen);
     refreshCameraTools();
 }
@@ -1218,9 +1230,9 @@ void MotionEditor::refreshInspector() {
 // Light on an XY-only scope shows only as how slowly each line is drawn,
 // which a busy frame has little time to spare for. Hatching shows it by how
 // densely lines cover what is lit, which X and Y alone draw well.
-void MotionEditor::offerHatchingForXY() {
+bool MotionEditor::hatchingWouldHelp() const {
     const auto& project = processor.document.mainProject();
-    if (!project.scope.xyOnly || processor.document.editingComposition() != 0 || project.cameras.empty()) { return; }
+    if (!project.scope.xyOnly || project.cameras.empty()) { return false; }
     const auto lit = std::any_of(project.tracks.begin(), project.tracks.end(), [&](const auto& track) {
         return std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip) {
             const auto asset = motion::findAsset(project.assets, clip.asset);
@@ -1232,15 +1244,19 @@ void MotionEditor::offerHatchingForXY() {
         const auto found = camera.properties.find("hatching");
         return found != camera.properties.end() && (found->second.animated() || found->second.base > 0);
     });
-    if (!lit || hatches) { return; }
-    statusBar.show("On an XY-only scope, light shows only by how slowly each line is drawn. Hatching shows it by how densely lines cover what's lit.", MotionStatusBar::Kind::notice, "Shade by hatching", [this] {
+    return lit && !hatches;
+}
+
+void MotionEditor::offerHatchingForXY() {
+    if (processor.document.editingComposition() != 0 || !hatchingWouldHelp()) { return; }
+    say(Message::offer("On an XY-only scope, light shows only by how slowly each line is drawn. Hatching shows it by how densely lines cover what's lit.").within(0).whilst([this] { return hatchingWouldHelp(); }).drawn(motion::icons::Icon::wave).with("Shade by hatching", [this] {
         processor.document.edit("Shade by hatching", [](motion::Project& project) {
             for (auto& camera : project.cameras) {
                 auto found = camera.properties.find("hatching");
                 if (found != camera.properties.end() && !found->second.animated()) { found->second.base = 100; }
             }
         });
-    });
+    }));
 }
 
 bool MotionEditor::keyPressed(const juce::KeyPress& key) {
@@ -1254,6 +1270,36 @@ bool MotionEditor::keyPressed(const juce::KeyPress& key) {
     if (sheetUp) { return true; }
     if (popover != nullptr) { return popoverKeyPressed(key); }
     return runShortcut(key);
+}
+
+// What the person needs to see goes on the card. A hint gives way to anything
+// waiting there: it is said quietly in the status bar instead.
+void MotionEditor::say(Message message) {
+    checkMessages();
+    if (message.kind == Message::Kind::hint) {
+        if (!messages.freeForHint()) {
+            if (!statusBar.hasTask()) { statusBar.show(message.text); }
+            return;
+        }
+        message.quick = byKey;
+    }
+    if (!message.anyProject) {
+        message.holds = [this, generation = processor.document.generation(), holds = std::move(message.holds)] { return processor.document.generation() == generation && (holds == nullptr || holds()); };
+    }
+    messages.say(std::move(message));
+}
+
+void MotionEditor::checkMessages() { messages.check(processor.document.editingComposition()); }
+
+void MotionEditor::sayBakeFailed(const juce::String& why) {
+    say(Message::failed(why).about("slider bakes").whilst([this] { return sliderBakes.failure().isNotEmpty(); }));
+}
+
+std::optional<MotionScopeNote::Problem> MotionEditor::fullScreenProblem() const {
+    const auto* first = messages.problem();
+    if (first != nullptr) { return MotionScopeNote::Problem {first->message.text, first->message.onAction != nullptr ? first->message.action : juce::String(), first->message.kind == Message::Kind::failed, first->id}; }
+    if (statusBar.isLiveSlow()) { return MotionScopeNote::Problem {"Too much to work out live, so it looks choppy.", "Go to Record", false, std::nullopt}; }
+    return std::nullopt;
 }
 
 bool MotionEditor::popoverKeyPressed(const juce::KeyPress& key) {
@@ -1274,6 +1320,7 @@ bool MotionEditor::popoverKeyPressed(const juce::KeyPress& key) {
 }
 
 bool MotionEditor::runShortcut(const juce::KeyPress& key) {
+    const juce::ScopedValueSetter<bool> keyed(byKey, true);
     if (scopeFullScreen && key == juce::KeyPress::escapeKey) {
         setScopeFullScreen(false);
         return true;
@@ -1433,14 +1480,15 @@ void MotionEditor::keepOutputPlayable() {
             processor.setRouting(plain.onActive(device->getActiveOutputChannels()));
         }
         const auto now = processor.getRouting();
-        if (now != previous) { statusBar.show("Output on " + routingDevice + ": " + motion::ui::output::summary(now) + ".", MotionStatusBar::Kind::notice); }
+        if (now != previous) { statusBar.show("Output on " + routingDevice + ": " + motion::ui::output::summary(now) + "."); }
     }
     const auto routing = processor.getRouting();
     const auto play = [&](int outputs) {
         const auto playable = motion::fitRouting(routing, outputs);
         if (playable == processor.getRouting()) { return; }
         processor.setRouting(playable);
-        statusBar.show(device->getName() + " plays " + juce::String(outputs) + " outputs, too few for " + motion::ui::output::summary(routing) + ": now " + motion::ui::output::summary(playable) + ".", MotionStatusBar::Kind::warning);
+        say(Message::needsYou(device->getName() + " plays " + juce::String(outputs) + " outputs, too few for " + motion::ui::output::summary(routing) + ": now " + motion::ui::output::summary(playable) + ".").about("outputs").everywhere()
+            .whilst([this, playable, name = device->getName()] { return routingDevice == name && processor.getRouting() == playable; }));
     };
     play(outputDevice().outputs.size());
     // Asked once for as many outputs: a device that refuses them says it
@@ -1533,12 +1581,16 @@ juce::Result MotionEditor::applyRouting(motion::OutputRouting routing) {
     if (routing.beam != previous.beam || routing.beamOn() != previous.beamOn()) {
         const auto xyOnly = processor.document.project().scope.xyOnly;
         const auto suggest = [this](bool on, const juce::String& why, const juce::String& action, const juce::String& done) {
-            statusBar.show(why, MotionStatusBar::Kind::notice, action, [this, on, done] {
-                if (processor.document.project().scope.xyOnly == on) { return; }
+            // Only while the output and the scope are still at odds.
+            const auto stillSo = [this, on] {
+                const auto now = processor.getRouting();
+                return processor.document.project().scope.xyOnly != on && (on ? now.beamOn() && now.beam == motion::OutputMode::xy : now.beamChannels() > 2);
+            };
+            say(Message::offer(why).about("brightness").within(processor.document.editingComposition()).whilst(stillSo).drawn(motion::icons::Icon::wave).with(action, [this, on, done] {
                 processor.document.edit(on ? "Set the scope to XY only" : "Give the scope brightness", [on](motion::Project& project) { project.scope.xyOnly = on; });
-                statusBar.show(done, MotionStatusBar::Kind::notice);
+                statusBar.show(done);
                 if (on) { offerHatchingForXY(); }
-            });
+            }));
         };
         if (routing.beamOn() && routing.beam == motion::OutputMode::xy && !xyOnly) {
             suggest(true, "An XY output carries no brightness, so lighting and fades won't show.", "Draw for XY only",
@@ -1594,7 +1646,7 @@ void MotionEditor::setReverse(bool backwards) {
     const auto current = processor.playbackSpeed.load();
     processor.playbackSpeed.store(std::copysign(std::abs(current), backwards ? -1.0 : 1.0));
     refreshSpeed();
-    statusBar.show(backwards ? juce::String("Reverse on: playback runs backwards until you turn Reverse off in the speed menu.") : juce::String("Reverse off: playback runs forwards."), MotionStatusBar::Kind::notice);
+    statusBar.show(backwards ? juce::String("Reverse on: playback runs backwards until you turn Reverse off in the speed menu.") : juce::String("Reverse off: playback runs forwards."));
 }
 
 // Plays backwards from where it is, this once (the speed menu's Reverse
@@ -1623,7 +1675,7 @@ void MotionEditor::refreshSpeed() {
     } else if (std::abs(speed) != 1.0) {
         said = "Speed " + text + ": < and > change it; exports always play forwards at normal speed.";
     }
-    if (said.isNotEmpty()) { statusBar.show(said, MotionStatusBar::Kind::notice); }
+    if (said.isNotEmpty()) { statusBar.show(said); }
     repaint();
 }
 
@@ -1644,7 +1696,7 @@ void MotionEditor::setInterfaceSize(float scale, bool keepWindowSize) {
         const auto ratio = previous / scale;
         window->setBounds(juce::Rectangle<int>(juce::roundToInt(bounds.getWidth() * ratio), juce::roundToInt(bounds.getHeight() * ratio)).withCentre(bounds.getCentre() * ratio));
     }
-    if (keepWindowSize) { statusBar.show("Interface at " + juce::String(juce::roundToInt(scale * 100)) + "%.", MotionStatusBar::Kind::notice); }
+    if (keepWindowSize) { statusBar.show("Interface at " + juce::String(juce::roundToInt(scale * 100)) + "%."); }
 }
 
 // Selects the composition, then goes to what `part` names in its

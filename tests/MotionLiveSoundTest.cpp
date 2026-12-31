@@ -347,8 +347,8 @@ public:
                 }
                 // Unplugged, it gives nothing, rather than hold what it moves where it was; and says so, once, and when it's back.
                 auto lost = 0, back = 0;
-                sounds.onLost = [&](const auto&) { ++lost; };
-                sounds.onBack = [&](const auto&) { ++back; };
+                sounds.onLost = [&](auto, const auto&) { ++lost; };
+                sounds.onBack = [&](auto, const auto&) { ++back; };
                 sounds.follow();
                 expect(counted->heard() && lost == 0 && back == 0);
                 pretend.now = motion::soundinput::State::unplugged;
@@ -460,8 +460,8 @@ public:
         beginTest("An app that closes is listened to again once it plays again, and apps are only looked for while one is waited for");
         withApps({"app|player", "desk"}, [&](Apps& apps, motion::LiveSoundController& controller, const std::vector<motion::Id>& sounds, const auto& follow) {
             auto lost = 0, back = 0;
-            controller.onLost = [&](const auto&) { ++lost; };
-            controller.onBack = [&](const auto&) { ++back; };
+            controller.onLost = [&](auto, const auto&) { ++lost; };
+            controller.onBack = [&](auto, const auto&) { ++back; };
             follow(2.5, never);
             expect(apps.opened.size() == 2 && apps.looked == 0 && controller.on() == sounds, "both, and nothing to look for");
             // The microphone, which isn't an app.

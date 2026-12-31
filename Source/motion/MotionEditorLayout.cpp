@@ -81,9 +81,8 @@ void MotionEditor::resized() {
         area.removeFromBottom(4);
     }
     workspaceHeight = area.getHeight();
-    timelineBounds = area.removeFromBottom(std::clamp(juce::roundToInt(workspaceHeight * timelineFraction), 240, workspaceHeight - 370));
-    auto timeline = timelineBounds;
-    auto header = timeline.removeFromTop(30);
+    timelineArea = area.removeFromBottom(std::clamp(juce::roundToInt(workspaceHeight * timelineFraction), 240, workspaceHeight - 370));
+    auto header = timelineArea.withHeight(30);
     timelineHeader.setBounds(header);
     timelineTabs.setBounds(header.removeFromLeft(timelineTabs.preferredWidth()));
     // The transport follows the tabs, past a rule: it plays what the
@@ -104,29 +103,7 @@ void MotionEditor::resized() {
     header.removeFromLeft(8);
     tempoValue.setBounds(header.removeFromLeft(64).reduced(0, 4));
     tapButton.setBounds(header.removeFromLeft(38).reduced(1, 4));
-    const bool nested = processor.document.editingComposition() != 0;
-    scopeBack.setVisible(nested);
-    scopeLabel.setVisible(nested);
-    scopeShared.setVisible(nested);
-    if (nested) {
-        // Inset like the tool row below it.
-        auto breadcrumb = timeline.removeFromTop(28).reduced(motion::style::padding, 2);
-        scopeBack.setBounds(breadcrumb.removeFromLeft(scopeBack.getBestWidthForHeight(24) + 16));
-        breadcrumb.removeFromLeft(motion::style::padding);
-        scopeShared.setBounds(breadcrumb.removeFromRight(140));
-        scopeLabel.setBounds(breadcrumb);
-    }
-    this->timeline.setBounds(timeline.withTrimmedTop(3));
-    auto graph = timeline.withTrimmedTop(3);
-    // The three columns stay put with or without a target, so the frame never jumps.
-    curveList.setVisible(graphShown());
-    curveList.setBounds(graph.removeFromLeft(std::clamp(graph.getWidth() / 7, 150, 210)));
-    graph.removeFromLeft(2);
-    graphSideViewport.setVisible(graphShown());
-    graphSideViewport.setBounds(graph.removeFromRight(std::clamp(graph.getWidth() / 4, 230, 285)));
-    layoutGraphSide();
-    graph.removeFromRight(2);
-    curveEditor.setBounds(graph);
+    layoutTimeline();
     // Each divider reaches 2 px into the panels either side, for an easier grab.
     timelineDivider.setBounds(area.removeFromBottom(gutter).expanded(0, 2));
     // Side panels widen on large windows; the preview keeps the rest.
@@ -224,6 +201,38 @@ void MotionEditor::resized() {
             visualiserControls->toFront(false);
         }
     }
+}
+
+// The timeline, or the Graph, under its tabs: a message takes its room from the
+// foot of it, so nothing else moves.
+void MotionEditor::layoutTimeline() {
+    timelineBounds = timelineArea.withTrimmedBottom(messages.room());
+    messages.setBounds(timelineBounds.getX(), timelineBounds.getBottom(), timelineBounds.getWidth(), messages.room() + motion::ui::MessageCard::below);
+    auto timeline = timelineBounds.withTrimmedTop(osci::PanelHeader::height);
+    const bool nested = processor.document.editingComposition() != 0;
+    scopeBack.setVisible(nested);
+    scopeLabel.setVisible(nested);
+    scopeShared.setVisible(nested);
+    if (nested) {
+        // Inset like the tool row below it.
+        auto breadcrumb = timeline.removeFromTop(28).reduced(motion::style::padding, 2);
+        scopeBack.setBounds(breadcrumb.removeFromLeft(scopeBack.getBestWidthForHeight(24) + 16));
+        breadcrumb.removeFromLeft(motion::style::padding);
+        scopeShared.setBounds(breadcrumb.removeFromRight(140));
+        scopeLabel.setBounds(breadcrumb);
+    }
+    this->timeline.setBounds(timeline.withTrimmedTop(3));
+    auto graph = timeline.withTrimmedTop(3);
+    // The three columns stay put with or without a target, so the frame never jumps.
+    curveList.setVisible(graphShown());
+    curveList.setBounds(graph.removeFromLeft(std::clamp(graph.getWidth() / 7, 150, 210)));
+    graph.removeFromLeft(2);
+    graphSideViewport.setVisible(graphShown());
+    graphSideViewport.setBounds(graph.removeFromRight(std::clamp(graph.getWidth() / 4, 230, 285)));
+    layoutGraphSide();
+    graph.removeFromRight(2);
+    curveEditor.setBounds(graph);
+    repaint(timelineArea.withTop(timelineArea.getBottom() - motion::ui::MessageCard::height - 8));
 }
 
 void MotionEditor::paintOverChildren(juce::Graphics& graphics) {

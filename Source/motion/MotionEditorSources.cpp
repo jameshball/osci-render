@@ -19,11 +19,6 @@ juce::File chosenFile(const juce::File& file) {
     return home.existsAsFile() ? home : file;
 }
 
-// What to say when a chosen path names no file.
-juce::String noFileAt(const juce::File& file) {
-    return "There's no file at " + file.getFullPathName() + ". Pick it in the list, or check the path.";
-}
-
 // A shipped example, copied out to be read as any file is.
 std::optional<juce::File> writeExample(const juce::String& resource) {
     int size = 0;
@@ -31,6 +26,17 @@ std::optional<juce::File> writeExample(const juce::String& resource) {
     if (data == nullptr || size < 0) { return std::nullopt; }
     return motion::writeTemporary("examples", motion::ui::examples::fileName(resource), data, static_cast<std::size_t>(size));
 }
+}
+
+// When a chosen path names no file.
+void MotionEditor::sayNoFileAt(const juce::File& file) {
+    say(Message::failed("There's no file at " + file.getFullPathName() + ". Pick it in the list, or check the path.").named(file.getFullPathName()).about(importing(file)).whilst([file] { return !file.existsAsFile(); }));
+}
+
+// Always says which: several may have been dropped together.
+void MotionEditor::sayNotImported(const juce::File& file, const juce::String& name, const juce::String& why) {
+    const auto empty = why == motion::nothingToDraw;
+    say(Message::failed(why.contains(name) ? why : empty ? name + " has no lines or faces to draw." : name + ": " + why).named(name).about(importing(file)));
 }
 
 // Files dropped on the timeline land where they were dropped (time and
@@ -79,7 +85,7 @@ void MotionEditor::importSourceFiles(juce::Array<juce::File> files, std::optiona
         const auto data = motion::svgsequence::encode(frames);
         const auto file = motion::writeTemporary("sequences", juce::File::createLegalFileName(name) + motion::svgsequence::extension, data.getData(), data.getSize());
         if (!file.has_value()) {
-            owner->statusBar.show("Couldn't prepare the SVG sequence.");
+            owner->say(Message::failed("Couldn't prepare the SVG sequence " + name + ".").named(name));
             return;
         }
         SourceRequest request {*file, placement.has_value() ? placement->first : owner->processor.position.load(), owner->processor.document.generation(), {}};
@@ -100,7 +106,7 @@ void MotionEditor::replaceSourceFile(motion::Id asset) {
         if (owner == nullptr || chosen.getResult() == juce::File()) { return; }
         const auto file = chosenFile(chosen.getResult());
         if (!file.existsAsFile()) {
-            owner->statusBar.show(noFileAt(file));
+            owner->sayNoFileAt(file);
             return;
         }
         owner->importSourceFile(file, asset);
@@ -112,18 +118,18 @@ bool MotionEditor::importSourceFile(const juce::File& file, motion::Id relink, s
     if (motion::scene3d::isScene(file)) {
         // A scene is many sources: it can't stand in for one.
         if (relink != 0) {
-            statusBar.show("A 3D scene can't replace a single source. Add it instead.");
+            sayNotImported(file, file.getFileName(), "A 3D scene can't replace a single source. Add it instead.");
             return false;
         }
         importScene(file, placement.has_value() ? placement->first : processor.position.load());
         return true;
     }
     if (extension == ".sub" || extension == ".sbv" || extension == ".ttml") {
-        statusBar.show("osci-motion reads .lrc, .srt, .vtt and .ass subtitles. Convert this one to .srt to use it.");
+        sayNotImported(file, file.getFileName(), "osci-motion reads .lrc, .srt, .vtt and .ass subtitles. Convert this one to .srt to use it.");
         return false;
     }
     if (!osci::files::isSupportedSource(extension) && !motion::timedtext::isFile(extension)) {
-        statusBar.show("This kind of file can't be used as a source.");
+        sayNotImported(file, file.getFileName(), "This kind of file can't be used as a source.");
         return false;
     }
     SourceRequest request {file, placement.has_value() ? placement->first : processor.position.load(), processor.document.generation(), {}};
@@ -159,7 +165,7 @@ void MotionEditor::openProject(const juce::File& chosen) {
     if (chosen == juce::File()) { return; }
     const auto file = chosenFile(chosen);
     if (!file.existsAsFile()) {
-        statusBar.show(noFileAt(file));
+        sayNoFileAt(file);
         return;
     }
     const juce::Component::SafePointer<MotionEditor> owner(this);
@@ -198,7 +204,7 @@ void MotionEditor::openExample(const juce::String& resource) {
         // Read from a copy, as any project is.
         const auto file = writeExample(resource);
         if (!file.has_value()) {
-            owner->statusBar.show("Couldn't prepare the example " + name + ".");
+            owner->say(Message::failed("Couldn't prepare the example " + name + ".").named(name));
             return;
         }
         owner->loadProject(*file, true);
@@ -307,7 +313,7 @@ void MotionEditor::chooseSourceFile() {
                 missing = file;
             }
         }
-        if (missing.has_value()) { owner->statusBar.show(noFileAt(*missing)); }
+        if (missing.has_value()) { owner->sayNoFileAt(*missing); }
         if (!files.isEmpty()) { owner->importSourceFiles(files, std::nullopt); }
     });
 }
@@ -319,7 +325,7 @@ void MotionEditor::chooseMusicFor(motion::Id particles) {
         if (owner == nullptr || chosen.getResult() == juce::File()) { return; }
         const auto file = chosenFile(chosen.getResult());
         if (!file.existsAsFile()) {
-            owner->statusBar.show(noFileAt(file));
+            owner->sayNoFileAt(file);
             return;
         }
         // From the start, where a song goes.
@@ -384,7 +390,8 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
         const juce::Component::SafePointer<MotionEditor> owner(this);
         if (!ffmpegReady([owner, request, settings, rasterSettings] { if (owner != nullptr) { owner->beginSourceImport(request, settings, rasterSettings); } })) { return; }
     }
-    statusBar.clear();
+    statusBar.clearNotice();
+    messages.settle(importing(request.file));
     auto asset = std::make_shared<motion::Asset>();
     asset->name = request.replacement != nullptr ? request.replacement->name : request.file.getFileName();
     // A sequence goes by the name its SVGs share, not a file of its own.
@@ -474,14 +481,14 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                     owner->showNextPreparationSettings();
                     return;
                 }
-                owner->statusBar.show(owner->videoFailure(asset->extension, result.getErrorMessage()));
+                owner->sayNotImported(request.file, asset->name, owner->videoFailure(asset->extension, result.getErrorMessage()));
                 return;
             }
             auto& document = owner->processor.document;
             if (request.uniqueClip != 0) {
                 motion::Id made = 0;
                 const auto separated = document.makeSourceUnique(request.uniqueClip, request.replacement, *asset, made);
-                if (separated.failed()) { owner->statusBar.show(separated.getErrorMessage()); return; }
+                if (separated.failed()) { owner->say(Message::failed(separated.getErrorMessage())); return; }
                 owner->assetLibrary.refresh();
                 owner->assetLibrary.selectAsset(made);
                 owner->libraryTabs.setSelectedIndex(0);
@@ -493,8 +500,8 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                 if (std::find(assets.begin(), assets.end(), request.replacement) == assets.end()) {
                     // Gone (removed or undone) or changed by another edit meanwhile.
                     const auto gone = std::none_of(assets.begin(), assets.end(), [&](const auto& item) { return item->id == request.replacement->id; });
-                    owner->statusBar.show(gone ? "The source was removed while it was being edited, so the edit wasn't applied."
-                                               : "The source changed while baking. Its previous result has been kept.", MotionStatusBar::Kind::warning);
+                    owner->say(Message::needsYou(gone ? "The source was removed while it was being edited, so the edit wasn't applied."
+                                                      : "The source changed while baking. Its previous result has been kept."));
                     unapplied();
                     return;
                 }
@@ -513,17 +520,17 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                 owner->assetLibrary.selectAsset(asset->id);
                 owner->sayMissingLetters(*asset);
                 if (osci::files::isVideo(asset->extension) && asset->rasterSettings.pointsPerFrame < wanted) {
-                    owner->statusBar.show("Drawn with " + juce::String(static_cast<juce::int64>(asset->rasterSettings.pointsPerFrame)) + " points per frame, so all of the video fits", MotionStatusBar::Kind::notice);
+                    owner->statusBar.show("Drawn with " + juce::String(static_cast<juce::int64>(asset->rasterSettings.pointsPerFrame)) + " points per frame, so all of the video fits");
                 }
                 return;
             }
             if (request.relink != 0) {
                 asset->id = request.relink;
                 const auto replaced = document.replaceAsset(request.relink, asset);
-                if (replaced.failed()) { owner->statusBar.show(replaced.getErrorMessage()); return; }
+                if (replaced.failed()) { owner->sayNotImported(request.file, asset->name, replaced.getErrorMessage()); return; }
                 owner->assetLibrary.refresh();
                 owner->assetLibrary.selectAsset(asset->id);
-                owner->statusBar.show("Replaced the source; its clips kept their timing, keys and effects.", MotionStatusBar::Kind::notice);
+                owner->statusBar.show("Replaced the source; its clips kept their timing, keys and effects.");
                 return;
             }
             asset->id = document.newId();
@@ -553,7 +560,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                 });
                 if (bursting) { burst = motion::ui::burstWithMusic(document, request.bursts, 0); }
             });
-            if (burst.failed()) { owner->statusBar.show(burst.getErrorMessage()); }
+            if (burst.failed()) { owner->say(Message::failed(burst.getErrorMessage())); }
             owner->assetLibrary.refresh();
             owner->assetLibrary.selectAsset(asset->id);
             owner->select(clip.id);
@@ -565,7 +572,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
                 const auto count = static_cast<int>(asset->lyrics->lines.size());
                 auto said = asset->name + " added: " + juce::String(count) + (count == 1 ? " line" : " lines") + (song.has_value() ? ", lined up with the start of " + song->first : juce::String()) + ".";
                 if (task->unread > 0) { said << " " << task->unread << (task->unread == 1 ? " more had no time it could read." : " more had no times it could read."); }
-                owner->statusBar.show(said, task->unread > 0 ? MotionStatusBar::Kind::warning : MotionStatusBar::Kind::notice);
+                if (task->unread > 0) { owner->say(Message::needsYou(said).named(asset->name).whilst([owner, id = asset->id] { return motion::findAsset(owner->processor.document.mainProject().assets, id) != nullptr; })); } else { owner->statusBar.show(said); }
             }
             owner->sayMissingLetters(*asset);
             // A picture is added as it comes; how it's traced is changed
@@ -573,7 +580,7 @@ void MotionEditor::beginSourceImport(SourceRequest request, motion::BakeSettings
             if (MotionSourceSettingsPanel::holds(*asset)) {
                 const auto fitted = osci::files::isVideo(asset->extension) && asset->rasterSettings.pointsPerFrame < wanted;
                 owner->statusBar.show(asset->name + " added" + (fitted ? " with " + juce::String(static_cast<juce::int64>(asset->rasterSettings.pointsPerFrame)) + " points per frame, so all of it fits" : juce::String())
-                    + ". Its settings are in Properties.", MotionStatusBar::Kind::notice);
+                    + ". Its settings are in Properties.");
             }
         });
     });
@@ -599,7 +606,14 @@ std::optional<std::pair<juce::String, double>> MotionEditor::firstSound() const 
 void MotionEditor::sayMissingLetters(const motion::Asset& asset) {
     if (asset.missingLetters == saidMissing) { return; }
     saidMissing = asset.missingLetters;
-    if (saidMissing.isNotEmpty()) { statusBar.show(motion::textlayout::missingMessage(saidMissing), MotionStatusBar::Kind::warning); }
+    if (saidMissing.isEmpty()) {
+        messages.settle("missing letters");
+        return;
+    }
+    say(Message::needsYou(motion::textlayout::missingMessage(saidMissing)).about("missing letters").whilst([this, id = asset.id, letters = saidMissing] {
+        const auto now = motion::findAsset(processor.document.mainProject().assets, id);
+        return now != nullptr && now->missingLetters == letters;
+    }));
 }
 
 void MotionEditor::applySourceSettings(motion::Id id, motion::RasterSettings settings) {
@@ -611,13 +625,13 @@ void MotionEditor::applySourceSettings(motion::Id id, motion::RasterSettings set
     // A shared picture is traced as it arrives: the change is made at once.
     if (motion::texture::isSource(found->extension)) {
         const auto changed = processor.document.setTextureSettings(id, settings);
-        if (changed.failed()) { statusBar.show(changed.getErrorMessage()); }
+        if (changed.failed()) { say(Message::hint(changed.getErrorMessage())); }
         sourceSettings.clearPending();
         return;
     }
     // It's made again from its file, so without that it stays as it is.
     if (found->isLinked() && !found->linked.existsAsFile()) {
-        statusBar.show(found->linked.getFileName() + " isn't where it was. Find it in Sources first, then change this.", MotionStatusBar::Kind::warning);
+        say(Message::hint(found->linked.getFileName() + " isn't where it was. Find it in Sources first, then change this.").named(found->linked.getFileName()));
         sourceSettings.clearPending();
         return;
     }
@@ -691,7 +705,7 @@ void MotionEditor::addGenerator(const motion::GeneratorDefinition& definition, s
     // Drawn at its defaults at once: there is nothing to read or wait for.
     const auto decoded = motion::decodeAsset(*asset);
     if (decoded.failed()) {
-        statusBar.show(decoded.getErrorMessage(), MotionStatusBar::Kind::error);
+        say(Message::failed(decoded.getErrorMessage()));
         return;
     }
     const auto at = document.project().frameTime(processor.position.load());
@@ -734,7 +748,7 @@ void MotionEditor::extractParts(const std::map<motion::Id, MotionCompositionView
         const auto* clip = motion::findClip(project, clipId);
         const auto asset = clip != nullptr ? motion::findAsset(project.assets, clip->asset) : nullptr;
         if (asset == nullptr) {
-            statusBar.show("The clip no longer exists.", MotionStatusBar::Kind::warning);
+            say(Message::hint("The clip no longer exists."));
             return;
         }
         // A generator or L-system draws each clip from the clip's own values,
@@ -742,18 +756,18 @@ void MotionEditor::extractParts(const std::map<motion::Id, MotionCompositionView
         const auto drawnByClip = motion::generatorOf(*asset) != nullptr || motion::isFractal(asset->extension);
         const auto* drawing = drawnByClip ? composition.partDrawingOf(clipId) : motion::parts::drawingOf(*asset);
         if (drawing == nullptr && !drawnByClip && motion::parts::unavailableReason(*asset).isNotEmpty()) {
-            statusBar.show(motion::parts::unavailableReason(*asset), MotionStatusBar::Kind::warning);
+            say(Message::hint(motion::parts::unavailableReason(*asset)));
             return;
         }
         // The picks index the shapes the Scene showed; a drawing made since
         // then may hold others.
         if (drawing == nullptr || chosen.source == nullptr || chosen.source->drawingAt(0) != drawing) {
-            statusBar.show("The object changed. Pick its parts again.", MotionStatusBar::Kind::warning);
+            say(Message::hint("The object changed. Pick its parts again."));
             return;
         }
         const auto split = motion::parts::split(*drawing, chosen.shapes);
         if (!split.has_value()) {
-            statusBar.show("Pick some of the object's parts, not all of them.", MotionStatusBar::Kind::warning);
+            say(Message::hint("Pick some of the object's parts, not all of them."));
             return;
         }
         // Both halves are small vector sources, prepared here so the split
@@ -766,7 +780,7 @@ void MotionEditor::extractParts(const std::map<motion::Id, MotionCompositionView
         };
         auto part = prepare(split->part), rest = prepare(split->rest);
         if (part == nullptr || rest == nullptr) {
-            statusBar.show("Couldn't prepare the parts.");
+            say(Message::hint("Couldn't prepare the parts."));
             return;
         }
         splits.push_back({clipId, std::move(part), std::move(rest), name});
@@ -774,7 +788,7 @@ void MotionEditor::extractParts(const std::map<motion::Id, MotionCompositionView
     std::vector<motion::Id> created;
     const auto result = processor.document.extractParts(splits, created);
     if (result.failed()) {
-        statusBar.show(result.getErrorMessage());
+        say(Message::hint(result.getErrorMessage()));
         return;
     }
     composition.setPartMode(false);
@@ -813,7 +827,7 @@ void MotionEditor::newScript() {
     }
     const auto file = motion::writeTemporary("scripts", name + ".lua", juce::String(script));
     if (!file.has_value()) {
-        statusBar.show("Couldn't start a new script.");
+        say(Message::failed("Couldn't start a new script."));
         return;
     }
     importSourceFile(*file, 0);
@@ -826,7 +840,7 @@ void MotionEditor::importExample(const juce::String& resource) {
     if (name.isEmpty()) { return; }
     const auto file = writeExample(resource);
     if (!file.has_value()) {
-        statusBar.show("Couldn't prepare the example " + name + ".");
+        say(Message::failed("Couldn't prepare the example " + name + ".").named(name));
         return;
     }
     importSourceFile(*file, 0);

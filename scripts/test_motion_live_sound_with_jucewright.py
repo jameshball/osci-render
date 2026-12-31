@@ -397,7 +397,7 @@ with app:
             raise RuntimeError("The work should be back, and say so")
         if offered() or shown("Inputs on"):
             raise RuntimeError("That the work is back is said first, and nothing listens")
-        step("dismiss it", "click", "--component-name", "Dismiss message icon")
+        step("dismiss it", "click", "--component-name", "Close message")
         expect("Then it should offer to turn it on", offered)
         save("reopened-offer", 2)
     print("Motion live sound smoke passed")

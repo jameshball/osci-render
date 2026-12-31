@@ -16,25 +16,32 @@ void MotionEditor::addBlenderSource() {
     };
     for (auto port = 51600; taken(settings.port) && port <= 51699; ++port) { settings.port = port; }
     if (taken(settings.port)) {
-        statusBar.show("Every Blender port (51600 to 51699) is in use. Remove a Blender source to add another.");
+        say(Message::failed("Every Blender port (51600 to 51699) is in use. Remove a Blender source to add another."));
         return;
     }
     motion::Id id = 0;
     const auto added = document.addBlenderSource(motion::Document::uniqueAssetName(document.mainProject(), "Blender"), settings, id);
     if (added.failed()) {
-        statusBar.show(added.getErrorMessage());
+        say(Message::failed(added.getErrorMessage()));
         return;
     }
     assetLibrary.refresh();
     assetLibrary.selectAsset(id);
     libraryTabs.setSelectedIndex(0);
     timeline.insertAsset(id, -1, -1);
-    const auto listening = processor.blenderInputs().listen(id, true);
-    if (listening.failed()) {
-        statusBar.show(listening.getErrorMessage());
-        return;
+    if (!listenToBlender(id, true)) { return; }
+    statusBar.show("Blender source added, listening on port " + juce::String(settings.port) + ". Its settings are in Properties.");
+}
+
+// Says so, until it does, when it can't listen.
+bool MotionEditor::listenToBlender(motion::Id id, bool on) {
+    const auto result = processor.blenderInputs().listen(id, on);
+    if (result.failed()) {
+        say(Message::failed(result.getErrorMessage()).about("listening " + juce::String(id)).whilst([this, id] {
+            return motion::findAsset(processor.document.mainProject().assets, id) != nullptr && !processor.blenderInputs().listening(id);
+        }));
     }
-    statusBar.show("Blender source added, listening on port " + juce::String(settings.port) + ". Its settings are in Properties.", MotionStatusBar::Kind::notice);
+    return result.wasOk();
 }
 
 void MotionEditor::showLiveSettings(motion::Id id) {
@@ -44,6 +51,11 @@ void MotionEditor::showLiveSettings(motion::Id id) {
         options.margin = motion::style::padding;
         propertyInspector.reveal(liveSource, options);
     }
+}
+
+void MotionEditor::beginRecording(motion::Id id) {
+    const auto begun = recordLiveCapture(id);
+    if (begun.failed()) { say(Message::failed(begun.getErrorMessage()).about("record")); } else { messages.settle("record"); }
 }
 
 void MotionEditor::addTextureSource(const motion::texture::Sender& sender) {
@@ -56,7 +68,7 @@ void MotionEditor::addTextureSource(const motion::texture::Sender& sender) {
     motion::Id id = 0;
     const auto added = processor.document.addTextureSource(motion::texture::encode(sender), webcam ? juce::String("Webcam") : sender.name.isNotEmpty() ? sender.name : sender.application, settings, id);
     if (added.failed()) {
-        statusBar.show(added.getErrorMessage());
+        say(Message::failed(added.getErrorMessage()));
         return;
     }
     assetLibrary.refresh();
@@ -64,14 +76,14 @@ void MotionEditor::addTextureSource(const motion::texture::Sender& sender) {
     libraryTabs.setSelectedIndex(0);
     timeline.insertAsset(id, -1, -1);
     if (webcam) { processor.textureInputs().turn(id, true); }
-    statusBar.show(motion::findAsset(processor.document.mainProject().assets, id)->name + " added. Its settings are in Properties.", MotionStatusBar::Kind::notice);
+    statusBar.show(motion::findAsset(processor.document.mainProject().assets, id)->name + " added. Its settings are in Properties.");
 }
 
 void MotionEditor::addLiveSound(const motion::livesound::Input& input) {
     motion::Id id = 0;
     const auto added = processor.document.addLiveSound(motion::livesound::encode(input), "Live sound", id);
     if (added.failed()) {
-        statusBar.show(added.getErrorMessage());
+        say(Message::failed(added.getErrorMessage()));
         return;
     }
     assetLibrary.refresh();
@@ -82,11 +94,12 @@ void MotionEditor::addLiveSound(const motion::livesound::Input& input) {
     const auto name = motion::findAsset(processor.document.mainProject().assets, id)->name;
     // By itself it moves nothing: what follows it is one step away.
     if (followsTheMusic(processor.document.project())) {
-        statusBar.show(name + " added. What follows the music follows it while the playhead is over its clip.", MotionStatusBar::Kind::notice);
+        statusBar.show(name + " added. What follows the music follows it while the playhead is over its clip.");
         return;
     }
     const juce::Component::SafePointer<MotionEditor> owner(this);
-    statusBar.show(name + " added. A Music modulator makes things follow it.", MotionStatusBar::Kind::notice, "Add one", [owner] {
+    const auto stillSo = [this, id] { return processor.document.assetUses(id) > 0 && !followsTheMusic(processor.document.project()); };
+    say(Message::offer(name + " added. A Music modulator makes things follow it.").named(name).within(processor.document.editingComposition()).whilst(stillSo).with("Add one", [owner] {
         if (owner == nullptr) { return; }
         owner->libraryTabs.setSelectedIndex(2);
         owner->modulatorLibrary.add(motion::ModulationWaveform::soundtrack, motion::MusicFollows::hits);
@@ -101,7 +114,7 @@ void MotionEditor::addLiveSound(const motion::livesound::Input& input) {
             });
             if (here != track.clips.end()) { return owner->timeline.selectClips({here->id}); }
         }
-    }, true);
+    }));
 }
 
 // Whether anything here moves with the music already: a modulator, or a shape
@@ -117,78 +130,77 @@ bool MotionEditor::followsTheMusic(const motion::Project& project) {
 // "Webcam, Desk Microphone and Scarlett".
 static juce::String listed(const juce::StringArray& names) { return names.size() < 2 ? names[0] : names.joinIntoString(", ", 0, names.size() - 1) + " and " + names[names.size() - 1]; }
 
+// What stands for a live source beside words about it.
+static motion::icons::Icon pictureOf(const juce::String& extension) { return motion::livesound::isSource(extension) ? motion::icons::Icon::note : motion::icons::Icon::videocam; }
+
+std::optional<MotionEditor::UsedInput> MotionEditor::usedInput(motion::Id id) const {
+    if (processor.document.assetUses(id) == 0) { return std::nullopt; }
+    const auto sound = processor.soundInputs().sound(id);
+    if (sound.has_value()) { return UsedInput {sound->name, sound->on, sound->connected}; }
+    const auto webcam = processor.textureInputs().webcam(id);
+    return webcam.has_value() ? std::optional(UsedInput {webcam->name, webcam->on, webcam->connected}) : std::nullopt;
+}
+
+static constexpr const char* inputsOff = "inputs off";
+static constexpr const char* inputsMissing = "inputs missing";
+
 // A microphone or camera is never on just because a project opened, which can
 // look as if it's broken: says so, with the way to turn it on, or that it isn't
 // plugged in, and then again once it is.
 void MotionEditor::offerInputs() {
     awaitedInputs.clear();
     offeredInputs.clear();
-    offerInputsLater = false;
-    std::vector<motion::Id> off;
     juce::StringArray names, missing;
+    auto picture = motion::icons::Icon::note;
     for (const auto& asset : processor.document.mainProject().assets) {
-        if (asset->liveIdentity == nullptr || processor.document.assetUses(asset->id) == 0) { continue; }
-        const auto sound = processor.soundInputs().sound(asset->id);
-        const auto webcam = sound.has_value() ? std::nullopt : processor.textureInputs().webcam(asset->id);
-        const auto look = [&](const auto& input) {
-            if (!input.has_value() || input->on) { return; }
-            if (input->connected) {
-                off.push_back(asset->id);
-                offeredInputs.emplace_back(asset->id, input->name);
-                names.addIfNotAlreadyThere(input->name);
-            } else {
-                awaitedInputs.push_back(asset->id);
-                missing.addIfNotAlreadyThere(input->name);
-            }
-        };
-        look(sound);
-        look(webcam);
+        const auto input = asset->liveIdentity != nullptr ? usedInput(asset->id) : std::nullopt;
+        if (!input.has_value() || input->on) { continue; }
+        if (!input->connected) {
+            awaitedInputs.push_back(asset->id);
+            missing.addIfNotAlreadyThere(input->name);
+            continue;
+        }
+        if (offeredInputs.empty()) { picture = pictureOf(asset->extension); }
+        offeredInputs.emplace_back(asset->id, input->name);
+        names.addIfNotAlreadyThere(input->name);
     }
-    if (off.empty()) {
-        if (!missing.isEmpty()) { statusBar.show("This project uses " + listed(missing) + (missing.size() == 1 ? ", which isn't connected." : ", which aren't connected."), MotionStatusBar::Kind::notice, {}, {}, true); }
+    if (missing.isEmpty()) {
+        messages.settle(inputsMissing);
+    } else {
+        say(Message::needsYou("This project uses " + listed(missing) + (missing.size() == 1 ? ", which isn't connected." : ", which aren't connected.")).named(listed(missing)).about(inputsMissing));
+    }
+    if (names.isEmpty()) {
+        messages.settle(inputsOff);
         return;
     }
     const auto one = names.size() == 1;
     const juce::Component::SafePointer<MotionEditor> owner(this);
-    const auto generation = processor.document.generation();
-    offeredText = "This project uses " + listed(names) + (one ? ", which is off." : ", which are off.");
-    statusBar.show(offeredText, MotionStatusBar::Kind::notice, one ? "Turn it on" : "Turn them on", [owner, off, generation] {
-        if (owner == nullptr || owner->processor.document.generation() != generation) { return; }
-        for (const auto id : off) {
-            if (owner->processor.soundInputs().sound(id).has_value()) { owner->processor.soundInputs().turn(id, true); } else { owner->processor.textureInputs().turn(id, true); }
+    say(Message::offer("This project uses " + listed(names) + (one ? ", which is off." : ", which are off.")).named(listed(names)).about(inputsOff).drawn(picture).with(one ? "Turn it on" : "Turn them on", [owner, off = offeredInputs] {
+        if (owner == nullptr) { return; }
+        auto& sounds = owner->processor.soundInputs();
+        // Those that are still as it said.
+        for (const auto& [id, name] : off) {
+            const auto now = owner->usedInput(id);
+            if (!now.has_value() || now->on || now->name != name) { continue; }
+            if (sounds.sound(id).has_value()) { sounds.turn(id, true); } else { owner->processor.textureInputs().turn(id, true); }
         }
-    }, true);
+    }));
 }
 
-void MotionEditor::offerAwaitedInputs() {
-    const auto arrived = std::any_of(awaitedInputs.begin(), awaitedInputs.end(), [this](const auto id) {
-        const auto sound = processor.soundInputs().sound(id);
-        if (sound.has_value()) { return sound->connected && !sound->on; }
-        const auto webcam = processor.textureInputs().webcam(id);
-        return webcam.has_value() && webcam->connected && !webcam->on;
+void MotionEditor::followInputs() {
+    if (awaitedInputs.empty() && offeredInputs.empty()) { return; }
+    // Closed, there is nothing to keep true.
+    if (!messages.saying(inputsOff)) { offeredInputs.clear(); }
+    const auto changed = std::any_of(offeredInputs.begin(), offeredInputs.end(), [this](const auto& offered) {
+        const auto now = usedInput(offered.first);
+        return !now.has_value() || now->on || now->name != offered.second;
     });
-    if (arrived) { offerInputs(); }
-}
-
-// One turned on elsewhere, or no longer used, isn't off any more, and one may
-// have been given another input to listen to: it says only what is still so.
-void MotionEditor::keepOfferTrue() {
-    // Dismissed, or something else has been said since.
-    if (statusBar.text() != offeredText) {
-        offeredInputs.clear();
-        return;
-    }
-    const auto asSaid = [this](const auto& offered) {
-        const auto& [id, name] = offered;
-        if (processor.document.assetUses(id) == 0) { return false; }
-        const auto sound = processor.soundInputs().sound(id);
-        if (sound.has_value()) { return !sound->on && sound->name == name; }
-        const auto webcam = processor.textureInputs().webcam(id);
-        return webcam.has_value() && !webcam->on && webcam->name == name;
-    };
-    if (std::all_of(offeredInputs.begin(), offeredInputs.end(), asSaid)) { return; }
-    statusBar.clear();
-    offerInputs();
+    const auto waiting = messages.saying(inputsMissing);
+    const auto arrived = std::any_of(awaitedInputs.begin(), awaitedInputs.end(), [this, waiting](motion::Id id) {
+        const auto now = usedInput(id);
+        return now.has_value() ? now->connected && !now->on : waiting;
+    });
+    if (changed || arrived) { offerInputs(); }
 }
 
 // One that stops by itself, whatever is selected: nothing else would say why
@@ -197,18 +209,29 @@ void MotionEditor::watchInputs() {
     const auto gone = [](const juce::String& name, bool app, bool busy, bool failed) {
         return name + (busy ? " is in use by another app." : failed ? " stopped working." : app ? " has closed." : " was unplugged.") + " It carries on once it's back.";
     };
-    const auto back = [this](const juce::String& name) { statusBar.show(name + " is back.", MotionStatusBar::Kind::notice); };
-    processor.soundInputs().onLost = [this, gone](const auto& sound) {
-        using State = motion::soundinput::State;
-        statusBar.show(gone(sound.name, sound.app, sound.state == State::busy, sound.state == State::failed), MotionStatusBar::Kind::warning);
+    const auto about = [](motion::Id id) { return "input " + juce::String(id); };
+    // Until it is back, or isn't wanted any more.
+    const auto lost = [this, about](motion::Id id, const juce::String& name, const juce::String& what) {
+        say(Message::needsYou(what).named(name).about(about(id)).whilst([this, id] {
+            const auto input = usedInput(id);
+            return input.has_value() && input->on;
+        }));
     };
-    processor.textureInputs().onLost = [this, gone](const auto& webcam) {
+    const auto back = [this, about](motion::Id id, const juce::String& name) {
+        messages.settle(about(id));
+        statusBar.show(name + " is back.");
+    };
+    processor.soundInputs().onLost = [lost, gone](motion::Id id, const auto& sound) {
+        using State = motion::soundinput::State;
+        lost(id, sound.name, gone(sound.name, sound.app, sound.state == State::busy, sound.state == State::failed));
+    };
+    processor.textureInputs().onLost = [lost, gone](motion::Id id, const auto& webcam) {
         using State = motion::camera::State;
-        statusBar.show(gone(webcam.name, false, webcam.state == State::busy, webcam.state == State::failed), MotionStatusBar::Kind::warning);
+        lost(id, webcam.name, gone(webcam.name, false, webcam.state == State::busy, webcam.state == State::failed));
     };
     processor.soundInputs().onReturned = [this] { offerInputs(); };
-    processor.soundInputs().onBack = [back](const auto& sound) { back(sound.name); };
-    processor.textureInputs().onBack = [back](const auto& webcam) { back(webcam.name); };
+    processor.soundInputs().onBack = [back](motion::Id id, const auto& sound) { back(id, sound.name); };
+    processor.textureInputs().onBack = [back](motion::Id id, const auto& webcam) { back(id, webcam.name); };
 }
 
 // How a live sound is, in the words a webcam has.
@@ -351,7 +374,7 @@ void MotionEditor::chooseInputs(motion::Id id, juce::Component& anchor) {
         if (!input.has_value()) { return; }
         input->channels = channels;
         const auto changed = owner->processor.document.setLiveSoundInput(id, motion::livesound::encode(*input));
-        if (changed.failed()) { owner->statusBar.show(changed.getErrorMessage()); }
+        if (changed.failed()) { owner->say(Message::hint(changed.getErrorMessage())); }
         owner->processor.soundInputs().follow();
         owner->liveSource.refresh();
     };
@@ -376,7 +399,7 @@ std::vector<MotionLiveSourcePanel::Choice> MotionEditor::livePictureChoices(moti
             choices.push_back({input.name, chosen.has_value() && chosen->id == input.id, [editor, id, input] {
                 if (editor == nullptr) { return; }
                 const auto changed = editor->processor.document.setLiveSoundInput(id, motion::livesound::encode({input.name, input.id}));
-                if (changed.failed()) { editor->statusBar.show(changed.getErrorMessage()); }
+                if (changed.failed()) { editor->say(Message::hint(changed.getErrorMessage())); }
                 editor->processor.soundInputs().follow();
                 editor->liveSource.refresh();
             }});
@@ -389,7 +412,7 @@ std::vector<MotionLiveSourcePanel::Choice> MotionEditor::livePictureChoices(moti
         choices.push_back({sender.describe(), current == sender, [owner, id, sender] {
             if (owner == nullptr) { return; }
             const auto chosen = owner->processor.document.setTextureSender(id, motion::texture::encode(sender));
-            if (chosen.failed()) { owner->statusBar.show(chosen.getErrorMessage()); }
+            if (chosen.failed()) { owner->say(Message::hint(chosen.getErrorMessage())); }
             owner->liveSource.refresh();
         }});
     };
@@ -443,8 +466,7 @@ juce::Result MotionEditor::recordLiveCapture(motion::Id id) {
     const juce::Component::SafePointer<MotionEditor> owner(this);
     if (std::any_of(together.begin(), together.end(), isPicture) && !ffmpegReady([owner, id] {
             if (owner == nullptr) { return; }
-            const auto begun = owner->recordLiveCapture(id);
-            if (begun.failed()) { owner->statusBar.show(begun.getErrorMessage()); }
+            owner->beginRecording(id);
         })) { return juce::Result::ok(); }
     // Recorded along with the timeline: played from the playhead if it wasn't
     // playing, and each placed so it starts where its clip does.
@@ -532,7 +554,7 @@ void MotionEditor::withRecordings(std::function<void()> then) {
                 const auto kept = owner->liveCapturing(id) ? owner->keepLiveCapture(id) : juce::Result::ok();
                 if (kept.failed()) {
                     owner->tookOne(id, 0, kept.getErrorMessage());
-                    owner->statusBar.show(kept.getErrorMessage());
+                    owner->say(Message::failed(kept.getErrorMessage()).about("record"));
                     return;
                 }
             }
@@ -680,7 +702,7 @@ void MotionEditor::useRecordings(const motion::Document::Replacements& recording
         if (owner == nullptr) { return; }
         const auto used = owner->processor.document.drawSourcesInstead(recordings, whole);
         if (used.failed()) {
-            owner->statusBar.show(used.getErrorMessage());
+            owner->say(Message::hint(used.getErrorMessage()));
             return;
         }
         if (then) { then(); }
@@ -712,42 +734,58 @@ void MotionEditor::tookOne(motion::Id live, motion::Id capture, const juce::Stri
     if (!take->recording.empty() || !take->preparing.empty()) { return; }
     const auto done = *std::exchange(take, std::nullopt);
     if (done.kept.empty()) {
-        if (done.why.isNotEmpty()) { statusBar.show(done.why); }
+        if (done.why.isNotEmpty()) { say(Message::failed(done.why).about("record")); }
         return;
     }
     motion::Document::Replacements used;
     juce::StringArray names;
+    auto picture = motion::icons::Icon::note;
     for (const auto& [source, recording] : done.kept) {
         const auto asset = motion::findAsset(document.mainProject().assets, source);
         if (asset == nullptr || document.assetUses(source) == 0) { continue; }
+        if (used.empty()) { picture = pictureOf(asset->extension); }
         used.emplace_back(source, recording);
         names.add(asset->name);
     }
     if (used.empty()) {
         captureForExport = 0;
-        if (done.why.isNotEmpty()) { statusBar.show(done.why + " It's in the library.", MotionStatusBar::Kind::notice); }
+        if (done.why.isNotEmpty()) { say(Message::needsYou(done.why + " It's in the library.")); }
         return;
     }
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const auto first = done.why.isNotEmpty() ? done.why + " " : juce::String();
     const auto name = listed(names);
+    // One that stopped by itself is a problem, for full screen to tell of too.
+    const auto saying = [first, name, picture](const juce::String& words) {
+        auto message = first.isEmpty() ? Message::offer(words + name).named(name) : Message::needsYou(first + words + name);
+        return std::move(message).drawn(picture);
+    };
     // Recorded to export with: their clips draw them straight away.
     if (std::any_of(used.begin(), used.end(), [this](const auto& each) { return each.first == captureForExport; }) && captureForExportGeneration == document.generation()) {
         captureForExport = 0;
         const auto video = captureForVideo;
         const auto mode = captureForSignal;
         const auto stretches = captureForSignalStretches;
-        useRecordings(used, [this, owner, first, name, one = used.size() == 1, video, mode, stretches] {
-            statusBar.show(first + (one ? "The recording is now used in place of " : "The recordings are now used in place of ") + name, MotionStatusBar::Kind::notice, video ? "Export video" : "Export audio", [owner, video, mode, stretches] {
+        useRecordings(used, [this, owner, saying, used, video, mode, stretches] {
+            // Until they aren't (undone), or an export has begun.
+            const auto stillSo = [this, used] {
+                return exportState == nullptr && std::all_of(used.begin(), used.end(), [this](const auto& each) { return processor.document.assetUses(each.first) == 0 && processor.document.assetUses(each.second) > 0; });
+            };
+            say(saying(used.size() == 1 ? "The recording is now used in place of " : "The recordings are now used in place of ").whilst(stillSo).with(video ? "Export video" : "Export audio", [owner, video, mode, stretches] {
                 if (owner == nullptr) { return; }
                 if (video) { owner->exportVideo(); } else { owner->exportSignal(mode, false, stretches); }
-            });
+            }));
         });
         return;
     }
-    // One that stopped by itself is a problem, for full screen to tell of too.
-    statusBar.show(first + "Recorded " + name, done.why.isEmpty() ? MotionStatusBar::Kind::notice : MotionStatusBar::Kind::warning, used.size() == 1 ? "Use in its clips" : "Use in their clips", [owner, used] {
-        if (owner == nullptr) { return; }
-        owner->useRecordings(used, {});
-    });
+    // Those whose clips still draw the live source, and whose recording is
+    // still here.
+    const auto left = [this, used] {
+        auto still = used;
+        std::erase_if(still, [this](const auto& each) { return processor.document.assetUses(each.first) == 0 || motion::findAsset(processor.document.mainProject().assets, each.second) == nullptr; });
+        return still;
+    };
+    say(saying("Recorded ").whilst([left] { return !left().empty(); }).with(used.size() == 1 ? "Use in its clips" : "Use in their clips", [owner, left] {
+        if (owner != nullptr) { owner->useRecordings(left(), {}); }
+    }));
 }

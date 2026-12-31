@@ -66,7 +66,7 @@ void MotionTimelineView::groupMenuChosen(motion::Id id, int result) {
         juce::String lost;
         if (!report(processor.document.ungroup({id}, lost))) { return; }
         collapsedGroups.erase(id);
-        if (lost.isNotEmpty() && onNotice) { onNotice(lost + " Undo to keep them."); }
+        sayUngroupLost(lost, {id});
     }
     refreshTracks();
 }

@@ -29,7 +29,8 @@ public:
     }
     // Coalesces bursts of change messages (drags, previews) into one scan.
     void requestUpdate() { startTimer(150); }
-    std::function<void(const juce::String&, bool)> onStatus;
+    // What it is baking, that the last of them is baked, and why one can't be.
+    std::function<void(const juce::String&)> onBaking, onBaked, onFailed;
     // Called when the last bake ends, however it ended (baked, failed,
     // cancelled or no longer wanted).
     std::function<void()> onIdle;
@@ -250,7 +251,7 @@ private:
         job->plan = std::move(plan);
         const auto id = job->plan.clip;
         jobs[id] = job;
-        if (onStatus) { onStatus("Baking Lua sliders for " + job->plan.name + " (" + juce::String(static_cast<int>(job->plan.settings.frameCount())) + " frames)...", false); }
+        if (onBaking) { onBaking("Baking Lua sliders for " + job->plan.name + " (" + juce::String(static_cast<int>(job->plan.settings.frameCount())) + " frames)..."); }
         workers.addJob([this, job, alive = std::weak_ptr<int>(alive)] {
             juce::String error;
             const auto bake = bakeNow(job->plan, &job->cancelled, error);
@@ -265,13 +266,13 @@ private:
                     // Remembered, so a broken script is not re-run on every edit.
                     auto& failed = failures[job->plan.clip];
                     failed = {job->plan.key, couldNot(job->plan, error)};
-                    if (onStatus) { onStatus(failed.reason, true); }
+                    if (onFailed) { onFailed(failed.reason); }
                     return;
                 }
                 failures.erase(job->plan.clip);
                 if (!stillWanted(*job)) { update(); return; }
                 document.setLuaBake(job->plan.clip, bake);
-                if (onStatus && jobs.empty() && failures.empty()) { onStatus("Lua sliders baked.", false); }
+                if (onBaked && jobs.empty() && failures.empty()) { onBaked("Lua sliders baked."); }
             });
         });
     }

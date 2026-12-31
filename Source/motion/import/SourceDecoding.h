@@ -4,6 +4,8 @@
 #include "../model/Document.h"
 
 namespace motion {
+// Why a file with no lines in it can't be a source.
+inline constexpr const char* nothingToDraw = "The source contains no drawable geometry.";
 // Prepares a source from its file data: drawn frames or audio. Runs on
 // an import thread; `cancel` stops it and `progress` reports 0..1.
 juce::Result decodeAsset(Asset& asset, const std::atomic<bool>* cancel = nullptr, std::atomic<double>* progress = nullptr, const juce::File& videoDecoder = {});

@@ -54,7 +54,7 @@ void MotionEditor::exported(const juce::File& file) {
     const juce::String reveal = "Show in folder";
 #endif
     // It stays: a long export may finish with no one watching.
-    statusBar.show("Exported " + file.getFileName(), MotionStatusBar::Kind::notice, reveal, [file] { file.revealToUser(); }, true);
+    statusBar.show("Exported " + file.getFileName(), reveal, [file] { file.revealToUser(); }, true);
 }
 
 // The range an export can cover: the main composition, and its loop if set.
@@ -137,6 +137,7 @@ juce::String MotionEditor::videoFailure(const juce::String& extension, const juc
 
 bool MotionEditor::ffmpegReady(std::function<void()> resume) {
 #if OSCI_PREMIUM
+    messages.settle("ffmpeg");
     // In place already: checked, and nothing to resume (its success
     // callback would run at once and call back in here).
     if (processor.hasFFmpeg()) {
@@ -154,15 +155,16 @@ bool MotionEditor::ffmpegReady(std::function<void()> resume) {
     };
     ffmpegDownloader.onFailedDownload = [self, resume] {
         if (self == nullptr) { return; }
-        self->statusBar.show("Couldn't download FFmpeg, which video needs. Check the internet connection.", MotionStatusBar::Kind::error, "Try again", [self, resume] {
+        self->statusBar.doneWorking();
+        self->say(Message::failed("Couldn't download FFmpeg, which video needs. Check the internet connection.").about("ffmpeg").with("Try again", [self, resume] {
             if (self != nullptr && self->ffmpegReady(resume)) { resume(); }
-        });
+        }));
     };
     return processor.ensureFFmpegExists([self] { if (self != nullptr) { self->statusBar.showWorking("Downloading FFmpeg..."); } },
                                         [self, resume] {
                                             if (self == nullptr) { return; }
                                             motion::VideoSourcePreparer::usualDecoder() = self->processor.getFFmpegFile();
-                                            self->statusBar.show("FFmpeg is ready.", MotionStatusBar::Kind::notice);
+                                            self->statusBar.show("FFmpeg is ready.");
                                             // Videos set aside for it go first, then any dropped while it came.
                                             auto& waiting = self->videosAwaitingFFmpeg;
                                             self->preparationRequests.insert(self->preparationRequests.begin(), waiting.begin(), waiting.end());
@@ -186,7 +188,7 @@ void MotionEditor::exportVideo(bool leaveOutLive) {
     try {
         beamSnapshot = std::make_shared<OfflineVisualiserParameters>(processor.visualiserParameters, OfflineVisualiserParameters::ExternalModulation::replace);
     } catch (const std::exception& error) {
-        statusBar.show("Couldn't capture the beam settings: " + juce::String(error.what()));
+        say(Message::failed("Couldn't capture the beam settings: " + juce::String(error.what())).about("export"));
         return;
     }
     const auto project = leaveOutLive ? motion::Document::withoutLiveSources(processor.document.mainProject()) : processor.document.mainProject();
@@ -252,7 +254,7 @@ void MotionEditor::exportVideo(bool leaveOutLive) {
                 const auto destination = withExtension(selected.getResult(), config.fileExtension);
                 if (!destination.getFileExtension().equalsIgnoreCase("." + config.fileExtension)) {
                     owner->exportState.reset();
-                    owner->statusBar.show(juce::String(VideoEncodingConstants::getVideoCodecInfo(config.codec).displayName) + " videos are ." + config.fileExtension + " files. Export again and name it ." + config.fileExtension + ".");
+                    owner->say(Message::failed(juce::String(VideoEncodingConstants::getVideoCodecInfo(config.codec).displayName) + " videos are ." + config.fileExtension + " files. Export again and name it ." + config.fileExtension + ".").about("export"));
                     return;
                 }
                 owner->processor.setLastOpenedDirectory(destination.getParentDirectory());
@@ -268,6 +270,7 @@ void MotionEditor::exportVideo(bool leaveOutLive) {
 void MotionEditor::startVideoExport(std::shared_ptr<ExportState> state, motion::Project project, std::shared_ptr<OfflineVisualiserParameters> beamSnapshot,
     VisualiserRenderer::RenderMode renderMode, VideoEncodingConfiguration config, juce::File destination, std::function<void(bool)> finished) {
 #if OSCI_PREMIUM
+    messages.settle("export");
     auto& recording = processor.recordingParameters;
     recording.setCanvasSize(config.renderSize);
     recording.frameRate.setUnnormalisedValueNotifyingHost(static_cast<float>(config.frameRate));
@@ -322,7 +325,7 @@ void MotionEditor::startVideoExport(std::shared_ptr<ExportState> state, motion::
                     owner->exportState.reset();
                     if (!state->cancelled.load()) {
                         owner->exportFailure = result.getErrorMessage();
-                        owner->statusBar.show(owner->exportFailure);
+                        owner->say(Message::failed(owner->exportFailure).about("export"));
                     }
                     if (finished) { finished(false); }
                     return;
@@ -488,7 +491,7 @@ bool MotionEditor::waitsForSliderBakes(std::function<void()> resume) {
     sliderBakes.update();
     if (!sliderBakes.busy()) {
         const auto failed = sliderBakes.failure();
-        if (failed.isNotEmpty()) { statusBar.show(failed, MotionStatusBar::Kind::error); }
+        if (failed.isNotEmpty()) { sayBakeFailed(failed); }
         return failed.isNotEmpty();
     }
     afterSliderBakes = std::move(resume);
@@ -546,7 +549,7 @@ void MotionEditor::exportSignal(MotionProcessor::OutputMode mode, bool leaveOutL
         const auto destination = withExtension(chosen, "wav");
         if (!destination.getFileExtension().equalsIgnoreCase(".wav")) {
             owner->exportState.reset();
-            owner->statusBar.show("Audio exports are .wav files. Export again and name it .wav.");
+            owner->say(Message::failed("Audio exports are .wav files. Export again and name it .wav.").about("export"));
             return;
         }
         owner->whenReplaceable(chosen, destination, state, [owner, state, leaveOutLive, mode, beam, destination] {
@@ -554,6 +557,7 @@ void MotionEditor::exportSignal(MotionProcessor::OutputMode mode, bool leaveOutL
             const auto reach = owner->processor.canvasReach();
             const auto baked = owner->processor.hiddenLineBake();
             // Its progress shows in the status bar, which the result then takes.
+            owner->messages.settle("export");
             owner->exportTask = "Exporting " + destination.getFileName();
             owner->statusBar.showTask(owner->exportTask + motion::style::dot() + "0%", "Cancel", [state] { state->cancelled.store(true); });
             owner->exports.addJob([owner, state, project, destination, reach, baked, mode, beam] {
@@ -568,7 +572,7 @@ void MotionEditor::exportSignal(MotionProcessor::OutputMode mode, bool leaveOutL
                     owner->exportTask.clear();
                     owner->statusBar.endTask();
                     if (result.failed() && !state->cancelled.load()) {
-                        owner->statusBar.show(result.getErrorMessage());
+                        owner->say(Message::failed(result.getErrorMessage()).about("export"));
                     } else if (result.wasOk() && !state->cancelled.load()) {
                         owner->exported(destination);
                     }

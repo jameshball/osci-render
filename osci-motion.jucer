@@ -982,6 +982,8 @@
               resource="0" file="Source/motion/ui/LuaSourceEditor.h"/>
         <FILE id="MotuiMarkerPanelh" name="MarkerPanel.h" compile="0" resource="0"
               file="Source/motion/ui/MarkerPanel.h"/>
+        <FILE id="MotuiMessageCrdh" name="MessageCard.h" compile="0" resource="0"
+              file="Source/motion/ui/MessageCard.h"/>
         <FILE id="MotuiModulatorPanelscpp" name="ModulatorPanels.cpp" compile="1"
               resource="0" file="Source/motion/ui/ModulatorPanels.cpp"/>
         <FILE id="MotModulatorPanels" name="ModulatorPanels.h" compile="0"

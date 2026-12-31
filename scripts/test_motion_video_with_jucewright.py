@@ -122,7 +122,7 @@ try:
     assert ET.tostring(save()) == saved
     step("reopened video project", "screenshot", "--file", session.artifact_dir / "video-reopened.png")
     step("import corrupt video", "drop-files", "--file", fixtures / "corrupt.mp4", "--class", "MotionEditor", "--exact")
-    command("wait-for-locator", "--name", "Couldn't decode this video. Check that it contains a supported, undamaged video stream.", "--role", "label", "--exact", "--timeout-ms", "30000")
+    command("wait-for-locator", "--name", "corrupt.mp4: Couldn't decode this video. Check that it contains a supported, undamaged video stream.", "--role", "staticText", "--exact", "--timeout-ms", "30000")
     assert ET.tostring(save()) == saved
     step("video failure message", "screenshot", "--file", session.artifact_dir / "video-failure.png")
     step("import single frame", "drop-files", "--file", fixtures / "single-frame.mp4", "--class", "MotionEditor", "--exact")

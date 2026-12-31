@@ -805,5 +805,7 @@ void MotionTimelineView::createCompositionFromSelection() {
     if (!report(created)) { return; }
     selectClip(instance);
     refreshTracks();
-    if (without.isNotEmpty() && onNotice) { onNotice(without); }
+    if (without.isNotEmpty() && onNotice) {
+        onNotice(without, [this, instance] { return motion::findClip(processor.document.project(), instance) != nullptr; });
+    }
 }

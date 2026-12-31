@@ -53,6 +53,9 @@ juce::String updated(const juce::File& file, const motion::scene3d::BuiltScene& 
 }
 }
 
+// What a message about where a scene's file is, or its changes, is about.
+static juce::String sceneAt(motion::Id group) { return "scene " + juce::String(group); }
+
 // Reads a 3D scene and adds it from `time`, or brings `group`, the scene it
 // was before, up to date with it.
 void MotionEditor::importScene(const juce::File& file, double time, motion::Id group) {
@@ -69,7 +72,8 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
             processor.globalSettings.save();
         }
     }
-    statusBar.clear();
+    statusBar.clearNotice();
+    messages.settle(importing(file));
     std::optional<motion::SceneFrame> frame;
     if (group != 0) {
         const auto* existing = motion::findGroup(processor.document.project(), group);
@@ -116,25 +120,25 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
             auto& document = owner->processor.document;
             if (task->cancelled.load() || document.generation() != task->generation) { return; }
             if (result.failed()) {
-                owner->statusBar.show(result.getErrorMessage());
+                owner->sayNotImported(file, file.getFileName(), result.getErrorMessage());
                 return;
             }
             // It goes where it was dropped, not wherever is being worked on now.
             if (document.editingComposition() != within) {
-                owner->statusBar.show("Another composition was opened while " + file.getFileName() + " was being read, so it wasn't added. Add it again where you want it.", MotionStatusBar::Kind::warning);
+                owner->say(Message::failed("Another composition was opened while " + file.getFileName() + " was being read, so it wasn't added. Add it again where you want it.").named(file.getFileName()).about(importing(file)));
                 return;
             }
             // Past this a project may be too large a file to open again.
             const auto held = std::accumulate(document.mainProject().assets.begin(), document.mainProject().assets.end(), std::uint64_t {0}, [](std::uint64_t sum, const auto& asset) { return sum + (asset != nullptr ? asset->data.getSize() : 0); });
             const auto coming = std::accumulate(built->objects.begin(), built->objects.end(), std::uint64_t {0}, [](std::uint64_t sum, const auto& object) { return sum + object.asset->data.getSize(); });
             if (held + coming > (std::uint64_t {1} << 30) * 5 / 4) {
-                owner->statusBar.show(file.getFileName() + " would make this project too large to open again. Simplify its meshes, or start a new project for it.");
+                owner->say(Message::failed(file.getFileName() + " would make this project too large to open again. Simplify its meshes, or start a new project for it.").named(file.getFileName()).about(importing(file)));
                 return;
             }
             const auto newId = [&document] { return document.newId(); };
             if (group != 0) {
                 if (motion::findGroup(document.project(), group) == nullptr) {
-                    owner->statusBar.show("The scene was removed while its file was being read, so it wasn't updated.", MotionStatusBar::Kind::warning);
+                    owner->say(Message::failed("The scene was removed while its file was being read, so it wasn't updated.").about(importing(file)));
                     return;
                 }
                 // Sources other compositions have too.
@@ -152,14 +156,14 @@ void MotionEditor::importScene(const juce::File& file, double time, motion::Id g
                 document.edit("Update 3D scene", [&](motion::Project& project) { changes = motion::scene3d::update(project, group, *built, newId, elsewhere); });
                 owner->assetLibrary.refresh();
                 owner->select(group);
-                owner->statusBar.show(updated(file, *built, changes), MotionStatusBar::Kind::notice);
+                owner->statusBar.show(updated(file, *built, changes));
                 return;
             }
             motion::Id made = 0;
             document.edit("Import 3D scene", [&](motion::Project& project) { made = motion::scene3d::addTo(project, *built, time, newId); });
             owner->assetLibrary.refresh();
             owner->select(made);
-            owner->statusBar.show(imported(*built), MotionStatusBar::Kind::notice);
+            owner->statusBar.show(imported(*built));
         });
     });
 }
@@ -207,13 +211,16 @@ void MotionEditor::updateScene(motion::Id group) {
     if (found == nullptr || !found->scene) { return; }
     const auto file = juce::File::createFileWithoutCheckingPath(found->scene.file);
     if (!file.existsAsFile()) {
-        statusBar.show(file.getFileName() + " isn't where it was.", MotionStatusBar::Kind::warning, "Find it...", [owner = juce::Component::SafePointer<MotionEditor>(this), group] {
+        say(Message::needsYou(file.getFileName() + " isn't where it was.").named(file.getFileName()).about(sceneAt(group)).within(processor.document.editingComposition()).whilst([this, group, file] {
+            const auto* scene = motion::findGroup(processor.document.project(), group);
+            return scene != nullptr && scene->scene && scene->scene.file == file.getFullPathName() && !file.existsAsFile();
+        }).with("Find it...", [owner = juce::Component::SafePointer<MotionEditor>(this), group] {
             if (owner != nullptr) { owner->replaceSceneFile(group); }
-        });
+        }));
         return;
     }
     if (std::any_of(pendingImports.begin(), pendingImports.end(), [](const auto& task) { return task->scene; })) {
-        statusBar.show("A 3D scene is already being read. Update once it's done.", MotionStatusBar::Kind::warning);
+        say(Message::hint("A 3D scene is already being read. Update once it's done."));
         return;
     }
     importScene(file, found->scene.start, group);
@@ -246,6 +253,7 @@ void MotionEditor::watchSceneFiles() {
     if (now - sceneFilesLookedAt < 2000) { return; }
     sceneFilesLookedAt = now;
     std::map<motion::Id, juce::int64> seen;
+    std::vector<std::pair<motion::Id, juce::String>> changed;
     for (const auto& group : processor.document.project().groups) {
         if (!group.scene) { continue; }
         const auto file = juce::File::createFileWithoutCheckingPath(group.scene.file);
@@ -254,12 +262,16 @@ void MotionEditor::watchSceneFiles() {
         const auto before = sceneFilesSeen.find(group.id);
         const auto known = before != sceneFilesSeen.end() ? std::max<juce::int64>(before->second, group.scene.modified) : group.scene.modified;
         if (modified <= known) { continue; }
-        statusBar.show(file.getFileName() + " has changed on disk.", MotionStatusBar::Kind::notice, "Update", [owner = juce::Component::SafePointer<MotionEditor>(this), id = group.id] {
-            if (owner != nullptr) { owner->updateScene(id); }
-        });
+        changed.emplace_back(group.id, file.getFileName());
     }
     if (seen == sceneFilesSeen) { return; }
     sceneFilesSeen = std::move(seen);
+    for (const auto& [group, name] : changed) {
+        say(Message::offer(name + " has changed on disk.").named(name).about(sceneAt(group)).within(processor.document.editingComposition()).whilst([this, group] { return sceneFileChanged(group); })
+            .drawn(motion::icons::Icon::box).with("Update", [owner = juce::Component::SafePointer<MotionEditor>(this), group] {
+                if (owner != nullptr) { owner->updateScene(group); }
+            }));
+    }
     sceneFile.refresh();
 }
 

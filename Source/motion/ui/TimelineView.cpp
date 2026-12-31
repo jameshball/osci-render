@@ -144,7 +144,14 @@ void MotionTimelineView::ungroupSelected() {
     // Picked, as they were before grouping: Cmd+G groups them again.
     selectedTracks = freed;
     refreshTracks();
-    if (lost.isNotEmpty() && onNotice) { onNotice(lost + " Undo to keep them."); }
+    sayUngroupLost(lost, groups);
+}
+
+void MotionTimelineView::sayUngroupLost(const juce::String& lost, const std::vector<motion::Id>& groups) {
+    if (lost.isEmpty() || !onNotice) { return; }
+    onNotice(lost + " Undo to keep them.", [this, groups] {
+        return std::all_of(groups.begin(), groups.end(), [this](motion::Id id) { return motion::findGroup(processor.document.project(), id) == nullptr; });
+    });
 }
 
 // The picked rows: tracks, and groups (which go with all they hold).
@@ -1376,10 +1383,10 @@ void MotionTimelineView::mouseDoubleClick(const juce::MouseEvent& event) {
     if (!dropTarget(event.getPosition()).has_value() || !chosenSource) { return; }
     const auto source = chosenSource();
     if (source == 0) {
-        if (onHint) { onHint("Choose a source in Sources, then double-click here to add it."); }
+        if (onError) { onError("Choose a source in Sources, then double-click here to add it."); }
         return;
     }
-    if (!insertAsset(source, event.x, event.y) && onHint) { onHint("It doesn't fit there: another clip is in the way, or the track is locked or for audio."); }
+    if (!insertAsset(source, event.x, event.y) && onError) { onError("It doesn't fit there: another clip is in the way, or the track is locked or for audio."); }
 }
 
 // Whether a drag of any kind is under way: zooming or scrolling then would

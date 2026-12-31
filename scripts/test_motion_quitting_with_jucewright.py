@@ -34,7 +34,7 @@ def edit(code):
 
 
 def says(words):
-    return any(words in str(node.get("value") or node.get("name")) for node in find(lambda node: "Status message" in (node.get("componentName"), node.get("name"))))
+    return any(words in str(node.get("title")) for node in find(componentName="Message"))
 
 
 with app:

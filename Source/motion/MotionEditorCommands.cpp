@@ -101,7 +101,7 @@ void MotionEditor::registerCommands() {
             curveEditor.deleteSelected();
         } else if (selectionIsCamera() && !timeline.hasSelectedKeys()) {
             const auto removed = processor.document.removeCamera(selection);
-            if (removed.failed()) { statusBar.show(removed.getErrorMessage()); }
+            if (removed.failed()) { say(Message::hint(removed.getErrorMessage())); }
         } else {
             timeline.deleteSelection();
         }
@@ -109,7 +109,7 @@ void MotionEditor::registerCommands() {
     // Ripple delete closes the gap too, as Shift+Delete does in other editors.
     const auto rippleDelete = [this] {
         if (graphShown() || !timeline.hasSelectedClips()) {
-            statusBar.show("Select clips to delete and close the gap after them.", MotionStatusBar::Kind::notice);
+            say(Message::hint("Select clips to delete and close the gap after them."));
             return;
         }
         timeline.rippleDeleteSelection();
@@ -134,11 +134,11 @@ void MotionEditor::registerCommands() {
         std::vector<motion::Id> ids;
         for (const auto& copied : clips) { ids.push_back(copied.clip.id); }
         if (ids.empty()) {
-            statusBar.show("Select clips to duplicate them.", MotionStatusBar::Kind::notice);
+            say(Message::hint("Select clips to duplicate them."));
             return;
         }
         const auto result = processor.document.duplicateClips(ids, duplicates);
-        if (result.failed()) { statusBar.show("Couldn't duplicate: " + result.getErrorMessage()); return; }
+        if (result.failed()) { say(Message::hint("Couldn't duplicate: " + result.getErrorMessage())); return; }
         timeline.selectClips(duplicates);
     });
     addCommand(clipMenu, "Blend clips", juce::KeyPress(), {}, [this] { timeline.blendSelection(); });
@@ -170,7 +170,7 @@ void MotionEditor::registerCommands() {
     for (const auto& [letter, group, name] : keyed) {
         const juce::String groupName(group);
         addCommand(clipMenu, name, juce::KeyPress(letter, alt | shift, 0), "Alt+Shift+" + juce::String::charToString(letter).toUpperCase(), [this, groupName] {
-            if (!propertyInspector.toggleGroupKeys(groupName)) { statusBar.show("Select a clip or camera with " + groupName.toLowerCase() + " to key it.", MotionStatusBar::Kind::warning); }
+            if (!propertyInspector.toggleGroupKeys(groupName)) { say(Message::hint("Select a clip or camera with " + groupName.toLowerCase() + " to key it.")); }
         }, groupName);
         menus.setMenuItemEnabled(clipMenu, groupName, [this, groupName] { return propertyInspector.showsGroup(groupName); });
     }
@@ -182,13 +182,13 @@ void MotionEditor::registerCommands() {
     const auto keysSelected = [this] { return graphShown() ? curveEditor.hasSelectedKeys() : timeline.hasSelectedKeys(); };
     const auto ease = [this, keysSelected](bool in, bool out) {
         if (!keysSelected()) {
-            statusBar.show("Select keys to ease.", MotionStatusBar::Kind::notice);
+            say(Message::hint("Select keys to ease."));
             return;
         }
         // Smooth keys already ease at their ends, so say what happened.
         const auto eased = graphShown() ? curveEditor.easeSelected(in, out) : timeline.easeSelectedKeys(in, out);
         const juce::String what = in && out ? "Easy ease" : (in ? "Easy ease in" : "Easy ease out");
-        statusBar.show(eased ? what + " applied: the keys stop with a third of each segment as influence." : "The selected keys already ease that way.", MotionStatusBar::Kind::notice);
+        statusBar.show(eased ? what + " applied: the keys stop with a third of each segment as influence." : "The selected keys already ease that way.");
     };
     menus.beginSubMenu(clipMenu, "Easy ease");
     addCommand(clipMenu, "Easy ease", juce::KeyPress(juce::KeyPress::F9Key), "F9", [ease] { ease(true, true); }, "In and out");
@@ -286,7 +286,7 @@ void MotionEditor::copySelection(bool cut) {
         return;
     }
     if (cut && timeline.hasSelectedLine()) {
-        statusBar.show("A line can be deleted, but not cut. To cut its clip, click the clip.", MotionStatusBar::Kind::notice);
+        say(Message::hint("A line can be deleted, but not cut. To cut its clip, click the clip."));
         return;
     }
     if (timeline.hasSelectedKeys()) {
@@ -294,7 +294,7 @@ void MotionEditor::copySelection(bool cut) {
         // and the clipboard keeps what it had.
         auto keys = timeline.copiedKeys();
         if (keys.empty()) {
-            statusBar.show("Only a clip's own keys can be copied so far, not an effect's.", MotionStatusBar::Kind::notice);
+            say(Message::hint("Only a clip's own keys can be copied so far, not an effect's."));
             return;
         }
         clipboard = std::move(keys);
@@ -310,13 +310,13 @@ void MotionEditor::pasteClipboard() {
     const auto time = processor.position.load();
     if (const auto* keys = std::get_if<std::vector<motion::Document::CopiedKey>>(&clipboard)) {
         const auto result = processor.document.pasteKeys(selection, *keys, time);
-        if (result.failed()) { statusBar.show("Couldn't paste keys: " + result.getErrorMessage()); }
+        if (result.failed()) { say(Message::hint("Couldn't paste keys: " + result.getErrorMessage())); }
         return;
     }
     if (const auto* clips = std::get_if<std::vector<motion::Document::CopiedClip>>(&clipboard)) {
         std::vector<motion::Id> pasted;
         const auto result = processor.document.pasteClips(*clips, time, pasted);
-        if (result.failed()) { statusBar.show("Couldn't paste clips: " + result.getErrorMessage()); return; }
+        if (result.failed()) { say(Message::hint("Couldn't paste clips: " + result.getErrorMessage())); return; }
         timeline.refreshTracks();
         timeline.selectClips(pasted);
     }
@@ -378,7 +378,7 @@ void MotionEditor::sceneMenuChosen(int result) {
     if (result == 8) { composition.resetView(); }
     const std::array<const char*, 5> groups {"Position", "Rotation", "Scale", "Colour", "Opacity"};
     if (result >= 20 && result < 25 && !propertyInspector.toggleGroupKeys(groups[static_cast<std::size_t>(result - 20)])) {
-        statusBar.show("The selection has no such property to key.", MotionStatusBar::Kind::notice);
+        say(Message::hint("The selection has no such property to key."));
     }
     if (result == 30) { timelineTabs.setSelectedIndex(0); timeline.revealSelection(); }
     if (result == 40) { composition.setPartMode(true); }
@@ -386,7 +386,7 @@ void MotionEditor::sceneMenuChosen(int result) {
     if (result == 51) { setLookingThrough(composition.drivenCamera() == 0); }
     if (result == 41) {
         const auto problem = composition.centreAnchor(selection);
-        if (problem.isNotEmpty()) { statusBar.show(problem); }
+        if (problem.isNotEmpty()) { say(Message::hint(problem)); }
     }
 }
 
@@ -414,7 +414,7 @@ void MotionEditor::setAutoKey(bool on) {
     autoKeyButton.tint = on ? std::optional<juce::Colour>(motion::style::error()) : std::nullopt;
     autoKeyButton.repaint();
     timeline.setAutoKey(on);
-    if (on) { statusBar.show("Auto-key on: every change is keyed at the playhead.", MotionStatusBar::Kind::notice); }
+    if (on) { statusBar.show("Auto-key on: every change is keyed at the playhead."); }
 }
 
 void MotionEditor::showNewModulator(const motion::Project& before) {
@@ -440,14 +440,14 @@ void MotionEditor::explainNewJelly(const motion::Project& before) {
     });
     if (!on.has_value()) { return; }
     if (*on == 0) {
-        statusBar.show("Jelly wobbles when what it's on moves. The whole composition never does: put it on an object, a track or a group.", MotionStatusBar::Kind::notice);
+        say(Message::hint("Jelly wobbles when what it's on moves. The whole composition never does: put it on an object, a track or a group."));
         return;
     }
     const auto target = motion::findPropertyTarget(project, *on);
     const auto moves = [](const std::string& name) { return name.starts_with("position.") || name.starts_with("rotation.") || name.starts_with("scale"); };
     const auto keyed = target.has_value() && target->properties != nullptr && std::any_of(target->properties->begin(), target->properties->end(), [&](const auto& item) { return moves(item.first) && item.second.animated(); });
     const auto driven = std::any_of(project.routes.begin(), project.routes.end(), [&](const auto& route) { return route.target == *on && moves(route.property); });
-    if (!keyed && !driven) { statusBar.show("Jelly wobbles when what it's on moves: key or modulate its Position or Rotation.", MotionStatusBar::Kind::notice); }
+    if (!keyed && !driven) { say(Message::hint("Jelly wobbles when what it's on moves: key or modulate its Position or Rotation.")); }
 }
 
 void MotionEditor::editRecorded(const motion::Project& before) {
@@ -498,7 +498,7 @@ void MotionEditor::editRecorded(const motion::Project& before) {
     const auto what = pendingAnimation.size() == 1 ? setting : groups.size() == 1 ? *groups.begin() : juce::String(static_cast<int>(pendingAnimation.size())) + " settings";
     const auto target = motion::findPropertyTarget(project, *targets.begin());
     const auto where = targets.size() > 1 ? juce::String(static_cast<int>(targets.size())) + " items" : target.has_value() ? juce::String::fromUTF8(target->name.data(), static_cast<int>(target->name.size())) : juce::String("it");
-    statusBar.show(what + " changed for the whole of " + where + ".", MotionStatusBar::Kind::notice, "Animate this change", [this] { animatePending(); });
+    statusBar.show(what + " changed for the whole of " + where + ".", "Animate this change", [this] { animatePending(); });
 }
 
 void MotionEditor::animatePending() {
@@ -506,7 +506,7 @@ void MotionEditor::animatePending() {
     const auto time = pendingAnimationTime;
     const juce::ScopedValueSetter<bool> busy(animating, true);
     const auto animated = processor.document.tryEdit("Animate change", [&](motion::Project& project) { return motion::animateChanges(project, changes, time); });
-    statusBar.show(animated ? "Animated: keys at the start and at the playhead." : "That has changed since, so there's nothing to animate now.", MotionStatusBar::Kind::notice);
+    statusBar.show(animated ? "Animated: keys at the start and at the playhead." : "That has changed since, so there's nothing to animate now.");
 }
 
 void MotionEditor::toggleLoop() {
@@ -519,7 +519,7 @@ void MotionEditor::toggleLoop() {
         const auto last = std::max(0.0, tempo.beats(project.duration) - 4 * bar);
         const auto first = std::min(std::floor(tempo.beats(processor.position.load()) / bar) * bar, last);
         if (!setLoop(tempo.seconds(first), std::min(project.duration, tempo.seconds(first + 4 * bar)), true, "Set loop")) {
-            statusBar.show("The composition is too short to loop.", MotionStatusBar::Kind::notice);
+            say(Message::hint("The composition is too short to loop."));
         }
         return;
     }
@@ -538,7 +538,7 @@ void MotionEditor::setLoopEdgeAt(bool start, double at, bool enabled) {
     // out; then it goes to the composition's start or end.
     const auto first = start ? time : (project.hasLoop() && project.loopStart < time ? project.loopStart : 0.0);
     const auto last = start ? (project.hasLoop() && project.loopEnd > time ? project.loopEnd : project.duration) : time;
-    if (last - first < 1 / std::max(1.0, project.frameRate)) { statusBar.show(start ? "The loop start must be at least a frame before its end." : "The loop end must be at least a frame after its start."); return; }
+    if (last - first < 1 / std::max(1.0, project.frameRate)) { say(Message::hint(start ? "The loop start must be at least a frame before its end." : "The loop end must be at least a frame after its start.")); return; }
     setLoop(first, last, enabled, start ? "Set loop start" : "Set loop end");
 }
 
@@ -553,7 +553,7 @@ void MotionEditor::loopSelection() {
             last = std::max(last, timing.end());
         }
     }
-    if (last <= first) { statusBar.show("Select clips to loop.", MotionStatusBar::Kind::notice); return; }
+    if (last <= first) { say(Message::hint("Select clips to loop.")); return; }
     setLoop(first, last, true, "Loop selection");
 }
 
@@ -647,14 +647,14 @@ void MotionEditor::placeClipAtPlayhead(bool start, bool trim) {
         }
     }
     if (timings.empty()) {
-        if (skipped > 0) { statusBar.show(trim ? "The playhead is outside the selected clips." : "The selected clips can't start before 0.", MotionStatusBar::Kind::warning); }
+        if (skipped > 0) { say(Message::hint(trim ? "The playhead is outside the selected clips." : "The selected clips can't start before 0.")); }
         return;
     }
     const auto result = processor.document.setClipTimings(timings);
     if (result.failed()) {
-        statusBar.show(result.getErrorMessage());
+        say(Message::hint(result.getErrorMessage()));
     } else if (skipped > 0) {
-        statusBar.show(juce::String(skipped) + (skipped == 1 ? " clip was" : " clips were") + " left unchanged.", MotionStatusBar::Kind::notice);
+        say(Message::hint(juce::String(skipped) + (skipped == 1 ? " clip was" : " clips were") + " left unchanged."));
     }
 }
 
@@ -668,11 +668,11 @@ bool MotionEditor::clipSelected() const { return timeline.hasSelectedClips() || 
 void MotionEditor::splitAtPlayhead() {
     const auto time = processor.position.load();
     if (!canSplitAtPlayhead()) {
-        statusBar.show("Select a clip under the playhead to split it there.", MotionStatusBar::Kind::notice);
+        say(Message::hint("Select a clip under the playhead to split it there."));
         return;
     }
     const auto split = processor.document.splitClip(selection, time);
-    if (split.failed()) { statusBar.show(split.getErrorMessage(), MotionStatusBar::Kind::notice); }
+    if (split.failed()) { say(Message::hint(split.getErrorMessage())); }
 }
 
 void MotionEditor::showShortcuts() {
@@ -838,11 +838,9 @@ bool MotionEditor::restoreAtLaunch() {
         updateTitle();
         // With nothing unsaved in it, it's only the project that was open.
         if (processor.document.unsaved()) {
-            statusBar.show("Reopened your work from " + left.getLastModificationTime().formatted("%H:%M") + ", after osci-motion closed unexpectedly. Save it to keep it.", MotionStatusBar::Kind::warning);
-            offerInputsLater = true;
-        } else {
-            offerInputs();
+            say(Message::needsYou("Reopened your work from " + left.getLastModificationTime().formatted("%H:%M") + ", after osci-motion closed unexpectedly. Save it to keep it.").whilst([this] { return processor.document.unsaved(); }));
         }
+        offerInputs();
     }
     recoveredState = {processor.document.generation(), processor.document.revision(), processor.document.unsaved()};
     return !osci::isJucewrightAutomationLaunch() && processor.globalSettings.getBool("showStartScreen", true);
@@ -966,7 +964,7 @@ void MotionEditor::offerTempoFrom(motion::Id id, std::shared_ptr<const motion::P
             for (std::size_t i = 0; i < mono.size(); ++i) { mono[i] += samples[i] / static_cast<float>(channels); }
         }
         const auto estimate = motion::TempoDetection::estimate(mono, audio->sampleRate(), beatsPerBar);
-        juce::MessageManager::callAsync([owner, estimate, id] {
+        juce::MessageManager::callAsync([owner, estimate, id, audio] {
             if (owner == nullptr || !estimate.has_value() || estimate->confidence < 0.4) { return; }
             auto& document = owner->processor.document;
             const auto& project = document.mainProject();
@@ -975,17 +973,24 @@ void MotionEditor::offerTempoFrom(motion::Id id, std::shared_ptr<const motion::P
             if (clip == nullptr || document.editingComposition() != 0 || std::abs(project.bpm - estimate->bpm) < 0.5) { return; }
             const auto bpm = estimate->bpm, downbeat = estimate->firstDownbeat;
             const auto name = juce::String(clip->name);
-            owner->statusBar.show(name + " is at " + motion::style::bpm(bpm) + ".", MotionStatusBar::Kind::notice, "Use " + motion::style::bpm(bpm), [owner, id, bpm, downbeat] {
+            // Until it is at that tempo, or the song is another or gone.
+            const auto stillSo = [owner, id, bpm, song = std::weak_ptr<const motion::PreparedAudio>(audio)] {
+                const auto& now = owner->processor.document.mainProject();
+                const auto* piece = motion::findClip(now, id);
+                const auto asset = piece != nullptr ? motion::findAsset(now.assets, piece->asset) : nullptr;
+                return asset != nullptr && asset->audio == song.lock() && std::abs(now.bpm - bpm) >= 0.5;
+            };
+            owner->say(Message::offer(name + " is at " + motion::style::bpm(bpm) + ".").named(name).about("tempo").within(0).whilst(stillSo).with("Use " + motion::style::bpm(bpm), [owner, id, bpm, downbeat] {
                 if (owner == nullptr) { return; }
                 double moved = 0;
                 const auto result = owner->processor.document.setTempoFromAudio(id, bpm, downbeat, moved);
                 if (result.failed()) {
-                    owner->statusBar.show(result.getErrorMessage());
+                    owner->say(Message::hint(result.getErrorMessage()));
                     return;
                 }
                 owner->refreshTiming();
-                owner->statusBar.show("Tempo is now " + motion::style::bpm(bpm) + (moved > 0 ? ". The audio moved " + juce::String(moved, 3) + " s so its first downbeat falls on a bar." : juce::String(".")), MotionStatusBar::Kind::notice);
-            });
+                owner->statusBar.show("Tempo is now " + motion::style::bpm(bpm) + (moved > 0 ? ". The audio moved " + juce::String(moved, 3) + " s so its first downbeat falls on a bar." : juce::String(".")));
+            }));
         });
     });
 }
@@ -1015,7 +1020,7 @@ void MotionEditor::tap() {
                 return;
             }
             const auto result = processor.document.changeTempo(bpm);
-            if (result.failed()) { statusBar.show(result.getErrorMessage()); } else { statusBar.show("Tempo " + motion::style::bpm(bpm) + " from tapping.", MotionStatusBar::Kind::notice); }
+            if (result.failed()) { say(Message::hint(result.getErrorMessage())); } else { statusBar.show("Tempo " + motion::style::bpm(bpm) + " from tapping."); }
             refreshTiming();
         });
     }
@@ -1042,11 +1047,11 @@ void MotionEditor::detectTempo() {
     const auto asset = clip != nullptr ? motion::findAsset(project.assets, clip->asset) : nullptr;
     const auto audio = asset != nullptr ? asset->audio : nullptr;
     if (audio == nullptr || processor.document.editingComposition() != 0) {
-        statusBar.show(audio == nullptr ? "Import some audio first: drop a file or use File > Import source." : "Tempo is set on the main composition. Go back to it first.");
+        say(Message::hint(audio == nullptr ? "Import some audio first: drop a file or use File > Import source." : "Tempo is set on the main composition. Go back to it first."));
         return;
     }
     detectingTempo = true;
-    statusBar.show("Detecting tempo...", MotionStatusBar::Kind::notice);
+    statusBar.showWorking("Detecting tempo...");
     const juce::Component::SafePointer<MotionEditor> owner(this);
     const auto generation = processor.document.generation();
     const auto beatsPerBar = project.beatsPerBar;
@@ -1061,26 +1066,29 @@ void MotionEditor::detectTempo() {
         juce::MessageManager::callAsync([owner, estimate, id, generation] {
             if (owner == nullptr) { return; }
             owner->detectingTempo = false;
+            owner->statusBar.doneWorking();
             if (owner->processor.document.generation() != generation) { return; }
+            // Until the tempo is another.
+            const auto stillAt = [owner](double bpm) { return [owner, bpm] { return owner->processor.document.mainProject().bpm == bpm; }; };
             if (!estimate.has_value()) {
-                owner->statusBar.show("Couldn't find a steady tempo in the audio. Set it by hand or tap it.", MotionStatusBar::Kind::warning);
+                owner->say(Message::failed("Couldn't find a steady tempo in the audio. Set it by hand or tap it.").about("tempo").whilst(stillAt(owner->processor.document.mainProject().bpm)));
                 return;
             }
             double moved = 0;
             const auto bars = owner->processor.document.project().timeDisplay == motion::TimeDisplay::beats;
             const auto result = owner->processor.document.setTempoFromAudio(id, estimate->bpm, estimate->firstDownbeat, moved);
-            if (result.failed()) { owner->statusBar.show(result.getErrorMessage()); return; }
+            if (result.failed()) { owner->say(Message::hint(result.getErrorMessage())); return; }
             // Detection can land an octave off: the other reading is one click away.
             const auto other = estimate->bpm * 2 <= 200 ? estimate->bpm * 2 : estimate->bpm / 2;
             auto message = "Tempo " + motion::style::bpm(estimate->bpm) + " from the audio" + (estimate->confidence < 0.4 ? " (low confidence)" : "");
             if (moved > 0) { message += ", which moved " + juce::String(moved, 3) + " s so its first downbeat falls on a bar"; }
             message += bars ? "." : ". The ruler shows bars and beats.";
-            owner->statusBar.show(message, MotionStatusBar::Kind::notice, "Use " + motion::style::bpm(other), [owner, other, generation] {
-                if (owner == nullptr || owner->processor.document.generation() != generation) { return; }
+            owner->say(Message::offer(message).about("tempo").within(0).whilst(stillAt(owner->processor.document.mainProject().bpm)).with("Use " + motion::style::bpm(other), [owner, other] {
+                if (owner == nullptr) { return; }
                 const auto changed = owner->processor.document.changeTempo(other);
-                if (changed.failed()) { owner->statusBar.show(changed.getErrorMessage()); }
+                if (changed.failed()) { owner->say(Message::hint(changed.getErrorMessage())); }
                 owner->refreshTiming();
-            });
+            }));
         });
     });
 }

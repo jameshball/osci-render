@@ -224,7 +224,7 @@ public:
         camera::State state = camera::State::starting;
     };
     // As a live sound's.
-    std::function<void(const Webcam&)> onLost, onBack;
+    std::function<void(Id, const Webcam&)> onLost, onBack;
     std::optional<Webcam> webcam(Id id) {
         const auto* asset = liveAsset(id);
         const auto sender = asset != nullptr ? texture::decode(asset->data) : std::nullopt;
@@ -381,7 +381,7 @@ private:
         const auto state = lens->state();
         const auto tell = [&](const auto& told) {
             const auto now = webcam(asset.id);
-            if (now.has_value() && told) { told(*now); }
+            if (now.has_value() && told) { told(asset.id, *now); }
         };
         if (state == camera::State::running) {
             session.ran = true;

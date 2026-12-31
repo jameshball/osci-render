@@ -61,10 +61,9 @@ public:
     // The composition's effects row was clicked: show its effects.
     std::function<void()> onShowCompositionEffects;
     std::function<void(const juce::String&)> onError;
-    // The source Sources has chosen (0: none), and a hint said meanwhile:
-    // double-clicking empty track space adds that source there.
+    // The source Sources has chosen (0: none): double-clicking empty track
+    // space adds that source there.
     std::function<motion::Id()> chosenSource;
-    std::function<void(const juce::String&)> onHint;
     std::function<void(motion::Id, double)> onEditMarker;
     // The ruler's menu: a loop start (or end) where it was opened, looping on.
     std::function<void(bool start, double time)> onSetLoopEdge;
@@ -112,8 +111,10 @@ public:
     std::vector<motion::Id> groupsToUngroup() const;
     bool canUngroup() const { return !groupsToUngroup().empty(); }
     void ungroupSelected();
-    // Something said about an edit that went through (what Ungroup lost).
-    std::function<void(const juce::String&)> onNotice;
+    // Something an edit that went through changed too (what Ungroup lost), for
+    // as long as it is still so.
+    std::function<void(const juce::String&, std::function<bool()> stillSo)> onNotice;
+    void sayUngroupLost(const juce::String& lost, const std::vector<motion::Id>& groups);
     std::vector<motion::Document::CopiedKey> copiedKeys() const;
     std::vector<motion::Document::CopiedClip> copiedClips() const;
     void deleteSelection();

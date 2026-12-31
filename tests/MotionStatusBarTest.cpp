@@ -2,8 +2,7 @@
 #include "../Source/motion/ui/ImportStrip.h"
 #include "../Source/motion/ui/StatusBar.h"
 
-// The status bar is the one place a problem is said: one shown during a task
-// (an export) shows at once, and the task's line comes back when it goes.
+// The status bar says what was just done and what is under way.
 class MotionStatusBarTest final : public juce::UnitTest {
 public:
     MotionStatusBarTest() : juce::UnitTest("Motion status bar", "Motion") {}
@@ -110,39 +109,36 @@ public:
             expect(!mark->isVisible());
         }
 
-        beginTest("A problem during a task shows at once, and the task's line comes back when it goes");
+        beginTest("What was done waits behind an export, whose line and Cancel stay");
         {
             MotionStatusBar bar;
             bar.setBounds(0, 0, 900, 20);
             auto cancelled = false;
-            bar.showTask("Exporting a.wav · 0%", "Cancel", [&] { cancelled = true; });
-            bar.show("A notice", MotionStatusBar::Kind::notice);
-            expectEquals(line(bar), juce::String("Exporting a.wav · 0%"), "A notice waits behind the task");
-            bar.show("Couldn't read \"abc\" as a length", MotionStatusBar::Kind::error);
-            expectEquals(line(bar), juce::String("Couldn't read \"abc\" as a length"));
-            expectEquals(bar.text(), juce::String("Couldn't read \"abc\" as a length"));
-            expectEquals(actionShown(bar), juce::String(), "The task's Cancel is not the problem's");
-            bar.updateTask("Exporting a.wav · 40%");
-            expectEquals(line(bar), juce::String("Couldn't read \"abc\" as a length"), "The task's progress doesn't cover the problem");
-            bar.clear();
-            expectEquals(line(bar), juce::String("Exporting a.wav · 40%"), "Dismissed: the task's latest line");
+            bar.showTask("Exporting a.wav, 0%", "Cancel", [&] { cancelled = true; });
+            bar.show("Sample rate 48 kHz");
+            bar.updateTask("Exporting a.wav, 40%");
+            expectEquals(line(bar), juce::String("Exporting a.wav, 40%"));
             expectEquals(actionShown(bar), juce::String("Cancel"));
-            dynamic_cast<juce::TextButton*>(named(bar, "Status action"))->triggerClick();
-            juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
-            expect(cancelled, "Cancel still cancels the task");
+            dynamic_cast<juce::TextButton*>(named(bar, "Status action"))->onClick();
+            expect(cancelled);
             bar.endTask();
+            expectEquals(line(bar), juce::String("Sample rate 48 kHz"));
+            bar.clearNotice();
+            expectEquals(line(bar), juce::String());
         }
 
-        beginTest("A problem shown when a task ends stays");
+        beginTest("Work under way is said until it is done, whatever is undone meanwhile");
         {
             MotionStatusBar bar;
             bar.setBounds(0, 0, 900, 20);
-            bar.showTask("Exporting b.mp4 · 0%", "Cancel", [] {});
-            bar.show("The export failed: disk full", MotionStatusBar::Kind::error);
-            bar.endTask();
-            expectEquals(line(bar), juce::String("The export failed: disk full"));
-            bar.clear();
+            bar.showWorking("Detecting tempo...");
+            bar.clearNotice();
+            expectEquals(line(bar), juce::String("Detecting tempo..."));
+            bar.doneWorking();
             expectEquals(line(bar), juce::String());
+            bar.show("Exported a.wav");
+            bar.doneWorking();
+            expectEquals(line(bar), juce::String("Exported a.wav"), "what was done isn't work");
         }
     }
 };

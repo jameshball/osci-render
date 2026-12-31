@@ -402,7 +402,7 @@ public:
     };
     // One that was coming in and stopped without being turned off, and once it
     // is back.
-    std::function<void(const Sound&)> onLost, onBack;
+    std::function<void(Id, const Sound&)> onLost, onBack;
     // One that was on when the last clip of it went is on the timeline again
     // (undone, or pasted), and off.
     std::function<void()> onReturned;
@@ -667,7 +667,7 @@ private:
         for (const auto& [id, gone] : news) {
             const auto now = sound(id);
             const auto& tell = gone ? onLost : onBack;
-            if (now.has_value() && tell) { tell(*now); }
+            if (now.has_value() && tell) { tell(id, *now); }
         }
     }
     // One that went away, or that another app had, is tried again: an app, once

@@ -33,7 +33,7 @@ void MotionEditor::setUpScene() {
     sceneTools.anchor.onClick = [this] { composition.setTool(MotionTransformTool::anchor); };
     const auto centreAnchor = [this](motion::Id id) {
         const auto problem = composition.centreAnchor(id);
-        if (problem.isNotEmpty()) { statusBar.show(problem); }
+        if (problem.isNotEmpty()) { say(Message::hint(problem)); }
     };
     propertyInspector.onCentreAnchor = centreAnchor;
     // The tool shown chosen in the strip: none while picking parts.
@@ -69,7 +69,7 @@ void MotionEditor::setUpScene() {
         };
         showPopover(std::move(panel), getLocalArea(&composition, composition.extractAnchor()));
     };
-    composition.onStatus = [this](const juce::String& message) { if (message.isNotEmpty()) { statusBar.show(message, MotionStatusBar::Kind::warning); } };
+    composition.onStatus = [this](const juce::String& message) { if (message.isNotEmpty()) { say(Message::hint(message)); } };
     composition.onSelectClips = [this](const std::vector<motion::Id>& ids, MotionCompositionView::SelectionChange change) {
         using Change = MotionCompositionView::SelectionChange;
         const auto& current = timeline.selectedClipIds();
@@ -194,7 +194,7 @@ void MotionEditor::pickCanvas(juce::Component& anchor, VisualiserRenderSize show
 }
 
 void MotionEditor::setUpLibrary() {
-    modulatorLibrary.onError = [this](const juce::String& text) { statusBar.show(text); };
+    modulatorLibrary.onError = [this](const juce::String& text) { say(Message::hint(text)); };
     libraryTabs.setName("Library tabs");
     styleTabs(libraryTabs);
     libraryTabs.addTab("Sources");
@@ -239,7 +239,7 @@ void MotionEditor::setUpLibrary() {
                 const auto& current = owner->processor.document.mainProject().definitions;
                 if (std::find(current.begin(), current.end(), expected) == current.end()) { return; }
                 const auto result = owner->processor.document.removeComposition(id);
-                if (result.failed()) { owner->statusBar.show(result.getErrorMessage()); }
+                if (result.failed()) { owner->say(Message::hint(result.getErrorMessage())); }
             }, {}, true);
     };
     assetLibrary.onRemoveSource = [this](motion::Id id) {
@@ -249,22 +249,22 @@ void MotionEditor::setUpLibrary() {
         int clips = 0;
         const auto result = processor.document.removeSource(id, clips);
         if (result.failed()) {
-            statusBar.show(result.getErrorMessage(), MotionStatusBar::Kind::warning);
+            say(Message::hint(result.getErrorMessage()));
             return;
         }
-        statusBar.show("Removed " + name + (clips == 0 ? juce::String() : clips == 1 ? juce::String(" and its clip") : " and its " + juce::String(clips) + " clips") + ".", MotionStatusBar::Kind::notice);
+        statusBar.show("Removed " + name + (clips == 0 ? juce::String() : clips == 1 ? juce::String(" and its clip") : " and its " + juce::String(clips) + " clips") + ".");
     };
     assetLibrary.onOpenComposition = [this](motion::Id id) { enterComposition(id, true); };
-    assetLibrary.onMessage = [this](const juce::String& message, bool problem) { statusBar.show(message, problem ? MotionStatusBar::Kind::warning : MotionStatusBar::Kind::notice); };
+    assetLibrary.onMessage = [this](const juce::String& message, bool problem) { if (problem) { say(Message::hint(message)); } else { statusBar.show(message); } };
     assetLibrary.onSelectUses = [this](motion::Id id) {
         std::vector<motion::Id> clips;
         for (const auto& track : processor.document.project().tracks) {
             for (const auto& clip : track.clips) { if (clip.asset == id) { clips.push_back(clip.id); } }
         }
-        // None here: the selection stays, and the status bar says why.
+        // None here: the selection stays, and it says why.
         if (clips.empty()) {
             const auto elsewhere = processor.document.assetUses(id) != 0;
-            statusBar.show(elsewhere ? "This source is only used inside other compositions." : "Not on the timeline yet: press its + or drag it there.", MotionStatusBar::Kind::notice);
+            say(Message::hint(elsewhere ? "This source is only used inside other compositions." : "Not on the timeline yet: press its + or drag it there."));
             return;
         }
         timelineTabs.setSelectedIndex(0);
@@ -489,7 +489,7 @@ void MotionEditor::setUpProperties() {
     propertyInspector.onMusicWanted = [this](motion::Id particles) { chooseMusicFor(particles); };
     propertyInspector.onRouteModulator = [this](motion::Id modulator, motion::Id target, std::vector<std::string> properties) {
         const auto result = processor.document.routeModulator(modulator, target, properties);
-        if (result.failed()) { statusBar.show(result.getErrorMessage()); return; }
+        if (result.failed()) { say(Message::hint(result.getErrorMessage())); return; }
         modulatorLibrary.refresh();
         if (!properties.empty()) { selectCurveTarget(target, properties.front(), selectionIsCamera(), true); }
     };
@@ -545,14 +545,8 @@ void MotionEditor::setUpProperties() {
     liveSource.captureErrorOf = [this, isTexture](motion::Id id) { return isTexture(id) ? juce::String() : processor.blenderInputs().captureError(id); };
     liveSource.listening = [this](motion::Id id) { return processor.blenderInputs().listening(id); };
     liveSource.capturing = [this](motion::Id id) { return liveCapturing(id); };
-    liveSource.onListen = [this](motion::Id id, bool on) {
-        const auto result = processor.blenderInputs().listen(id, on);
-        if (result.failed()) { statusBar.show(result.getErrorMessage()); }
-    };
-    liveSource.onRecord = [this](motion::Id id) {
-        const auto result = recordLiveCapture(id);
-        if (result.failed()) { statusBar.show(result.getErrorMessage()); }
-    };
+    liveSource.onListen = [this](motion::Id id, bool on) { listenToBlender(id, on); };
+    liveSource.onRecord = [this](motion::Id id) { beginRecording(id); };
     liveSource.recordsWith = [this](motion::Id id) {
         juce::StringArray names;
         for (const auto each : recordedWith(id)) {
@@ -577,9 +571,8 @@ void MotionEditor::setUpProperties() {
         if (asset == nullptr) { return; }
         const auto relisten = processor.blenderInputs().listening(id) && asset->blenderSettings.port != settings.port;
         const auto changed = processor.document.setBlenderSource(id, asset->name, settings);
-        if (changed.failed()) { statusBar.show(changed.getErrorMessage()); return; }
-        const auto listening = relisten ? processor.blenderInputs().listen(id, true) : juce::Result::ok();
-        if (listening.failed()) { statusBar.show(listening.getErrorMessage()); }
+        if (changed.failed()) { say(Message::hint(changed.getErrorMessage())); return; }
+        if (relisten) { listenToBlender(id, true); }
     };
     sourceSettings.onApply = [this](motion::Id id, motion::RasterSettings settings) { applySourceSettings(id, settings); };
     modelSize.onHeightChanged = relayoutLead;
@@ -659,7 +652,7 @@ void MotionEditor::setUpTimeline() {
         fractionGlide.reset();
         // From the height it has, which a small window keeps within limits of
         // its own, so that it follows from the first pixel.
-        dividerStart = static_cast<double>(timelineBounds.getHeight()) / workspaceHeight;
+        dividerStart = static_cast<double>(timelineArea.getHeight()) / workspaceHeight;
     };
     timelineDivider.onDrag = [this](int delta) {
         timelineFraction = std::clamp(dividerStart - static_cast<double>(delta) / workspaceHeight, 0.25, 0.65);
@@ -727,7 +720,7 @@ void MotionEditor::setUpTimeline() {
     timeline.onEnterComposition = [this](motion::Id id) { enterComposition(id); };
     timeline.onSelection = [this](motion::Id id) { select(id); };
     timeline.onBlendSelected = [this] { refreshInspector(); };
-    blendPanel.onError = [this](const juce::String& message) { statusBar.show(message, MotionStatusBar::Kind::warning); };
+    blendPanel.onError = [this](const juce::String& message) { say(Message::hint(message)); };
     timeline.onAddCamera = [this](double time) { addCamera(time); };
     timeline.onUpdateScene = [this](motion::Id id) { updateScene(id); };
     timeline.onReplaceSceneFile = [this](motion::Id id) { replaceSceneFile(id); };
@@ -770,10 +763,9 @@ void MotionEditor::setUpTimeline() {
         assetLibrary.refresh();
         assetLibrary.revealAsset(asset);
     };
-    timeline.onError = [this](const juce::String& message) { statusBar.show(message, MotionStatusBar::Kind::warning); };
-    timeline.onNotice = [this](const juce::String& message) { statusBar.show(message, MotionStatusBar::Kind::notice); };
+    timeline.onError = [this](const juce::String& message) { say(Message::hint(message)); };
+    timeline.onNotice = [this](const juce::String& message, std::function<bool()> stillSo) { say(Message::needsYou(message).within(processor.document.editingComposition()).whilst(std::move(stillSo))); };
     timeline.chosenSource = [this] { return assetLibrary.chosen(); };
-    timeline.onHint = [this](const juce::String& message) { statusBar.show(message, MotionStatusBar::Kind::notice); };
     timeline.onEffectPreview = [this](const std::string& type, std::optional<motion::Id> owner) { previewEffect(type, owner); };
     timeline.onEffectMovePreview = [this](motion::Id effect, std::optional<motion::Id> owner) { previewEffectMove(effect, owner); };
 }
@@ -800,7 +792,7 @@ void MotionEditor::setUpGraph() {
     graphSideViewport.setViewedComponent(&graphSide, false);
     motion::style::fadeScrolling(graphSideViewport);
     routingPanel.onLayoutChanged = [this] { layoutGraphSide(); };
-    routingPanel.onError = [this](const juce::String& text) { statusBar.show(text); };
+    routingPanel.onError = [this](const juce::String& text) { say(Message::hint(text)); };
     curveEditor.setVisible(false);
     for (const auto& spec : motion::objectPropertySpecs) { curveProperties.emplace_back(spec.id); }
     curveList.onChoose = [this](const std::string& property) { selectCurveTarget(curveTarget, property, cameraCurve, true); };
@@ -812,7 +804,7 @@ void MotionEditor::setUpGraph() {
     };
     curveList.onRemoveKeys = [this](const std::string& property) {
         const auto removed = processor.document.removeKeyframes(curveTarget, {property}, processor.position.load(), motion::propertyLabel(processor.document.project(), curveTarget, property).toLowerCase());
-        if (removed.failed()) { statusBar.show(removed.getErrorMessage()); }
+        if (removed.failed()) { say(Message::hint(removed.getErrorMessage())); }
     };
     curveEditor.onPropertyChosen = [this](const std::string& property) { selectCurveTarget(curveTarget, property, cameraCurve, true); };
     curveEditor.onPreview = [this](const motion::PropertyMap* curves) {
