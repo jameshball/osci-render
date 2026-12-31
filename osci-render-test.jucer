@@ -32,6 +32,8 @@
             resource="0" file="tests/MotionStatusBarTest.cpp"/>
       <FILE id="MotionMessageCdT" name="MotionMessageCardTest.cpp" compile="1"
             resource="0" file="tests/MotionMessageCardTest.cpp"/>
+      <FILE id="MotionSceneLinT" name="MotionSceneLinesTest.cpp" compile="1"
+            resource="0" file="tests/MotionSceneLinesTest.cpp"/>
       <FILE id="MotionModulatorsT" name="MotionModulatorsTest.cpp" compile="1"
             resource="0" file="tests/MotionModulatorsTest.cpp"/>
       <FILE id="MotionSpatialT" name="MotionSpatialTest.cpp" compile="1"

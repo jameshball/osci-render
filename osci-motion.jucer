@@ -1019,6 +1019,8 @@
               file="Source/motion/ui/PropertyHelp.h"/>
         <FILE id="MotuiPropertyInspectorh" name="PropertyInspector.h" compile="0"
               resource="0" file="Source/motion/ui/PropertyInspector.h"/>
+        <FILE id="MotuiSceneLinesh" name="SceneLines.h" compile="0" resource="0"
+              file="Source/motion/ui/SceneLines.h"/>
         <FILE id="MotuiSceneToolbarh" name="SceneToolbar.h" compile="0" resource="0"
               file="Source/motion/ui/SceneToolbar.h"/>
         <FILE id="MotuiScopeSettingsh" name="ScopeSettings.h" compile="0" resource="0"

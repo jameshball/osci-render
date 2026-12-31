@@ -9,6 +9,7 @@
 #include "EditorCamera.h"
 #include "EditorTransformFrame.h"
 #include "MotionPath.h"
+#include "SceneLines.h"
 #include "CompositionGizmo.h"
 #include "TransformGizmo.h"
 #include "GeneratorHandlesView.h"
@@ -366,7 +367,7 @@ private:
     MotionProcessor& processor;
     std::unique_ptr<motion::PreparedComposition> prepared;
     // The preview's segments, stroked together; the selection's draw on top.
-    osci::LineBatch lines, selectionGlow, highlightedLines, hoveredLines;
+    motion::ui::SceneLines lines, selectionGlow, highlightedLines, hoveredLines;
     std::optional<motion::Id> dropHover;
     bool effectDrag = false;
     motion::ui::PreviewGesture edit {processor.document};
