@@ -151,7 +151,7 @@ public:
         status.setFont(motion::style::caption());
         status.setJustificationType(juce::Justification::centredRight);
         addAndMakeVisible(status);
-        error = preparationError.contains("geometry budget") ? "Too detailed to prepare: try a simpler font or shorter text." : preparationError;
+        error = preparationError.startsWith("Too detailed") ? "Too detailed to prepare: try a simpler font or shorter text." : preparationError;
         changed(false);
     }
 

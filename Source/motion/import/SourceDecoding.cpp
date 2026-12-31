@@ -223,7 +223,7 @@ PreparedDrawing::Mesh meshFaces(const std::string& content, const std::vector<fl
 }
 
 // repeatsPrevious(frame) lets identical frames share one drawing (and count
-// once against the geometry budget).
+// once towards the most it may have).
 juce::Result prepareSourceFrames(Asset& asset, int frameCount, double frameRate, const std::function<juce::Result(int, ImportShapes&)>& draw, const std::atomic<bool>* cancel, std::atomic<double>* progress, const std::function<bool(int)>& repeatsPrevious = {}, PreparedDrawing::Mesh faces = {}, bool fills = false) {
     if (frameCount <= 0 || static_cast<std::size_t>(frameCount) > maximumSourceFrames
         || !std::isfinite(frameRate) || frameRate <= 0.0 || frameRate > 1000.0
@@ -248,8 +248,11 @@ juce::Result prepareSourceFrames(Asset& asset, int frameCount, double frameRate,
             return result;
         }
         totalShapes += shapes.size();
-        if (shapes.size() > maximumShapesPerFrame || totalShapes > maximumSourceShapes) {
-            return juce::Result::fail("Animation exceeds the geometry budget (100000 shapes per frame or 1000000 total). Simplify or shorten the source.");
+        if (shapes.size() > maximumShapesPerFrame) {
+            return juce::Result::fail("Too detailed to draw, with over 100,000 lines. Simplify it first.");
+        }
+        if (totalShapes > maximumSourceShapes) {
+            return juce::Result::fail("Too detailed for its length, with over a million lines in all. Shorten or simplify it first.");
         }
         auto drawing = std::make_shared<motion::PreparedDrawing>(std::move(shapes));
         // A mesh's faces, or a flat drawing's fill, hide what is behind them.
